@@ -7,7 +7,9 @@ All notable changes to Typhon are listed here. The format follows
 
 ## Unreleased
 
-First public release candidate.
+## [0.1.0] - 2026-12-20
+
+First public release.
 
 ### Upgrade notes
 

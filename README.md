@@ -86,6 +86,7 @@ The generator supplies `{{n}}` for the username and product ID. The login
 step captures `/token` from the JSON response and passes it to the product
 request as a bearer token. The full journey checks three objectives.
 
+<!-- fragment -->
 ```yaml
 thresholds:
   - {step: shop/login, p99: "<500ms"}
