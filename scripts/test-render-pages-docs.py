@@ -40,6 +40,7 @@ flowchart LR
                 "docs/Getting Started.md": "# Getting started\n\n## Repeat\n\n## Repeat\n\n[back](../README.md)\n",
                 "docs/README.md": "# Design notes\n",
                 ".claude/CLAUDE.md": "# Agent notes\n",
+                "docs/specs/SPEC-01.md": "# Spec one\n",
                 "figures/picture.png": "fixture only",
                 "demo.sh": "#!/bin/sh\n",
             }
@@ -61,7 +62,8 @@ flowchart LR
 
             ref = output / "reference"
             self.assertEqual(len(list(ref.rglob("*.html"))), 5)  # four docs, one index
-            self.assertTrue((ref / "dot-claude" / "CLAUDE.html").is_file())
+            self.assertFalse((ref / "dot-claude").exists())
+            self.assertIn("Design history", (ref / "index.html").read_text())
             self.assertFalse((ref / "untracked.html").exists())
             self.assertTrue(all(not part.startswith(".") for file in ref.rglob("*.html") for part in file.relative_to(ref).parts))
             main = (ref / "README.html").read_text()

@@ -6,6 +6,8 @@
 
 Thirty-four specs across six milestones. SPEC-22 through SPEC-34 are detailed for implementation.
 
+The [Milestone 0 exit report](M0_EXIT.md) records what was frozen when the first milestone ended.
+
 | Spec | Title | Milestone | Depends on | Decisions |
 | --- | --- | --- | --- | --- |
 | [SPEC-01](SPEC-01.md) | Scope, users and governance | M0 | — | ADR-001, ADR-019, ADR-020 |

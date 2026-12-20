@@ -54,11 +54,11 @@ What is promised differs by package (see [STABILITY.md](../STABILITY.md)).
 
 | Check | Where | What |
 |---|---|---|
-| `buf lint` | CI `buf` job, `make proto-lint` | STANDARD and COMMENTS, with no `except` and no `ignore`; inline `buf:lint:ignore` comments are refused |
-| `buf format` | CI `buf` job, `make proto-lint` | canonical formatting |
+| `buf lint` | `buf` job in .github/workflows/buf.yml, `make proto-lint` | STANDARD and COMMENTS, with no `except` and no `ignore`; inline `buf:lint:ignore` comments are refused |
+| `buf format` | `buf` job in .github/workflows/buf.yml, `make proto-lint` | canonical formatting |
 | `buf breaking` | `buf` job in .github/workflows/buf.yml (against the PR's base), `make proto-lint` (against `main`) | FILE category: wire, JSON and generated-code compatibility. A declared break uses the `buf skip breaking` label |
-| generated code freshness | CI `proto` job, `make proto-check`, `scripts/check.sh` | regenerates and fails on any diff |
-| conformance | CI `conformance` job, `make conformance` | adapter, plan and evidence fixtures; strict protojson of the evidence JSON members |
+| generated code freshness | `proto` job in .github/workflows/ci.yml, `make proto-check`, `scripts/check.sh` | regenerates and fails on any diff |
+| conformance | `conformance` job in .github/workflows/ci.yml, `make conformance` | adapter, plan and evidence fixtures; strict protojson of the evidence JSON members |
 
 Code generation ([buf.gen.yaml](../buf.gen.yaml),
 [buf.gen.connect.yaml](../buf.gen.connect.yaml)) uses Buf managed mode

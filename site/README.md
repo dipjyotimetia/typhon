@@ -19,8 +19,12 @@ python3 -m http.server --bind 127.0.0.1 --directory "$work" 8000
 ```
 
 Open `http://127.0.0.1:8000/typhon-site/` so Pages prefix behavior is exercised.
-The site build renders tracked Markdown from the repository, verifies relative
+The site build renders tracked Markdown from the repository (except
+contributor and agent notes: CLAUDE.md, REVIEW.md, `.claude/`, `.github/`,
+`prototypes/`), verifies relative
 paths and fragments, and generates two HTML reports from fresh loopback
 tests. Raw run directories stay in temporary storage. Add
-`--smoke-quickstart` to the site build to exercise the beginner scenario as
-CI does. Stop the preview server and remove the temporary directory when done.
+`--smoke-quickstart` to the site build to run the documented quickstart as CI
+does: it starts `typhon mock-server` on 127.0.0.1:8080, runs the unmodified
+`typhon init` starter against it and expects exit 0, so port 8080 must be
+free. Stop the preview server and remove the temporary directory when done.

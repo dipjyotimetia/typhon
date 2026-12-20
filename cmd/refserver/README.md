@@ -1,4 +1,4 @@
-# refserver — ground-truth latency target (SPEC-06)
+# refserver — ground-truth latency target
 
 HTTP and gRPC echo server with a **control API** for scripted service times, stalls, errors, slow bodies, and connection resets. Every handled request appends a ground-truth `service_time_ns` row (handler work excluding client read wait where practical).
 
@@ -62,6 +62,18 @@ Slow response body:
 | GET/POST | `/http/echo` | `/typhon.refserver.v1.EchoService/Echo` (`proto/typhon/refserver/v1/echo.proto`) |
 
 Errors: HTTP 500 / gRPC `Internal` at `error_rate`. `reset_connection: true` closes the HTTP connection via hijack.
+
+## Contract and code
+
+The gRPC echo contract, `typhon.refserver.v1.EchoService` (method path
+`/typhon.refserver.v1.EchoService/Echo`), lives with the other contracts in
+[`proto/typhon/refserver/v1/echo.proto`](../../proto/typhon/refserver/v1/echo.proto).
+Its generated Go package is `gen/go/typhon/refserver/v1` (`refserverv1`);
+`internal/refserver` and `internal/mockserver` import it.
+
+- The server code is `internal/refserver`. This folder holds only its `main`.
+- `typhon demo-server` serves the same server from the main binary.
+- The design history is in [SPEC-06](../../docs/specs/SPEC-06.md).
 
 ## Accuracy harness
 

@@ -28,7 +28,9 @@ bash scripts/check.sh                        # build, gofmt, vet, go fix, static
 
 `scripts/check.sh` is what CI's `check` job runs and what a change must pass
 before it is done. Slower checks (race detector, govulncheck, buf breaking,
-accuracy harness, image build) run in CI only.
+accuracy harness, image build) run in CI only. Run the race tests with
+`make test-race`, not `go test -race ./...`: it runs the scheduler lag test
+alone first, because that test has a 2 ms budget.
 
 - Add a test with the change; for a bug, a test that fails before the fix.
 - Keep a pull request to one topic. Small PRs get reviewed faster.
@@ -67,8 +69,11 @@ A new protocol does not need to live in this repository. Write a sidecar
 in any language against [the adapter contract](proto/typhon/adapter/v1/adapter.proto);
 in Go, [`pkg/adaptersdk`](pkg/adaptersdk/doc.go) does the plumbing and
 [`pkg/adapterkit`](pkg/adapterkit/kit.go) checks conformance. Adapters with
-heavy dependencies that ship with Typhon live under [extensions/](extensions/),
-each its own Go module. See [docs/adapters.md](docs/adapters.md).
+heavy dependencies that ship with Typhon live under [extensions/](extensions/).
+`extensions/sql-adapter` is its own Go module, so `go test ./...` at the root
+does not cover it: run its tests from that folder. The other extensions
+(`pubsub`, `temporal`, `sidecar`) are part of the root module. See
+[docs/adapters.md](docs/adapters.md).
 
 ## Protobuf contracts
 

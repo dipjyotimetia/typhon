@@ -18,8 +18,11 @@ Most changes are decided in their pull request. Changes to the public
 contracts (the plan and adapter protobuf packages, the canonical JSON rules
 and [contracts/TIMING.md](contracts/TIMING.md)) are recorded first as an
 [architecture decision record](docs/adr/), which states the context, the
-decision, the rejected alternatives and the consequences. Accepted ADRs are
-not edited; a new ADR supersedes an old one.
+decision, the rejected alternatives and the consequences. The text of an
+accepted ADR is not rewritten. It changes only by a dated amendment note
+(*Amended YYYY-MM-DD:* or *Note YYYY-MM-DD:*) that adds to it, or by a new
+ADR that supersedes it. The [ADR index](docs/adr/README.md) lists every ADR
+with its status.
 
 What is stable and what may change is in [STABILITY.md](STABILITY.md).
 

@@ -1,6 +1,6 @@
 # Reporting
 
-How to read a typhon run while it runs and after it ends. Metric names,
+How to read a Typhon run while it runs and after it ends. Metric names,
 remote-write and OTLP details are in [observability.md](observability.md).
 For every report read from one real run, with its numbers, see the
 [demo run walkthrough](demo-walkthrough.md). The pictures on this page come
@@ -102,7 +102,7 @@ It holds:
 
 - **Verdict**: PASS, FAIL, INVALID or ERROR, a one-line headline, and the
   ordered reasons; plan, scenarios, start and end, duration (the send
-  window), the drain after the hard end, workers, typhon version and exit
+  window), the drain after the hard end, workers, Typhon version and exit
   code. A fleet worker's own validity record reads "Worker <id>: <signal>".
 - **Key figures** with sparklines: requests, throughput (mean and peak,
   over the send window), error rate, p50/p95/p99, journeys, data received
@@ -224,7 +224,7 @@ exactly.
 
 | Output | Flag | Contents |
 | --- | --- | --- |
-| `summary.json` | always, in the evidence dir | `summary/v1`: verdict, exit code, `send_window_s` and `drain_s` (rates are over the send window), per-metric percentiles in ms, counters, status codes, error classes, thresholds, validity, and (added fields) `reasons` for the verdict, `scenarios` (journeys and journey duration percentiles), `checks`, `data` (bytes sent and received, and per scenario), `phases` (request timing phases, run-wide and per step) and `slos` (below). Single runs and fleet `merged/` dirs use the same schema. |
+| `summary.json` | always, in the evidence dir | `summary/v1`: verdict, exit code, `send_window_s` and `drain_s` (rates are over the send window), per-metric percentiles in ms, counters, status codes, error classes, thresholds, validity, and (added fields) `reasons` for the verdict, `scenarios` (journeys and journey duration percentiles), `checks`, `data` (bytes sent and received, and per scenario), `phases` (request timing phases, run-wide and per step) and `slos`. Single runs and fleet `merged/` dirs use the same schema. Fields: [observability.md](observability.md#summaryjson). |
 | JUnit XML | `--junit FILE` | One testcase per threshold and validity signal, and a verdict testcase whose failure message gives the reasons |
 | Per-request rows | `--out-requests FILE.csv\|.jsonl`, `--sample-rate` | ts, scenario, step, vu, status, error class, latency, bytes, worker, and one `<phase>_ms` column per canonical phase |
 | History | `--history DIR`, `history list DIR` | Per-metric p50/p95/p99, rate and errors per run; `RateWindow: "send"` on records whose rates are over the send window (older ones include the drain, and `history list` says so) |
@@ -245,72 +245,8 @@ independently. A missing set can be recovered from the corresponding
 `summary/v1` or `evidence/v0` summary. Failed validity gates take precedence
 over failed objectives, and failed journeys prevent a passing verdict.
 
-### Phases and data per scenario in summary.json
-
-Both are additive within `summary/v1`: readers of older files see them
-absent, and no existing field changed. `phases` is present when the run
-recorded request phases; times are milliseconds, and values under the 1 µs
-histogram resolution are 0.
-
-```json
-"phases": {
-  "names": ["blocked", "dns", "connect", "tls", "sending", "waiting", "receiving"],
-  "run": {
-    "waiting": {"count": 20, "avg_ms": 2.559, "min_ms": 2.435, "med_ms": 2.574,
-                "p90_ms": 2.615, "p95_ms": 2.628, "p99_ms": 2.66, "max_ms": 2.66},
-    "connect": {"count": 20, "avg_ms": 0.04, "min_ms": 0, "med_ms": 0, "...": "..."}
-  },
-  "steps": [
-    {"scenario": "browse", "step": "get", "phases": {"waiting": {"count": 20, "avg_ms": 2.559, "...": "..."}}}
-  ]
-},
-"data": {
-  "bytes_sent": 3000, "bytes_received": 120000, "sent_per_s": 300, "received_per_s": 12000,
-  "scenarios": {
-    "shop":   {"bytes_sent": 2000, "bytes_received": 100000, "sent_per_s": 200, "received_per_s": 10000},
-    "browse": {"bytes_sent": 1000, "bytes_received": 20000, "sent_per_s": 100, "received_per_s": 2000}
-  }
-}
-```
-
-`names` lists the phases in display order (canonical, then protocol
-extras by name). `avg_ms` is over every request, zeros included.
-For example, `jq '.phases.run.waiting.p95_ms' summary.json` is the run's
-time-to-first-byte p95, and `jq '.phases.steps[] | select(.step == "pay")
-| .phases.connect.avg_ms' summary.json` one step's mean connect time. The
-phase histograms also appear in `metrics` under their evidence keys
-(`phase_nano:waiting`, …), like every other histogram.
-
-### SLOs in summary.json
-
-A plan with `slos:` (see the guide's [SLOs, error budgets and burn
-rate](guide.md#slos-error-budgets-and-burn-rate)) adds `slos` to
-`summary.json`, one entry per SLO:
-
-| Field | Meaning |
-| --- | --- |
-| `name`, `sli`, `scope`, `series`, `description` | The SLO: `availability` or `latency`, what it covers ("checkout / pay", "checkout journeys") and the evidence series it reads |
-| `threshold_ms` | Latency SLIs only |
-| `objective`, `enforced` | The target fraction, and whether it gates the run (an SLA) |
-| `no_data` | No valid events: an enforced SLO fails, a report-only one is not judged |
-| `good`, `valid`, `bad`, `attained` | Event counts and the SLI (good / valid) |
-| `met` | `attained >= objective` |
-| `error_budget` | Bad events allowed: (1 - objective) x valid |
-| `budget_consumed`, `budget_remaining` | 1 = the whole budget; remaining is negative when overspent |
-| `burn_rate` | Over the whole run; 1 spends exactly the budget |
-| `budget_exhausted_at_s` | Seconds from the start when the budget ran out, if it did |
-| `alerts` | `fast` and `slow`, each with `name`, `factor`, `long_window_s`, `short_window_s`, `peak_burn_rate`, `fired` and `fired_at_s` |
-| `burn` | The burn rate per interval: `offset_s`, `burn_rate`, `valid` |
-
-It is computed from the objective records and the evidence, so a merged
-fleet directory gets it too. In the plan, an SLO is a threshold whose
-statistic names it (`slo:availability:<name>`, `slo:latency:<ns>:<name>`,
-or `slo-report:` for `enforce: false`) with the objective as its limit. So
-SLOs also appear in `summary.json` `thresholds` and as JUnit testcases
-under that statistic; the end-of-run summary and the HTML report show them
-in their own section rather than among the thresholds. A latency SLO's
-good events are the counter `<series>.slo_good.<threshold ns>` (operations
-that succeeded within the threshold).
+The `phases`, `data` and `slos` blocks of `summary.json` are described
+field by field in [observability.md](observability.md#phases-and-data-per-scenario-in-summaryjson).
 
 ## Controller dashboard
 
@@ -369,19 +305,9 @@ suits short-lived pods. Add auth with `--prom-remote-write-header
 Shipped assets:
 
 - [deploy/grafana/typhon-dashboard.json](../deploy/grafana/typhon-dashboard.json)
-  (uid `typhon-run`, Grafana 11+): rows for the run overview (PASS/FAIL
-  against `slo_p95` and `slo_error`, RPS, error rate, p95, p99, Apdex, VUs,
-  failed journeys, checks passed, data rate, dropped arrivals, scheduler
-  lag, workers), throughput and errors, latency (percentiles, bucket
-  heatmap, Apdex, latency against load), journeys and checks, the
-  distributed fleet (per-worker RPS, p99, load share, in flight), generator
-  health (scheduler lag against the 2 ms gate, drops, bytes) and a per-step
-  table, and request phases (mean time per phase, stacked; p95 per phase;
-  a step x phase table of mean times; waiting against receiving; data
-  received and sent by scenario). Variables: datasource, run, scenario,
-  step, worker, apdex_t, apdex_f, slo_p95, slo_error. Run starts are
-  annotations. The latency graphs request exemplars, so with tracing on a
-  point links to the trace of a request in that bucket (see below).
+  (uid `typhon-run`, Grafana 11+, with a `datasource` variable).
+  [deploy/grafana/README.md](../deploy/grafana/README.md#what-it-shows)
+  lists its rows, panels, variables and exemplar links.
 - [deploy/grafana/provisioning](../deploy/grafana/provisioning) (data source
   and dashboard provider) and
   [deploy/grafana/docker-compose.yaml](../deploy/grafana/docker-compose.yaml),
@@ -391,7 +317,7 @@ Shipped assets:
   [deploy/grafana/README.md](../deploy/grafana/README.md). The demo
   Prometheus scrapes OpenMetrics first (`scrape_protocols`) and runs with
   `--enable-feature=exemplar-storage`, so it keeps the `trace_id` exemplars
-  typhon puts on the request-duration buckets when tracing is on; the
+  Typhon puts on the request-duration buckets when tracing is on; the
   data source file has a commented `exemplarTraceIdDestinations` example
   for linking them to a tracing data source such as Tempo.
 - [deploy/prometheus/typhon-rules.yaml](../deploy/prometheus/typhon-rules.yaml)

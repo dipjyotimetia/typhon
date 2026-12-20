@@ -20,12 +20,13 @@ Mimir, Thanos, VictoriaMetrics).
 For a full stack with realistic data (mock services under a mixed-protocol
 load test, plus Jaeger for the exemplars' traces), use
 [deploy/demo](../demo/README.md). This directory's stack watches runs you
-start on the host:
+start on the host. From the repository root, with the shop example as the
+scenario file:
 
 ```sh
 docker compose -f deploy/grafana/docker-compose.yaml up -d
-typhon demo-server --listen 127.0.0.1:8080 &
-typhon run plan.yaml --metrics-listen :9464 --metrics-linger 15s
+typhon mock-server &
+typhon run examples/scenarios/rest-journey.yaml --metrics-listen :9464 --metrics-linger 15s
 open http://localhost:3000/d/typhon-run
 ```
 
@@ -36,7 +37,7 @@ anonymous viewer access, `admin`/`admin` to edit). Runs that Prometheus
 cannot scrape can push instead:
 `--prom-remote-write http://localhost:9090/api/v1/write`.
 
-A distributed run on one machine: `typhon local plan.yaml --processes 3
+A distributed run on one machine: `typhon local examples/scenarios/rest-journey.yaml --processes 3
 --metrics-listen-base :9465` gives worker i the metrics port 9465+i (add
 `--otel-endpoint` for traces and exemplars). Or start the controller (off
 port 9090, which Prometheus uses) and the workers yourself, each with its
@@ -44,9 +45,9 @@ own metrics port:
 
 ```sh
 export TYPHON_SECRET=$(openssl rand -hex 32)
-typhon controller plan.yaml --workers 3 --auto --listen 127.0.0.1:7070 &
+typhon controller examples/scenarios/rest-journey.yaml --workers 3 --auto --listen 127.0.0.1:7070 &
 for i in 1 2 3; do
-  typhon worker plan.yaml --controller 127.0.0.1:7070 --subject worker-$i \
+  typhon worker examples/scenarios/rest-journey.yaml --controller 127.0.0.1:7070 --subject worker-$i \
     --metrics-listen :946$((i + 4)) &
 done
 ```
@@ -91,7 +92,7 @@ for a pool connection or stream.
 
 Exemplars: the latency graphs (percentiles, heatmap, p95 and p99 by step,
 latency against load, p99 by worker) request exemplars. With tracing on
-(`--otel-endpoint`), typhon puts a `trace_id` exemplar on the
+(`--otel-endpoint`), Typhon puts a `trace_id` exemplar on the
 request-duration buckets when Prometheus scrapes OpenMetrics. The demo
 stack is set up for it: `prometheus.yaml` lists OpenMetrics first in
 `scrape_protocols` and `docker-compose.yaml` starts Prometheus with

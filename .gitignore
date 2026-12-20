@@ -18,3 +18,9 @@
 *.sqlite
 /evidence-out/
 /.claude/settings.local.json
+# Output of the README quickstart and `typhon init demo`, run from the root
+/evidence/
+/report.html
+/replay.html
+/junit.xml
+/demo/
