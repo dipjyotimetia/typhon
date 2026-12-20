@@ -167,7 +167,9 @@ type Row struct {
 	// checked (MeanOnly).
 	Server, Client [4]float64
 	MeanOnly       bool
-	Problems       []string
+	// Note says why latency was not compared, when it was not.
+	Note     string
+	Problems []string
 }
 
 // OK reports a row with no problems.
@@ -223,7 +225,13 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 		if m.PerOp <= 1 && row.ClientErrs != row.ServerErrs {
 			row.Problems = append(row.Problems, fmt.Sprintf("errors: client %d, server %d", row.ClientErrs, row.ServerErrs))
 		}
-		if row.Latency && weights > 0 && ok {
+		if row.Latency && srv.Rejected > 0 {
+			// The client timed the rejected requests' quick answers; the
+			// server's service time leaves them out (never served), so the
+			// two distributions differ by design.
+			row.Note = fmt.Sprintf("latency not compared: the server rejected %d requests, which the client timed and the server's service time leaves out", srv.Rejected)
+		}
+		if row.Latency && row.Note == "" && weights > 0 && ok {
 			for i, name := range []string{"p50", "p95", "p99", "mean"} {
 				if row.MeanOnly && name != "mean" {
 					continue
@@ -263,6 +271,9 @@ func WriteRows(w io.Writer, rows []Row) int {
 			cl = lat(r.Client)
 		}
 		fmt.Fprintf(w, "%-16s %9d %9d %3d/%-3d  %-26s %-26s %-10s %s\n", r.Endpoint, r.ServerCount, r.ClientCount, r.ServerErrs, r.ClientErrs, lat(r.Server), cl, gap, mark)
+		if r.Note != "" {
+			fmt.Fprintf(w, "    %s\n", r.Note)
+		}
 		for _, p := range r.Problems {
 			fmt.Fprintf(w, "    %s\n", p)
 		}

@@ -63,6 +63,9 @@ type TruthRecord struct {
 	Seq           uint64 `json:"seq"`
 	ServiceTimeNS int64  `json:"service_time_ns"`
 	StatusCode    int    `json:"status_code,omitempty"`
+	// Rejected marks a request the server turned away unserved: its
+	// service_time_ns is 0, so it is not a service-time sample.
+	Rejected bool `json:"rejected,omitempty"`
 }
 
 type truthResp struct {
@@ -124,7 +127,9 @@ func CompareLatency(arrivalsNS []int64, truth []TruthRecord, baselineNS int64, t
 	}
 	service := make([]int64, 0, len(truth))
 	for _, tr := range truth {
-		if tr.StatusCode == 0 || tr.StatusCode == 200 {
+		// A gRPC record has no status_code; a rejected one (status
+		// RESOURCE_EXHAUSTED) has none either, and was never served.
+		if !tr.Rejected && (tr.StatusCode == 0 || tr.StatusCode == 200) {
 			service = append(service, tr.ServiceTimeNS)
 		}
 	}

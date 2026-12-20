@@ -31,7 +31,8 @@ for demos and for checking what Typhon reports against the truth:
     POST /api/checkout        Bearer token; {"cart_id":"..."} -> {"order_id":...} (1% 503 by default)
     GET  /ws/chat             WebSocket: "join" -> {"type":"joined"}, else {"type":"ack","echo":...}
     GET  /mock/stats          server-side count, errors, rejected, bytes and p50/p90/p95/p99
-                              per endpoint: service time, plus queue and total (entry to reply)
+                              per endpoint: service time (requests served, not rejected),
+                              plus queue and total (entry to reply, every request)
     POST /mock/reset          clear the stats
     GET  /mock/config         the effective configuration
     GET  /metrics             the same as Prometheus metrics (typhon_mock_*)
@@ -115,7 +116,9 @@ than --overhead above the server's service time (the network and both HTTP
 or gRPC stacks) and no more than --under below it (histogram rounding).
 An endpoint that several steps call is compared on the steps' merged
 latency histograms, read from the evidence directory beside summary.json;
-without them only its mean is checked.
+without them only its mean is checked. An endpoint whose capacity rejected
+requests is compared on counts and errors only: the client timed the
+rejections, the server's service time leaves them out.
 
 Reset the server's record before the run (POST /mock/reset) so it holds
 only that run. Exits 1 when anything differs.`,

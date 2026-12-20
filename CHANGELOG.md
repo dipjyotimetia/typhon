@@ -348,7 +348,13 @@ All notable changes to Typhon are listed here. The format follows
 - `/mock/stats` and `/metrics`: a request the capacity rejects counts as an
   error in `errors`, and under `outcome="rejected"` (not `"error"`) in
   `typhon_mock_requests_total`; the demo dashboard's error rate counts
-  both.
+  both. It is not a service-time sample: the top-level percentiles and
+  mean and `typhon_mock_service_seconds` cover requests served, while
+  `count`, `queue` and `total` still include rejected ones (they were in
+  the service figures at about 0 ms, pulling them down).
+  `typhon mock-server verify` compares only counts and errors on an
+  endpoint that rejected requests. refserver truth records and the
+  accuracy harness leave `rejected` records out of service time.
 - refserver's truth ring no longer moves 10,000 records on every append
   once full, and the `--truth-log` file is written through a buffer
   (flushed every 100 ms, on each `/control/truth` query and on shutdown).

@@ -31,7 +31,9 @@ type TruthRecord struct {
 	GRPCCode   string `json:"grpc_code,omitempty"`
 	RequestID  string `json:"request_id,omitempty"`
 	// Rejected marks a request turned away because every worker was busy
-	// and the queue was full (or its wait timed out).
+	// and the queue was full (or its wait timed out). It was never served:
+	// ServiceTimeNS is 0, so leave it out of service-time percentiles
+	// (its QueueNS and SojournNS are real).
 	Rejected bool `json:"rejected,omitempty"`
 }
 

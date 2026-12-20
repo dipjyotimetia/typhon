@@ -192,6 +192,11 @@ func TestCapacityQueuesAndRejects(t *testing.T) {
 	if e.MaxMS > 250 {
 		t.Errorf("service max %.1f ms includes queueing", e.MaxMS)
 	}
+	// The rejected request was not served: its ~0 service time is not in
+	// the service figures, which are the two served requests' 150 ms.
+	if e.P50MS < 140 || e.MeanMS < 140 {
+		t.Errorf("service p50 %.1f ms, mean %.1f ms: the rejected request pulled them down", e.P50MS, e.MeanMS)
+	}
 	if e.Queue.MaxMS < 80 || e.Total.MaxMS < e.MaxMS+e.Queue.MaxMS*0.9 {
 		t.Errorf("queue max %.1f ms, total max %.1f ms: queueing not reported", e.Queue.MaxMS, e.Total.MaxMS)
 	}
@@ -201,7 +206,8 @@ func TestCapacityQueuesAndRejects(t *testing.T) {
 		`typhon_mock_requests_total{endpoint="http.product",protocol="http",outcome="rejected"} 1`,
 		`typhon_mock_requests_total{endpoint="http.product",protocol="http",outcome="error"} 0`,
 		`typhon_mock_requests_total{endpoint="http.product",protocol="http",outcome="ok"} 2`,
-		`typhon_mock_service_seconds_count{endpoint="http.product",protocol="http"} 3`,
+		`typhon_mock_service_seconds_count{endpoint="http.product",protocol="http"} 2`,
+		`typhon_mock_service_seconds_bucket{endpoint="http.product",protocol="http",le="+Inf"} 2`,
 	} {
 		if !strings.Contains(prom.String(), want) {
 			t.Errorf("/metrics lacks %s", want)
@@ -287,5 +293,21 @@ func TestExampleMockConfigsLoad(t *testing.T) {
 		if _, err := LoadConfig(f); err != nil {
 			t.Errorf("%s: %v", f, err)
 		}
+	}
+}
+
+// verify does not compare latency on an endpoint whose capacity rejected
+// requests: the client timed their quick answers, the server's service
+// time leaves them out. Counts are still compared.
+func TestVerifySkipsLatencyWhenRejected(t *testing.T) {
+	snap := Snapshot{Endpoints: map[string]EndpointSnapshot{EPProduct: {Count: 10, Errors: 2, Rejected: 2, P50MS: 100, P95MS: 100, P99MS: 100, MeanMS: 100}}}
+	sum := ClientSummary{Metrics: map[string]clientMetric{"get.latency_nano": {Count: 10, Errors: 2, P50MS: 80, P95MS: 101, P99MS: 101, MeanMS: 81}}}
+	rows := Compare(sum, snap, []Mapping{{Endpoint: EPProduct, Steps: []string{"get"}}}, DefaultTolerance)
+	if len(rows) != 1 || !rows[0].OK() || !strings.Contains(rows[0].Note, "rejected 2") {
+		t.Fatalf("rows %+v", rows)
+	}
+	sum.Metrics["get.latency_nano"] = clientMetric{Count: 9, Errors: 2}
+	if rows := Compare(sum, snap, []Mapping{{Endpoint: EPProduct, Steps: []string{"get"}}}, DefaultTolerance); rows[0].OK() {
+		t.Fatal("a count mismatch passed")
 	}
 }

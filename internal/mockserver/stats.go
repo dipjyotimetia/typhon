@@ -129,7 +129,10 @@ func (s *Stats) endpoint(ep string) *endpointStats {
 	return e
 }
 
-// Observe adds one handled request.
+// Observe adds one handled request. A rejected request counts, as an
+// error, in the count, its queue and total times, but not in the service
+// time (histogram, sum and buckets): it was never served, and its near-0
+// service time would pull the service percentiles down.
 func (s *Stats) Observe(ep string, o Observation) {
 	ns := max(o.Service.Nanoseconds(), 0)
 	qns := max(o.Queue.Nanoseconds(), 0)
@@ -138,7 +141,11 @@ func (s *Stats) Observe(ep string, o Observation) {
 	e := s.endpoint(ep)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	_ = e.hist.RecordValue(max(ns, 1_000))
+	if !o.Rejected {
+		_ = e.hist.RecordValue(max(ns, 1_000))
+		e.sumNS += ns
+		e.buckets[slot]++
+	}
 	_ = e.queueHist.RecordValue(qns)
 	_ = e.totalHist.RecordValue(max(tns, 1_000))
 	e.count++
@@ -150,15 +157,15 @@ func (s *Stats) Observe(ep string, o Observation) {
 	}
 	e.bytesIn += int64(o.In)
 	e.bytesOut += int64(o.Out)
-	e.sumNS += ns
 	e.queueNS += qns
 	e.totalNS += tns
-	e.buckets[slot]++
 }
 
 // EndpointSnapshot is one endpoint's totals, in milliseconds. The
-// top-level latency figures are service time; Queue and Total break out
-// the time waiting for a worker and handler entry to response written.
+// top-level latency figures are service time of the requests served
+// (Count - Rejected); Queue and Total, over every request rejected ones
+// included, break out the time waiting for a worker and handler entry to
+// response written.
 type EndpointSnapshot struct {
 	Count  int64 `json:"count"`
 	Errors int64 `json:"errors"`
@@ -231,7 +238,7 @@ func (s *Stats) Snapshot() Snapshot {
 				BytesIn:  e.bytesIn,
 				BytesOut: e.bytesOut,
 				RatePerS: math.Round(float64(e.count)/max(el, 1e-9)*100) / 100,
-				MeanMS:   ms(e.sumNS / e.count),
+				MeanMS:   ms(e.sumNS / max(e.count-e.rejected, 1)),
 				P50MS:    ms(e.hist.ValueAtQuantile(50)),
 				P90MS:    ms(e.hist.ValueAtQuantile(90)),
 				P95MS:    ms(e.hist.ValueAtQuantile(95)),
@@ -282,7 +289,7 @@ func (s *Stats) WritePrometheus(w io.Writer) {
 		fmt.Fprintf(w, "typhon_mock_requests_total{endpoint=%q,protocol=%q,outcome=\"error\"} %d\n", r.name, r.proto, r.errors-r.rejected)
 		fmt.Fprintf(w, "typhon_mock_requests_total{endpoint=%q,protocol=%q,outcome=\"rejected\"} %d\n", r.name, r.proto, r.rejected)
 	}
-	fmt.Fprintln(w, "# HELP typhon_mock_service_seconds Server-side service time: the handler's work, without time queued for a worker, to the response handed to the transport.")
+	fmt.Fprintln(w, "# HELP typhon_mock_service_seconds Server-side service time of requests served (not rejected): the handler's work, without time queued for a worker, to the response handed to the transport.")
 	fmt.Fprintln(w, "# TYPE typhon_mock_service_seconds histogram")
 	for _, r := range rows {
 		var cum int64
@@ -290,9 +297,9 @@ func (s *Stats) WritePrometheus(w io.Writer) {
 			cum += r.buckets[i]
 			fmt.Fprintf(w, "typhon_mock_service_seconds_bucket{endpoint=%q,protocol=%q,le=%q} %d\n", r.name, r.proto, fmtFloat(b), cum)
 		}
-		fmt.Fprintf(w, "typhon_mock_service_seconds_bucket{endpoint=%q,protocol=%q,le=\"+Inf\"} %d\n", r.name, r.proto, r.count)
+		fmt.Fprintf(w, "typhon_mock_service_seconds_bucket{endpoint=%q,protocol=%q,le=\"+Inf\"} %d\n", r.name, r.proto, r.count-r.rejected)
 		fmt.Fprintf(w, "typhon_mock_service_seconds_sum{endpoint=%q,protocol=%q} %s\n", r.name, r.proto, fmtFloat(float64(r.sumNS)/1e9))
-		fmt.Fprintf(w, "typhon_mock_service_seconds_count{endpoint=%q,protocol=%q} %d\n", r.name, r.proto, r.count)
+		fmt.Fprintf(w, "typhon_mock_service_seconds_count{endpoint=%q,protocol=%q} %d\n", r.name, r.proto, r.count-r.rejected)
 	}
 	fmt.Fprintln(w, "# HELP typhon_mock_queue_seconds_total Time requests spent waiting for a worker of the endpoint's capacity.")
 	fmt.Fprintln(w, "# TYPE typhon_mock_queue_seconds_total counter")

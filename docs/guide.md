@@ -64,14 +64,18 @@ endpoints:
     capacity: {workers: 8, queue: 64, overflowStatus: 503, queueTimeout: 1s}
 ```
 
-`/mock/stats` reports, per endpoint, the service time (the top-level
-percentiles; time waiting for a worker is not in it), `queue` (the wait
-for a worker), `total` (handler entry to the response written) and
-`rejected` (requests the capacity turned away; they count as errors too).
-`/metrics` has `outcome="rejected"` and `typhon_mock_queue_seconds_total`.
+`/mock/stats` reports, per endpoint, the service time of the requests it
+served (the top-level percentiles and mean; time waiting for a worker is
+not in it, nor are rejected requests, which were never served), `queue`
+(the wait for a worker), `total` (handler entry to the response written;
+both over every request, rejected ones included) and `rejected` (requests
+the capacity turned away; they count in `count` and as errors too).
+`/metrics` has `outcome="rejected"` and `typhon_mock_queue_seconds_total`;
+`typhon_mock_service_seconds` counts served requests only.
 With a capacity on, a client's latency follows `total`, so
 `typhon mock-server verify`, which compares service time, reports the
-queueing as a gap. [examples/mocks/saturation.yaml](../examples/mocks/saturation.yaml)
+queueing as a gap; on an endpoint that rejected requests it compares
+counts and errors only, and says latency was not compared. [examples/mocks/saturation.yaml](../examples/mocks/saturation.yaml)
 and [examples/scenarios/saturation.yaml](../examples/scenarios/saturation.yaml)
 ramp past such a service's knee.
 
