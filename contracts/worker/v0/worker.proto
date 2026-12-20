@@ -265,6 +265,14 @@ message RegisterRequest {
   // start with fewer workers than expected (controller --min-workers),
   // since such a worker would run its share of the larger fleet.
   bool accepts_start_binding = 8;
+  // The worker can defer its preparation until the controller seals the
+  // fleet: with RegisterResponse.prepare_on_seal set it prepares only for
+  // the binding and fencing token a PrepareScenario carries (ADR-031).
+  // False (older workers): the controller refuses the worker in a strict
+  // execution that may start with fewer workers than expected (a strict
+  // quorum), since such a worker would prepare for a binding the sealed
+  // fleet does not run.
+  bool accepts_sealed_prepare = 9;
 }
 
 // WorkerResources describes the worker's host.
@@ -312,6 +320,13 @@ message RegisterResponse {
   // graceful stop the worker keeps trying to reach the controller to
   // upload. Zero uses ten minutes.
   int64 autonomous_upload_window_nano = 10;
+  // Strict quorum (ADR-031): do not prepare for the binding above. Wait
+  // for a PrepareScenario (command frame or heartbeat ack), which carries
+  // the sealed binding and fencing token, and prepare once, for it. Only
+  // set for a worker that sent accepts_sealed_prepare and only with
+  // prepare_before_start. False (the default, and older controllers):
+  // prepare for the register binding as before.
+  bool prepare_on_seal = 11;
 }
 
 // RunBinding is the worker's share of the run.
@@ -444,6 +459,11 @@ message HeartbeatAck {
   bool paused = 6;
   // The run was aborted or failed: stop now.
   bool stop = 7;
+  // Set while a strict quorum's fleet is sealed and not yet started, for a
+  // worker of the sealed roster: the same PrepareScenario its command
+  // frame carried, repeated so a lost frame still takes effect (ADR-031).
+  // Unset otherwise.
+  PrepareScenario prepare = 8;
 }
 
 // ScenarioCommand changes the run state on the worker.
@@ -458,6 +478,8 @@ message ScenarioCommand {
     ResumeScenario resume = 3;
     // Stop load now. The worker still uploads what it recorded.
     AbortScenario abort = 4;
+    // Prepare for the sealed binding of a strict quorum (ADR-031).
+    PrepareScenario prepare = 6;
   }
   // The controller's state version after this command; see
   // HeartbeatAck.state_version. Zero from older controllers.
@@ -489,6 +511,24 @@ message StartScenario {
   // Unset: the register binding stands. Sent only to workers that set
   // RegisterRequest.accepts_start_binding.
   RunBinding binding = 5;
+}
+
+// PrepareScenario tells a worker that registered with
+// RegisterResponse.prepare_on_seal what to prepare for, once the
+// controller has sealed the fleet of a strict quorum (ADR-031): the
+// started slot count is fixed, and every worker of the sealed roster
+// prepares once, for its sealed binding, and acknowledges the sealed
+// fencing token.
+message PrepareScenario {
+  // The worker's share of the sealed fleet: scenario filter, open-loop
+  // shard, closed-loop user share and data-row shard. Fields other than
+  // those (heartbeat, upload limits) are left as the register binding set
+  // them.
+  RunBinding binding = 1;
+  // The worker's fencing token from the seal on. It is greater than the
+  // token granted at Register; the worker acknowledges it as
+  // WorkerHeartbeat.prepared_fencing_token and uploads with it.
+  uint64 fencing_token = 2;
 }
 
 // PauseScenario pauses arrivals. Arrivals due while paused are skipped and
@@ -724,6 +764,16 @@ message CreateRunRequest {
   // How long the returned tokens stay good. Zero uses the run's hard end
   // plus its register timeout plus a day.
   int64 token_ttl_nano = 13;
+  // Refuse the run at once when it cannot be admitted now, even when the
+  // controller queues runs (controller serve --max-queued). False lets a
+  // run that does not fit wait in the queue when queueing is on.
+  bool no_queue = 14;
+  // The longest this run may wait in the queue, if shorter than the
+  // controller's --queue-timeout. Zero uses the controller's.
+  int64 queue_timeout_nano = 15;
+  // Strict quorum (ADR-031): how long the sealed workers may take to
+  // prepare after the fleet is sealed. Zero uses five minutes.
+  int64 prepare_timeout_nano = 16;
 }
 
 // CreateRunResponse names an admitted run and carries its credentials.
@@ -779,8 +829,9 @@ message RunSummary {
   string evidence_id = 2;
   // The owning team's label from CreateRunRequest.team; may be empty.
   string team = 3;
-  // created, validated, running, paused, finalizing, completed, aborted or
-  // failed, as RunStatus.phase.
+  // queued (waiting for capacity, not yet opened), created, validated,
+  // running, paused, finalizing, completed, aborted or failed, as
+  // RunStatus.phase.
   string phase = 4;
   // Worker slots the run was planned with.
   uint32 workers = 5;
@@ -809,4 +860,17 @@ message RunSummary {
   // Bytes of the controller's evidence budget this run holds while in
   // progress (workers times the upload limit); zero once finished.
   uint64 evidence_reserved_bytes = 15;
+  // When the run left the queue and was opened, Unix nanoseconds; equal
+  // to created_unix_nano for a run that never queued, zero while queued
+  // or from a controller that does not queue.
+  int64 admitted_unix_nano = 16;
+  // While queued: the run's place among the queued runs, 1 first. Zero
+  // when the run is not queued.
+  uint32 queue_position = 17;
+  // While queued: what it waits for (for example runs, memory, evidence
+  // or team_quota). Empty when the run is not queued.
+  string queue_reason = 18;
+  // While queued: when the run leaves the queue unadmitted (queue
+  // timeout), Unix nanoseconds. Zero when the run is not queued.
+  int64 queue_deadline_unix_nano = 19;
 }
