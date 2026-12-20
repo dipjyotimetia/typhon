@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
+	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/report/reasons"
 )
 
@@ -137,11 +138,17 @@ func WriteText(ev *Evidence, w io.Writer, opts TextOptions) error {
 	total, failed := c["ops.total"], c["ops.failed"]
 	secs := ev.RateWindow().Seconds()
 	var kv [][]string
-	req := []string{"requests", fmtCount(total), rateOrDash(float64(total), secs) + " mean"}
-	if pk := peak(tl.rate("ops.total")); !math.IsNaN(pk) {
+	// Rates count requests that left the generator: one that failed
+	// on this machine (generator_fault) never reached the target.
+	sent := opmeta.SentOps(c)
+	req := []string{"requests", fmtCount(total), rateOrDash(float64(sent), secs) + " mean"}
+	if pk := peak(tl.sentRate()); !math.IsNaN(pk) {
 		req = append(req, fmtRate(pk)+" peak")
 	}
 	kv = append(kv, req)
+	if ns := total - sent; ns > 0 {
+		kv = append(kv, []string{"not sent", p.red(fmtCount(ns)), "generator_fault: failed on this machine, never reached the target; not in the request rate (still in the steps' counts and rates)"})
+	}
 	errLine := []string{"errors", fmtCount(failed), pctOrDash(failed, total)}
 	if cl := sortedByCount(prefixed(c, "ops.failed.")); len(cl) > 0 {
 		var parts []string
@@ -252,11 +259,15 @@ func WriteText(ev *Evidence, w io.Writer, opts TextOptions) error {
 
 	// Request phases, k6-style.
 	if pb := phaseBreakdown(ev, steps); len(pb.Run) > 0 {
-		p.section("REQUEST PHASES  " + p.dim("over all requests; values under 1 µs show as 0"))
+		p.section("REQUEST PHASES  " + p.dim("over the requests each phase happened in; values under 1 µs show as 0"))
 		var rows [][]string
 		for _, st := range pb.Run {
-			rows = append(rows, []string{st.Phase, "avg " + fmtMs(st.Avg), "min " + fmtMs(float64(st.Min)), "med " + fmtMs(float64(st.Med)),
-				"max " + fmtMs(float64(st.Max)), "p90 " + fmtMs(float64(st.P90)), "p95 " + fmtMs(float64(st.P95))})
+			r := []string{st.Phase, "avg " + fmtMs(st.Avg), "min " + fmtMs(float64(st.Min)), "med " + fmtMs(float64(st.Med)),
+				"max " + fmtMs(float64(st.Max)), "p90 " + fmtMs(float64(st.P90)), "p95 " + fmtMs(float64(st.P95)), "p99 " + fmtMs(float64(st.P99))}
+			if st.Partial() {
+				r = append(r, "in "+phaseCount(st))
+			}
+			rows = append(rows, r)
 		}
 		p.dotted(rows)
 		for _, h := range phaseHints(pb) {
@@ -365,6 +376,17 @@ func WriteText(ev *Evidence, w io.Writer, opts TextOptions) error {
 			}
 		}
 		gen = append(gen, line)
+	}
+	if h := ev.Histograms[wakeDelay]; h != nil && h.TotalCount() > 0 {
+		// The columns line up with scheduler lag and queue wait; the
+		// median, the floor a typical request carries, comes last.
+		line := []string{"wake delay", "p99 " + pctl(h, 99), "max " + fmtMs(float64(h.Max()))}
+		for i := range ev.Report.Validity {
+			if r := &ev.Report.Validity[i]; r.GetSignal() == "p99_wake_delay" {
+				line = append(line, "gate "+fmtMs(r.GetLimit())+" "+p.check(r.GetPassed()))
+			}
+		}
+		gen = append(gen, append(line, p.dim("p50 "+pctl(h, 50))))
 	}
 	if len(gen) > 0 {
 		p.section("GENERATOR  " + p.dim("latency counts from each request's intended send time"))

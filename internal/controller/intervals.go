@@ -202,6 +202,11 @@ type workerSummary struct {
 	Errors   uint64 `json:"errors"`
 	// P99Nano is the p99 of the worker's per-step latency series merged.
 	P99Nano int64 `json:"p99_nano"`
+	// WakeDelayP99Nano is the p99 of the worker's own wake delay
+	// (wake_delay_nano), absent when it recorded none. The wake-delay
+	// warning reads the worst worker's: merged, one saturated worker is
+	// diluted by the healthy rest.
+	WakeDelayP99Nano int64 `json:"wake_delay_p99_nano,omitempty"`
 }
 
 // perWorkerLocked summarizes every known worker: uploaded or not, failed
@@ -217,6 +222,7 @@ func (m *Manager) perWorkerLocked() map[string]workerSummary {
 		s.Requests = b.counters["ops.total"]
 		s.Errors = b.counters["ops.failed"]
 		s.P99Nano = b.p99Nano
+		s.WakeDelayP99Nano = b.wakeP99Nano
 		out[id] = s
 	}
 	return out

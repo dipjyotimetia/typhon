@@ -43,6 +43,45 @@ the Temporal HTTP API on 7243, on all interfaces. `--http`, `--grpc`,
 protocol off. `--config FILE` (YAML or JSON) changes each endpoint's
 latency and error rate over the defaults that `--print-config` prints.
 
+Latency is `fixed`, `uniform` (min..max), `lognormal` (median and p99) or
+`mixture`: a weighted list of the others, for a service with a fast path
+and a slow one. Each endpoint draws from its own stream of the config's
+seed, so one endpoint's sequence does not depend on traffic to the others.
+By default the mock serves every request at once. `capacity` gives an
+endpoint a finite number of workers, so a ramp finds a knee:
+
+<!-- fragment -->
+```yaml
+endpoints:
+  http.product:
+    latency:
+      kind: mixture
+      components:
+        - {weight: 0.95, latency: {kind: lognormal, median: 20ms, p99: 60ms}}
+        - {weight: 0.05, latency: {kind: fixed, fixed: 800ms}}
+    # 8 requests in service at once, 64 more wait (at most 1s), the rest
+    # get a 503 at once.
+    capacity: {workers: 8, queue: 64, overflowStatus: 503, queueTimeout: 1s}
+```
+
+`/mock/stats` reports, per endpoint, the service time of the requests it
+served (the top-level percentiles and mean; time waiting for a worker is
+not in it, nor are rejected requests, which were never served), `queue`
+(the wait for a worker), `total` (handler entry to the response written;
+both over every request, rejected ones included), `rejected` (requests
+the capacity turned away; they count in `count` and as errors too) and
+`cancelled` (requests whose client went away before the answer, while
+queued or served; also in `count` and errors, not in service time).
+`/metrics` has `outcome="rejected"`, `outcome="cancelled"` and
+`typhon_mock_queue_seconds_total`;
+`typhon_mock_service_seconds` counts served requests only.
+With a capacity on, a client's latency follows `total`, so
+`typhon mock-server verify`, which compares service time, reports the
+queueing as a gap; on an endpoint that rejected requests it compares
+counts and errors only, and says latency was not compared. [examples/mocks/saturation.yaml](../examples/mocks/saturation.yaml)
+and [examples/scenarios/saturation.yaml](../examples/scenarios/saturation.yaml)
+ramp past such a service's knee.
+
 `typhon init DIR` writes a starter `scenario.yaml` (a shopper journey
 against `mock-server` on 127.0.0.1:8080), a `.typhon/allow` allowlist and a
 `.gitignore` that keeps evidence out of Git. `--target URL` writes a
@@ -487,8 +526,9 @@ adapters:
     proxy: http://proxy.internal:3128
     defaultTimeout: 30s      # for steps without a timeout (default 60s)
     maxBody: 10485760        # bytes kept for captures (default 1 MiB)
-    maxConnsPerHost: 200     # default: no cap
+    maxConnsPerHost: 200     # default: the run's concurrency; 0: no limit
     maxIdleConnsPerHost: 512 # default: the run's concurrency
+    idleConnTimeout: 30s     # default 10s
     transportShards: 8       # connection pools (default: grows with load)
     connectionMode: shared   # or perUser: each user's own connections
     localAddrs: [10.0.0.11, 10.0.0.12]   # source IPs to rotate over
@@ -552,8 +592,26 @@ HTTP connections:
   family. One source IP has about 28,000 ephemeral ports per destination
   with the default Linux range; more addresses hold more connections to
   one target. An invalid address fails the run at start.
-- **`maxIdleConnsPerHost`** overrides how many idle connections each pool
-  keeps per host (by default, the run's concurrency).
+- **`maxConnsPerHost`**: by default the adapter opens at most one
+  connection per host for each journey or user the run can have in flight
+  (the scenarios' `inFlight` ceilings plus closed-loop users), split over
+  the pools. HTTP/1.1 cannot use more at once. Without the cap, a stall
+  released its overdue arrivals together, each dialled, and the surplus
+  stayed open: a run with `inFlight: 12500` held 17,000 sockets and 1 GB.
+  A request that waits for a connection at the cap reports the wait as its
+  `blocked` phase, and its latency still counts from its intended start.
+  A plan with a `fork` gets no default cap, because its branches send at
+  the same time as the journey that forked them and a cap sized by
+  journeys made them wait for each other's connections. A number caps the
+  connections per host as written, on one pool; `0` removes the cap.
+- **`maxIdleConnsPerHost`** overrides how many idle connections the adapter
+  keeps per host, split over the pools (by default, the run's concurrency).
+- **`idleConnTimeout`** closes a connection idle that long (default 10s).
+  The pool reuses the most recently used connection first, so a steady
+  load keeps its connections; the surplus of a burst closes within the
+  timeout instead of staying open for the rest of the run. A journey that
+  waits longer than this between requests to a host reconnects (its
+  `connect` phase shows it); raise the timeout for such low-rate runs.
 
 HTTP responses are kept for captures only on steps that need them (their
 own captures, or a later `bind:` can read them). gRPC streams spread a
@@ -783,7 +841,8 @@ The default validity gates are:
 | `interrupted_journey_rate` | 5% | journeys were cut off at the hard end with a request the target left unanswered |
 | `generator_resource_faults` | 0 | a request failed because this machine ran out of open files or local ports (error class `generator_fault`) |
 
-and, beyond the gates, `no_load_offered` (the plan meant to send load and
+and one opt-in gate, `p99_wake_delay` (below). Beyond the gates there is
+`no_load_offered` (the plan meant to send load and
 nothing was scheduled or started; check that setup does not take the whole
 run) and, in a fleet, the worker records below. Those are not gates: a run
 that sent nothing cannot pass, so `--gate` cannot turn them off.
@@ -799,6 +858,38 @@ invalid instead of passing. It is the larger of two rates: interrupted over
 started journeys for the whole run, and, with a graceful stop, journeys cut
 with a hanging request over those started in the last op timeout plus
 graceful stop, so a long run's early journeys do not dilute it.
+
+**Generator wake delay.** Latency runs from a request's intended time to
+the moment its executor sees the response, so a response that sits
+readable on its socket while the generator's goroutines wait for a CPU is
+counted as the target's time. Scheduler lag and queue wait only cover the
+time before a request is sent. Every run on Linux therefore measures its
+wake delay: a kernel timer that becomes readable at a known time through
+the network poller that delivers responses, read by one goroutine and
+handed to another, as an HTTP or gRPC response is; the series
+`wake_delay_nano` records how late the second one ran. It runs for
+closed-loop runs too. The summary shows its p99, max and p50 under
+GENERATOR (`wake delay`), the HTML report under Generator health, and
+`summary.json` under `metrics.wake_delay_nano`. Read it as a lower bound
+of what the generator added to the latency tail: on 2 cores at 15,000
+req/s its p99 was 0.8-1.9 ms while the reported p99 was 3.4-9.5 ms above
+the server's own. On an otherwise idle machine it stayed at 0.1-0.7 ms
+from 1,000 to 15,000 req/s; with the generator saturated it reached
+37-55 ms.
+
+Over 2 ms the summary warns ("Generator wake delay p99 was ..."); in a
+fleet the warning reads each worker's own p99 and names the worst worker,
+since one saturated worker is diluted in the merged series. It is
+not a default gate, because it also crosses 2 ms whenever other processes
+take the CPU, where the other gates pass (in Typhon's own test suite run
+in parallel it made eight valid runs invalid). Add `--gate
+p99_wake_delay=lte:2000000` to make such a run invalid; in a fleet it is
+then judged per worker like scheduler lag. It is Linux only: elsewhere
+(or where the probe's kernel timer cannot be created) the series is
+absent, and a `p99_wake_delay` gate you set fails as not measured, which
+makes the run invalid with a reason that says so, rather than passing on
+no samples. In a fleet, a worker that measured nothing fails it the same
+way.
 
 A failed request whose cause is the generator (`EMFILE`, `ENFILE`,
 `EADDRNOTAVAIL` or `EADDRINUSE` from Typhon's own dial, socket or file
@@ -846,7 +937,16 @@ its end.
 While a run executes, stderr shows a progress line: elapsed / total,
 requests per second and p95 over the last window, errors so far, journeys
 in flight and missed arrivals. It refreshes in place on a terminal and
-prints every 5 seconds otherwise; `--quiet` turns it off.
+prints every 5 seconds otherwise; `--quiet` turns it off. The last line,
+printed when the load ends, shows the run's mean rate (`req/s mean`)
+instead of the last fraction of a second.
+
+Request rates (the progress line's mean, the summary's TRAFFIC line, the
+report's Throughput, `typhon history compare`) count requests that left
+the generator. A request that failed on this machine (error class
+`generator_fault`, such as no free file descriptor) never reached the
+target: it still counts in `ops.total` and the errors, and the summary
+lists it as `not sent`.
 
 ### SLOs, error budgets and burn rate
 
@@ -946,13 +1046,20 @@ counters are `journey.failed.<reason>[@<step>]` and `checks.*`. `op errors`
 counts failed requests, including ones a step allowed with
 `onError: continue`.
 
+In the evidence counters (and `summary.json`'s `counters`), `ops.total`,
+`ops.ok` and `ops.failed` count requests; `started`, `completed`,
+`interrupted` and `journey.failed` count journeys. `ops.completed` and
+`ops.errors` are older names that, despite the prefix, count completed and
+failed journeys. They keep that meaning in `summary/v1`; use `completed`
+and `journey.failed` instead.
+
 ### Run options
 
 | Flag | Effect |
 | --- | --- |
 | `--duration 2m` | Override the plan's `hardEnd`. |
 | `--gate ci` | Loosen the timing gates for shared CI runners: p99 scheduler lag 10 ms, p99 queue wait 20 ms, missed arrivals 1%. |
-| `--gate signal=lte:LIMIT` / `--gate signal=off` | Change or drop one validity gate (`missed_arrival_rate`, `p99_scheduler_lag` and `p99_queue_wait` in ns, `in_flight_ceiling_hit`, `adapter_backpressure_time_fraction`, `interrupted_journey_rate`, `generator_resource_faults`), or add one on a counter such as `arrivals.truncated`, `arrivals.beyond_end`, `vu_iterations_not_run`, `ops.cut_off` or `ops.failed.cut_off`; the others keep their defaults. `no_load_offered` and the fleet records (`missing_worker_evidence`, `worker_failover`, `late_worker_start_seconds` and so on) are not gates and cannot be changed this way. |
+| `--gate signal=lte:LIMIT` / `--gate signal=off` | Change or drop one validity gate (`missed_arrival_rate`, `p99_scheduler_lag` and `p99_queue_wait` in ns, `in_flight_ceiling_hit`, `adapter_backpressure_time_fraction`, `interrupted_journey_rate`, `generator_resource_faults`), add the opt-in `p99_wake_delay` (ns), or add one on a counter such as `arrivals.truncated`, `arrivals.beyond_end`, `vu_iterations_not_run`, `ops.cut_off` or `ops.failed.cut_off`; the others keep their defaults. `no_load_offered` and the fleet records (`missing_worker_evidence`, `worker_failover`, `late_worker_start_seconds` and so on) are not gates and cannot be changed this way. |
 | `--executors N` | Fix the executor pool at N journeys instead of the elastic default. |
 | `--allow-high-load` | Run past the 100,000,000-arrival typo guard. |
 | `--allow-low-fd-limit` | Run even when the journeys that each hold a connection do not fit under the open-files limit (see [Running at enterprise scale](#running-at-enterprise-scale)). |
@@ -1019,6 +1126,17 @@ typhon local checkout.yaml --processes 4
 
 Separate processes spread the load over cores and each gets its own
 connection pools and garbage collector, as Locust's `--processes` does.
+The processes share the cores rather than each sizing its Go runtime for
+all of them: each gets `GOMAXPROCS` = its share of the usable cores (at
+least 1), and adds one P for its timing thread while the load runs, as
+every run does (see [Sizing one generator](#sizing-one-generator)).
+Usable cores are the CPU affinity (`taskset`, cpusets) capped by the
+cgroup CPU quota, which also sets the default `--processes`. With 3
+processes on 3 cores each gets 1, and 2 while the load runs; before, each
+got 3, and the 9 runtimes made GC pauses several times longer. A `GOMAXPROCS` you set in the
+environment is passed to every worker unchanged. More processes than cores
+is warned about: they compete for the cores and the run may go invalid on
+scheduler lag. Remote workers size their own runtime.
 To add other machines, give them slots with `--remote`; the command prints
 what each machine runs, with a join token good for this run only:
 
@@ -1607,6 +1725,14 @@ against `typhon mock-server` before a big test.
   users against a 100 ms endpoint sent about 18,000 requests/s with about
   1.4 cores busy). When `p99_scheduler_lag` or `p99_queue_wait` trips at a
   high rate, the generator is out of CPU: add processes or workers.
+- **The timing thread's P.** While an open-loop scheduler runs, Typhon
+  raises `GOMAXPROCS` by one (on top of the default, a value you set, or
+  the share `typhon local` gives a worker) and puts it back when the load
+  ends. The timing thread gives its P up while it sleeps between arrivals;
+  without a spare one it waited on waking for an executor to yield, and
+  runs went invalid on scheduler lag with a third of the CPU still idle
+  (1 core at 6,500 req/s is now valid). On 2 cores at 10,000 req/s it
+  halves queue wait and costs about 10% more CPU.
 - **Memory.** About 25 KiB per closed-loop user or journey in flight, plus
   data rows and histograms (sparse: a series costs what its buckets hold).
   In a container with a memory limit, Typhon sets the Go memory limit to

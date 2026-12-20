@@ -182,3 +182,56 @@ func TestFleetSendWindow(t *testing.T) {
 		t.Fatalf("send %v, want 60s", time.Duration(send))
 	}
 }
+
+// The opt-in wake delay gate is judged per worker like the other p99
+// timing gates: one starved worker among healthy ones is named although
+// the merged p99 passes, and without the gate it is not judged at all.
+func TestFleetJudgesEachWorkersWakeDelayWhenSet(t *testing.T) {
+	withWake := func(n uint64, delay time.Duration) storedEvidence {
+		b := healthyWorker(t, n, 100*time.Microsecond)
+		h := iev.NewLatencyHistogram()
+		for range n {
+			_ = h.RecordValue(int64(delay))
+		}
+		raw, err := iev.Compress(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.histograms[verdict.WakeDelaySeries] = raw
+		return b
+	}
+	var bs []storedEvidence
+	for range 49 {
+		bs = append(bs, withWake(5000, 100*time.Microsecond))
+	}
+	bs = append(bs, withWake(1000, 30*time.Millisecond))
+	in := fleetInput(bs...)
+	in.gates = verdict.DefaultGates()
+	in.gates["p99_wake_delay"] = verdict.Gate{Comparison: "lte", Limit: verdict.WakeDelayLimit}
+	run, err := mergeFleet(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasPassed(run.report.Validity, "p99_wake_delay") {
+		t.Fatalf("merged wake delay gate should pass (the dilution): %v", run.report.Validity)
+	}
+	if run.report.ExitCode != 2 || !hasFailed(run.report.Validity, "worker:w49:p99_wake_delay") {
+		t.Fatalf("exit %d, validity %v: want invalid naming worker w49", run.report.ExitCode, run.report.Validity)
+	}
+	if run, err = mergeFleet(fleetInput(bs...)); err != nil || run.report.ExitCode != 0 {
+		t.Fatalf("default gates: exit %d err %v validity %v", run.report.ExitCode, err, run.report.Validity)
+	}
+	// A worker that measured no wake delay (no probe on its platform)
+	// fails the gate it was asked to meet, although the merged p99 of the
+	// others passes.
+	bs[49] = healthyWorker(t, 1000, 100*time.Microsecond)
+	in = fleetInput(bs...)
+	in.gates = verdict.DefaultGates()
+	in.gates["p99_wake_delay"] = verdict.Gate{Comparison: "lte", Limit: verdict.WakeDelayLimit}
+	if run, err = mergeFleet(in); err != nil {
+		t.Fatal(err)
+	}
+	if run.report.ExitCode != 2 || !hasFailed(run.report.Validity, "worker:w49:p99_wake_delay") {
+		t.Fatalf("exit %d, validity %v: want invalid naming unmeasured worker w49", run.report.ExitCode, run.report.Validity)
+	}
+}

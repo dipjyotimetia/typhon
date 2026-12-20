@@ -129,7 +129,7 @@ func TestTimingSection(t *testing.T) {
 	}
 	// Bars: all requests, then each step; tooltips carry the values.
 	bars := sec[strings.Index(sec, `id="phase-bars"`):]
-	for _, want := range []string{">All requests<", ">shop / pay<", ">browse / home<", `data-tip="shop / pay&#10;waiting: 18 ms mean (56.2%)`, ">32 ms<"} {
+	for _, want := range []string{">All requests<", ">shop / pay<", ">browse / home<", `data-tip="shop / pay&#10;waiting: 18 ms per request (56.2%)`, ">32 ms<"} {
 		if !strings.Contains(strings.ReplaceAll(bars, "\n", "&#10;"), want) {
 			t.Errorf("phase bars lack %q", want)
 		}
@@ -172,7 +172,7 @@ func TestPhaseHints(t *testing.T) {
 	}{
 		{"reused connections", phases.Breakdown{Run: []phases.Stat{st("connect", 0.1e6, 0), st("waiting", 20e6, 0)}}, nil},
 		{"blocked", phases.Breakdown{Run: []phases.Stat{st("blocked", 5e6, 9e6), st("waiting", 15e6, 0)}},
-			[]string{"Requests waited for a free connection or stream (blocked) for 25% of the mean request time (avg 5 ms, p95 9 ms). The connection pool"}},
+			[]string{"Requests waited for a free connection or stream (blocked) for 25% of the mean request time (avg 5 ms, p95 9 ms). Every connection the adapter may open"}},
 		{"one step only", phases.Breakdown{
 			Run: []phases.Stat{st("connect", 1e6, 0), st("waiting", 99e6, 0)},
 			Steps: []phases.StepPhases{
@@ -302,7 +302,7 @@ func TestTextSummaryPhasesAndBytes(t *testing.T) {
 	col := -1
 	for _, l := range lines {
 		names = append(names, l[1])
-		if !regexp.MustCompile(`^avg [^ ]+ ms +min [^ ]+ ms +med [^ ]+ ms +max [^ ]+ ms +p90 [^ ]+ ms +p95 [^ ]+ ms$`).MatchString(l[2]) {
+		if !regexp.MustCompile(`^avg [^ ]+ ms +min [^ ]+ ms +med [^ ]+ ms +max [^ ]+ ms +p90 [^ ]+ ms +p95 [^ ]+ ms +p99 [^ ]+ ms( +in [0-9,]+ of [0-9,]+)?$`).MatchString(l[2]) {
 			t.Errorf("phase line %q", l[0])
 		}
 		if c := strings.Index(l[0], "min "); col >= 0 && c != col {
@@ -338,4 +338,19 @@ func TestScenarioNamesFromBytes(t *testing.T) {
 		t.Errorf("bytes %v", b)
 	}
 	_ = evidencev1.Counters{}
+}
+
+// The HTTP adapter caps its connections at the run's concurrency, so
+// waiting at the cap means the run's own journeys held every connection.
+// Lowering the in-flight ceiling would only refuse arrivals; the advice
+// points at the target and at inFlight sized for rate x latency instead.
+func TestBlockedAdviceFitsConnectionCap(t *testing.T) {
+	if strings.Contains(blockedAdvice, "lower the in-flight ceiling") {
+		t.Errorf("blocked advice asks to lower the ceiling: %s", blockedAdvice)
+	}
+	for _, want := range []string{"one connection per journey or user", "rate x latency", "maxConnsPerHost", "connsPerTarget", "fork", "maxConnsPerHost: 0"} {
+		if !strings.Contains(blockedAdvice, want) {
+			t.Errorf("blocked advice lacks %q: %s", want, blockedAdvice)
+		}
+	}
 }

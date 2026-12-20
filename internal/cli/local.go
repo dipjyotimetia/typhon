@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -57,7 +56,13 @@ code (0 pass, 1 objective fail, 2 invalid, 3 tool error or a failed setup
 or teardown hook).
 
 Worker processes spread the load over CPU cores and give each its own
-connection pools and garbage collector, as Locust's --processes does. A
+connection pools and garbage collector, as Locust's --processes does. The
+processes share the cores: each gets GOMAXPROCS = usable cores / processes
+(at least 1; usable cores are the CPU affinity capped by the cgroup CPU
+quota), and like typhon run adds one P for its timing thread while it
+runs. A GOMAXPROCS set in the
+environment is passed on unchanged. More processes than cores is warned
+about. A
 worker that dies mid-run makes the verdict invalid, as in any fleet run,
 unless --max-lost-share tolerates the share of the load it owned (see
 ` + "`typhon controller --help`" + `).
@@ -267,9 +272,20 @@ printed at the start.`,
 				hard = 30 * time.Second
 			}
 			viewer := controller.IssueScopedToken(secret, controller.RoleViewer, "local", runID, time.Now().Add(registerTimeout+hard+finishGrace+time.Hour))
+			// Each worker process gets its share of the cores (see
+			// workerGOMAXPROCS); spares idle until they take a slot over,
+			// so the share is over the slots.
+			cores := usableCores()
+			workerProcs := workerGOMAXPROCS(cores, processes)
+			if processes > cores {
+				fmt.Fprintf(errOut, "warning: typhon local: %d worker processes on %d usable CPU core(s): they compete for the cores, which shows as scheduler lag and longer GC pauses and can make the run invalid; use at most --processes %d\n", processes, cores, cores)
+			}
 			fmt.Fprintf(errOut, "typhon local: run %s, %d worker process(es)", runID, processes)
 			if spares > 0 {
 				fmt.Fprintf(errOut, " + %d spare(s)", spares)
+			}
+			if processes > 0 && !userGOMAXPROCS() {
+				fmt.Fprintf(errOut, " with GOMAXPROCS %d each (%d usable core(s))", workerProcs, cores)
 			}
 			if remote > 0 {
 				fmt.Fprintf(errOut, " and %d remote slot(s)", remote)
@@ -344,7 +360,7 @@ printed at the start.`,
 				wargs = append(wargs, args...)
 				c := exec.Command(exe, wargs...)
 				c.SysProcAttr = workerSysProcAttr()
-				c.Env = append(scrubEnv(os.Environ()), tokenEnv+"="+controller.IssueToken(secret, controller.RoleWorker, name))
+				c.Env = append(workerCPUEnv(scrubEnv(os.Environ()), workerProcs), tokenEnv+"="+controller.IssueToken(secret, controller.RoleWorker, name))
 				stdout, _ := c.StdoutPipe()
 				stderr, _ := c.StderrPipe()
 				if err := c.Start(); err != nil {
@@ -454,7 +470,7 @@ printed at the start.`,
 			return nil
 		},
 	}
-	cmd.Flags().IntVar(&processes, "processes", 0, "worker processes on this machine (default: one per CPU core, up to 8, when --remote is 0)")
+	cmd.Flags().IntVar(&processes, "processes", 0, "worker processes on this machine (default: one per usable CPU core, up to 8, when --remote is 0)")
 	cmd.Flags().IntVar(&remote, "remote", 0, "extra worker slots for other machines to join")
 	cmd.Flags().IntVar(&minWorkers, "min-workers", 0, "start with at least this many workers when --register-timeout passes, re-sharding the plan over them (0: wait for every slot)")
 	cmd.Flags().IntVar(&liveSteps, "live-steps", controller.DefaultLiveSteps, liveStepsHelp)
@@ -591,7 +607,7 @@ func workerPassThrough(duration time.Duration, allows []string, allowHigh, allow
 }
 
 func defaultProcesses() int {
-	n := max(min(runtime.NumCPU(), 8), 1)
+	n := max(min(usableCores(), 8), 1)
 	return n
 }
 

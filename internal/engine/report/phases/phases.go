@@ -41,12 +41,41 @@ func Key(phase, scenario, step string) string {
 }
 
 // Stat is one phase's distribution. Times are nanoseconds, 0 at or below
-// the histogram floor.
+// the histogram floor. Count is the requests the phase happened in: a
+// reused connection has no dns, connect or tls sample, so those phases'
+// statistics cover only the requests that opened a connection. Requests is
+// the requests of the step (or run) the stat belongs to, the largest Count
+// among its phases.
 type Stat struct {
 	Phase                        string
-	Count                        int64
+	Count, Requests              int64
 	Avg                          float64
 	Min, Med, P90, P95, P99, Max int64
+}
+
+// PerRequest is the phase's mean spread over every request of its step,
+// counting 0 for those it did not happen in: its part of the mean request
+// time.
+func (s Stat) PerRequest() float64 {
+	if s.Requests > s.Count && s.Requests > 0 {
+		return s.Avg * float64(s.Count) / float64(s.Requests)
+	}
+	return s.Avg
+}
+
+// Partial reports whether the phase happened in only some requests.
+func (s Stat) Partial() bool { return s.Requests > s.Count }
+
+// withRequests sets every stat's Requests to the largest Count among them.
+func withRequests(stats []Stat) []Stat {
+	var n int64
+	for _, s := range stats {
+		n = max(n, s.Count)
+	}
+	for i := range stats {
+		stats[i].Requests = n
+	}
+	return stats
 }
 
 // StepPhases is one op step's phases, in canonical order.
@@ -78,11 +107,12 @@ type Breakdown struct {
 // Empty reports whether the evidence holds no phase histogram with samples.
 func (b Breakdown) Empty() bool { return len(b.Run) == 0 && len(b.Steps) == 0 }
 
-// Total is the sum of the phase means.
+// Total is the sum of the phases' per-request means: about the mean
+// request time.
 func Total(stats []Stat) float64 {
 	var t float64
 	for _, s := range stats {
-		t += s.Avg
+		t += s.PerRequest()
 	}
 	return t
 }
@@ -312,6 +342,7 @@ func Collect[H Hist](hists map[string]H, names Names) Breakdown {
 				sp.Phases = append(sp.Phases, st)
 			}
 		}
+		sp.Phases = withRequests(sp.Phases)
 		b.Steps = append(b.Steps, sp)
 	}
 
@@ -336,5 +367,6 @@ func Collect[H Hist](hists map[string]H, names Names) Breakdown {
 			b.Run = append(b.Run, st)
 		}
 	}
+	b.Run = withRequests(b.Run)
 	return b
 }

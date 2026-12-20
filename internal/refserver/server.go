@@ -6,6 +6,7 @@ package refserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +15,9 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+
+	"github.com/dipjyotimetia/typhon/internal/admission"
 )
 
 // Server hosts HTTP echo, control API, and coordinates gRPC.
@@ -92,6 +96,7 @@ func (s *Server) handleTruth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleHTTPEcho(w http.ResponseWriter, r *http.Request) {
+	entry := time.Now()
 	if s.script.shouldReset() {
 		hj, ok := w.(http.Hijacker)
 		if ok {
@@ -105,26 +110,40 @@ func (s *Server) handleHTTPEcho(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	start := time.Now()
-	s.script.waitStall(r.Context())
-	serviceSleep := s.script.sampleServiceTime()
-	if serviceSleep > 0 {
-		select {
-		case <-r.Context().Done():
-			return
-		case <-time.After(serviceSleep):
-		}
+	lim, overflow := s.script.admission()
+	queued, err := lim.Acquire(r.Context())
+	if errors.Is(err, admission.ErrRejected) {
+		http.Error(w, "over capacity", overflow)
+		s.truth.append(TruthRecord{
+			Transport:  "http",
+			Method:     r.Method,
+			QueueNS:    queued.Nanoseconds(),
+			SojournNS:  time.Since(entry).Nanoseconds(),
+			StatusCode: overflow,
+			Rejected:   true,
+		})
+		return
 	}
-	serviceNS := time.Since(start).Nanoseconds()
+	if err != nil {
+		s.truth.append(s.cancelledRecord("http", r.Method, entry, queued)) // client went away while queued
+		return
+	}
+	serviceNS, ok := s.serve(r.Context(), lim)
+	if !ok {
+		s.truth.append(s.cancelledRecord("http", r.Method, entry, queued))
+		return
+	}
 
 	if s.script.shouldError() {
+		http.Error(w, "scripted error", http.StatusInternalServerError)
 		s.truth.append(TruthRecord{
 			Transport:     "http",
 			Method:        r.Method,
 			ServiceTimeNS: serviceNS,
+			QueueNS:       queued.Nanoseconds(),
+			SojournNS:     time.Since(entry).Nanoseconds(),
 			StatusCode:    500,
 		})
-		http.Error(w, "scripted error", http.StatusInternalServerError)
 		return
 	}
 
@@ -163,8 +182,45 @@ func (s *Server) handleHTTPEcho(w http.ResponseWriter, r *http.Request) {
 		Transport:     "http",
 		Method:        r.Method,
 		ServiceTimeNS: serviceNS,
+		QueueNS:       queued.Nanoseconds(),
+		SojournNS:     time.Since(entry).Nanoseconds(),
 		StatusCode:    200,
 	})
+}
+
+// cancelledRecord is the truth record of a request whose client went away
+// before it was answered.
+func (s *Server) cancelledRecord(transport, method string, entry time.Time, queued time.Duration) TruthRecord {
+	rec := TruthRecord{
+		Transport: transport,
+		Method:    method,
+		QueueNS:   queued.Nanoseconds(),
+		SojournNS: time.Since(entry).Nanoseconds(),
+		Cancelled: true,
+	}
+	if transport == "grpc" {
+		rec.GRPCCode = codes.Canceled.String()
+	}
+	return rec
+}
+
+// serve runs the scripted work (a stall, then the service time) while
+// holding the slot lim handed out, and releases it. It returns the service
+// time and false when ctx ended first.
+func (s *Server) serve(ctx context.Context, lim *admission.Limiter) (int64, bool) {
+	defer lim.Release()
+	start := time.Now()
+	s.script.waitStall(ctx)
+	if d := s.script.sampleServiceTime(); d > 0 {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		select {
+		case <-ctx.Done():
+			return 0, false
+		case <-t.C:
+		}
+	}
+	return time.Since(start).Nanoseconds(), true
 }
 
 // Start listens and serves HTTP, and gRPC when GRPCAddr is set, until ctx

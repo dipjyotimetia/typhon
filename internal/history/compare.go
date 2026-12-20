@@ -10,6 +10,7 @@ import (
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 )
 
@@ -152,7 +153,7 @@ func (c *Comparison) compareLatency(baseline, candidate map[string]*hdr.Histogra
 		if bh == nil || bh.TotalCount() == 0 {
 			continue
 		}
-		counts := k != "scheduler_lag_nano" && k != "queue_wait_nano"
+		counts := k != "scheduler_lag_nano" && k != "queue_wait_nano" && k != "wake_delay_nano"
 		if ch == nil || ch.TotalCount() == 0 {
 			c.add(counts, "%s: no samples in the candidate", k)
 			continue
@@ -240,11 +241,12 @@ func (c *Comparison) compareThroughput(baseline, candidate Run, opt Options) {
 		bd, cd = windowOf(baseline), windowOf(candidate)
 		note = " over collection windows (one run predates send windows)"
 	}
-	if bd <= 0 || cd <= 0 || baseline.Counters["ops.total"] == 0 {
+	// Requests that failed on the generator never reached the target.
+	if bd <= 0 || cd <= 0 || opmeta.SentOps(baseline.Counters) == 0 {
 		return
 	}
-	bt := float64(baseline.Counters["ops.total"]) / bd.Seconds()
-	ct := float64(candidate.Counters["ops.total"]) / cd.Seconds()
+	bt := float64(opmeta.SentOps(baseline.Counters)) / bd.Seconds()
+	ct := float64(opmeta.SentOps(candidate.Counters)) / cd.Seconds()
 	c.add(ct < bt*(1-opt.Tolerance), "throughput %.1f/s -> %.1f/s (%+.1f%%)%s", bt, ct, 100*(ct-bt)/bt, note)
 }
 

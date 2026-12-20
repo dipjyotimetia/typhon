@@ -448,7 +448,19 @@ func (r *runner) startAdapters() error {
 		// overrides it.
 		"max_idle_per_host": strconv.Itoa(max(r.concurrency(), 32)),
 	}
-	extraPrep := map[string]map[string]string{}
+	extraPrep := map[string]map[string]string{"http": {}}
+	// One connection per journey in flight is all HTTP/1.1 can use at
+	// once: the HTTP adapter caps its connections per host at the run's
+	// concurrency, so a burst of overdue arrivals after a stall cannot
+	// open more (adapters.http.maxConnsPerHost overrides it). A plan with
+	// a fork has no such bound: its branches run at once on the journey's
+	// session, and a fork in a loop or before an any/none join can leave
+	// any number of them running, so a cap sized by journeys made the
+	// branches wait for each other's connections and reported the wait as
+	// the target's latency. Such a plan gets no default cap.
+	if !planForks(cfg.Plan) {
+		extraPrep["http"]["conn_budget"] = strconv.Itoa(max(r.concurrency(), 32))
+	}
 	var kafkaPort port.AdapterPort
 	if usesAny(kinds, "produce", "consume") {
 		// Kafka runs in this process behind the adapter contract; without

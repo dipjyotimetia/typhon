@@ -114,17 +114,28 @@ type StepPhases struct {
 	Phases   map[string]Phase `json:"phases"`
 }
 
-// Phase is one phase's distribution. AvgMs is over every request, zeros
-// included (a reused connection's connect is 0), as k6 averages.
+// Phase is one phase's distribution, over the requests it happened in:
+// a reused connection records no dns, connect or tls, so for those phases
+// Count can be less than Requests and the statistics cover only the
+// requests that opened a connection. (Bundles from before this recorded
+// such phases at the 1us histogram floor, so they read as 0.001 ms over
+// every request.)
 type Phase struct {
-	Count uint64  `json:"count"`
-	AvgMs float64 `json:"avg_ms"`
-	MinMs float64 `json:"min_ms"`
-	MedMs float64 `json:"med_ms"`
-	P90Ms float64 `json:"p90_ms"`
-	P95Ms float64 `json:"p95_ms"`
-	P99Ms float64 `json:"p99_ms"`
-	MaxMs float64 `json:"max_ms"`
+	// Count is the requests the phase happened in.
+	Count uint64 `json:"count"`
+	// Requests is the requests of the run or step, the largest Count
+	// among its phases.
+	Requests uint64 `json:"requests,omitempty"`
+	// PerRequestMs is the phase's part of the mean request time: AvgMs
+	// times Count over Requests.
+	PerRequestMs float64 `json:"per_request_ms,omitempty"`
+	AvgMs        float64 `json:"avg_ms"`
+	MinMs        float64 `json:"min_ms"`
+	MedMs        float64 `json:"med_ms"`
+	P90Ms        float64 `json:"p90_ms"`
+	P95Ms        float64 `json:"p95_ms"`
+	P99Ms        float64 `json:"p99_ms"`
+	MaxMs        float64 `json:"max_ms"`
 }
 
 // Scenario is one scenario's journeys. Duration runs from a journey's
@@ -223,6 +234,11 @@ type Input struct {
 	// Failovers and MissingWorkers describe a fleet run.
 	Failovers      int
 	MissingWorkers []string
+	// WorkerWakeDelayP99 is each fleet worker's own wake delay p99 in
+	// nanoseconds (fleet.json), for workers that recorded one. When set,
+	// the wake-delay warning reads the worst of them, not the merged
+	// series.
+	WorkerWakeDelayP99 map[string]int64
 	// Intervals are the run's time series, for SLO burn rates over time.
 	Intervals []iev.Interval
 }
@@ -295,7 +311,7 @@ func Build(in Input) *Summary {
 		ExitCode: in.ExitCode, Validity: in.Validity, Objectives: in.Objectives, Counters: in.Counters,
 		JourneysStarted: in.JourneysStarted, JourneysFailed: in.JourneysFailed, JourneysInterrupted: in.JourneysInterrupted,
 		Failovers: in.Failovers, MissingWorkers: in.MissingWorkers,
-	})
+	}.WithWakeDelay(wakeDelayP99(in.Histograms), in.WorkerWakeDelayP99))
 	if s.Reasons == nil {
 		s.Reasons = []reasons.Reason{}
 	}
@@ -394,7 +410,7 @@ func phaseDigest[H phases.Hist](hists map[string]H, scenarios []string) *Phases 
 		out := make(map[string]Phase, len(stats))
 		ms := func(ns int64) float64 { return round(float64(ns)/1e6, 3) }
 		for _, st := range stats {
-			out[st.Phase] = Phase{Count: uint64(st.Count), AvgMs: round(st.Avg/1e6, 3), MinMs: ms(st.Min), MedMs: ms(st.Med),
+			out[st.Phase] = Phase{Count: uint64(st.Count), Requests: uint64(st.Requests), PerRequestMs: round(st.PerRequest()/1e6, 3), AvgMs: round(st.Avg/1e6, 3), MinMs: ms(st.Min), MedMs: ms(st.Med),
 				P90Ms: ms(st.P90), P95Ms: ms(st.P95), P99Ms: ms(st.P99), MaxMs: ms(st.Max)}
 		}
 		return out
@@ -639,8 +655,9 @@ func FromEvidenceDir(dir string) (*Summary, error) {
 			Failovers int      `json:"failovers"`
 			Workers   []string `json:"workers"`
 			PerWorker map[string]struct {
-				Uploaded bool `json:"uploaded"`
-				Evicted  bool `json:"evicted"`
+				Uploaded  bool  `json:"uploaded"`
+				Evicted   bool  `json:"evicted"`
+				WakeDelay int64 `json:"wake_delay_p99_nano"`
 			} `json:"per_worker"`
 		}
 		if json.Unmarshal(raw, &fl) == nil {
@@ -655,8 +672,15 @@ func FromEvidenceDir(dir string) (*Summary, error) {
 			}
 			slices.Sort(ids)
 			for _, id := range ids {
-				if p := fl.PerWorker[id]; !p.Uploaded && !p.Evicted {
+				p := fl.PerWorker[id]
+				if !p.Uploaded && !p.Evicted {
 					in.MissingWorkers = append(in.MissingWorkers, id)
+				}
+				if p.WakeDelay > 0 {
+					if in.WorkerWakeDelayP99 == nil {
+						in.WorkerWakeDelayP99 = map[string]int64{}
+					}
+					in.WorkerWakeDelayP99[id] = p.WakeDelay
 				}
 			}
 		}
@@ -920,4 +944,12 @@ func hasSLO(recs []evidencev1.ObjectiveRecord) bool {
 		}
 	}
 	return false
+}
+
+// wakeDelayP99 is the p99 of the generator's wake delay, 0 without it.
+func wakeDelayP99(hists map[string]*hdr.Histogram) float64 {
+	if h := hists[verdict.WakeDelaySeries]; h != nil && h.TotalCount() > 0 {
+		return float64(h.ValueAtPercentile(99))
+	}
+	return 0
 }

@@ -79,7 +79,7 @@ func FromRecords(val []evidencev1.ValidityRecord, obj []evidencev1.ObjectiveReco
 
 // HistogramSeries reports whether Evaluate may read series from
 // Input.Histograms for plan and gates: a threshold's series (or its
-// windowed series) or a gate's (scheduler lag, queue wait). Callers that
+// windowed series) or a gate's (scheduler lag, queue wait, wake delay). Callers that
 // hold sparse histograms build dense copies of only these.
 func HistogramSeries(plan *planv1.Plan, gates map[string]Gate) func(string) bool {
 	need := map[string]bool{}
@@ -88,6 +88,9 @@ func HistogramSeries(plan *planv1.Plan, gates map[string]Gate) func(string) bool
 	}
 	if _, ok := gates["p99_queue_wait"]; ok {
 		need[QueueWaitSeries] = true
+	}
+	if _, ok := gates["p99_wake_delay"]; ok {
+		need[WakeDelaySeries] = true
 	}
 	for _, th := range plan.GetThresholds() {
 		if th == nil {

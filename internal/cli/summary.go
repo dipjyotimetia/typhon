@@ -120,7 +120,7 @@ func d(ns int64) string { return time.Duration(ns).Round(time.Microsecond).Strin
 // spans every step, so counting it would make the record's worst p99 the
 // journey time rather than the slowest step.
 func historySeries(k string) bool {
-	return k != "scheduler_lag_nano" && k != "queue_wait_nano" && !strings.ContainsAny(k, ":@")
+	return k != "scheduler_lag_nano" && k != "queue_wait_nano" && k != "wake_delay_nano" && !strings.ContainsAny(k, ":@")
 }
 
 // appendHistory records a run in DIR/history.jsonl for `history list`:

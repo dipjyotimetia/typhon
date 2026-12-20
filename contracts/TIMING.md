@@ -30,6 +30,7 @@ Every **scheduled operation** (one unit of adapter work issued by the scheduler 
 | --- | --- | --- | --- |
 | **Scheduler lag** | hand-over − `intended` | `scheduler_lag_nano` | The scheduler's own delay: from an arrival's intended time to when it hands the arrival to the executor queue. One sample per open-loop arrival that is handed over; missed arrivals (dropped, cancelled, past the end) record none, and closed-loop users record none |
 | **Queue wait** | executor pick-up − hand-over | `queue_wait_nano` | Time a handed-over arrival waited for a free executor (ADR-022) |
+| **Wake delay** | probe goroutine runs − probe timer expires | `wake_delay_nano` | How late a goroutine runs after a kernel timer it waits on in the network poller expires and is handed to it over a channel, as a response is to its executor. About 500 samples a second for the whole run, open or closed loop, Linux only (ADR-036). A lower bound of the delay the generator adds to response timing |
 | **Arrival latency** (headline) | `completed − intended` | the step's metric series | End-to-end from the operation's intended time to its outcome (ADR-009) |
 | Service latency | `completed − dispatched` | metric `measure: service_nano` | Adapter and in-host execution after dispatch |
 | First-byte service latency | `first_byte − dispatched` | metric `measure: ttfb_nano` | Time to the first adapter byte |
@@ -63,8 +64,12 @@ Besides the four timestamps, an adapter may report where an operation's time wen
 
 Rules:
 
-- An adapter reports every canonical phase that applies to its protocol, **zeros included**, so a phase's mean is
-  over all requests (k6 parity). Phases that do not apply to a protocol are left out, not sent as 0.
+- An adapter reports every canonical phase that applies to its protocol, **zeros included**. Phases that do not
+  apply to a protocol are left out, not sent as 0. The Prometheus and OTLP phase histograms count the zeros, so
+  their mean is over all requests (k6 parity). The evidence does not sample a `dns`, `connect` or `tls` of 0: on a
+  reused connection that phase did not happen, and recording it at the 1 µs floor made a run of reused connections
+  read as connect 0.001 ms. Its evidence histogram covers the requests that opened a connection, and its count says
+  how many.
 - Protocol-specific extra names are allowed when they match `^[a-z][a-z0-9_]{0,31}$` (for example WebSocket
   `handshake`). Other names are dropped. A negative duration is recorded as 0.
 - The engine keeps at most **16 distinct phase names per run** (`opmeta.MaxPhaseNames`): the 7 canonical names
@@ -80,7 +85,7 @@ Evidence (nanosecond HDR histograms; values below the 1 µs floor are recorded a
 
 | Series | Population |
 | --- | --- |
-| `phase_nano:<phase>` | Every operation of the run |
+| `phase_nano:<phase>` | Every operation of the run (for `dns`, `connect` and `tls`, those where it was not 0) |
 | `phase_nano:<phase>:<scenario>.<step>` | Operations of one step, named like the metric labels (`step_<index>` / `scenario_<index>` when the plan has no metric for them) |
 
 The per-step key joins scenario and step with `.`, like plan metric keys: a run-total histogram is stored as
@@ -149,7 +154,9 @@ A run is **valid** only if every validity gate is within its limit. The gates ar
 | `interrupted_journey_rate` | **5%** | 5% | The larger of interrupted over started journeys for the whole run and, with a graceful stop, journeys cut with a request left unanswered over those started in the final window |
 | `generator_resource_faults` | **0** | 0 | Count of operations that failed with error class `generator_fault` (the generator ran out of open files or local ports) |
 
-Small samples: with fewer than 100 samples the two p99 gates pass when at most one sample is over the limit, and `interrupted_journey_rate` ignores a single interrupted journey. The reported value is always the true statistic.
+One gate is opt-in (`--gate p99_wake_delay=lte:LIMIT`, ADR-036): `p99_wake_delay`, the p99 of `wake_delay_nano`, with 2 ms suggested. Without it a p99 over 2 ms is a warning in the verdict's reasons, not a validity failure. Set, it fails when the run (or, in a fleet, a worker) recorded no `wake_delay_nano` samples, since there is nothing to judge: the reason says it was not measured.
+
+Small samples: with fewer than 100 samples the p99 gates pass when at most one sample is over the limit, and `interrupted_journey_rate` ignores a single interrupted journey. The reported value is always the true statistic.
 
 Besides the gates, a run is also invalid with `no_load_offered`, and a distributed run with the fleet records (`missing_worker_evidence`, `worker_failover`, `worker_lost` and others). These are not gates and `--gate` cannot change them. The user-facing description is in [docs/guide.md](../docs/guide.md).
 

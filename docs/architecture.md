@@ -226,7 +226,8 @@ In short:
 - Scheduler lag (intended time to hand-over to the executor queue) and
   queue wait (hand-over to an executor) are separate series, each with a
   validity gate.
-- Seven validity gates decide whether a run is valid. They are listed, with
+- Seven default validity gates decide whether a run is valid, and the
+  opt-in `p99_wake_delay` gate can be added ([ADR-036](adr/ADR-036.md)). They are listed, with
   their limits, in TIMING.md and in the [guide](guide.md#verdicts-and-exit-codes).
 
 ## Adapter lifecycle

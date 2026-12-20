@@ -9,6 +9,24 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Upgrade notes
 
+- **`summary.json` phases `dns`, `connect` and `tls` cover only the
+  requests that opened a connection.** Their `count`, `avg_ms`, `min_ms`,
+  `med_ms` and percentiles were over every request, with each reused
+  connection recorded at the histogram's 1 µs floor (0.001 ms) instead of
+  not at all: fake samples, so the percentiles read 0.001 ms and the mean
+  was diluted by them. That data was wrong, not a meaning worth keeping,
+  so these keys now describe the new connections (the time a connection
+  takes to open) rather than gaining a parallel set. To keep reading the
+  old quantities: the count over every request is the new `requests`,
+  and the phase's part of the mean request time is the new
+  `per_request_ms`. Other phases are unchanged. Bundles written before
+  this still summarize with the old samples.
+- **`ops.completed` and `ops.errors` count journeys, not requests**, as
+  they always have; the names were misleading (a run of 130,001 requests
+  showed `ops.completed` 30,000). They keep that meaning in `summary/v1`
+  and are deprecated: read `completed` and the new `journey.failed` for
+  journeys, and `ops.total`, the new `ops.ok` and `ops.failed` for
+  requests.
 - **The protobuf contracts are v1** ([ADR-034](docs/adr/ADR-034.md)):
   `typhon.worker.v1`, `typhon.adapter.v1`, `typhon.plan.v1`,
   `typhon.evidence.v1` and `typhon.refserver.v1`, under
@@ -180,6 +198,51 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Added
 
+- Every run on Linux measures the generator's wake delay, how late its
+  goroutines run once what they wait for is ready, as a response waits
+  for its executor before it is timed (`wake_delay_nano`, ADR-036): a
+  kernel timer read through the network poller and handed between two
+  goroutines, about 500 times a second, in open- and closed-loop runs.
+  The summary shows it under GENERATOR (`wake delay`, p99, max and p50),
+  the HTML report under Generator health and in the generator delays
+  chart, and `summary.json` under `metrics.wake_delay_nano`. A p99 over
+  2 ms adds a warning to the verdict's reasons (kind `wake_delay`); in a
+  fleet it reads the worst worker's own p99 (fleet.json
+  `per_worker.<id>.wake_delay_p99_nano`) and names that worker. The
+  latency tail was inflated by the generator with every gate green: at
+  3,000 req/s against a 2 ms server the reported p99 was 1.3-3.5 ms above
+  the server's, and 1,000 closed-loop users on 2 saturated cores reported
+  a p99 of 43-59 ms against the server's 4-5 ms in a valid run; the probe
+  read 37-55 ms there and 0.1-0.7 ms on healthy runs. It is a lower bound
+  (on 2 cores at 15,000 req/s it read 0.7-1.9 ms with the reported p99
+  3.4-9.5 ms above the server's).
+- Opt-in validity gate `p99_wake_delay` (`--gate
+  p99_wake_delay=lte:2000000`), judged per worker in a fleet like
+  scheduler lag. Where nothing was measured (not Linux, or the probe's
+  timer could not be created) the gate fails as not measured rather than
+  passing on no samples. It is not a default: it also crosses 2 ms whenever other
+  processes take the CPU, and in Typhon's own test suite run in parallel it
+  made eight valid runs invalid, the quick start among them.
+- The REQUEST PHASES table of the text summary has a p99 column.
+- Counters `ops.ok` (requests that succeeded) and `journey.failed`
+  (journeys that failed), so every count says what it counts. Both can be
+  named in `--gate`.
+- `typhon mock-server`: an endpoint can have a finite `capacity`
+  (`workers`, `queue`, `overflowStatus`, `queueTimeout`): at most
+  `workers` requests are served at once, up to `queue` more wait, and the
+  rest are rejected at once (503 by default). Off unless configured, so the
+  demo and CI configs behave as before. A new latency kind, `mixture`, is
+  a weighted list of fixed, uniform and lognormal parts for a multi-modal
+  service. `/mock/stats` adds, per endpoint, `rejected`, `queue` (the wait
+  for a worker) and `total` (handler entry to the response written);
+  `/metrics` adds `outcome="rejected"` and
+  `typhon_mock_queue_seconds_total`. `examples/mocks/saturation.yaml` and
+  `examples/scenarios/saturation.yaml` ramp past such a service's knee.
+- `typhon demo-server` (refserver): `concurrency`, `queue_limit` and
+  `overflow_status` in the script model the same finite capacity. Truth
+  records add `seq` (keeps growing when the ring wraps), `queue_ns`,
+  `sojourn_ns` and `rejected`; `service_time_ns` keeps its meaning.
+
 - Legacy resume (ADR-032): `controller --resume --evidence-id ID` without
   `--execution-id` makes a run survive a controller restart. The run keeps
   a journal under `<evidence-dir>/<ID>/journal/` (options, start instant,
@@ -237,6 +300,85 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Changed
 
+- While an open-loop scheduler runs, the process holds one P more than its
+  `GOMAXPROCS` (the default, a value you set, or a `typhon local`
+  worker's share) for the timing thread, and gives it back when the load
+  ends (to the runtime's default when it was the default, so GOMAXPROCS
+  keeps following CPU affinity and the cgroup quota). The timing thread sleeps between arrivals in a syscall, which
+  gives up its P; once the executors held every P it waited on waking for
+  one of them to yield, so arrivals went out late with CPU to spare. With
+  the reference server answering in 2 ms, 1 core at 6,500 req/s was
+  invalid in 1 of 3 runs (scheduler lag p99 19 ms, 0.7-0.9 ms in the
+  others) and is valid in 3 of 3 (0.1-0.3 ms) with slightly less CPU. On
+  2 cores at 10,000 req/s, scheduler lag p99 is 0.06-0.31 ms instead of
+  0.11-0.47 ms, queue wait p99 0.34-0.86 ms instead of 0.95-1.6 ms and the
+  reported p99 about 1 ms closer to the server's own (4.3 against 5.3 ms
+  on average over five runs each, server 2.4 ms), for about 10% more
+  CPU. At 15,000 req/s on 2 cores, where CPU runs out, it does not move
+  the edge.
+  Holding the P through the sleep, a `SCHED_FIFO` timing thread, a shorter
+  kernel time slice and a longer final spin were measured too and were
+  no better or worse.
+
+- Interval snapshots reuse one pooled zlib compressor instead of building
+  a new one (about 1.2 MB) per series per snapshot. A 17-series snapshot
+  allocates 14 KB instead of 19.8 MB and takes 0.9 ms instead of 8 ms; at
+  1,000 req/s that removed one GC per second and about 30 MB of RSS. The
+  encoded histograms are byte for byte the same.
+
+- The HTTP adapter caps its connections per host at the run's concurrency
+  (the `inFlight` ceilings plus closed-loop users) across its pools, splits
+  `maxIdleConnsPerHost` over the pools instead of applying it to each, and
+  closes idle connections after 10 s instead of 90 s (new option
+  `adapters.http.idleConnTimeout`). After a stall, a run at 12,500/s with
+  `inFlight: 12500` on 2 cores opened 17,000 sockets (more than its
+  ceiling, past the open-files limit at 15,000/s) and kept most of them
+  for the rest of the run; now it stays under the ceiling and closes the
+  surplus within 10 s. Waiting for a connection at the cap is reported as
+  the `blocked` phase. A journey idle on a host for longer than
+  `idleConnTimeout` now reconnects. A plan with a `fork` gets no default
+  cap: its branches send at once, and a cap sized by journeys made them
+  wait for each other (40 journeys of a request and two branches against
+  a 100 ms server reported p99 204 ms and passed). `maxConnsPerHost: 0`
+  removes the cap. Each pool's share of the cap has 5% and 4 connections
+  of headroom, so journeys that hash unevenly to pools do not wait.
+
+- `typhon local` gives each worker process its share of the CPU cores:
+  `GOMAXPROCS` = usable cores / processes (at least 1), which follow CPU
+  affinity and the cgroup quota (also for the default `--processes`), plus
+  the timing thread's P that every run adds while its load runs. Each
+  worker used to size its runtime for every core: with 3 workers on 3 cores, GC
+  stop-the-world time was about 11 times that of one process at the same
+  rate. A `GOMAXPROCS` set in the environment is kept; more processes than
+  cores is warned about.
+
+- `typhon mock-server` draws each endpoint's latency and errors from its
+  own stream, derived from the seed and the endpoint's name, so a seed
+  gives the same sequence per endpoint whatever the traffic to the others.
+  The sequences differ from earlier versions for the same seed.
+- `typhon mock-server` records stats under a lock per endpoint instead of
+  one for the whole server, and builds no strings per request.
+- `/mock/stats` and `/metrics`: a request the capacity rejects counts as an
+  error in `errors`, and under `outcome="rejected"` (not `"error"`) in
+  `typhon_mock_requests_total`; the demo dashboard's error rate counts
+  both. It is not a service-time sample: the top-level percentiles and
+  mean and `typhon_mock_service_seconds` cover requests served, while
+  `count`, `queue` and `total` still include rejected ones (they were in
+  the service figures at about 0 ms, pulling them down).
+  `typhon mock-server verify` compares only counts and errors on an
+  endpoint that rejected requests. refserver truth records and the
+  accuracy harness leave `rejected` records out of service time.
+- `typhon mock-server` and refserver record a request whose client went
+  away while it queued for a worker or was served, which they used to
+  drop, so their counts agree with the client's: `/mock/stats`
+  `cancelled` (counted in `count` and `errors`, not in service time),
+  `typhon_mock_requests_total{outcome="cancelled"}`, and a refserver truth
+  record with `cancelled: true`. The demo dashboard's error rate counts
+  them.
+- refserver's truth ring no longer moves 10,000 records on every append
+  once full, and the `--truth-log` file is written through a buffer
+  (flushed every 100 ms, on each `/control/truth` query and on shutdown).
+
 - `--help` text: `--lab` on `run`, `debug` and `capacity` now lists all
   its effects, as on `worker` and `local` (in-memory Kafka, Pub/Sub and
   Temporal stand-ins, and sidecars not pinned in adapters.lock);
@@ -292,6 +434,47 @@ All notable changes to Typhon are listed here. The format follows
   original specs are listed under "Design history".
 
 ### Fixed
+
+- The advice for a large `blocked` phase no longer says to lower the
+  in-flight ceiling: the HTTP adapter caps its connections at the run's
+  concurrency, so waiting at the cap means the run's journeys held every
+  connection (the target was slower than the rate allows, or connections
+  were being reopened). It now says so, suggests sizing `inFlight` to rate
+  x latency (which raises the cap), and still names `maxConnsPerHost` and
+  `connsPerTarget` when the plan sets them.
+- The last progress line printed the rate of its final few milliseconds
+  (1535.2 req/s for a 497 req/s run); it now prints the run's mean,
+  `req/s mean`, and drops a p95 taken over less than half a print
+  interval.
+- Request rates no longer count requests that failed on the generator
+  (`generator_fault`, such as running out of file descriptors) and never
+  reached the target: the summary's TRAFFIC mean and peak, the report's
+  Throughput and throughput charts, and `typhon history compare` use
+  requests sent. The summary and report list the others as "not sent".
+  Per-step counts and rates (the LATENCY and step tables, and
+  `summary.json` `metrics.*.rate_per_s`, whose meaning is unchanged) still
+  include them; docs/observability.md says how to get the sent rate from
+  `summary.json`.
+- The invalid-run advice for queue wait no longer says the target saw
+  less than the planned rate (arrivals were sent late; the count can still
+  match the plan) and names the in-flight ceiling before CPU. The
+  scheduler-lag advice says lag comes from CPU contention below full CPU
+  use and points at spare cores and fewer co-located processes instead of
+  "more CPU".
+- Request phases that did not happen are no longer recorded: a reused
+  connection's `dns`, `connect` and `tls` (reported as 0) were stored at
+  the histogram's 1 µs floor, so `summary.json` showed connect mean
+  0.001 ms over 70,000 reused connections. Those phases now cover only
+  the requests that opened a connection; `summary.json` phases gain
+  `requests` and `per_request_ms`, the text summary says "in 12 of
+  70,000", and the report's phase table has a Requests column. The
+  phase chart and "largest phase" still split the mean request time.
+- refserver: `"fixed_ns": 0` was taken as "unset" and slept 1 ms, so the
+  accuracy harness's zero-latency baseline was 1 ms too high. 0 now means
+  no sleep; left out, it is still 1 ms.
+- bench/accuracy took "the records after the run started" by slice
+  position, which is empty once the server's ring is full; it now uses
+  the records' `seq`.
 
 - The allowlist check before a run read only steps whose request was a
   bare URL. A step that also set `headers`, `body`, `json`, `query`,

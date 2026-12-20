@@ -22,6 +22,7 @@ import (
 const (
 	schedulerLag = "scheduler_lag_nano"
 	queueWait    = "queue_wait_nano"
+	wakeDelay    = "wake_delay_nano"
 	journeyHist  = "journey_nano:"
 )
 
@@ -41,7 +42,7 @@ func (s stepSeries) label() string {
 // isStepKey reports whether a histogram key is a per-step series: not a
 // generator series, a journey series, or a windowed (@) view.
 func isStepKey(k string) bool {
-	return k != schedulerLag && k != queueWait && !strings.ContainsAny(k, ":@")
+	return k != schedulerLag && k != queueWait && k != wakeDelay && !strings.ContainsAny(k, ":@")
 }
 
 // stepKeys lists the evidence's per-step latency series, in plan order when
@@ -354,7 +355,20 @@ func reasonInput(ev *Evidence) reasons.Input {
 			in.MissingWorkers = append(in.MissingWorkers, w.ID)
 		}
 	}
-	return in
+	var merged float64
+	if h := ev.Histograms[wakeDelay]; h != nil && h.TotalCount() > 0 {
+		merged = float64(h.ValueAtPercentile(99))
+	}
+	var perWorker map[string]int64
+	for _, w := range ev.Workers {
+		if w.WakeDelayP99 > 0 {
+			if perWorker == nil {
+				perWorker = map[string]int64{}
+			}
+			perWorker[w.ID] = int64(w.WakeDelayP99)
+		}
+	}
+	return in.WithWakeDelay(merged, perWorker)
 }
 
 // apdex scores a latency histogram against T: satisfied at or under T,

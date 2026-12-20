@@ -3,6 +3,7 @@ package run
 import (
 	"time"
 
+	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 )
 
@@ -33,8 +34,26 @@ func (r *runner) progress(now time.Time, final bool) {
 	if r.con != nil && (final || r.con.due(now)) {
 		p.WindowRequests, p.WindowErrors, p.WindowP95 = r.live.take(winPrint)
 		p.Window = now.Sub(r.con.last)
+		if final {
+			finalLine(&p, c, now, r.wallStart, r.hardEndUnix, r.con.every)
+		}
 		r.con.print(now, p, final)
 	}
+}
+
+// finalLine makes p the run's last progress line. The window since the
+// previous line is a fraction of a second, so its rate is noise (a 497
+// req/s run printed 1535.2): the line shows the run's mean instead,
+// requests that left the generator over the send window, as the summary
+// does. The window's p95 stays only when the window is at least half a
+// print interval.
+func finalLine(p *Progress, c map[string]uint64, now, start time.Time, hardEndUnix int64, every time.Duration) {
+	p.Final = true
+	if p.Window < every/2 {
+		p.WindowP95 = 0
+	}
+	p.WindowRequests = opmeta.SentOps(c)
+	p.Window = time.Duration(sendEnd(now.UnixNano(), hardEndUnix, start.UnixNano()) - start.UnixNano())
 }
 
 // startStatus starts the status goroutine: the progress line every second

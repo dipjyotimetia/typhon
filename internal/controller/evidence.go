@@ -38,8 +38,11 @@ type storedEvidence struct {
 	histograms map[string][]byte
 	// p99Nano is the worker's p99 over its op latency series, taken at
 	// upload for the per-worker status.
-	p99Nano  int64
-	journeys *evidencev1.JourneyOutcomes
+	p99Nano int64
+	// wakeP99Nano is the p99 of the worker's wake_delay_nano, 0 when it
+	// recorded none, for the per-worker wake-delay warning.
+	wakeP99Nano int64
+	journeys    *evidencev1.JourneyOutcomes
 	// failedValidity holds the worker's own failed validity signals.
 	failedValidity []string
 	// intervals indexes the worker's time series (intervals/NNN.pb) in
@@ -279,6 +282,15 @@ func inspectBundleAt(r io.ReaderAt, size int64, lim bundleLimits) (storedEvidenc
 			return storedEvidence{}, err
 		}
 		out.p99Nano = h.ValueAtPercentile(99)
+	}
+	if raw, ok := out.histograms[verdict.WakeDelaySeries]; ok {
+		h, err := iev.Decompress(raw)
+		if err != nil {
+			return storedEvidence{}, fmt.Errorf("%s: %w", verdict.WakeDelaySeries, err)
+		}
+		if h.TotalCount() > 0 {
+			out.wakeP99Nano = h.ValueAtPercentile(99)
+		}
 	}
 	return out, nil
 }
@@ -649,13 +661,14 @@ func markInvalid(report *verdict.Report) {
 // generatorHealthGates are the default gates that judge the load
 // generator itself rather than the target: each worker must pass them on
 // its own. Merged, one saturated worker's lag, missed arrivals, queue
-// wait or backpressure is diluted by the healthy rest (one worker of 50
+// wait, wake delay or backpressure is diluted by the healthy rest (one worker of 50
 // missing 5% of its arrivals is 0.1% of the fleet's), yet its share of
 // the load was not sent as planned.
 var generatorHealthGates = []string{
 	"missed_arrival_rate",
 	"p99_scheduler_lag",
 	"p99_queue_wait",
+	"p99_wake_delay",
 	"in_flight_ceiling_hit",
 	"adapter_backpressure_time_fraction",
 	verdict.GeneratorResourceFaults,
@@ -704,7 +717,7 @@ func workerHealthValidity(report *verdict.Report, gates map[string]verdict.Gate,
 	var failed []evidencev1.ValidityRecord
 	for i, b := range bundles {
 		hists := map[string]*hdr.Histogram{}
-		for _, series := range []string{"scheduler_lag_nano", verdict.QueueWaitSeries} {
+		for _, series := range []string{"scheduler_lag_nano", verdict.QueueWaitSeries, verdict.WakeDelaySeries} {
 			raw, ok := b.histograms[series]
 			if !ok {
 				continue
@@ -721,7 +734,9 @@ func workerHealthValidity(report *verdict.Report, gates map[string]verdict.Gate,
 			if rec.Passed {
 				continue
 			}
-			if workerOutlierGates[rec.Signal] && !workerOutlier(rec.Signal, sub[rec.Signal], b.counters, hists, alpha) {
+			// A gate the worker could not measure fails it outright: there
+			// is no sample to test.
+			if !verdict.NotMeasured(rec) && workerOutlierGates[rec.Signal] && !workerOutlier(rec.Signal, sub[rec.Signal], b.counters, hists, alpha) {
 				continue
 			}
 			failed = append(failed, evidencev1.ValidityRecord{

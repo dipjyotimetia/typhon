@@ -93,7 +93,11 @@ Readers must ignore keys they do not know. These keys were added during the
   and cut with a hanging request, in the last op timeout plus graceful
   stop), and `late_join_skipped_nano` (a fleet worker that started more
   than a second after the shared start).
-- `validity.json`: new signals, among them `p99_queue_wait`,
+- `histograms/`: `wake_delay_nano`, the generator's wake delay (Linux
+  only; ADR-036). Like `scheduler_lag_nano` and `queue_wait_nano` it is a
+  generator series, not a step.
+- `validity.json`: new signals, among them `p99_queue_wait`, the opt-in
+  `p99_wake_delay`,
   `generator_resource_faults`, `no_load_offered`, `lost_load_share`,
   `workers_started`, `controller_outage_seconds` and
   `worker:<id>:<signal>`.

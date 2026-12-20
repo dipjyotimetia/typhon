@@ -298,3 +298,20 @@ func TestThroughputComparesLikeWindows(t *testing.T) {
 		t.Fatalf("no throughput line: %q", c.Lines)
 	}
 }
+
+// Throughput counts requests that left the generator: a candidate whose
+// extra "requests" failed locally (generator_fault) sent fewer.
+func TestThroughputExcludesGeneratorFaults(t *testing.T) {
+	b := Run{Counters: map[string]uint64{"ops.total": 1000}, Duration: 10 * time.Second}
+	cand := Run{Counters: map[string]uint64{"ops.total": 1000, "ops.failed": 300, "ops.failed.generator_fault": 300}, Duration: 10 * time.Second}
+	c := CompareRuns(b, cand, Options{})
+	for _, l := range c.Lines {
+		if strings.HasPrefix(l, "throughput") {
+			if !strings.Contains(l, "100.0/s -> 70.0/s") {
+				t.Fatalf("throughput %q, want 100.0/s -> 70.0/s", l)
+			}
+			return
+		}
+	}
+	t.Fatalf("no throughput line: %q", c.Lines)
+}

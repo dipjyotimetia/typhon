@@ -128,3 +128,92 @@ func TestReasonTextNamesTheCause(t *testing.T) {
 		t.Fatalf("objective reason %q does not say every request failed", rs[1].Message)
 	}
 }
+
+// Queue wait and scheduler lag delay arrivals; they do not by themselves
+// lower the rate the target saw, and lag appears from contention below
+// full CPU use, so the advice must not claim fewer requests or ask only
+// for more CPU.
+func TestTimingHintsSayLateNotFewer(t *testing.T) {
+	q := SignalHint("p99_queue_wait")
+	for _, want := range []string{"sent late", "may still have seen the planned rate", "in_flight_ceiling_hit", "spare CPU"} {
+		if !strings.Contains(q, want) {
+			t.Errorf("queue wait hint lacks %q: %s", want, q)
+		}
+	}
+	if strings.Contains(q, "less than the planned rate") {
+		t.Errorf("queue wait hint claims a lower rate: %s", q)
+	}
+	l := SignalHint("p99_scheduler_lag")
+	for _, want := range []string{"woke late", "below full CPU use", "spare cores", "fewer processes"} {
+		if !strings.Contains(l, want) {
+			t.Errorf("scheduler lag hint lacks %q: %s", want, l)
+		}
+	}
+	if strings.Contains(l, "more CPU") {
+		t.Errorf("scheduler lag hint asks for more CPU: %s", l)
+	}
+}
+
+// A wake delay p99 over the limit is a warning when no p99_wake_delay
+// gate was set, and nothing more: the opted-in gate's own record speaks
+// for it, and a delay under the limit says nothing.
+func TestWakeDelayWarning(t *testing.T) {
+	over := float64(5_000_000)
+	rs := Compute(Input{WakeDelayP99: over})
+	if len(rs) != 1 || rs[0].Kind != KindWakeDelay || rs[0].Severity != Warn {
+		t.Fatalf("reasons %+v", rs)
+	}
+	for _, want := range []string{"5 ms", "over 2 ms", "--gate p99_wake_delay=lte:2000000", "spare cores"} {
+		if !strings.Contains(rs[0].Message, want) {
+			t.Errorf("warning lacks %q: %s", want, rs[0].Message)
+		}
+	}
+	if rs := Compute(Input{WakeDelayP99: 1_000_000}); len(rs) != 0 {
+		t.Fatalf("under the limit: %+v", rs)
+	}
+	gated := []evidencev1.ValidityRecord{{Signal: "p99_wake_delay", Observed: over, Limit: 10_000_000, Comparison: "lte", Passed: true}}
+	if rs := Compute(Input{WakeDelayP99: over, Validity: gated}); len(rs) != 0 {
+		t.Fatalf("gate set and passed: %+v", rs)
+	}
+	gated[0].Limit, gated[0].Passed = 2_000_000, false
+	rs = Compute(Input{ExitCode: 2, WakeDelayP99: over, Validity: gated})
+	if len(rs) != 1 || rs[0].Severity != Invalid || !strings.Contains(rs[0].Message, "Generator wake delay p99") || !strings.Contains(rs[0].Message, "its own delay") {
+		t.Fatalf("gate failed: %+v", rs)
+	}
+}
+
+// A p99_wake_delay gate that failed because nothing was measured says so,
+// instead of "was 0 ms, limit <= 2 ms".
+func TestWakeDelayNotMeasured(t *testing.T) {
+	v := []evidencev1.ValidityRecord{{Signal: "p99_wake_delay", Observed: 0, Limit: 2_000_000, Comparison: "lte", Passed: false}}
+	rs := Compute(Input{ExitCode: 2, Validity: v})
+	if len(rs) != 1 || rs[0].Severity != Invalid || rs[0].Observed != nil {
+		t.Fatalf("reasons %+v", rs)
+	}
+	for _, want := range []string{"not measured", "Linux", "--gate p99_wake_delay"} {
+		if !strings.Contains(rs[0].Message, want) {
+			t.Errorf("reason lacks %q: %s", want, rs[0].Message)
+		}
+	}
+}
+
+// In a fleet the warning reads the worst worker's wake delay, not the
+// merged series, where one saturated worker is diluted by the rest.
+func TestWakeDelayWarningWorstWorker(t *testing.T) {
+	in := Input{}.WithWakeDelay(400_000, map[string]int64{"w1": 300_000, "w2": 30_000_000, "w3": 200_000})
+	rs := Compute(in)
+	if len(rs) != 1 || rs[0].Kind != KindWakeDelay || rs[0].Subject != "worker:w2:p99_wake_delay" {
+		t.Fatalf("reasons %+v", rs)
+	}
+	for _, want := range []string{"30 ms on worker w2", "that worker"} {
+		if !strings.Contains(rs[0].Message, want) {
+			t.Errorf("warning lacks %q: %s", want, rs[0].Message)
+		}
+	}
+	if rs := Compute(Input{}.WithWakeDelay(400_000, nil)); len(rs) != 0 {
+		t.Fatalf("standalone under the limit: %+v", rs)
+	}
+	if in := (Input{}).WithWakeDelay(5_000_000, nil); in.WakeDelayP99 != 5_000_000 || in.WakeDelayWorker != "" {
+		t.Fatalf("standalone: %+v", in)
+	}
+}

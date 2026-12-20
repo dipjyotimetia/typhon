@@ -115,6 +115,11 @@ func Evaluate(in Input) Report {
 		observed := gateObserved(sig, in)
 		cmp := normalizeComparison(g.Comparison)
 		passed := compare(cmp, observed, g.Limit) || smallSampleAllowance(sig, cmp, g.Limit, in)
+		if !in.Partial && unmeasured(sig, in) {
+			// Asked for and not measured: an empty series reads as 0,
+			// which would pass on nothing.
+			passed = false
+		}
 		if !passed {
 			invalid = true
 		}
@@ -389,7 +394,7 @@ func statistic(stat, series string, in Input) (observed float64, known, empty bo
 // signal would read an absent counter as zero and always pass.
 func KnownSignal(sig string) bool {
 	switch sig {
-	case "missed_arrival_rate", "p99_scheduler_lag", "p99_queue_wait", "adapter_backpressure_time_fraction", "interrupted_journey_rate", GeneratorResourceFaults:
+	case "missed_arrival_rate", "p99_scheduler_lag", "p99_queue_wait", "p99_wake_delay", "adapter_backpressure_time_fraction", "interrupted_journey_rate", GeneratorResourceFaults:
 		return true
 	}
 	if slices.Contains(gateCounters, sig) {
@@ -411,7 +416,7 @@ func KnownSignal(sig string) bool {
 // gateCounters are counters a validity gate may name.
 var gateCounters = []string{
 	"in_flight_ceiling_hit", "credit_starvation", "socket_errors", "missed", "missed_arrival",
-	"dropped", "paused", "interrupted", "started", "arrivals.truncated", "arrivals.beyond_end", "vu_iterations_not_run", "ops.failed", "ops.errors",
+	"dropped", "paused", "interrupted", "started", "arrivals.truncated", "arrivals.beyond_end", "vu_iterations_not_run", "ops.failed", "ops.errors", "ops.ok", "journey.failed",
 	"scheduled", "dispatched", "completed", "ops.cut_off",
 }
 
@@ -428,6 +433,44 @@ const (
 // QueueWaitSeries is the histogram of how long arrivals waited in the
 // executor queue before an executor picked them up.
 const QueueWaitSeries = "queue_wait_nano"
+
+// WakeDelaySeries is the histogram of the generator's wake delay: how
+// late a probe goroutine ran after a kernel timer it waited on in the
+// network poller expired, as a response would wait for its executor (see
+// run.wakeDelaySeries). The p99_wake_delay gate reads its p99.
+const WakeDelaySeries = "wake_delay_nano"
+
+// WakeDelayLimit, in nanoseconds, is where a run's summary warns about
+// the generator's wake delay, and the limit the guide suggests for the
+// opt-in p99_wake_delay gate (--gate p99_wake_delay=lte:2000000).
+//
+// p99_wake_delay is not a default gate. On a machine that runs nothing
+// else it stayed at 0.1-0.7 ms from 1,000 to 15,000 req/s on 1 to 3
+// cores, and reached 37-55 ms with the generator saturated (1,000
+// closed-loop users with no think time on 2 cores), which a default gate
+// would rightly make invalid. But it also crossed 2 ms whenever other
+// processes took the CPU, where the other gates passed: in this
+// repository's own test suite run in parallel, eight runs that had been
+// valid, among them the quick start against the local demo server, went
+// invalid on it alone. A verdict that changes with what else the machine
+// is doing would be turned off rather than read, so the evidence always
+// has the series and the summary warns above this limit, and the gate is
+// opt-in.
+const WakeDelayLimit = 2_000_000
+
+// LagSeries is the histogram a p99 timing gate reads: scheduler lag,
+// queue wait or wake delay. ok is false for any other signal.
+func LagSeries(sig string) (series string, ok bool) {
+	switch sig {
+	case "p99_scheduler_lag":
+		return "scheduler_lag_nano", true
+	case "p99_queue_wait":
+		return QueueWaitSeries, true
+	case "p99_wake_delay":
+		return WakeDelaySeries, true
+	}
+	return "", false
+}
 
 // MinLagSamples is the sample count from which the p99 scheduler lag is a
 // real 99th percentile. Below it the nearest-rank p99 is the largest sample,
@@ -470,7 +513,8 @@ func countAbove(h *hdr.Histogram, limit float64) int64 {
 //   - p99_scheduler_lag with fewer than MinLagSamples samples passes when
 //     at most one sample is over the limit. Two or more is systematic lag
 //     and fails, so short runs are still guarded.
-//   - p99_queue_wait follows the same rule over queue_wait_nano.
+//   - p99_queue_wait and p99_wake_delay follow the same rule over
+//     queue_wait_nano and wake_delay_nano.
 //   - interrupted_journey_rate passes while no more than
 //     MinInterruptedJourneys journeys were interrupted.
 func smallSampleAllowance(sig, cmp string, limit float64, in Input) bool {
@@ -478,11 +522,8 @@ func smallSampleAllowance(sig, cmp string, limit float64, in Input) bool {
 		return false
 	}
 	switch sig {
-	case "p99_scheduler_lag", "p99_queue_wait":
-		series := "scheduler_lag_nano"
-		if sig == "p99_queue_wait" {
-			series = QueueWaitSeries
-		}
+	case "p99_scheduler_lag", "p99_queue_wait", "p99_wake_delay":
+		series, _ := LagSeries(sig)
 		h := in.Histograms[series]
 		if h == nil || h.TotalCount() >= MinLagSamples {
 			return false
@@ -534,7 +575,33 @@ func journeysStarted(c map[string]uint64) uint64 {
 	if n := c["started"]; n > 0 {
 		return n
 	}
-	return c["completed"] + c["interrupted"] + c["ops.errors"]
+	failed, ok := c["journey.failed"]
+	if !ok {
+		failed = c["ops.errors"] // bundles before journey.failed
+	}
+	return c["completed"] + c["interrupted"] + failed
+}
+
+// unmeasured reports whether sig is a gate that needs a series the run
+// did not record: p99_wake_delay without wake_delay_nano samples (no
+// probe on this platform, or the probe could not start). Scheduler lag
+// and queue wait are not: a closed-loop run has neither by design.
+func unmeasured(sig string, in Input) bool {
+	if sig != "p99_wake_delay" {
+		return false
+	}
+	h := in.Histograms[WakeDelaySeries]
+	return h == nil || h.TotalCount() == 0
+}
+
+// NotMeasured reports whether a failed validity record failed because its
+// signal was not measured rather than over its limit: its observed value
+// meets the limit, yet it did not pass. A fleet's per-worker record
+// (worker:<id>:p99_wake_delay) counts too.
+func NotMeasured(rec *evidencev1.ValidityRecord) bool {
+	sig := rec.GetSignal()
+	return rec != nil && !rec.GetPassed() && (sig == "p99_wake_delay" || strings.HasSuffix(sig, ":p99_wake_delay")) &&
+		compare(normalizeComparison(rec.GetComparison()), rec.GetObserved(), rec.GetLimit())
 }
 
 func gateObserved(sig string, in Input) float64 {
@@ -545,16 +612,11 @@ func gateObserved(sig string, in Input) float64 {
 			return 0
 		}
 		return float64(in.Counters["missed"]) / float64(sched)
-	case "p99_scheduler_lag":
+	case "p99_scheduler_lag", "p99_queue_wait", "p99_wake_delay":
+		series, _ := LagSeries(sig)
 		var h *hdr.Histogram
 		if in.Histograms != nil {
-			h = in.Histograms["scheduler_lag_nano"]
-		}
-		return SchedulerLagP99(h)
-	case "p99_queue_wait":
-		var h *hdr.Histogram
-		if in.Histograms != nil {
-			h = in.Histograms[QueueWaitSeries]
+			h = in.Histograms[series]
 		}
 		return SchedulerLagP99(h)
 	case "interrupted_journey_rate":

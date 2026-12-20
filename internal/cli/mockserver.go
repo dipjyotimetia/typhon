@@ -30,7 +30,9 @@ for demos and for checking what Typhon reports against the truth:
     POST /api/cart            Bearer token; {"sku":"...","qty":1} -> 201 {"cart_id":...}
     POST /api/checkout        Bearer token; {"cart_id":"..."} -> {"order_id":...} (1% 503 by default)
     GET  /ws/chat             WebSocket: "join" -> {"type":"joined"}, else {"type":"ack","echo":...}
-    GET  /mock/stats          server-side count, errors, bytes and p50/p90/p95/p99 per endpoint
+    GET  /mock/stats          server-side count, errors, rejected, cancelled, bytes and
+                              p50/p90/p95/p99 per endpoint: service time (requests served),
+                              plus queue and total (entry to reply, every request)
     POST /mock/reset          clear the stats
     GET  /mock/config         the effective configuration
     GET  /metrics             the same as Prometheus metrics (typhon_mock_*)
@@ -43,9 +45,13 @@ for demos and for checking what Typhon reports against the truth:
     sidecar's http option
 
 --config reads a YAML or JSON file over the defaults (see --print-config):
-per-endpoint latency (fixed, uniform, or lognormal by median and p99),
-errorRate and errorStatus, Pub/Sub subscriptions, and the seed. An empty
-listen address turns a protocol off.`,
+per-endpoint latency (fixed, uniform, lognormal by median and p99, or a
+weighted mixture of those for a multi-modal service), errorRate and
+errorStatus, an optional capacity (workers, queue, overflowStatus,
+queueTimeout: requests past the workers wait, past the queue get 503), Pub/Sub
+subscriptions, and the seed. Each endpoint draws from its own stream of the
+seed. An empty listen address turns a protocol off. examples/mocks has a
+config that saturates.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := mockserver.LoadConfig(configPath)
@@ -110,7 +116,9 @@ than --overhead above the server's service time (the network and both HTTP
 or gRPC stacks) and no more than --under below it (histogram rounding).
 An endpoint that several steps call is compared on the steps' merged
 latency histograms, read from the evidence directory beside summary.json;
-without them only its mean is checked.
+without them only its mean is checked. An endpoint whose capacity rejected
+requests is compared on counts and errors only: the client timed the
+rejections, the server's service time leaves them out.
 
 Reset the server's record before the run (POST /mock/reset) so it holds
 only that run. Exits 1 when anything differs.`,

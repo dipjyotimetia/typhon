@@ -160,7 +160,7 @@ invalid. Use the same Typhon version across the fleet.
 | --- | --- |
 | ![Throughput, latency percentiles, errors by class and status, journeys and data over time](docs/images/report-over-time.png) | ![HdrHistogram percentile spectrum and latency histogram per step](docs/images/report-distribution.png) |
 | **Generator health** | **Worker balance** |
-| ![Correctness: latency from the intended send time, arrivals, scheduler lag and queue wait](docs/images/report-correctness.png) | ![Per-worker load balance, table and throughput over time](docs/images/report-workers.png) |
+| ![Correctness: latency from the intended send time, arrivals, scheduler lag, queue wait and wake delay](docs/images/report-correctness.png) | ![Per-worker load balance, table and throughput over time](docs/images/report-workers.png) |
 
 
 </details>

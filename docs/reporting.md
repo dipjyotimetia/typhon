@@ -39,9 +39,9 @@ in place; otherwise it prints every 5 seconds. `--quiet` turns it off.
   TRAFFIC      requests, errors by class, status codes, data (and per scenario
                when there are several), concurrency, APDEX
   LATENCY      per step: requests, rate, errors, p50 … p99.9, max
-  REQUEST PHASES  per phase: avg, min, med, max, p90, p95 (k6 order)
+  REQUEST PHASES  per phase: avg, min, med, max, p90, p95 (k6 order), p99
   JOURNEYS     per scenario: started, completed, failed, cut off, duration p50/p95/p99
-  JOURNEY FAILURES, CHECKS, GENERATOR (arrivals, scheduler lag, queue wait), WORKERS
+  JOURNEY FAILURES, CHECKS, GENERATOR (arrivals, scheduler lag, queue wait, wake delay), WORKERS
 ```
 
 The header's duration is the send window, from the start to the hard end
@@ -137,7 +137,9 @@ It holds:
   measured (from each request's intended send time, so there is no
   coordinated omission), scheduled vs dispatched vs missed vs dropped
   arrivals, scheduler lag against its gate, queue wait against its gate,
-  missed-arrival causes, and their charts over time.
+  the generator's wake delay (the measurement floor of the latency tail,
+  against its gate when `--gate p99_wake_delay` sets one), missed-arrival
+  causes, and their charts over time.
 - **Workers** (distributed runs): load balance bar, per-worker requests,
   share, errors, p99, clock offset and RTT, state, and throughput by worker
   over time (for fleets of up to 32 workers; `merged/worker_intervals.json`
@@ -149,7 +151,7 @@ It holds:
 
 ![Scenario and step tables, errors by class, status and step](images/report-tables-errors.png)
 
-![Correctness: arrivals, scheduler lag and queue wait](images/report-correctness.png)
+![Correctness: arrivals, scheduler lag, queue wait and wake delay](images/report-correctness.png)
 
 ![Workers in a distributed run](images/report-workers.png)
 
@@ -235,10 +237,10 @@ exactly.
 A metric with operations but no latency observations retains its count,
 error count and rate. When `no_samples` is true in `summary.json`, ignore
 the numeric latency fields. History displays “no latency samples”.
-Scheduler lag and queue wait are generator diagnostics and do not contribute
-to the worst step p99 or target latency regressions. The all-request latency
-distribution uses only intended-to-completion measurements. Service time
-and time to first byte retain their own distributions.
+Scheduler lag, queue wait and wake delay are generator diagnostics and do
+not contribute to the worst step p99 or target latency regressions. The all-
+request latency distribution uses only intended-to-completion measurements.
+Service time and time to first byte retain their own distributions.
 
 When regenerating a verdict, Typhon reads validity and objective records
 independently. A missing set can be recovered from the corresponding

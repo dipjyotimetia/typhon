@@ -8,6 +8,7 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
+	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/report/humanize"
 	"github.com/dipjyotimetia/typhon/internal/engine/report/reasons"
 	"github.com/dipjyotimetia/typhon/internal/engine/slo"
@@ -203,6 +204,22 @@ func errClass(n, of uint64) string {
 	return ""
 }
 
+// onlyInvalid reports whether every invalid reason is about signal (and
+// there is one).
+func onlyInvalid(rs []reasons.Reason, signal string) bool {
+	n := 0
+	for _, x := range rs {
+		if x.Severity != reasons.Invalid {
+			continue
+		}
+		if x.Subject != signal {
+			return false
+		}
+		n++
+	}
+	return n > 0
+}
+
 // verdictWords names the verdict and gives a one-line headline that says
 // why, from the first reasons.
 func verdictWords(r reportExit, rs []reasons.Reason) (status, banner, headline string) {
@@ -210,6 +227,9 @@ func verdictWords(r reportExit, rs []reasons.Reason) (status, banner, headline s
 	case r.invalid || r.exit == 2:
 		status, banner = "invalid", "INVALID"
 		headline = "The run cannot be judged: the load generator did not deliver what it promised."
+		if onlyInvalid(rs, "p99_wake_delay") {
+			headline = "The run cannot be judged: the load generator was too slow to time responses accurately."
+		}
 	case r.exit == 3:
 		status, banner = "error", "ERROR"
 		headline = "The run could not be evaluated (tool or configuration error)."
@@ -395,10 +415,16 @@ func kpis(ev *Evidence, tl *timeline, all *hdr.Histogram, steps []stepStat, apde
 	total, failed := c["ops.total"], c["ops.failed"]
 	okAll := okSteps(ev.Histograms, seriesOf(steps))
 	secs := ev.RateWindow().Seconds()
-	rps := tl.rate("ops.total")
+	// Rates count requests that left the generator (opmeta.SentOps).
+	sent := opmeta.SentOps(c)
+	rps := tl.sentRate()
 	var out []kpi
-	out = append(out, kpi{Label: "Requests", Value: fmtCount(total), Note: fmtCount(failed) + " failed", Spark: sparkline(rps, "requests per second")})
-	thr := kpi{Label: "Throughput", Value: rateOrDash(float64(total), secs), Note: "mean", Spark: sparkline(rps, "requests per second")}
+	reqNote := fmtCount(failed) + " failed"
+	if ns := total - sent; ns > 0 {
+		reqNote += " · " + fmtCount(ns) + " not sent (generator fault)"
+	}
+	out = append(out, kpi{Label: "Requests", Value: fmtCount(total), Note: reqNote, Spark: sparkline(rps, "requests per second")})
+	thr := kpi{Label: "Throughput", Value: rateOrDash(float64(sent), secs), Note: "mean", Spark: sparkline(rps, "requests per second")}
 	if p := peak(rps); !math.IsNaN(p) {
 		thr.Note = "mean · peak " + fmtRate(p)
 	}

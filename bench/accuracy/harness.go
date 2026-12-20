@@ -58,8 +58,16 @@ func (h *Harness) ApplyScript(ctx context.Context, scriptJSON []byte) error {
 
 // TruthRecord mirrors refserver ground truth.
 type TruthRecord struct {
-	ServiceTimeNS int64 `json:"service_time_ns"`
-	StatusCode    int   `json:"status_code,omitempty"`
+	// Seq grows by one per record and keeps growing when the server's
+	// ring wraps; use it, not slice positions, to take new records.
+	Seq           uint64 `json:"seq"`
+	ServiceTimeNS int64  `json:"service_time_ns"`
+	StatusCode    int    `json:"status_code,omitempty"`
+	// Rejected marks a request the server turned away unserved: its
+	// service_time_ns is 0, so it is not a service-time sample.
+	Rejected bool `json:"rejected,omitempty"`
+	// Cancelled marks a request whose client went away unanswered.
+	Cancelled bool `json:"cancelled,omitempty"`
 }
 
 type truthResp struct {
@@ -84,6 +92,27 @@ func (h *Harness) FetchTruth(ctx context.Context, limit int) ([]TruthRecord, err
 	return out.Records, nil
 }
 
+// After returns the records with a Seq above seq: the ones appended after
+// a query whose newest record had that Seq.
+func After(recs []TruthRecord, seq uint64) []TruthRecord {
+	out := make([]TruthRecord, 0, len(recs))
+	for _, r := range recs {
+		if r.Seq > seq {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// LastSeq is the newest Seq in recs (0 when empty).
+func LastSeq(recs []TruthRecord) uint64 {
+	var m uint64
+	for _, r := range recs {
+		m = max(m, r.Seq)
+	}
+	return m
+}
+
 // Percentile computes p in [0,1] from sorted samples.
 func Percentile(sorted []int64, p float64) int64 {
 	if len(sorted) == 0 {
@@ -100,7 +129,9 @@ func CompareLatency(arrivalsNS []int64, truth []TruthRecord, baselineNS int64, t
 	}
 	service := make([]int64, 0, len(truth))
 	for _, tr := range truth {
-		if tr.StatusCode == 0 || tr.StatusCode == 200 {
+		// A gRPC record has no status_code; a rejected one (status
+		// RESOURCE_EXHAUSTED) has none either, and was never served.
+		if !tr.Rejected && !tr.Cancelled && (tr.StatusCode == 0 || tr.StatusCode == 200) {
 			service = append(service, tr.ServiceTimeNS)
 		}
 	}

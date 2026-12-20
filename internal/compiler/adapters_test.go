@@ -52,6 +52,7 @@ func TestAdaptersBlockLowersToOptions(t *testing.T) {
     defaultTimeout: 30s
     maxBody: 10485760
     maxConnsPerHost: 64
+    idleConnTimeout: 30s
     tls:
       caFile: ca.pem
       minVersion: "1.3"
@@ -79,7 +80,7 @@ func TestAdaptersBlockLowersToOptions(t *testing.T) {
 	}
 	want := map[string]map[string]string{
 		"http": {"http2": "false", "proxy": "http://proxy.internal:3128", "default_timeout": "30s", "max_body": "10485760",
-			"max_conns_per_host": "64", "tls.ca_file": "ca.pem", "tls.min_version": "1.3",
+			"max_conns_per_host": "64", "idle_conn_timeout": "30s", "tls.ca_file": "ca.pem", "tls.min_version": "1.3",
 			"tls.hosts.api.example.com.server_name": "internal.example", "tls.hosts.api.example.com.cert_file": "c.pem", "tls.hosts.api.example.com.key_file": "k.pem"},
 		"grpc":  {"conns_per_target": "8", "default_timeout": "5s", "protoset": "a.binpb,b.binpb", "tls": "true"},
 		"kafka": {"brokers": "b1:9092,b2:9092", "sasl.mechanism": "SCRAM-SHA-512", "sasl.username": "load", "sasl.password": "secret://env/KAFKA_PASSWORD"},

@@ -71,3 +71,12 @@ func SocketErrorClass(class string) bool {
 	}
 	return false
 }
+
+// SentOps is the requests that left the generator: ops.total less those
+// that failed on the generator's side (error class generator_fault, such
+// as no free file descriptor or local port), which never reached the
+// target. Achieved and sent rates count these, not ops.total.
+func SentOps(counters map[string]uint64) uint64 {
+	total := counters["ops.total"]
+	return total - min(counters["ops.failed."+ClassGeneratorFault], total)
+}

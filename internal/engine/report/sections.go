@@ -25,7 +25,7 @@ func timeCharts(ev *Evidence, tl *timeline, cs *chartSet, steps []stepStat, all 
 	out = append(out, chartCard{ID: "throughput", Title: "Throughput",
 		Desc: "Requests and failed requests per second.",
 		SVG: cs.time(timeSpec{ID: "throughput-svg", Label: "Throughput over time", Size: sizeFull, Kind: yRate, Series: []tseries{
-			{Name: "requests/s", Slot: 1, Values: tl.rate("ops.total")},
+			{Name: "requests/s", Slot: 1, Values: tl.sentRate()},
 			{Name: "errors/s", Slot: 2, Values: tl.rate("ops.failed")},
 		}})})
 	if all != nil {
@@ -181,7 +181,7 @@ func loadStack(ev *Evidence, tl *timeline, cs *chartSet, steps []stepStat) ([]ch
 		series    []tseries
 	}{
 		{"conc", "Concurrency", yCount, conc},
-		{"conc-rps", "Throughput (requests/s)", yRate, []tseries{{Name: "requests/s", Slot: 1, Values: tl.rate("ops.total")}}},
+		{"conc-rps", "Throughput (requests/s)", yRate, []tseries{{Name: "requests/s", Slot: 1, Values: tl.sentRate()}}},
 	}
 	if len(steps) > 0 {
 		rows = append(rows, struct {
@@ -526,8 +526,9 @@ type correctness struct {
 	TrustText         []string
 	Open, Closed      bool
 	Arrivals          []barRow
-	Lag, Queue        []metaItem
+	Lag, Queue, Wake  []metaItem
 	LagMeter          *meter
+	WakeMeter         *meter
 	Causes            []barRow
 	Charts            []chartCard
 }
@@ -544,7 +545,8 @@ func correctnessView(ev *Evidence, tl *timeline, cs *chartSet) correctness {
 	k.Closed = c["vu_iterations"] > 0
 	k.Trust, k.TrustTitle, k.TrustText = trustVerdict(ev.Report.Validity)
 	k.Arrivals = arrivalRows(c)
-	k.Lag, k.LagMeter = lagStats(ev)
+	k.Lag, k.LagMeter = gateStats(ev, schedulerLag, "p99_scheduler_lag")
+	k.Wake, k.WakeMeter = gateStats(ev, wakeDelay, "p99_wake_delay")
 	if h := ev.Histograms[queueWait]; h != nil && h.TotalCount() > 0 {
 		k.Queue = []metaItem{{Label: "p50", Value: pctl(h, 50)}, {Label: "p99", Value: pctl(h, 99)}, {Label: "max", Value: fmtMs(float64(h.Max()))}}
 	}
@@ -619,10 +621,10 @@ func arrivalRows(c map[string]uint64) []barRow {
 	return out
 }
 
-// lagStats are the scheduler-lag percentiles and, when a p99 lag gate is
-// declared, a meter of p99 against it.
-func lagStats(ev *Evidence) ([]metaItem, *meter) {
-	h := ev.Histograms[schedulerLag]
+// gateStats are a generator series' percentiles (scheduler lag, wake
+// delay) and, when its p99 gate is declared, a meter of p99 against it.
+func gateStats(ev *Evidence, series, signal string) ([]metaItem, *meter) {
+	h := ev.Histograms[series]
 	if h == nil || h.TotalCount() == 0 {
 		return nil, nil
 	}
@@ -630,7 +632,7 @@ func lagStats(ev *Evidence) ([]metaItem, *meter) {
 	var m *meter
 	for i := range ev.Report.Validity {
 		r := &ev.Report.Validity[i]
-		if r.GetSignal() == "p99_scheduler_lag" && r.GetLimit() > 0 {
+		if r.GetSignal() == signal && r.GetLimit() > 0 {
 			p99 := float64(h.ValueAtPercentile(99))
 			m = &meter{Pct: math.Min(100, 100*p99/r.GetLimit()), Class: "ok"}
 			if !r.GetPassed() {
@@ -644,7 +646,7 @@ func lagStats(ev *Evidence) ([]metaItem, *meter) {
 	return stats, m
 }
 
-// generatorCharts are scheduler lag and queue wait over time, and missed
+// generatorCharts are scheduler lag, queue wait and wake delay over time, and missed
 // and dropped arrivals over time when there were any.
 func generatorCharts(ev *Evidence, tl *timeline, cs *chartSet) []chartCard {
 	if tl.len() < 2 {
@@ -652,13 +654,16 @@ func generatorCharts(ev *Evidence, tl *timeline, cs *chartSet) []chartCard {
 	}
 	c := ev.Counters
 	var out []chartCard
-	if ev.Histograms[schedulerLag] != nil || ev.Histograms[queueWait] != nil {
+	if ev.Histograms[schedulerLag] != nil || ev.Histograms[queueWait] != nil || ev.Histograms[wakeDelay] != nil {
 		var ss []tseries
 		if ev.Histograms[schedulerLag] != nil {
 			ss = append(ss, tseries{Name: "scheduler lag p99", Slot: 1, Values: tl.pct(tl.histKey(schedulerLag), 99)})
 		}
 		if ev.Histograms[queueWait] != nil {
 			ss = append(ss, tseries{Name: "queue wait p99", Slot: 2, Values: tl.pct(tl.histKey(queueWait), 99)})
+		}
+		if ev.Histograms[wakeDelay] != nil {
+			ss = append(ss, tseries{Name: "wake delay p99", Slot: 3, Values: tl.pct(tl.histKey(wakeDelay), 99)})
 		}
 		var refs []refLine
 		for i := range ev.Report.Validity {
@@ -670,8 +675,8 @@ func generatorCharts(ev *Evidence, tl *timeline, cs *chartSet) []chartCard {
 				refs = append(refs, refLine{Y: r.GetLimit() / 1e6, Label: "queue wait gate " + fmtMs(r.GetLimit())})
 			}
 		}
-		out = append(out, chartCard{ID: "lag", Title: "Scheduler lag and queue wait",
-			Desc: "How late arrivals left the scheduler, and how long they queued for an executor (p99 per interval).",
+		out = append(out, chartCard{ID: "lag", Title: "Generator delays",
+			Desc: "How late arrivals left the scheduler, how long they queued for an executor, and how late the generator ran after a wake-up was due (p99 per interval).",
 			SVG:  cs.time(timeSpec{ID: "lag-svg", Label: "Scheduler lag over time", Size: sizeFull, Kind: yMs, Series: ss, Limits: refs})})
 	}
 	if c["missed"]+c["dropped"] > 0 {
