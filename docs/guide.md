@@ -1017,10 +1017,43 @@ aborts it. `--gate`, `--html`, `--apdex-t` and `--out` apply to the merged evide
 `--out` must be empty or new unless `--force` replaces an earlier run's
 evidence there, as in `run`, and is checked before the run starts. The
 auth secret must be at least 32 bytes. Controller state is in memory: a
-controller restart loses the run, except a strict execution started with
-`--resume` (see [strict executions](strict-execution.md#controller-restart---resume)).
-`controller --resume` without `--execution-id` is refused, because a
-legacy run keeps no journal of which worker holds which slot.
+controller restart loses the run, unless it was started with `--resume`
+(strict executions: see [strict executions](strict-execution.md#controller-restart---resume);
+other runs: below).
+
+`controller --resume --evidence-id ID` (without `--execution-id`) makes a
+run survive a controller restart (ADR-032). The run keeps a small journal
+under `<evidence-dir>/<ID>/journal/`: the plan digest and every option the
+verdict depends on (`open.json`), the start instant and the started roster
+with each worker's fencing token (`start.json`, written before any worker
+is told to start), the run state (paused, interrupted, aborted), each
+controller outage, and a receipt beside every stored bundle. Start the
+controller again with the same `--evidence-id`, `--evidence-dir`,
+`--secret`, plan and options and it carries on: workers keep their load
+through the outage until the hard end and its graceful stop (they wait out an outage of up to the
+hard end plus 10 minutes), reconnect, and upload; uploads made before the
+outage count. The verdict records `controller_outage_seconds` and
+`fleet.json` `controller_outages` and `"resumable": true`. A restart with
+another plan, options, build or secret, or of a run that never started,
+finished or was aborted, is refused (exit 3); so is an `--evidence-id`
+whose directory has no journal. The price: a resumable run never hands a
+started slot to another worker. Every slot must be held at the start; a
+worker that registers after it, spares included, is told `run is started`
+(a spare exits 0); and a worker lost after the start is not failed over,
+its slot is missing (`missing_worker_evidence`, and `lost_load_share` is
+stated). A worker whose lease lapsed while the controller stayed up (a
+network partition between the two, not the target) keeps its load too:
+when it reaches the controller again it renews its lease at its own
+fencing token and uploads, and its slot counts. A slot that never
+uploads may therefore have sent its whole share, so the run is invalid
+(`autonomous_slot_unaccounted`, with the slots under `fleet.json`
+`autonomous_unaccounted_slots`) whatever `--max-lost-share` says; strict
+executions with `--resume` are judged the same way, and `collect` agrees.
+A controller that resumes with `--auto` waits for uploads at least the
+lease TTL plus 10 seconds after it is back, even past `--finish-grace`
+(never past the workers' own upload window). The same build must resume
+a run: a binary that does not report its build is refused. `typhon local`
+and `controller serve` do not resume runs.
 
 After the hard end and the graceful stop the controller waits
 `--finish-grace` for the uploads (default 2 minutes plus 250 ms per
@@ -1075,7 +1108,13 @@ worker would refuse its shard.
 `provision --min-workers K` and `--spare-workers k` render a quorum start
 and standby worker pods (see [Lost workers, quorum and
 spares](#lost-workers-quorum-and-spares)); with `--min-workers` the worker
-pods are sized for a K-way share. Neither works with `--strict`.
+pods are sized for a K-way share. With `--strict`, `--min-workers` seals
+the fleet before the workers prepare and spares only fill a slot before the
+start. `provision --max-lost-share F` passes the tolerance to the
+controller, and `--prepare-timeout` a strict quorum's preparation bound. A
+strict render with spares, a quorum or `--max-lost-share` runs every worker
+pod with `--spare` and lets the worker Job outlive a failed pod, so one lost
+pod does not stop the rest of the fleet.
 
 Only the controller pod holds the secret. Worker pods hold a join token,
 which can do nothing but register workers of this one run; each pod
@@ -1234,13 +1273,27 @@ large fleets, on `controller`, `local` and (the last two) `provision`:
   rows), so the target still sees the full load from fewer generators.
   The verdict records `workers_started` and `fleet.json` `quorum`. Size
   each worker to carry the plan divided by K. Workers of an older build
-  are refused while a quorum start is possible. Not with `--execution-id`.
+  are refused while a quorum start is possible. With `--execution-id` the
+  controller seals the fleet first: the workers register but do not
+  prepare; when every slot is held, or the register timeout passes with at
+  least K, it writes `fleet-seal.json` (the started slot count and roster,
+  with new fencing tokens) and only then tells each sealed worker its
+  share. They prepare once, within `--prepare-timeout` (5m; each sealed
+  worker is told to wait that long plus the start lead and a minute for
+  its start, so a longer value works), and the run starts with exactly
+  the sealed roster. Fewer than K, or a sealed worker
+  that does not prepare, aborts the run before any load (exit 3). In
+  interactive mode type `seal`, then `start` (see [strict
+  executions](strict-execution.md#strict-quorum---min-workers)).
 - **Spare workers**: `worker --spare` keeps retrying registration until a
   slot fails over, takes it over as soon as the lease lapses, and exits 0
   when the run ends without it. `local --spare-workers k` and `provision
   --spare-workers k` start k of them. A takeover is still a failover in the
-  verdict, so pair spares with `--max-lost-share`. Not with
-  `--execution-id`.
+  verdict, so pair spares with `--max-lost-share`. In a strict execution
+  or a resumable run (`controller --resume`) a spare only takes a slot
+  before the start (a free one, or one whose holder's lease lapsed; before
+  the seal in a strict quorum), since such a run never hands a started slot
+  on; once the run starts it exits 0.
 
 Each worker is also judged on its own against the generator-health gates,
 so one saturated worker cannot hide in the merged numbers. A worker that
@@ -1288,12 +1341,14 @@ on every other. `--wait` waits for the verdict and exits with its code.
 <run-id>` cancels one (the admin token, or the run's operator token). The
 run's dashboard is at `/runs/<run-id>/`.
 
-Admission is refused, never queued, past `--max-runs` (16) runs in
-progress, `--max-workers-per-run` (1000), or the budgets: each run
-reserves its upload buffers (`--max-concurrent-uploads`, default 2, times
-`--max-upload-mib`), 64 MiB for its merge and 256 KiB per worker from
-`--memory-budget-mib` (8192), and, with `--evidence-budget-mib`, workers
-times `--max-upload-mib` of evidence. Finished runs stay listed for
+A run does not fit past `--max-runs` (16) runs in progress, past its
+team's quota, or past the budgets: each run reserves its upload buffers
+(`--max-concurrent-uploads`, default 2, times `--max-upload-mib`), 64 MiB
+for its merge and 256 KiB per worker from `--memory-budget-mib` (8192),
+and, with `--evidence-budget-mib`, workers times `--max-upload-mib` of
+evidence. By default a run that does not fit is refused (exit 3). A run
+over `--max-workers-per-run` (1000), or one that could never fit a whole
+budget or its team's quota, is always refused at once. Finished runs stay listed for
 `--retain-for` (24h), at most `--retain-finished` (100); their evidence
 stays on disk. `/metrics` has `typhon_serve_*` gauges and each listed run's
 controller gauges with a `run` label; because it names every team's runs
@@ -1301,9 +1356,80 @@ it needs a bearer token, the admin token or `--metrics-token` (or
 `TYPHON_METRICS_TOKEN`) for a Prometheus scrape. A run's
 `/runs/<run-id>/metrics` and `/runs/<run-id>/api/status` need that run's
 viewer or operator token (or the admin token); an unknown run gets the
-same 401 as a bad token, so run ids cannot be probed. SIGTERM cancels the runs in progress
-(a started run is finished partially, invalid). `serve` does not resume
-runs after a restart.
+same 401 as a bad token, so run ids cannot be probed. A worker call with a
+forged token gets the same `bad token` answer whether its run is active,
+queued or unknown. SIGTERM ends the
+queued runs and cancels the runs in progress (a started run is finished
+partially, invalid). `serve` does not resume runs after a restart.
+
+#### Queueing and team quotas
+
+With `--max-queued N` (default 0, off) a run that does not fit now waits
+in a queue of at most N runs instead of being refused, for at most
+`--queue-timeout` (1h; `submit --queue-timeout` may ask for less).
+`submit --no-queue` refuses it instead.
+
+```bash
+typhon controller serve --evidence-dir /evidence --max-runs 4 \
+  --max-queued 20 --queue-timeout 2h --quota-file quotas.yaml
+typhon controller submit checkout.yaml users.csv --workers 20 --team payments --wait-admitted
+```
+
+A queued run is listed in phase `queued` (`controller runs` shows its
+expected place, what it waits for, `runs`, `memory`, `evidence` or
+`team_quota`, and when it times out). It already has its run id, evidence
+id and tokens, whose lifetime covers the queue wait, but no evidence
+directory, strict claim or reservation: those are taken when it leaves the
+queue, and its `--register-timeout` counts from then. Workers started for
+a queued run are told `run is queued` and ask again about every second
+until it is admitted (a spare waits the same way); `submit --wait-admitted`
+instead returns once the run is admitted (exit 0) so the workers can be
+started after, or exits 3 if it left the queue unadmitted (against a
+controller older than the queue it returns once the run is past
+`queued`).
+
+Each team's runs leave the queue in the order they were submitted.
+Between teams, the team with the fewest runs in progress for its weight
+goes first. A run that the memory or evidence budget keeps out when its
+turn comes is never overtaken: until it is admitted no run submitted
+after it is, whatever its team's share, so a large run is not starved by
+small ones. A run that `--max-runs` holds waits like every other, and when
+a run ends the fair order picks the next. A run that only its own team's
+quota keeps out holds up only its team. A queued run ends unadmitted (phase `aborted`, no
+verdict, `submit --wait` exits 3) at its queue timeout (`queue timeout:
+waited 1h0m0s for memory`), when it is cancelled (`cancelled while
+queued`), or when the controller stops. A strict execution is checked
+against the evidence volume when it is submitted and claimed when it
+leaves the queue; if its directory appeared meanwhile it ends `failed`
+rather than run twice; one that ended in the queue (cancelled or timed
+out) claimed nothing and may be submitted again. The queue is in memory:
+a controller that restarts loses it.
+
+`--quota-file` holds per-team quotas, read strictly (an unknown key, a
+value that is not a whole number of at least 0, a quoted number, an empty
+value, more than one YAML document, or a file that sets no `default` and
+lists no team, such as an empty one, is an error, so a file caught half
+rewritten never lifts the quotas) and reloaded on SIGHUP (a file that does not load keeps the quotas
+in force and logs `serve.quotas_reload_failed`):
+
+<!-- fragment -->
+```yaml
+default: {max_runs: 2, max_workers: 200, memory_mib: 2048, evidence_mib: 20480, max_queued: 5}
+teams:
+  payments: {max_runs: 4, max_workers: 1000, weight: 2}
+  search: {max_runs: 0}
+```
+
+`max_runs`, `max_workers` (worker slots), `memory_mib` and
+`evidence_mib` (the reservations above) hold a team's runs in progress;
+`max_queued` its queued runs; `weight` (default 1) its fair share. An
+omitted limit is unlimited and 0 allows none. `default` applies to every
+unlisted team on its own, and to runs submitted without `--team`. A
+lowered quota never touches runs in progress; a queued run the new quotas
+could never admit ends (`quotas reloaded: ...`). The team is the label the
+submitter sets: anyone with the admin token can submit as any team, so
+quotas share capacity between trusted callers and are not a security
+boundary.
 
 ## Running at enterprise scale
 

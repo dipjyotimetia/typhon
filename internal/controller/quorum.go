@@ -92,22 +92,11 @@ func (m *Manager) quorumRebind(runID string) error {
 
 // startFrameLocked is w's StartScenario: the shared start, the hard end,
 // the fleet's arrival budget and, after a quorum start re-sharded the
-// plan, w's binding.
+// plan or a strict quorum sealed its fleet, w's binding.
 func (m *Manager) startFrameLocked(w *workerState, at time.Time) *workerv0.SessionFrame {
 	f := startFrame(w.scenario, at, m.hardEnd, m.budget)
-	if m.rebound && w.bound {
-		f.GetScenarioCommand().GetStart().Binding = &workerv0.RunBinding{
-			RunId:             m.runID,
-			PlanContentDigest: append([]byte(nil), m.digest...),
-			ScenarioIndex:     w.scenario,
-			ShardId:           w.shard,
-			ShardCount:        w.count,
-			ScenarioIndices:   append([]uint32(nil), w.scenarios...),
-			VuShardId:         w.vuShard,
-			VuShardCount:      w.vuCount,
-			DataShardId:       w.dataShard,
-			DataShardCount:    w.dataCount,
-		}
+	if (m.rebound || m.sealed != nil) && w.bound {
+		f.GetScenarioCommand().GetStart().Binding = m.shardBindingLocked(w)
 	}
 	return f
 }

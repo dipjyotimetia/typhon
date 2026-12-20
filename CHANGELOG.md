@@ -7,6 +7,153 @@ All notable changes to Typhon are listed here. The format follows
 
 ## Unreleased
 
+### Upgrade notes
+
+- `controller serve` refusals change reason for a run that could never fit
+  a whole budget: `never_fits` instead of `memory` or `evidence` (the
+  message says so). Without `--max-queued` or `--quota-file` admission is
+  otherwise unchanged.
+- A run with `controller --resume` (strict or not) no longer hands a
+  started slot to another worker: a worker lost mid-run is a missing slot,
+  not a failover, and a spare only fills a slot before the start
+  (ADR-032). A strict `admission.json` gains `secret_check`; older readers
+  ignore it.
+- With `controller --resume` (strict or not) a started slot that never
+  uploads makes the run invalid (`autonomous_slot_unaccounted`) whatever
+  `--max-lost-share` says: its worker keeps its load through an outage or
+  a partition, so the slot may have sent its whole share. fleet.json gains
+  `autonomous_unaccounted_slots`; a strict `admission.json` gains
+  `"resumable": true` (older readers ignore it) and `collect` refuses a
+  pass or fail of such an execution with a missing slot. A resume by a
+  binary that does not report its build is refused.
+- `controller serve --quota-file`: a file that sets no `default` and lists
+  no team (an empty or comment-only file, a bare `---`), a file of more
+  than one YAML document and a quoted `weight` are now errors (refused at
+  start, ignored with an error on SIGHUP) instead of lifting quotas.
+
+- A strict execution started with `--min-workers` below `--workers` refuses
+  workers built before this release at Register (they cannot defer their
+  preparation to the fleet seal); without `--min-workers` nothing changes
+  for them.
+- `typhon collect` of an earlier release calls a strict quorum that started
+  with fewer slots than planned invalid (exit 2): its `final.json` covers
+  the sealed slot count. Collect such executions with this release.
+- In a strict execution, a worker that registers after the start is now
+  told `run is started: ...` (FailedPrecondition, as before), which a
+  `worker --spare` takes as the end of its wait (exit 0).
+
+### Added
+
+- Legacy resume (ADR-032): `controller --resume --evidence-id ID` without
+  `--execution-id` makes a run survive a controller restart. The run keeps
+  a journal under `<evidence-dir>/<ID>/journal/` (options, start instant,
+  roster with fencing tokens, run state, upload receipts); a controller
+  started again with the same flags resumes it, and the verdict records
+  `controller_outage_seconds` and fleet.json `"resumable": true`. A restart
+  with another plan, options, build or secret, or of a run that never
+  started, finished or was aborted, is refused (exit 3). New flag
+  `controller --evidence-id`. `provision --resume` now works without
+  `--strict` (it needs an evidence claim, prints the generated evidence id
+  and runs every worker with `--spare`).
+
+- Strict quorum (ADR-031): `controller --execution-id --min-workers K`,
+  `controller submit --execution-id --min-workers K` and `provision --strict
+  --min-workers K` seal the fleet before the workers prepare. The
+  controller writes `fleet-seal.json` (started slot count and roster with
+  new fencing tokens) when every slot is held or the register timeout
+  passes with at least K, then the sealed workers prepare once for their
+  re-sharded share within `--prepare-timeout` (new, default 5m; also on
+  `controller submit` and `provision`) and the start intent must name
+  exactly the sealed roster. Interactive controllers gain a `seal`
+  command. `collect` and `--resume` understand sealed executions.
+- `controller serve` queueing and team quotas (ADR-033). `--max-queued N`
+  (default 0, off) lets a run that does not fit wait in a queue for at most
+  `--queue-timeout` (1h) instead of being refused; each team's runs leave
+  in submission order, teams share by weight, and a run the controller's
+  own limits keep out is never overtaken. `--quota-file` (YAML, strict,
+  reloaded on SIGHUP) sets per-team `max_runs`, `max_workers`,
+  `memory_mib`, `evidence_mib`, `max_queued` and `weight`. A run that could
+  never fit a whole budget or its team's quota is refused at once
+  (`never_fits`, `team_quota`). `controller submit` gains `--no-queue`,
+  `--queue-timeout` and `--wait-admitted`; `controller runs` shows a queued
+  run's place, what it waits for and its timeout. New metrics
+  (`typhon_serve_runs_queued`, `typhon_serve_queue_*`,
+  `typhon_serve_team_*`, refusal reasons `queue_full`, `team_queue_full`,
+  `team_quota`, `never_fits`) and events (`serve.run_queued`,
+  `serve.run_dequeued`, `serve.queue_expired`, `serve.run_open_failed`,
+  `serve.quotas_reloaded`, `serve.quotas_reload_failed`,
+  `worker.run_queued`). A worker started for a queued run asks again about
+  every second until the run is admitted. What opening a run would refuse
+  about its plan (`--max-vu`, `--max-duration`, an absolute hard end) and
+  a strict execution already on the evidence volume are refused at
+  submission, not after a wait in the queue.
+- Strict spares: `worker --spare` and `provision --strict --spare-workers k`
+  now work with strict executions; a spare only takes a slot before the
+  start (before the seal in a quorum) and exits 0 once the run starts.
+- `provision --max-lost-share F` passes the tolerance to the controller. A
+  strict render with spares, a quorum or a tolerance runs every worker pod
+  with `--spare` and gives the worker Job the legacy retry shape, so one
+  failed pod no longer fails the Job and stops the rest of the fleet.
+- worker.v0 (additive): `RegisterRequest.accepts_sealed_prepare`,
+  `RegisterResponse.prepare_on_seal`, `PrepareScenario`,
+  `ScenarioCommand.prepare`, `HeartbeatAck.prepare`, and for `controller
+  serve` queueing `CreateRunRequest.no_queue`, `queue_timeout_nano`,
+  `prepare_timeout_nano` and `RunSummary.admitted_unix_nano`,
+  `queue_position`, `queue_reason`, `queue_deadline_unix_nano`, and
+  `PrepareScenario.preparation_timeout_nano`.
+
+### Fixed
+
+- A strict `--resume` keeps the run state: a paused execution resumes
+  paused (and stays invalid for the pause), an interrupted one stays
+  interrupted, one stopped for a lost worker stays stopped, and an aborted
+  one is not resumed (`run-state.json`).
+- A strict `--resume` with another `--secret` is refused (exit 3) instead
+  of turning every slot into a missing one.
+
+- A worker registering on a failed run is refused (`run is failed`), so a
+  spare ends instead of waiting.
+- A strict `--resume` refuses an outage record (`resume-NNN.json`) it
+  cannot read or that belongs to another execution, instead of dropping it
+  from `controller_outage_seconds`.
+- `controller serve` refuses a strict execution id it already ran
+  (AlreadyExists) instead of dropping the finished run's listing for a run
+  that cannot open.
+- A cancelled hosted run waits for its uploads on the Host's clock and poll
+  ticker.
+- A worker with autonomy (`--resume`, strict or not) no longer loses its
+  slot's evidence when a controller outage spans the hard end: its lapsed
+  lease no longer cuts the graceful stop.
+- A worker with autonomy whose engine returns after the hard end and
+  graceful stop with its lease lapsed keeps its evidence and retries the
+  upload for its whole upload window, instead of reporting a lost lease.
+- With `--resume`, a worker whose lease lapsed while the controller stayed
+  up (a partition) renews it at its own fencing token when it reaches the
+  controller again and uploads; before, it was refused and the run could
+  pass within `--max-lost-share` while the target took the slot's load.
+  Drivers keep waiting for such a slot until the deadline.
+- A controller resumed with `--auto` after the deadline and the finish
+  grace waits for uploads at least the lease TTL plus 10 s, so workers
+  still retrying are not cut off.
+- A strict quorum's worker no longer dies when the seal lands between a
+  heartbeat and its lease renewal (its renewal used the pre-seal token and
+  the sealed execution was lost).
+- `--prepare-timeout` above 5 minutes works: the sealed workers are told
+  the bound (they gave up after 5 minutes before).
+- A strict (or resumable) worker can no longer upload before the start; a
+  seal refuses an execution with stored evidence.
+- A Start that fails after a resumable run journaled its start says the run
+  can never start (abort it) instead of looking retryable.
+- The evidence root is synced after a run directory is created, and a
+  resumable run syncs a stored bundle before taking the commit lock.
+- `controller serve`: a run that the memory or evidence budget keeps out is
+  no longer overtaken by later runs of teams with fewer runs in progress;
+  a data race on a hosted run's evidence id is gone; a strict execution
+  cancelled or timed out in the queue may be submitted again; `submit
+  --wait-admitted` works against a controller older than the queue; and a
+  forged worker token gets the same `bad token` answer whether its run is
+  active or unknown, so active run ids cannot be probed.
+
 ## [0.1.0] - 2026-12-20
 
 First public release.

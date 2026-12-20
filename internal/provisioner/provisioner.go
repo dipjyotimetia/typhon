@@ -77,16 +77,25 @@ type RenderInput struct {
 	Workers   int
 	// MinWorkers, when set, is passed to the controller as --min-workers
 	// (quorum start, ADR-025), and the worker pods are sized for it: a
-	// quorum of K workers each carries N/K of its N-way share. Not with a
-	// strict execution.
+	// quorum of K workers each carries N/K of its N-way share. A strict
+	// execution then seals its fleet before preparation (ADR-031).
 	MinWorkers int
 	// SpareWorkers renders this many worker pods beyond the slots (N+k):
 	// the worker Job runs Workers+SpareWorkers pods, every one with
 	// worker --spare, so the pods that do not get a slot wait and take
 	// over a failed slot as soon as its lease lapses, and exit 0 when the
-	// run ends without them. Not with a strict execution.
+	// run ends without them. In a strict execution a spare only takes a
+	// slot before the start (before the seal, for a strict quorum).
 	SpareWorkers int
-	Plan         *planv0.Plan
+	// MaxLostShare, when non-zero, is passed to the controller as
+	// --max-lost-share (ADR-024). A strict execution with it renders its
+	// worker Job so that one lost pod does not fail the Job (see
+	// strictTolerant).
+	MaxLostShare float64
+	// PrepareTimeout, when non-zero, is passed to the controller as
+	// --prepare-timeout (a strict quorum's sealed workers' preparation).
+	PrepareTimeout time.Duration
+	Plan           *planv0.Plan
 	// Scenarios are the files the plan was compiled from. They ship in a
 	// ConfigMap so the controller and every worker compile the same plan.
 	Scenarios []ScenarioFile
@@ -183,11 +192,19 @@ type RenderInput struct {
 	// image pinned by digest and refuses a shared EvidenceClaim and the
 	// correlator.
 	ExecutionID string
-	// ControllerResume (strict only) runs the controller with --resume and
-	// lets its Job start a new pod after a failure (backoff 3, node
-	// disruptions not counted), which resumes the execution from the
-	// journal on the evidence claim.
+	// ControllerResume runs the controller with --resume and lets its Job
+	// start a new pod after a failure (backoff 3, node disruptions not
+	// counted), which resumes the run from the journal on the evidence
+	// claim. Without an ExecutionID it needs EvidenceID and an evidence
+	// claim (EvidenceClaim or EvidenceSize), and every worker runs with
+	// --spare: a resumable run grants no slot after its start, so a worker
+	// pod started again then exits 0 (ADR-032).
 	ControllerResume bool
+	// EvidenceID names a resumable legacy run's evidence directory
+	// (controller --evidence-id); the controller pods that resume the run
+	// find its journal by it. Only with ControllerResume and no
+	// ExecutionID.
+	EvidenceID string
 	// Warnings are the caller's own warnings about the run, reported
 	// first in Manifest.Warnings.
 	Warnings []string
@@ -400,11 +417,19 @@ func validateInput(in RenderInput) error {
 	if in.MinWorkers < 0 || in.MinWorkers > max(in.Workers, 1) || in.SpareWorkers < 0 {
 		return errors.New("provisioner: min workers must be between 0 and the worker count, spare workers 0 or more")
 	}
-	if in.ExecutionID != "" && (in.SpareWorkers > 0 || (in.MinWorkers > 0 && in.MinWorkers < max(in.Workers, 1))) {
-		return errors.New("provisioner: a strict execution starts with every slot and never hands a started slot on; --min-workers and --spare-workers are not supported with --strict")
+	if !(in.MaxLostShare >= 0 && in.MaxLostShare < 1) || in.PrepareTimeout < 0 {
+		return errors.New("provisioner: max lost share must be at least 0 and under 1, prepare timeout not negative")
+	}
+	if in.EvidenceID != "" && (!in.ControllerResume || in.ExecutionID != "") {
+		return errors.New("provisioner: an evidence id is only for a resumable legacy run (controller resume without an execution id)")
 	}
 	if in.ControllerResume && in.ExecutionID == "" {
-		return errors.New("provisioner: controller resume needs a strict execution (--strict or --execution-id)")
+		if in.EvidenceID == "" {
+			return errors.New("provisioner: controller resume without an execution id needs an evidence id")
+		}
+		if in.EvidenceClaim == "" && in.EvidenceSize == "" {
+			return errors.New("provisioner: --resume keeps the run's journal on the evidence volume; set --evidence-claim or --evidence-size (a new controller pod would find an emptyDir empty)")
+		}
 	}
 	if strings.TrimSpace(in.Image) == "" {
 		return errors.New("provisioner: image is required")
@@ -601,6 +626,12 @@ func (r *run) controllerWiring(evidenceVol volume, tlsSecret string) wiring {
 	if r.in.MaxArrivals > 0 {
 		w.args = append(w.args, "--max-arrivals", strconv.FormatUint(r.in.MaxArrivals, 10))
 	}
+	if r.in.MaxLostShare > 0 {
+		w.args = append(w.args, "--max-lost-share", strconv.FormatFloat(r.in.MaxLostShare, 'g', -1, 64))
+	}
+	if r.in.PrepareTimeout > 0 {
+		w.args = append(w.args, "--prepare-timeout", r.in.PrepareTimeout.String())
+	}
 	if r.in.AllowHighLoad {
 		w.args = append(w.args, "--allow-high-load")
 	}
@@ -609,6 +640,8 @@ func (r *run) controllerWiring(evidenceVol volume, tlsSecret string) wiring {
 		if r.in.ControllerResume {
 			w.args = append(w.args, "--resume")
 		}
+	} else if r.in.ControllerResume {
+		w.args = append(w.args, "--resume", "--evidence-id", r.in.EvidenceID)
 	}
 	w.args = append(w.args, r.logArgs()...)
 	if tlsSecret != "" {
@@ -642,9 +675,13 @@ func (r *run) workerWiring(tlsSecret string) wiring {
 	if r.in.ExecutionID != "" {
 		w.args = append(w.args, "--execution-id", r.in.ExecutionID)
 	}
-	if r.in.SpareWorkers > 0 {
+	if r.in.SpareWorkers > 0 || r.strictTolerant() || (r.in.ControllerResume && r.in.ExecutionID == "") {
 		// Any pod may end up a spare: whichever registers after the slots
-		// are full waits for one to fail over.
+		// are full waits for one to fail over. In a strict execution that
+		// tolerates a lost pod, a pod the Job starts again after the start
+		// (or after a strict quorum's seal) is refused a slot and exits 0
+		// as an unused spare instead of failing the Job. A resumable
+		// legacy run grants no slot after its start either.
 		w.args = append(w.args, "--spare")
 	}
 	w.args = append(w.args, r.logArgs()...)
@@ -714,8 +751,8 @@ func (r *run) controllerJob(w wiring) object {
 	readiness, liveness := controllerProbes()
 	backoff := 0
 	var failurePolicy *podFailurePolicy
-	if r.in.ControllerResume && r.in.ExecutionID != "" {
-		// A new controller pod resumes the execution from its journal.
+	if r.in.ControllerResume {
+		// A new controller pod resumes the run from its journal.
 		// Exit codes 1 and 2 are verdicts, 3 a tool error: none of them
 		// is retried; only a crash or a lost node starts a new pod.
 		backoff = 3
@@ -756,6 +793,22 @@ func (r *run) controllerJob(w wiring) object {
 	}
 }
 
+// strictTolerant reports whether a strict execution's worker Job must
+// survive a lost pod: with spares, a quorum or a lost-share tolerance.
+// With backoffLimit 0 one failed pod fails the Job and Kubernetes stops
+// every other worker of the fleet, which a tolerance (ADR-024) or a quorum
+// (ADR-031) is meant to survive. Such a Job keeps the legacy shape
+// (backoff per slot, node disruptions not counted), and every pod runs
+// with worker --spare, so a pod started again after the start is refused
+// a slot and exits 0.
+func (r *run) strictTolerant() bool {
+	if r.in.ExecutionID == "" {
+		return false
+	}
+	quorum := r.in.MinWorkers > 0 && r.in.MinWorkers < r.res.Replicas
+	return r.in.SpareWorkers > 0 || quorum || r.in.MaxLostShare > 0
+}
+
 func (r *run) workerJob(w wiring) object {
 	// A pod lost to a node drain or preemption is replaced without using up
 	// the backoff budget meant for crashes.
@@ -765,7 +818,7 @@ func (r *run) workerJob(w wiring) object {
 		Action:          "Ignore",
 		OnPodConditions: []podConditionPattern{{Type: "DisruptionTarget"}},
 	}}}
-	if r.in.ExecutionID != "" {
+	if r.in.ExecutionID != "" && !r.strictTolerant() {
 		// A strict execution never replaces a worker: the controller
 		// refuses a started slot to a newcomer and stops the run when a
 		// worker is lost, so a retried pod would only be refused.

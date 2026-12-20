@@ -30,6 +30,7 @@ const (
 	evWorkerReconnected = "worker.reconnected"
 	evWorkerLost        = "worker.lost"
 	evRunQuorum         = "run.quorum_start"
+	evRunSealed         = "run.sealed"
 	evRunRehydrated     = "run.rehydrated"
 	evWorkerAutonomous  = "worker.autonomous"
 	evWorkerFenced      = "worker.fenced"
@@ -46,6 +47,7 @@ const (
 	// Worker-side events.
 	evWorkerRegistering  = "worker.registering"
 	evRegisterRetry      = "worker.register_retry"
+	evRunQueued          = "worker.run_queued"
 	evSpareUnused        = "worker.spare_unused"
 	evSpareWaiting       = "worker.spare_waiting"
 	evSessionReconnect   = "session.reconnecting"
@@ -62,6 +64,7 @@ const (
 	evHeartbeatAck       = "worker.heartbeat_ack"
 	evWorkerSessionEnded = "session.ended"
 	evWorkerPreflight    = "worker.preflight_refused"
+	evWorkerPrepare      = "worker.prepare_received"
 )
 
 // logger is the manager's logger: Options.Logger with component=controller

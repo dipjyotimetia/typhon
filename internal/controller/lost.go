@@ -19,6 +19,12 @@ import (
 // lost windows, divided by the scenario's designed load over the run.
 const LostLoadShare = "lost_load_share"
 
+// AutonomousSlotUnaccounted is the fleet validity signal for the started
+// slots of a resumable run (ADR-032) that have no evidence. Their holders
+// keep their load through a controller outage, so a holder that never
+// uploaded may have sent its whole share: no tolerance covers it.
+const AutonomousSlotUnaccounted = "autonomous_slot_unaccounted"
+
 // lostWindow is a part of one worker slot's load that no evidence covers:
 // elapsed time [From, To) from the shared start.
 type lostWindow struct {

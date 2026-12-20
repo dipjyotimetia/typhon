@@ -134,6 +134,7 @@ func (m *Manager) renewLocked(workerID string, token uint64, now time.Time) (tim
 	if l == nil {
 		return time.Time{}, fmt.Errorf("controller: unknown worker")
 	}
+	m.reopenLocked(workerID, token, now)
 	if l.token != token || l.state != leaseActive || !now.Before(l.expiry) {
 		if l.state == leaseActive && !now.Before(l.expiry) {
 			m.expireLocked(l)
@@ -173,4 +174,47 @@ func (m *Manager) leaseRejection(workerID, runID string, token uint64, now time.
 		return "stale fencing token"
 	}
 	return ""
+}
+
+// reopenLocked renews, at its own fence, the lapsed lease of a started
+// slot's holder in a resumable run (ADR-032 §4). Such a run never hands a
+// started slot on, and its holder keeps its load through an outage
+// (autonomous_until_hard_end): a holder cut off from a controller that
+// stayed up (a partition) still sent its share, so when the partition
+// heals it must be able to reconnect and upload, or the merged result
+// would leave out load the target took. A released lease, another
+// fence, an evicted worker or a run that is no longer collecting
+// evidence is never reopened. It reports whether the lease is live.
+func (m *Manager) reopenLocked(workerID string, token uint64, now time.Time) bool {
+	l := m.leases[workerID]
+	w := m.workers[workerID]
+	if l == nil || w == nil || token == 0 || l.token != token || w.token != token {
+		return false
+	}
+	if l.state == leaseActive && now.Before(l.expiry) {
+		return true
+	}
+	if !m.resume || m.startAt.IsZero() || m.finishing || l.state == leaseReleased {
+		return false
+	}
+	switch m.phase {
+	case PhaseRunning, PhasePaused, PhaseFinalizing:
+	default:
+		return false
+	}
+	if w.evicted || !w.bound || w.slot < 0 || w.slot >= len(m.slots) || m.slots[w.slot].holder != workerID {
+		return false
+	}
+	if l.state == leaseActive {
+		// Past its expiry but not yet marked: log the lapse first.
+		m.expireLocked(l)
+	}
+	l.state = leaseActive
+	l.expiry = now.Add(l.ttl)
+	w.expiry = l.expiry
+	wasLost := m.slots[w.slot].lost
+	m.slots[w.slot].lost = false
+	m.eventLocked(slog.LevelWarn, evWorkerReconnected, "a slot holder whose lease lapsed came back; it keeps its slot and its evidence counts",
+		workerAttr(workerID), slog.Int("slot", w.slot), slog.Uint64("fence", token), slog.Bool("was_lost", wasLost))
+	return true
 }

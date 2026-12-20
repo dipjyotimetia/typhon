@@ -101,7 +101,7 @@ func newController() *cobra.Command {
 	var maxSkew time.Duration
 	var allowHigh bool
 	var maxDur, registerTimeout, finishGrace, apdexT time.Duration
-	var linger time.Duration
+	var linger, prepareTimeout time.Duration
 	var auto bool
 	var leaseTTL time.Duration
 	var joinNonce, htmlPath, outDir string
@@ -112,14 +112,14 @@ func newController() *cobra.Command {
 	var maxLost float64
 	var minWorkers, liveSteps int
 	var resume bool
-	var sharedUploads string
+	var sharedUploads, evidenceID string
 	cmd := &cobra.Command{
 		Use:   "controller <scenario...>",
 		Short: "Serve the worker control API for one run",
 		Long: `Serve the worker control API for one run.
 
-Interactive mode reads commands from stdin: start, pause, resume, abort,
-finish, finish partial, phase.
+Interactive mode reads commands from stdin: seal (strict quorum only),
+start, pause, resume, abort, finish, finish partial, phase.
 
 --auto runs the lifecycle unattended (for CI and Kubernetes): wait for every
 worker slot to register, start, wait for the hard end and all uploads, finish,
@@ -157,7 +157,17 @@ worker gets its new binding with the start), so the target still sees the
 plan's load from fewer generators; the verdict records workers_started and
 fleet.json planned_workers and started_workers. Workers of a build that
 cannot take a binding at start are refused while a quorum start is possible.
-Not available with --execution-id.
+
+With --execution-id, --min-workers K seals the fleet first (ADR-031):
+workers register but do not prepare; when every slot is held, or when
+--register-timeout passes with at least K, the controller writes
+fleet-seal.json (the started slot count and roster, with new fencing tokens)
+and only then tells each sealed worker its share. The sealed workers prepare
+once, for that share, within --prepare-timeout, and the start intent must
+name exactly the sealed roster. Fewer than K workers, or a sealed worker
+that does not prepare in time, aborts the run before any load (exit 3).
+Workers of a build that cannot defer their preparation are refused. In
+interactive mode, seal before start.
 
 Workers upload their evidence in 4 MiB chunks, each with its SHA-256 and
 the bundle's on the last (workers of older builds send one message). With
@@ -184,16 +194,34 @@ directory even after this process is gone. Workers must run this build and
 the same data files. See docs/strict-execution.md.
 
 Controller state lives in memory. Without --resume a controller that
-restarts loses the run (workers' leases lapse and they stop). In the strict
-profile, --resume makes the execution survive a restart: started again with
+restarts loses the run (workers' leases lapse and they stop). --resume
+makes the run survive a restart. In the strict profile, started again with
 the same --execution-id, --evidence-dir, plan and data, the controller
 rehydrates the run from the execution's journal (roster, fencing tokens,
-start, uploads already committed) and finishes it. Workers are told they
-may keep their load until the hard end through a controller outage and keep
-retrying their upload for 10 minutes after it; each outage is journaled
-(resume-NNN.json) and recorded in the verdict (controller_outage_seconds).
-A slot whose evidence never arrives is judged as missing as usual. Without
---resume the execution is never run again: collect it.`,
+start, uploads already committed) and finishes it; without --resume the
+execution is never run again: collect it. Without --execution-id, --resume
+needs --evidence-id: the run keeps a journal under
+<evidence-dir>/<evidence id>/journal/ (options, start instant, roster and
+fencing tokens, run state, upload receipts), and a controller started again
+with the same --evidence-id, --evidence-dir, --secret, plan and options
+resumes it; one with other options, plan or secret is refused (exit 3), as
+is a run that never started or already finished. Either way workers are
+told they may keep their load until the hard end through a controller
+outage and keep retrying their upload for 10 minutes after it; each outage
+is journaled (resume-NNN.json) and recorded in the verdict
+(controller_outage_seconds). A resumable run never hands a started slot to
+another worker: a worker lost after the start is not failed over, its slot
+is missing (missing_worker_evidence, lost_load_share stated), and workers
+that register after the start, spares included, are turned away (a spare
+exits 0). A worker cut off from a controller that stayed up keeps its load
+and, once it reaches the controller again, renews its lease at its own
+fencing token and uploads. Since a slot that never uploads may have sent
+its whole share, it makes the run invalid (autonomous_slot_unaccounted)
+whatever --max-lost-share says. A resumed --auto controller waits for
+uploads at least the lease TTL plus 10s after it is back, even past
+--finish-grace. A binary that does not report its build cannot resume a
+run. ` + "`typhon local`" + ` and
+` + "`controller serve`" + ` do not resume runs.`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			secret = resolveSecret(secret)
@@ -259,8 +287,14 @@ A slot whose evidence never arrives is judged as missing as usual. Without
 			if err := controller.CheckSharedUploadDir(sharedUploads); err != nil {
 				return &ExitError{Code: 3, Err: err}
 			}
-			if resume && executionID == "" {
-				return &ExitError{Code: 3, Err: fmt.Errorf("controller: --resume needs the strict profile (--execution-id): a legacy run keeps no journal of its roster and fencing tokens and may hand a slot to a replacement, so a restarted controller could not tell which worker owns which share of the load (see docs/adr/ADR-026.md)")}
+			if evidenceID != "" && executionID != "" {
+				return &ExitError{Code: 3, Err: fmt.Errorf("controller: --evidence-id is for a legacy run; a strict execution's directory is its --execution-id")}
+			}
+			if resume && executionID == "" && evidenceID == "" {
+				return &ExitError{Code: 3, Err: fmt.Errorf("controller: --resume without --execution-id needs --evidence-id, so a restarted controller finds the run's journal (see docs/adr/ADR-032.md)")}
+			}
+			if resume && evidenceDir == "" {
+				return &ExitError{Code: 3, Err: fmt.Errorf("controller: --resume needs --evidence-dir")}
 			}
 			runID := controller.PlanRunID(plan)
 			var dataDigest []byte
@@ -294,6 +328,7 @@ A slot whose evidence never arrives is judged as missing as usual. Without
 			}
 			mgr := controller.New(controller.Options{
 				EngineVersion:        engineVersion(),
+				PrepareTimeout:       prepareTimeout,
 				TLS:                  tlsCfg,
 				Dir:                  evidenceDir,
 				Secret:               secret,
@@ -311,6 +346,7 @@ A slot whose evidence never arrives is judged as missing as usual. Without
 				MinWorkers:           minWorkers,
 				LiveSteps:            liveStepsOption(liveSteps),
 				Resume:               resume,
+				EvidenceID:           evidenceID,
 				SharedUploadDir:      sharedUploads,
 				Logger:               logging.FromContext(cmd.Context()),
 				MaxConcurrentUploads: maxUploads,
@@ -351,7 +387,7 @@ A slot whose evidence never arrives is judged as missing as usual. Without
 			var runErr error
 			var endPhase controller.Phase
 			if auto {
-				runErr = runAuto(ctx, cmd.Context(), cmd, mgr, op, runID, registerTimeout, finishGrace, nil, minWorkers)
+				runErr = runAuto(ctx, cmd.Context(), cmd, mgr, op, runID, registerTimeout, finishGrace, nil, minWorkers, prepareTimeout)
 			} else {
 				endPhase = runInteractive(ctx, cmd.Context(), cmd, mgr, op, runID, finishGrace)
 			}
@@ -430,8 +466,10 @@ A slot whose evidence never arrives is judged as missing as usual. Without
 	cmd.Flags().StringVar(&image, "image", "", "strict profile: the container image, recorded in the admission record")
 	cmd.Flags().Float64Var(&maxLost, "max-lost-share", 0, maxLostShareHelp)
 	cmd.Flags().StringVar(&sharedUploads, "shared-upload-dir", "", "absolute path of a directory on a volume the workers mount at the same path: workers started with the same --shared-upload-dir write their bundles there and upload a file:// reference (checked for containment and SHA-256) instead of the bytes")
-	cmd.Flags().BoolVar(&resume, "resume", false, "strict profile: resume this execution after a controller restart from its journal under --evidence-dir, and let workers keep their load through a controller outage (see above)")
-	cmd.Flags().IntVar(&minWorkers, "min-workers", 0, "--auto: when --register-timeout passes with at least this many of --workers registered, start with them and re-shard the plan over them (0: wait for every worker); not with --execution-id")
+	cmd.Flags().BoolVar(&resume, "resume", false, "resume this run after a controller restart from its journal under --evidence-dir (strict: --execution-id; otherwise needs --evidence-id), let workers keep their load through a controller outage, and never hand a started slot to another worker (see above)")
+	cmd.Flags().StringVar(&evidenceID, "evidence-id", "", "name this run's directory under --evidence-dir instead of a generated one; required with --resume so a restarted controller finds the run")
+	cmd.Flags().IntVar(&minWorkers, "min-workers", 0, "--auto: when --register-timeout passes with at least this many of --workers registered, start with them and re-shard the plan over them (0: wait for every worker); a strict execution seals the fleet first (see above)")
+	cmd.Flags().DurationVar(&prepareTimeout, "prepare-timeout", controller.DefaultPrepareTimeout, "--auto, strict with --min-workers: how long the sealed workers may take to prepare after the fleet is sealed (the sealed workers wait this long, plus the start lead and a minute, for their start)")
 	cmd.Flags().IntVar(&liveSteps, "live-steps", controller.DefaultLiveSteps, liveStepsHelp)
 	// A multi-run controller and its client commands (ADR-030).
 	cmd.AddCommand(withLogging(newControllerServe(), "controller"), newControllerSubmit(), newControllerRuns(), newControllerCancel())
@@ -538,6 +576,12 @@ func runInteractive(ctx, sig context.Context, cmd *cobra.Command, mgr *controlle
 		}
 		var call error
 		switch fields[0] {
+		case "seal":
+			call = mgr.Seal(op, runID)
+			if call == nil {
+				p := mgr.Progress(time.Now())
+				fmt.Fprintf(errOut, "sealed the fleet with %d of %d workers; start once every sealed worker has prepared\n", p.Slots, p.Planned)
+			}
 		case "start":
 			call = mgr.Start(op, runID)
 		case "pause":
@@ -629,10 +673,15 @@ func interruptRun(cmd *cobra.Command, mgr *controller.Manager, op controller.Ide
 //
 // minWorkers > 0 allows a quorum start: when the register timeout passes
 // with at least that many workers registered, the run starts with them
-// (the controller re-shards the plan over them).
-func runAuto(ctx, sig context.Context, cmd *cobra.Command, mgr *controller.Manager, op controller.Identity, runID string, registerTimeout, finishGrace time.Duration, lost func() int, minWorkers int) error {
+// (the controller re-shards the plan over them). A strict quorum seals its
+// fleet then (or as soon as every slot is held) and waits up to
+// prepareTimeout for the sealed workers to prepare (ADR-031).
+func runAuto(ctx, sig context.Context, cmd *cobra.Command, mgr *controller.Manager, op controller.Identity, runID string, registerTimeout, finishGrace time.Duration, lost func() int, minWorkers int, prepareTimeout time.Duration) error {
 	if lost == nil {
 		lost = func() int { return 0 }
+	}
+	if prepareTimeout <= 0 {
+		prepareTimeout = controller.DefaultPrepareTimeout
 	}
 	out := cmd.OutOrStdout()
 	poll := func(until time.Time, done func(controller.Progress) bool) (controller.Progress, bool, error) {
@@ -674,6 +723,10 @@ func runAuto(ctx, sig context.Context, cmd *cobra.Command, mgr *controller.Manag
 		return awaitUploads(ctx, cmd, mgr, op, runID, p, finishGrace, lost, poll, abort)
 	}
 	p, ok, err := poll(time.Now().Add(registerTimeout), func(p controller.Progress) bool {
+		if p.NeedsSeal {
+			// A strict quorum: nobody prepares before the seal.
+			return p.Registered >= p.Slots
+		}
 		if p.RequiresPrepare {
 			return p.Prepared >= p.Slots
 		}
@@ -681,6 +734,23 @@ func runAuto(ctx, sig context.Context, cmd *cobra.Command, mgr *controller.Manag
 	})
 	if err != nil {
 		return abort(err)
+	}
+	if p.NeedsSeal {
+		if !ok && p.Registered < minWorkers {
+			return abort(fmt.Errorf("controller: %d of %d workers registered within %s, under --min-workers %d; the fleet was not sealed", p.Registered, p.Slots, registerTimeout, minWorkers))
+		}
+		if err := mgr.Seal(op, runID); err != nil {
+			return abort(err)
+		}
+		p = mgr.Progress(time.Now())
+		fmt.Fprintf(cmd.ErrOrStderr(), "controller: sealed the fleet with %d of %d workers (--min-workers %d); waiting up to %s for them to prepare\n", p.Slots, p.Planned, minWorkers, prepareTimeout)
+		p, ok, err = poll(time.Now().Add(prepareTimeout), func(p controller.Progress) bool { return p.Prepared >= p.Slots })
+		if err != nil {
+			return abort(err)
+		}
+		if !ok {
+			return abort(fmt.Errorf("controller: %d of %d sealed workers prepared within %s (--prepare-timeout)", p.Prepared, p.Slots, prepareTimeout))
+		}
 	}
 	if !ok && minWorkers > 0 && !p.RequiresPrepare && p.Registered >= minWorkers {
 		fmt.Fprintf(cmd.ErrOrStderr(), "controller: %d of %d workers registered within %s; starting with them (--min-workers %d)\n", p.Registered, p.Slots, registerTimeout, minWorkers)
@@ -700,13 +770,26 @@ func runAuto(ctx, sig context.Context, cmd *cobra.Command, mgr *controller.Manag
 	return awaitUploads(ctx, cmd, mgr, op, runID, p, finishGrace, lost, poll, abort)
 }
 
+// uploadWaitUntil is how long a driver waits for a started run's
+// uploads: the deadline plus the finish grace, and for a resumed
+// controller at least until its workers, which kept their load through
+// the outage, could reconnect and upload (Progress.ReconnectBy), even
+// when it came back after the finish grace.
+func uploadWaitUntil(p controller.Progress, finishGrace time.Duration) time.Time {
+	until := p.Deadline.Add(finishGrace)
+	if p.ReconnectBy.After(until) {
+		until = p.ReconnectBy
+	}
+	return until
+}
+
 // awaitUploads waits for a started run's uploads, finishes it (partially
 // when some never came) and prints the verdict.
 func awaitUploads(_ context.Context, cmd *cobra.Command, mgr *controller.Manager, op controller.Identity, runID string, p controller.Progress, finishGrace time.Duration, lost func() int,
 	poll func(time.Time, func(controller.Progress) bool) (controller.Progress, bool, error), abort func(error) error) error {
 	// A strict run that lost a worker stops at once: the lost slots'
 	// uploads never come, so stop waiting when the rest are in.
-	p, ok, err := poll(p.Deadline.Add(finishGrace), func(p controller.Progress) bool { return p.Uploaded+p.Lost+lost() >= p.Slots })
+	p, ok, err := poll(uploadWaitUntil(p, finishGrace), func(p controller.Progress) bool { return p.Uploaded+p.Lost+lost() >= p.Slots })
 	if err != nil {
 		return abort(err)
 	}
@@ -780,8 +863,12 @@ about every second until the run reaches its hard end, takes over the
 first slot that fails over (its holder's lease lapsed), and exits 0 if the
 run ends without needing it. A takeover is judged as any failover: the
 verdict is invalid unless --max-lost-share on the controller tolerates the
-share of the load the lost worker owned (ADR-024). Strict executions never
-hand a started slot on, so a spare is of no use there.`,
+share of the load the lost worker owned (ADR-024). In a strict execution
+(--execution-id) or a resumable run (controller --resume) a spare only fills
+a slot before the start: a free slot, or one whose holder's lease lapsed,
+and in a strict quorum (controller --min-workers) only before the fleet is
+sealed. Such a run never hands a started slot on, so once it starts the
+spare exits 0.`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if token == "" {
@@ -817,9 +904,6 @@ hand a started slot on, so a spare is of no use there.`,
 			executionID, err = resolveExecution(executionID)
 			if err != nil {
 				return &ExitError{Code: 3, Err: fmt.Errorf("worker: %w", err)}
-			}
-			if spare && executionID != "" {
-				return &ExitError{Code: 3, Err: fmt.Errorf("worker: --spare is not for strict executions: a started strict slot is never handed to another worker")}
 			}
 			logIDs(cmd, cmp.Or(executionID, controller.PlanRunID(plan)), workerLogID(token, subject, joining))
 			wcfg := controller.WorkerConfig{
@@ -910,7 +994,7 @@ hand a started slot on, so a spare is of no use there.`,
 	cmd.Flags().StringVar(&tlsServerName, "tls-server-name", "", "name to verify on the controller certificate")
 	cmd.Flags().StringVar(&sharedUploads, "shared-upload-dir", "", "where this worker mounts the controller's --shared-upload-dir volume; when the paths match the bundle is written there and uploaded as a file:// reference")
 	cmd.Flags().StringVar(&executionID, "execution-id", "", "strict profile: the execution to join (or set "+executionEnv+"); must match the controller's")
-	cmd.Flags().BoolVar(&spare, "spare", false, "standby worker: keep retrying Register until a slot fails over or the run ends (then exit 0); see above")
+	cmd.Flags().BoolVar(&spare, "spare", false, "standby worker: keep retrying Register until a slot fails over or the run ends (then exit 0); in a strict execution only until the start; see above")
 	cmd.Flags().Uint32Var(&shard, "shard", 0, "ignored; the controller binding sets the shard id")
 	cmd.Flags().Uint32Var(&count, "shard-count", 1, "ignored; the controller binding sets the shard count")
 	return cmd
@@ -970,6 +1054,8 @@ const joinTTLSlack = 2 * time.Hour
 func newProvision() *cobra.Command {
 	var image, namespace, out, secretName, joinSecretName, secret, evidenceClaim, tlsSecret, corrSecret string
 	var workers, minWorkers, spareWorkers int
+	var provMaxLost float64
+	var provPrepareTimeout time.Duration
 	var correlatorOn, mintJoin, strict, ctrlResume bool
 	var executionID string
 	var hard provisionHardening
@@ -1021,10 +1107,15 @@ pinned by digest. Submit with ` + "`kubectl create -f`" + ` (create-only); the p
 cleanup spares the claim, and the printed purge deletes it after export. A
 join token's subject is the execution id.
 
---resume (strict only) lets the execution survive a controller restart: the
-controller runs with --resume, its Job may start a new pod up to three times
-(the new pod resumes the execution from the journal on the claim), and the
-workers keep their load through the outage until the hard end.
+--resume lets the run survive a controller restart: the controller runs
+with --resume, its Job may start a new pod up to three times (the new pod
+resumes the run from the journal on the claim), and the workers keep their
+load through the outage until the hard end. Without --strict it needs an
+evidence claim (--evidence-claim or --evidence-size): a fresh evidence id is
+generated, printed, and passed to the controller as --evidence-id, and
+every worker pod runs with --spare, since a resumable run grants no slot
+after its start (a pod started again then exits 0). A worker lost after the
+start is not failed over; its slot is missing (ADR-032).
 
 --min-workers K passes a quorum start to the controller (controller
 --min-workers): when its register timeout passes with at least K of the
@@ -1033,8 +1124,17 @@ over them. Worker pods are then sized for a K-way share, since each of K
 workers may carry the whole plan's N/K. --spare-workers k runs k more
 worker pods than slots, all with worker --spare: the pods that do not get
 a slot wait and take over a failed slot as soon as its lease lapses (a
-failover in the verdict as before), and exit 0 when the run ends. Neither
-is available with --strict.`,
+failover in the verdict as before), and exit 0 when the run ends.
+
+With --strict, --min-workers K makes the controller seal the fleet before
+the workers prepare (controller --min-workers with --execution-id, ADR-031),
+and --spare-workers k pods only fill a slot before the start (before the
+seal). --max-lost-share F is passed to the controller (ADR-024). A strict
+render with spares, a quorum or --max-lost-share runs every worker pod with
+--spare and lets the worker Job outlive a failed pod (backoff per slot,
+node disruptions not counted): otherwise one failed pod would fail the Job
+and stop the rest of the fleet. A pod started again after the start is
+refused a slot and exits 0.`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var visited []string
@@ -1068,6 +1168,13 @@ is available with --strict.`,
 			// A join token is scoped to the run id the workers register:
 			// the execution id in the strict profile.
 			runID := cmp.Or(executionID, controller.PlanRunID(plan))
+			var evidenceID string
+			if ctrlResume && !strict {
+				// A resumable legacy run: every controller pod must find
+				// the same journal, so the evidence id is fixed now.
+				evidenceID = controller.NewEvidenceID(runID, time.Now())
+				fmt.Fprintf(cmd.ErrOrStderr(), "evidence id: %s\n", evidenceID)
+			}
 			var joinToken, joinNonce string
 			if mintJoin {
 				secret = resolveSecret(secret)
@@ -1105,9 +1212,12 @@ is available with --strict.`,
 				RunID:            plan.GetHeader().GetName(),
 				ExecutionID:      executionID,
 				ControllerResume: ctrlResume,
+				EvidenceID:       evidenceID,
 				Workers:          workers,
 				MinWorkers:       minWorkers,
 				SpareWorkers:     spareWorkers,
+				MaxLostShare:     provMaxLost,
+				PrepareTimeout:   provPrepareTimeout,
 				Plan:             plan,
 				Scenarios:        files,
 				Files:            support,
@@ -1147,8 +1257,10 @@ is available with --strict.`,
 	cmd.Flags().StringVar(&namespace, "namespace", "", "Kubernetes namespace")
 	cmd.Flags().StringVar(&out, "out", "-", "manifest path or - for stdout")
 	cmd.Flags().IntVar(&workers, "workers", 1, "worker replicas")
-	cmd.Flags().IntVar(&minWorkers, "min-workers", 0, "controller --min-workers: start with at least this many workers when the register timeout passes (pods are sized for it); not with --strict")
-	cmd.Flags().IntVar(&spareWorkers, "spare-workers", 0, "extra standby worker pods (worker --spare) that take over a failed slot; not with --strict")
+	cmd.Flags().IntVar(&minWorkers, "min-workers", 0, "controller --min-workers: start with at least this many workers when the register timeout passes (pods are sized for it); with --strict the controller seals the fleet first")
+	cmd.Flags().IntVar(&spareWorkers, "spare-workers", 0, "extra standby worker pods (worker --spare) that take over a failed slot; with --strict only before the start")
+	cmd.Flags().Float64Var(&provMaxLost, "max-lost-share", 0, "controller --max-lost-share: "+maxLostShareHelp)
+	cmd.Flags().DurationVar(&provPrepareTimeout, "prepare-timeout", 0, "controller --prepare-timeout: how long a strict quorum's sealed workers may take to prepare (0: the controller's default, 5m)")
 	cmd.Flags().StringVar(&secretName, "secret-name", "typhon-auth", "existing Secret whose key \"secret\" holds the auth secret")
 	cmd.Flags().StringVar(&joinSecretName, "join-secret-name", "", "Secret whose key \"token\" holds the workers' join token (default typhon-<run id>-join)")
 	cmd.Flags().BoolVar(&mintJoin, "mint-join-token", false, "mint the join token with the auth secret and render its Secret (the manifest then holds the token)")
@@ -1157,7 +1269,7 @@ is available with --strict.`,
 	cmd.Flags().BoolVar(&correlatorOn, "correlator", false, "also render the standalone correlator Service and Deployment")
 	cmd.Flags().StringVar(&corrSecret, "correlator-secret", "typhon-correlator", "existing Secret whose key \"token\" the correlator requires as a bearer token")
 	cmd.Flags().StringVar(&tlsSecret, "tls-secret", "", "existing Secret with tls.crt, tls.key and ca.crt: the controller serves TLS and workers verify it")
-	cmd.Flags().BoolVar(&ctrlResume, "resume", false, "strict only: let a restarted controller pod resume the execution from its journal (controller --resume, Job backoff 3)")
+	cmd.Flags().BoolVar(&ctrlResume, "resume", false, "let a restarted controller pod resume the run from its journal (controller --resume, Job backoff 3); without --strict needs an evidence claim, and a fresh --evidence-id is printed")
 	cmd.Flags().BoolVar(&strict, "strict", false, "experimental: render a strict execution with a fresh execution id (see docs/strict-execution.md)")
 	cmd.Flags().StringVar(&executionID, "execution-id", "", "render a strict execution with this id instead of a fresh one")
 	hard.register(cmd)

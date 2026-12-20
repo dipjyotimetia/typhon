@@ -355,10 +355,13 @@ const (
 type RunAdminClient interface {
 	// CreateRun compiles the submitted plan, admits the run against the
 	// controller's limits (concurrent runs, workers per run, memory and
-	// evidence budgets), opens it and returns its run id and its tokens.
-	// The run then waits for its workers, starts, and finishes unattended,
-	// as `typhon controller --auto` does. A refusal for want of capacity is
-	// ResourceExhausted; a run id already in progress is AlreadyExists.
+	// evidence budgets, the team's quota), opens it and returns its run id
+	// and its tokens. The run then waits for its workers, starts, and
+	// finishes unattended, as `typhon controller --auto` does. When the
+	// controller queues runs (ADR-033) a run that does not fit now may be
+	// queued instead: the answer is the same, with run.phase "queued". A
+	// refusal for want of capacity is ResourceExhausted; a run id already
+	// queued or in progress is AlreadyExists.
 	CreateRun(ctx context.Context, in *CreateRunRequest, opts ...grpc.CallOption) (*CreateRunResponse, error)
 	// ListRuns lists the runs in progress and the finished runs the
 	// controller still retains, newest first.
@@ -435,10 +438,13 @@ func (c *runAdminClient) CancelRun(ctx context.Context, in *CancelRunRequest, op
 type RunAdminServer interface {
 	// CreateRun compiles the submitted plan, admits the run against the
 	// controller's limits (concurrent runs, workers per run, memory and
-	// evidence budgets), opens it and returns its run id and its tokens.
-	// The run then waits for its workers, starts, and finishes unattended,
-	// as `typhon controller --auto` does. A refusal for want of capacity is
-	// ResourceExhausted; a run id already in progress is AlreadyExists.
+	// evidence budgets, the team's quota), opens it and returns its run id
+	// and its tokens. The run then waits for its workers, starts, and
+	// finishes unattended, as `typhon controller --auto` does. When the
+	// controller queues runs (ADR-033) a run that does not fit now may be
+	// queued instead: the answer is the same, with run.phase "queued". A
+	// refusal for want of capacity is ResourceExhausted; a run id already
+	// queued or in progress is AlreadyExists.
 	CreateRun(context.Context, *CreateRunRequest) (*CreateRunResponse, error)
 	// ListRuns lists the runs in progress and the finished runs the
 	// controller still retains, newest first.

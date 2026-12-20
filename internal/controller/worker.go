@@ -251,6 +251,9 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 		Resources:         resources,
 		// RunWorker applies StartScenario.binding (quorum starts).
 		AcceptsStartBinding: true,
+		// RunWorker defers a strict preparation to PrepareScenario
+		// (strict quorums, ADR-031).
+		AcceptsSealedPrepare: true,
 	})
 	if err != nil {
 		if cfg.Spare && runEnded(err) {
@@ -310,12 +313,16 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 	if reg.GetPrepareBeforeStart() != strict {
 		return errors.New("controller: worker and controller disagree on prepared start; use the same pinned build")
 	}
+	// A strict quorum: the share is known only once the fleet is sealed.
+	sealedPrepare := strict && reg.GetPrepareOnSeal()
 	// Refuse before the fleet starts rather than after it: a share that
 	// cannot fit under this process's open-files limit would fail at
 	// Execute after the Start and leave the share unmeasured. Workers
 	// still connected decide the start; this one leaves now. (A strict
 	// worker refuses the same way during preparation, before the barrier.)
-	if err := preflightShare(plan, reg.GetBinding(), tune); err != nil {
+	if sealedPrepare {
+		// Checked for the sealed share below.
+	} else if err := preflightShare(plan, reg.GetBinding(), tune); err != nil {
 		logging.Event(log, slog.LevelError, evWorkerPreflight, "refused before the start: this worker's share does not fit its resources", slog.String("error", err.Error()))
 		return fmt.Errorf("controller: %w", err)
 	}
@@ -374,6 +381,12 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 				execCancel(nil)
 				return
 			case <-sess.done:
+				if sess.loadWindowOver(time.Now()) {
+					// The load already ended at the hard end and its
+					// graceful stop; what exec still does is write the
+					// evidence, which the upload then tries to deliver.
+					return
+				}
 				reason := sess.err
 				if reason == nil {
 					reason = errors.New("session ended")
@@ -383,6 +396,14 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 			case <-execCtx.Done():
 				return
 			case now := <-tick.C:
+				if sess.autonomyGranted() {
+					// An autonomous worker's load ends at the hard end
+					// and graceful stop whatever its lease does, and the
+					// controller never hands its slot on: a lapsed lease
+					// past that instant must not discard the evidence of
+					// a load window this worker ran.
+					continue
+				}
 				if sess.leaseExpired(now) && !sess.autonomous(now) {
 					execCancel(&leaseLostError{reason: errors.New("lease expired without renewal")})
 					return
@@ -390,6 +411,49 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 			}
 		}
 	}()
+	// fence is the fencing token this worker acknowledges its preparation
+	// with and uploads with: the registered one, or the sealed one.
+	fence := reg.GetFencingToken()
+	// prepared is the sealed binding a strict quorum's worker prepared
+	// for; Start must carry the same shares.
+	var prepared *workerv0.RunBinding
+	// sealedTimeout is the controller's preparation bound for a sealed
+	// worker (PrepareScenario.preparation_timeout_nano); zero otherwise.
+	var sealedTimeout time.Duration
+	if sealedPrepare {
+		logging.Event(log, slog.LevelInfo, evWorkerPrepare, "waiting for the controller to seal the fleet before preparing")
+		prep, err := sess.awaitPrepare(execCtx)
+		if err != nil {
+			if lost, ok := errors.AsType[*leaseLostError](context.Cause(execCtx)); ok {
+				return fmt.Errorf("controller: lease lost before the fleet was sealed: %w", lost.reason)
+			}
+			return err
+		}
+		if prep.GetFencingToken() <= fence {
+			return errors.New("controller: the sealed fencing token is not newer than the registered one; use the same pinned build")
+		}
+		sb := prep.GetBinding()
+		if sb == nil || sb.GetRunId() != binding.GetRunId() || !bytes.Equal(sb.GetPlanContentDigest(), sum[:]) {
+			return errors.New("controller: the sealed binding is for another run or plan")
+		}
+		binding = applyShards(reg.GetBinding(), sb)
+		if err := preflightShare(plan, binding, tune); err != nil {
+			logging.Event(log, slog.LevelError, evWorkerPreflight, "refused before preparing: this worker's sealed share does not fit its resources", slog.String("error", err.Error()))
+			return fmt.Errorf("controller: sealed share: %w", err)
+		}
+		fence = prep.GetFencingToken()
+		sealedTimeout = time.Duration(prep.GetPreparationTimeoutNano())
+		prepared = binding
+		shardID = binding.GetShardId()
+		shardCount = max(binding.GetShardCount(), 1)
+		scenarios = append([]uint32(nil), binding.GetScenarioIndices()...)
+		logging.Event(log, slog.LevelInfo, evWorkerPrepare, "fleet sealed; preparing for the sealed share",
+			scenariosAttr(scenarios),
+			slog.Uint64("shard", uint64(shardID)),
+			slog.Uint64("shard_count", uint64(shardCount)),
+			slog.Uint64("fence", fence),
+		)
+	}
 	// In strict mode, preparation and the barrier run under the lease
 	// watcher. A silent controller cannot leave prepared adapters open
 	// forever, even if the connection still renews its lease.
@@ -461,7 +525,7 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 	if strict {
 		// The clock for setup is independent of the measured load window.
 		// An operator running without --auto gets the same upper bound.
-		preparation := time.AfterFunc(defaultPreparationTimeout, func() {
+		preparation := time.AfterFunc(preparationTimeout(sealedTimeout), func() {
 			execCancel(errors.New("prepared start timed out"))
 		})
 		defer preparation.Stop()
@@ -479,13 +543,16 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 			if err := ctx.Err(); err != nil {
 				return run.StartWindow{}, err
 			}
-			sess.preparedFence.Store(reg.GetFencingToken())
+			sess.preparedFence.Store(fence)
 			start, err := sess.awaitStart(ctx)
 			if err != nil {
 				return run.StartWindow{}, err
 			}
 			if start.GetMaxArrivals() != maxArrivals || time.Duration(start.GetHardEndUnixNano()-start.GetScheduledStartUnixNano()) != hard {
 				return run.StartWindow{}, errors.New("controller: Start differs from the prepared budget or duration")
+			}
+			if prepared != nil && !sameShards(start.GetBinding(), prepared) {
+				return run.StartWindow{}, errors.New("controller: Start differs from the prepared binding")
 			}
 			window, err := sess.waitWindow(ctx, start, true)
 			if err == nil {
@@ -531,7 +598,7 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 	req := &workerv0.UploadEvidenceRequest{
 		RunId:        binding.GetRunId(),
 		WorkerId:     reg.GetWorkerId(),
-		FencingToken: reg.GetFencingToken(),
+		FencingToken: fence,
 		Payload: &workerv0.UploadEvidenceRequest_BundleBytes{
 			BundleBytes: zipped,
 		},
@@ -549,9 +616,16 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 	// the shard's (interrupted) evidence: upload it anyway, bounded by the
 	// upload policy and, inside uploadWithRetry, by the lease. A second
 	// signal kills the process.
-	upCtx, upCancel := context.WithTimeout(context.WithoutCancel(ctx), retries.upload.giveUpAfter)
+	upPolicy := retries.upload
+	if u := sess.persistUntil.Load(); u > 0 {
+		// An autonomous worker keeps trying through its whole upload
+		// window, so a controller that comes back late still gets the
+		// evidence.
+		upPolicy.giveUpAfter = max(upPolicy.giveUpAfter, time.Until(time.Unix(0, u)))
+	}
+	upCtx, upCancel := context.WithTimeout(context.WithoutCancel(ctx), upPolicy.giveUpAfter)
 	defer upCancel()
-	up, err := uploadWithRetry(upCtx, client, sessHeader, retries.upload, req, mode == "stream", sess)
+	up, err := uploadWithRetry(upCtx, client, sessHeader, upPolicy, req, mode == "stream", sess)
 	if uri := req.GetBundleUri(); uri != "" {
 		// The controller has read it (or never will); it keeps its own copy.
 		if u, perr := url.Parse(uri); perr == nil {
@@ -592,6 +666,13 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 // controller running --auto generally sends Abort before this bound.
 const defaultPreparationTimeout = 5 * time.Minute
 
+// preparationTimeout is how long a prepared worker waits for its Start:
+// the controller's bound when it sent a longer one (a strict quorum with
+// --prepare-timeout over five minutes), else the default.
+func preparationTimeout(fromController time.Duration) time.Duration {
+	return max(defaultPreparationTimeout, fromController)
+}
+
 func (s *workerSession) awaitStart(ctx context.Context) (*workerv0.StartScenario, error) {
 	select {
 	case <-ctx.Done():
@@ -605,6 +686,23 @@ func (s *workerSession) awaitStart(ctx context.Context) (*workerv0.StartScenario
 		return nil, errors.New("controller: worker stopped before start")
 	case <-s.ctl.started:
 		return s.ctl.startCommand(), nil
+	}
+}
+
+// awaitPrepare waits for the PrepareScenario of a sealed strict quorum.
+func (s *workerSession) awaitPrepare(ctx context.Context) (*workerv0.PrepareScenario, error) {
+	select {
+	case <-ctx.Done():
+		return nil, context.Cause(ctx)
+	case <-s.done:
+		if s.err != nil {
+			return nil, fmt.Errorf("controller: session: %w", s.err)
+		}
+		return nil, errors.New("controller: session ended before the fleet was sealed")
+	case <-s.ctl.stopped:
+		return nil, errors.New("controller: worker stopped before the fleet was sealed")
+	case <-s.ctl.prepared:
+		return s.ctl.prepareCommand(), nil
 	}
 }
 
@@ -677,6 +775,13 @@ func startBinding(reg *workerv0.RunBinding, start *workerv0.StartScenario) *work
 	if sb == nil {
 		return reg
 	}
+	return applyShards(reg, sb)
+}
+
+// applyShards is reg with its scenario filter and shards replaced by sb's,
+// as StartScenario.binding (a quorum start) and PrepareScenario.binding (a
+// sealed strict quorum) carry them.
+func applyShards(reg, sb *workerv0.RunBinding) *workerv0.RunBinding {
 	out := &workerv0.RunBinding{}
 	if reg != nil {
 		out = proto.CloneOf(reg)
@@ -687,6 +792,17 @@ func startBinding(reg *workerv0.RunBinding, start *workerv0.StartScenario) *work
 	out.VuShardId, out.VuShardCount = sb.GetVuShardId(), sb.GetVuShardCount()
 	out.DataShardId, out.DataShardCount = sb.GetDataShardId(), sb.GetDataShardCount()
 	return out
+}
+
+// sameShards reports whether a and b give a worker the same share: the
+// scenario filter, open-loop shard, closed-loop user share and data rows.
+func sameShards(a, b *workerv0.RunBinding) bool {
+	return a != nil && b != nil &&
+		a.GetScenarioIndex() == b.GetScenarioIndex() &&
+		a.GetShardId() == b.GetShardId() && a.GetShardCount() == b.GetShardCount() &&
+		slices.Equal(a.GetScenarioIndices(), b.GetScenarioIndices()) &&
+		a.GetVuShardId() == b.GetVuShardId() && a.GetVuShardCount() == b.GetVuShardCount() &&
+		a.GetDataShardId() == b.GetDataShardId() && a.GetDataShardCount() == b.GetDataShardCount()
 }
 
 func dataShard(b *workerv0.RunBinding) (id, count uint32) {
@@ -848,10 +964,10 @@ type workerSession struct {
 	// autonomousUntil and persistUntil are local Unix nanoseconds, zero
 	// unless the controller granted autonomy (RegisterResponse.
 	// autonomous_until_hard_end) and the run started: until
-	// autonomousUntil (the hard end) a lapsed lease or an unreachable
-	// controller does not stop the load, and until persistUntil the
-	// session keeps reconnecting and the upload keeps retrying, so a
-	// restarted controller can resume the run.
+	// autonomousUntil (the hard end plus the graceful stop) a lapsed
+	// lease or an unreachable controller does not stop the load, and
+	// until persistUntil the session keeps reconnecting and the upload
+	// keeps retrying, so a restarted controller can resume the run.
 	autonomousUntil atomic.Int64
 	persistUntil    atomic.Int64
 }
@@ -860,6 +976,16 @@ type workerSession struct {
 func (s *workerSession) autonomous(now time.Time) bool {
 	u := s.autonomousUntil.Load()
 	return u > 0 && now.UnixNano() < u
+}
+
+// autonomyGranted reports whether the run window granted autonomy.
+func (s *workerSession) autonomyGranted() bool { return s.autonomousUntil.Load() > 0 }
+
+// loadWindowOver reports whether an autonomous run's load window, the
+// hard end plus the graceful stop, is over at now.
+func (s *workerSession) loadWindowOver(now time.Time) bool {
+	u := s.autonomousUntil.Load()
+	return u > 0 && now.UnixNano() >= u
 }
 
 // persisting reports whether the session and the upload keep trying to
@@ -879,7 +1005,10 @@ func (s *workerSession) grantAutonomy(reg *workerv0.RegisterResponse, window run
 		upload = defaultAutonomousUploadWindow
 	}
 	s.persistUntil.Store(window.HardEndUnixNano + int64(grace+upload))
-	s.autonomousUntil.Store(window.HardEndUnixNano)
+	// The graceful stop after the hard end is part of the run: an outage
+	// that spans the hard end must not cut the drain and lose the slot's
+	// evidence.
+	s.autonomousUntil.Store(window.HardEndUnixNano + int64(grace))
 	logging.Event(s.logger(), slog.LevelInfo, evWorkerAutonomous, "autonomous until the hard end: a controller outage does not stop the load",
 		slog.Time("hard_end", time.Unix(0, window.HardEndUnixNano)), logging.Millis("upload_window_ms", upload))
 }
@@ -1347,31 +1476,62 @@ func permanentSessionError(err error) bool {
 }
 
 // registerWithRetry registers req, retrying by policy while the controller
-// is unreachable or has no free slot yet.
+// is unreachable or has no free slot yet. A run that waits in a multi-run
+// controller's queue (Unavailable "run is queued", ADR-033) is polled
+// about every second, past the policy's bound: the queue has a timeout of
+// its own, after which the run answers "run is aborted" and the wait
+// ends; and the run's register timeout starts when it leaves the queue,
+// so the worker must not be deep in a backoff then.
 func registerWithRetry(ctx context.Context, client workerv0connect.WorkerControlClient, header http.Header, policy retryPolicy, req *workerv0.RegisterRequest) (*workerv0.RegisterResponse, error) {
 	call := func(ctx context.Context) (*workerv0.RegisterResponse, error) {
 		return client.Register(withHeader(ctx, header), req)
 	}
-	return retry(ctx, policy, call, func(err error, wait time.Duration) bool {
-		code := connect.CodeOf(err)
-		// AlreadyExists: a join registration whose id a live lease still
-		// holds, such as a restarted container in the same pod. The old
-		// lease lapses within its TTL and the id frees up.
-		if code != connect.CodeUnavailable && code != connect.CodeResourceExhausted && code != connect.CodeAlreadyExists {
-			return false
+	toldQueued := false
+	for {
+		res, err := retry(ctx, policy, call, func(err error, wait time.Duration) bool {
+			code := connect.CodeOf(err)
+			// AlreadyExists: a join registration whose id a live lease still
+			// holds, such as a restarted container in the same pod. The old
+			// lease lapses within its TTL and the id frees up.
+			if isRunQueued(err) || code != connect.CodeUnavailable && code != connect.CodeResourceExhausted && code != connect.CodeAlreadyExists {
+				return false
+			}
+			level := slog.LevelInfo
+			if policy.quiet {
+				level = slog.LevelDebug
+			}
+			logging.Event(logging.FromContext(ctx), level, evRegisterRetry, "registration not accepted yet; retrying",
+				slog.String("code", code.String()), slog.String("reason", err.Error()), logging.Millis("backoff_ms", wait))
+			return true
+		})
+		if err == nil || !isRunQueued(err) {
+			return res, err
 		}
-		level := slog.LevelInfo
-		if policy.quiet {
-			level = slog.LevelDebug
+		if !toldQueued {
+			toldQueued = true
+			logging.Event(logging.FromContext(ctx), slog.LevelInfo, evRunQueued, "the run waits in the controller's queue; registering once it is admitted")
 		}
-		logging.Event(logging.FromContext(ctx), level, evRegisterRetry, "registration not accepted yet; retrying",
-			slog.String("code", code.String()), slog.String("reason", err.Error()), logging.Millis("backoff_ms", wait))
-		return true
-	})
+		if err := sleepCtx(ctx, jitter(queuedRegisterPoll)); err != nil {
+			return nil, err
+		}
+	}
 }
 
-// runEnded reports whether a Register error says the run is past its
-// hard end (finalizing, completed or aborted), so no slot will free up.
+// queuedRegisterPoll is how often (jittered down to half) a worker asks
+// again while its run is queued.
+const queuedRegisterPoll = time.Second
+
+// isRunQueued reports whether a Register error says the run waits in a
+// multi-run controller's queue: Unavailable, "run is queued".
+func isRunQueued(err error) bool {
+	ce, ok := errors.AsType[*connect.Error](err)
+	return ok && ce.Code() == connect.CodeUnavailable && strings.HasPrefix(ce.Message(), "run is queued")
+}
+
+// runEnded reports whether a Register error says no slot will free up:
+// the run is past its hard end (finalizing, completed, aborted or
+// failed), or it is started and grants no slot after its start (a strict
+// execution). Each such answer begins "run is ".
 func runEnded(err error) bool {
 	ce, ok := errors.AsType[*connect.Error](err)
 	return ok && ce.Code() == connect.CodeFailedPrecondition && strings.HasPrefix(ce.Message(), "run is ")
@@ -1461,10 +1621,14 @@ type runControl struct {
 	paused  atomic.Bool
 	started chan struct{}
 	stopped chan struct{}
+	// prepare is the first PrepareScenario of a sealed strict quorum;
+	// prepared closes when it arrives.
+	prepare  *workerv0.PrepareScenario
+	prepared chan struct{}
 }
 
 func newRunControl() *runControl {
-	return &runControl{started: make(chan struct{}), stopped: make(chan struct{})}
+	return &runControl{started: make(chan struct{}), stopped: make(chan struct{}), prepared: make(chan struct{})}
 }
 
 // fresh records version v and reports whether state at v may be applied.
@@ -1492,6 +1656,8 @@ func (c *runControl) applyFrame(f *workerv0.SessionFrame) {
 		return
 	}
 	switch {
+	case cmd.GetPrepare() != nil:
+		c.prepareLocked(cmd.GetPrepare())
 	case cmd.GetStart() != nil:
 		c.startLocked(cmd.GetStart())
 	case cmd.GetPause() != nil:
@@ -1528,10 +1694,29 @@ func (c *runControl) applyAck(a *workerv0.HeartbeatAck) {
 		c.stopLocked("stop")
 		return
 	}
+	if a.GetPrepare() != nil {
+		c.prepareLocked(a.GetPrepare())
+	}
 	if a.GetStart() != nil {
 		c.startLocked(a.GetStart())
 		c.setPausedLocked(a.GetPaused())
 	}
+}
+
+// prepareLocked keeps the first PrepareScenario: the fleet is sealed
+// once, and a repeat (from an ack) carries the same binding and fence.
+func (c *runControl) prepareLocked(p *workerv0.PrepareScenario) {
+	if c.prepare != nil {
+		return
+	}
+	c.prepare = p
+	close(c.prepared)
+}
+
+func (c *runControl) prepareCommand() *workerv0.PrepareScenario {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.prepare
 }
 
 func (c *runControl) startLocked(s *workerv0.StartScenario) {

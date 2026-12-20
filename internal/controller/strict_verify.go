@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	runsummary "github.com/dipjyotimetia/typhon/internal/engine/summary"
@@ -81,6 +82,15 @@ func verifyExecution(root *os.Root) (ExecutionResult, error) {
 	if err != nil {
 		return identity, err
 	}
+	var seal fleetSeal
+	sealed, err := readRecord(root, fleetSealFile, &seal)
+	if err != nil {
+		return identity, err
+	}
+	if sealed && (!admitted || !sealedQuorum(&adm)) {
+		// Only a strict quorum seals its fleet, after its admission.
+		return identity, invalidf("fleet-seal.json exists without an admitted quorum")
+	}
 	if !admitted || !started {
 		output := started || finished
 		for _, name := range []string{"workers", "merged"} {
@@ -101,7 +111,22 @@ func verifyExecution(root *os.Root) (ExecutionResult, error) {
 	if !finished {
 		return identity, invalidf("the execution may have sent load but has no committed result")
 	}
-	if err := checkFinal(root, &adm, &intent, &man); err != nil {
+	// The started slot count: the admitted one, or for a strict quorum
+	// the sealed one, which the start intent must have started exactly.
+	slots := adm.Slots
+	if sealedQuorum(&adm) {
+		if !sealed {
+			return identity, invalidf("the execution was admitted as a quorum and started without a fleet seal")
+		}
+		if err := checkSealRecord(&seal, &adm); err != nil {
+			return identity, invalidf("%s", err.Error())
+		}
+		if !slices.Equal(intent.PreparedRoster, seal.Roster) {
+			return identity, invalidf("start intent's prepared roster is not the sealed fleet")
+		}
+		slots = seal.SealedSlots
+	}
+	if err := checkFinal(root, &adm, &intent, &man, slots); err != nil {
 		return identity, err
 	}
 	return result(man.ExitCode, id, "verified committed result", true), nil
@@ -150,13 +175,20 @@ func validDigest(s string) bool {
 	return err == nil && len(decoded) == sha256.Size && s == strings.ToLower(s)
 }
 
-func checkFinal(root *os.Root, adm *admissionRecord, intent *startIntent, man *finalManifest) error {
+// checkFinal checks final.json against the admission and the start
+// intent; started is the started slot count (the sealed one for a strict
+// quorum, the admitted one otherwise).
+func checkFinal(root *os.Root, adm *admissionRecord, intent *startIntent, man *finalManifest, started int) error {
+	planned := 0
+	if started != adm.Slots {
+		planned = adm.Slots
+	}
 	switch {
 	case man.Schema != finalSchema || man.ExecutionID != adm.ExecutionID || man.PlanDigest != adm.PlanDigest:
 		return invalidf("final.json does not match the admission")
 	case man.ExitCode < 0 || man.ExitCode > 2 || man.Verdict != runsummary.VerdictWord(man.ExitCode) || man.Invalid != (man.ExitCode == 2):
 		return invalidf("final.json has inconsistent verdict fields")
-	case man.Slots != adm.Slots || man.MissingSlots < 0 || man.MissingSlots > man.Slots || len(man.Receipts) != man.Slots-man.MissingSlots:
+	case man.Slots != started || man.PlannedSlots != planned || man.MissingSlots < 0 || man.MissingSlots > man.Slots || len(man.Receipts) != man.Slots-man.MissingSlots:
 		return invalidf("final.json has inconsistent slot coverage")
 	case man.ExitCode < 2 && man.Failovers != 0:
 		return invalidf("final.json claims a pass or fail without complete coverage")
@@ -165,12 +197,16 @@ func checkFinal(root *os.Root, adm *admissionRecord, intent *startIntent, man *f
 		// A lost worker is tolerated only within the tolerance admitted
 		// before the start, and only with its lost share stated.
 		return invalidf("final.json claims a pass or fail without complete coverage")
+	case man.ExitCode < 2 && adm.Resumable && (man.Partial || man.MissingSlots > 0):
+		// A resumable execution's workers keep their load through an
+		// outage: a slot with no evidence may have sent its whole share.
+		return invalidf("final.json claims a pass or fail although a slot of a resumable execution has no evidence")
 	}
 	// Older v1 evidence did not store a prepared roster. New evidence
 	// binds receipts to exactly the workers and fences that could start.
 	roster := intent.PreparedRoster
 	if roster != nil {
-		if len(roster) != adm.Slots {
+		if len(roster) != started {
 			return invalidf("start intent does not have a complete prepared roster")
 		}
 		seen := map[string]bool{}

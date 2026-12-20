@@ -13,13 +13,14 @@ func TestHostListDoesNotRaceRunEnd(t *testing.T) {
 	h := &Host{now: time.Now, runs: map[string]*hostedRun{}}
 	for i := range 32 {
 		id := fmt.Sprintf("r%02d", i)
-		h.runs[id] = &hostedRun{id: id, mgr: &Manager{}, created: time.Unix(int64(i%4), 0)}
+		h.runs[id] = &hostedRun{id: id, mgr: &Manager{}, created: time.Unix(int64(i%4), 0), listed: true, state: runActive}
 	}
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		for _, r := range h.runs {
 			h.mu.Lock()
 			r.finished = h.now()
+			r.state = runFinished
 			h.mu.Unlock()
 		}
 	})

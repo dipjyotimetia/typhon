@@ -188,6 +188,12 @@ func (m *Manager) register(ctx context.Context, req *workerv0.RegisterRequest) (
 		// would run its share of the larger fleet.
 		return nil, status.Error(codes.FailedPrecondition, "this run may start with fewer workers (--min-workers) and this worker cannot take a binding at start; run the controller's build")
 	}
+	if m.sealMode() && !req.GetAcceptsSealedPrepare() {
+		// A strict quorum prepares only once the fleet is sealed; a worker
+		// that prepares at Register would prepare for a share the sealed
+		// fleet may not run.
+		return nil, status.Error(codes.FailedPrecondition, "this strict execution seals its fleet before preparation (--min-workers) and this worker cannot defer its preparation; run the controller's build")
+	}
 	workerID := req.GetWorkerInstanceId()
 	join := id.Role == RoleJoin
 	if join {
@@ -208,15 +214,27 @@ func (m *Manager) register(ctx context.Context, req *workerv0.RegisterRequest) (
 	if m.finishing {
 		return nil, status.Error(codes.FailedPrecondition, "run is "+string(PhaseFinalizing))
 	}
-	if m.phase == PhaseFinalizing || m.phase == PhaseCompleted || m.phase == PhaseAborted {
+	if m.phase == PhaseFinalizing || m.phase == PhaseCompleted || m.phase == PhaseAborted || m.phase == PhaseFailed {
 		// Nothing left to run: a worker that joins now could only upload an
 		// empty bundle that would count as its slot's evidence.
 		return nil, status.Error(codes.FailedPrecondition, "run is "+string(m.phase))
 	}
 	if m.execID != "" && m.startedLocked() {
 		// A worker resumes transport with Session, never a fresh grant
-		// after the prepared fleet has been committed.
-		return nil, status.Error(codes.FailedPrecondition, "strict execution already started; reconnect the existing session")
+		// after the prepared fleet has been committed. The answer starts
+		// "run is ", so a spare takes it as the end of its wait.
+		return nil, status.Error(codes.FailedPrecondition, "run is started: a strict execution grants no slot after its start; an existing worker reconnects its session")
+	}
+	if m.noHandoverLocked() {
+		// A resumable run (ADR-032) never hands a started slot on, so a
+		// restarted controller knows from its journal which worker owns
+		// which share of the load.
+		return nil, status.Error(codes.FailedPrecondition, "run is started: a resumable run grants no slot after its start; an existing worker reconnects its session")
+	}
+	if m.execID != "" && m.sealClosedLocked() {
+		// The started slot count is fixed; a spare keeps waiting, and
+		// learns at the start that it is not needed.
+		return nil, status.Error(codes.ResourceExhausted, "the fleet is sealed; no slot is granted before the start")
 	}
 	var sessionToken string
 	if join {
@@ -306,8 +324,10 @@ func (m *Manager) register(ctx context.Context, req *workerv0.RegisterRequest) (
 		FencingToken:        token,
 		LeaseExpiryUnixNano: exp.UnixNano(),
 		PrepareBeforeStart:  m.execID != "",
-		// A resumable strict execution never hands a started slot on, so
-		// a worker may keep its load through a controller outage.
+		// A strict quorum: prepare only for the sealed binding.
+		PrepareOnSeal: m.sealMode(),
+		// A resumable run never hands a started slot on, so a worker may
+		// keep its load through a controller outage.
 		AutonomousUntilHardEnd:  m.resume,
 		PreparationMaxArrivals:  m.budget,
 		PreparationDurationNano: int64(m.hardEnd),
@@ -334,6 +354,10 @@ func (m *Manager) register(ctx context.Context, req *workerv0.RegisterRequest) (
 // notePreparedLocked only accepts an acknowledgment from the current
 // session for the current grant, after the lease has been renewed.
 func (m *Manager) notePreparedLocked(w *workerState, gen, token uint64, hb *workerv0.WorkerHeartbeat) {
+	if m.sealMode() && m.sealed == nil {
+		// A strict quorum prepares only for the sealed binding.
+		return
+	}
 	if m.execID == "" || m.phase != PhaseValidated || w.sessGen != gen || !w.bound || w.evicted ||
 		token == 0 || w.token != token || hb.GetPreparedFencingToken() != token || !hb.GetClockMeasured() {
 		return
@@ -413,6 +437,9 @@ func (m *Manager) Session(stream workerv0.WorkerControl_SessionServer) error {
 	inbox := w.inbox
 	workerID := w.id
 	token := w.token
+	// A resumable run's slot holder whose lease lapsed during a partition
+	// comes back at its fence (see reopenLocked).
+	m.reopenLocked(workerID, token, m.now())
 	leaseEnd := w.expiry
 	// A worker that reconnects while its old stream lingers would otherwise
 	// have two streams draining one inbox, each frame reaching only one of
@@ -585,20 +612,30 @@ func (m *Manager) Session(stream workerv0.WorkerControl_SessionServer) error {
 				w.clockRTT = time.Duration(hb.GetClockRttNano())
 				w.clockMeasured = true
 			}
+			if w.token != token && w.sealedFrom == token {
+				// The fleet seal gave this worker a new fencing token
+				// while the stream was open under the old one.
+				token = w.token
+			}
+			// The adoption above and the renewal happen in one critical
+			// section: a seal applied between them would leave the
+			// renewal holding the pre-seal token, which is refused as
+			// stale, and a sealed execution cannot be sealed again.
+			exp, rerr := m.renewLocked(workerID, token, m.now())
+			var ack *workerv0.SessionFrame
+			if rerr == nil {
+				ack = ackFrame(hb.GetMonoNano(), exp.UnixNano(), now.UnixNano())
+				m.notePreparedLocked(w, gen, token, hb.WorkerHeartbeat)
+				m.desiredStateLocked(w, ack.GetHeartbeatAck())
+			}
 			m.unlock()
 			m.logHeartbeat(workerID, hb.WorkerHeartbeat, firstClock)
-			exp, rerr := m.Renew(workerID, token, m.now())
 			if rerr != nil {
 				m.event(slog.LevelWarn, evWorkerFenced, "lease renewal refused; the worker must stop", workerAttr(workerID), slog.String("reason", rerr.Error()))
 				endErr = status.Error(codes.Aborted, "lease rejected")
 				return endErr
 			}
 			leaseTimer.Reset(exp.Sub(m.now()))
-			ack := ackFrame(hb.GetMonoNano(), exp.UnixNano(), now.UnixNano())
-			m.mu.Lock()
-			m.notePreparedLocked(w, gen, token, hb.WorkerHeartbeat)
-			m.desiredStateLocked(w, ack.GetHeartbeatAck())
-			m.unlock()
 			if err := stream.Send(ack); err != nil {
 				endErr = err
 				return err
@@ -761,6 +798,14 @@ func (m *Manager) uploadEvidence(ctx context.Context, req *workerv0.UploadEviden
 // worker's stored upload: the lease is checked again, the file renamed
 // into place and the bundle counted. sum is the bundle's SHA-256.
 func (m *Manager) commitUpload(req *workerv0.UploadEvidenceRequest, runID, tmpName, path string, ev storedEvidence, sum [sha256.Size]byte) (*workerv0.UploadEvidenceResponse, error) {
+	// A resumable legacy run makes the bundle durable before it counts.
+	// The sync of a bundle of hundreds of MiB runs before commitMu, so
+	// it holds up neither other workers' commits nor Finish.
+	if m.legacyJournal() {
+		if err := syncUploadFile(tmpName); err != nil {
+			return nil, status.Errorf(codes.Internal, "controller: store evidence: %v", err)
+		}
+	}
 	// commitMu orders the commit with Finish (beginFinish takes it) and
 	// with another upload's commit. The rename runs without mu, so a slow
 	// evidence volume stalls neither heartbeats nor lease renewals: a
@@ -782,8 +827,14 @@ func (m *Manager) commitUpload(req *workerv0.UploadEvidenceRequest, runID, tmpNa
 		slot = w.slot
 		m.slots[slot].committing = true
 	}
+	// A resumable legacy run makes the bundle durable and writes its
+	// receipt before it counts, so a resumed controller finds it.
+	journaling := m.legacyJournal()
 	m.unlock()
 	renameErr := renameFile(tmpName, path)
+	if renameErr == nil && journaling {
+		renameErr = writeUploadReceipt(path, req.GetWorkerId(), req.GetFencingToken(), sum)
+	}
 	m.mu.Lock()
 	defer m.unlock()
 	if slot >= 0 {
@@ -807,6 +858,10 @@ func (m *Manager) commitUpload(req *workerv0.UploadEvidenceRequest, runID, tmpNa
 	}, nil
 }
 
+// syncUploadFile syncs a stored bundle's temp file; a variable so a test
+// can see which locks are held while it runs.
+var syncUploadFile = syncFile
+
 // uploadRejectionLocked says why req may not store evidence now, or "".
 func (m *Manager) uploadRejectionLocked(req *workerv0.UploadEvidenceRequest) string {
 	if m.runID != "" && req.GetRunId() != "" && req.GetRunId() != m.runID {
@@ -822,7 +877,15 @@ func (m *Manager) uploadRejectionLocked(req *workerv0.UploadEvidenceRequest) str
 	switch m.phase {
 	case PhaseCompleted, PhaseAborted, PhaseFailed:
 		return "run is " + string(m.phase)
+	case PhaseCreated, PhaseValidated:
+		// A strict or resumable run keys its receipts by slot, and a
+		// seal or quorum start re-numbers the slots: evidence stored
+		// before the start would be judged against the wrong slot.
+		if m.execID != "" || m.legacyJournal() {
+			return "run is not started"
+		}
 	}
+	m.reopenLocked(req.GetWorkerId(), req.GetFencingToken(), m.now())
 	return m.leaseRejection(req.GetWorkerId(), req.GetRunId(), req.GetFencingToken(), m.now())
 }
 
@@ -935,11 +998,11 @@ func (m *Manager) assignLocked(workerID string, now time.Time) (int, slotBinding
 			break
 		}
 	}
-	// A strict run never hands a started slot to a replacement: the new
-	// worker would replay a share of the load another already sent part
-	// of. stopOnWorkerLossLocked stops the run instead.
-	strictStarted := m.execID != "" && m.startedLocked()
-	if pick < 0 && !strictStarted && m.phase != PhaseFinalizing && m.phase != PhaseCompleted {
+	// A strict or resumable run never hands a started slot to a
+	// replacement: the new worker would replay a share of the load another
+	// already sent part of, and a resumed controller could not tell the
+	// two apart. stopOnWorkerLossLocked marks the slot lost instead.
+	if pick < 0 && !m.noHandoverLocked() && m.phase != PhaseFinalizing && m.phase != PhaseCompleted {
 		for i, sl := range m.slots {
 			if sl.uploaded || sl.committing || sl.holder == workerID || !m.leaseFencedLocked(sl.holder, now) {
 				continue

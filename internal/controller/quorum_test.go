@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -35,8 +36,15 @@ func TestQuorumRefusesOldWorkers(t *testing.T) {
 		t.Fatalf("old worker without --min-workers: %v", err)
 	}
 	strict := New(Options{Secret: testSecret, Dir: t.TempDir(), ExpectedWorkers: 3, MinWorkers: 2, ExecutionID: "xq", Image: "img@sha256:" + strings.Repeat("a", 64)})
-	if err := strict.Open(operator(), plan); err == nil {
-		t.Fatal("strict execution accepted --min-workers")
+	if err := strict.Open(operator(), plan); err != nil {
+		t.Fatalf("strict quorum: %v", err)
+	}
+	// A strict quorum seals its fleet first (ADR-031): a worker that
+	// cannot defer its preparation is refused too.
+	if _, err := strict.Register(incomingAuth(IssueToken(testSecret, RoleWorker, "old")), &workerv0.RegisterRequest{
+		RunId: "xq", WorkerInstanceId: "old", PlanContentDigest: func() []byte { d := digestOf(t, plan); return d[:] }(), AcceptsStartBinding: true,
+	}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("old worker in a strict quorum: %v, want FailedPrecondition", err)
 	}
 }
 

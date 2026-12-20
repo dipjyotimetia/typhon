@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -36,6 +39,9 @@ func newControllerServe() *cobra.Command {
 	var retainFor, leaseTTL, maxSkew, maxDur time.Duration
 	var maxVU uint64
 	var sharedUploads, metricsToken string
+	var maxQueued int
+	var queueTimeout time.Duration
+	var quotaFile string
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Host many runs, for many teams, behind one controller",
@@ -68,13 +74,48 @@ uploads, and is finished with the same verdict a single-run controller
 gives; serve adds no tolerance. Evidence goes to <evidence-dir>/<evidence
 id>/ (strict: <evidence-dir>/<execution id>/) and stays there.
 
-Admission is fail-closed: a run is refused (not queued) when --max-runs
-are in progress, when it asks for more workers than --max-workers-per-run,
-or when its reservation does not fit the budgets. Each run in progress
-reserves memory for its upload buffers (--max-concurrent-uploads per run
-times --max-upload-mib), 64 MiB for its merge and 256 KiB per worker, from
+Admission is fail-closed: a run that does not fit is refused, or with
+--max-queued it waits in the queue. A run does not fit when --max-runs are
+in progress, when its reservation does not fit the budgets, or when its
+team's quota (--quota-file) is used up; one that asks for more workers
+than --max-workers-per-run, or that could never fit a budget or its
+team's quota, is refused at once. Each run in progress reserves memory for
+its upload buffers (--max-concurrent-uploads per run times
+--max-upload-mib), 64 MiB for its merge and 256 KiB per worker, from
 --memory-budget-mib; and, with --evidence-budget-mib, workers times
 --max-upload-mib of evidence. A finished run releases both.
+
+Queue (ADR-033, off unless --max-queued is above 0): a queued run has its
+plan compiled and its run id, evidence id and tokens, but no evidence
+directory, claim or reservation until it leaves the queue; its register
+timeout counts from then. Each team's runs leave in submission order;
+between teams, the team with the fewest runs in progress for its weight
+goes first. A run that the memory or evidence budget keeps out when its
+turn comes is never overtaken: no run submitted after it is admitted
+first. A run held by --max-runs waits like any other, and the fair order
+picks the next when a run ends. A run that only its team's quota keeps out
+holds up only its team. A run leaves the queue unadmitted (aborted, no
+verdict) after --queue-timeout or a submit's shorter --queue-timeout, when
+it is cancelled, or when the controller stops; a strict execution that
+ended in the queue may be submitted again. Workers started for a
+queued run keep retrying their registration until it is admitted. The
+queue is in memory: a controller that restarts loses it.
+
+Quotas (--quota-file, YAML, reloaded on SIGHUP; a file that does not
+parse, holds more than one document, or sets no default and lists no
+team, such as an empty one, is refused at start and ignored with an error
+logged on reload, so a file caught half rewritten never lifts a quota):
+  default: {max_runs: 2, max_workers: 200, memory_mib: 2048, evidence_mib: 20480, max_queued: 5}
+  teams:
+    payments: {max_runs: 4, max_workers: 1000, weight: 2}
+    search: {max_runs: 0}
+An omitted limit is unlimited and 0 allows none; weight (default 1) is the
+team's fair share. default applies to each unlisted team separately and
+to runs with no team. Unknown keys are errors. The team is the label the
+submitter sets (submit --team): quotas share capacity between callers who
+all hold the admin token, and are not a security boundary. Lowering a
+quota never touches runs in progress; a queued run it could never admit is
+aborted.
 
 Finished runs stay listed for --retain-for, at most --retain-finished of
 them; older ones are dropped from memory (their evidence stays on disk).
@@ -87,8 +128,8 @@ bearer token. /runs/<run>/metrics and /runs/<run>/api/status need that
 run's viewer or operator token (or the admin token); an unknown run and a
 bad token get the same 401.
 
-SIGINT or SIGTERM cancels every run in progress (a started run stops its
-load and is finished partially, invalid) and exits.`,
+SIGINT or SIGTERM ends every queued run, cancels every run in progress (a
+started run stops its load and is finished partially, invalid) and exits.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			secret = resolveSecret(secret)
@@ -106,6 +147,17 @@ load and is finished partially, invalid) and exits.`,
 			}
 			if err := checkLeaseTTL(leaseTTL); err != nil {
 				return &ExitError{Code: 3, Err: err}
+			}
+			if maxQueued < 0 || queueTimeout <= 0 {
+				return &ExitError{Code: 3, Err: fmt.Errorf("controller serve: --max-queued must be 0 or more and --queue-timeout above 0")}
+			}
+			var quotas *controller.Quotas
+			if quotaFile != "" {
+				q, err := controller.LoadQuotas(quotaFile)
+				if err != nil {
+					return &ExitError{Code: 3, Err: fmt.Errorf("controller serve: %w", err)}
+				}
+				quotas = q
 			}
 			if err := controller.CheckSharedUploadDir(sharedUploads); err != nil {
 				return &ExitError{Code: 3, Err: err}
@@ -144,9 +196,16 @@ load and is finished partially, invalid) and exits.`,
 				Compile:              compileHostedPlan,
 				ParseGates:           parseGates,
 				Logger:               logging.FromContext(cmd.Context()),
+				MaxQueued:            maxQueued,
+				QueueTimeout:         queueTimeout,
+				Quotas:               quotas,
 			})
 			if err != nil {
 				return &ExitError{Code: 3, Err: err}
+			}
+			if quotaFile != "" {
+				stopReload := reloadQuotasOnHangup(cmd.Context(), host, quotaFile, cmd.ErrOrStderr())
+				defer stopReload()
 			}
 			lis, err := listenTCP("tcp", listen)
 			if err != nil {
@@ -187,9 +246,12 @@ load and is finished partially, invalid) and exits.`,
 	f.StringVar(&secret, "secret", "", "admin secret, at least 32 bytes, that signs the admin token (or set "+secretEnv+"); each run gets its own random secret")
 	f.StringVar(&evidenceDir, "evidence-dir", "evidence", "evidence root: each run writes <evidence-dir>/<evidence id>/ (strict: <execution id>/)")
 	f.StringVar(&stateDir, "state-dir", "", "where submitted plans are kept while their run is listed (default <evidence-dir>/.typhon-serve)")
-	f.IntVar(&maxRuns, "max-runs", controller.DefaultHostMaxRuns, "most runs in progress at once; more are refused")
+	f.IntVar(&maxRuns, "max-runs", controller.DefaultHostMaxRuns, "most runs in progress at once; more are refused, or queued with --max-queued")
+	f.IntVar(&maxQueued, "max-queued", 0, "runs that may wait for capacity; 0 refuses a run that does not fit now")
+	f.DurationVar(&queueTimeout, "queue-timeout", controller.DefaultHostQueueTimeout, "longest a run waits in the queue; a submit may ask for less")
+	f.StringVar(&quotaFile, "quota-file", "", "per-team quotas (YAML, see above); reloaded on SIGHUP")
 	f.IntVar(&maxWorkers, "max-workers-per-run", controller.DefaultHostMaxWorkersPerRun, "most worker slots one run may ask for")
-	f.Uint64Var(&memMiB, "memory-budget-mib", controller.DefaultHostMemoryBudget>>20, "memory the runs in progress reserve from, in MiB; a run that does not fit is refused")
+	f.Uint64Var(&memMiB, "memory-budget-mib", controller.DefaultHostMemoryBudget>>20, "memory the runs in progress reserve from, in MiB; a run that does not fit is refused or queued")
 	f.Uint64Var(&evMiB, "evidence-budget-mib", 0, "evidence the runs in progress may write, counted as workers times --max-upload-mib, in MiB (0 does not cap it)")
 	f.IntVar(&retain, "retain-finished", controller.DefaultHostRetainFinished, "finished runs kept listed (evidence stays on disk regardless)")
 	f.DurationVar(&retainFor, "retain-for", controller.DefaultHostRetainFor, "how long a finished run stays listed")
@@ -299,8 +361,8 @@ func newControllerSubmit() *cobra.Command {
 	var executionID, team string
 	var maxLost float64
 	var maxArrivals uint64
-	var allowHigh, allowPause, wait bool
-	var registerTimeout, finishGrace time.Duration
+	var allowHigh, allowPause, wait, noQueue, waitAdmitted bool
+	var registerTimeout, finishGrace, prepareTimeout, queueTimeout time.Duration
 	var gates []string
 	cmd := &cobra.Command{
 		Use:   "submit <scenario.yaml> [file...]",
@@ -321,11 +383,31 @@ admits the run (or refuses it: exit 3) and prints:
 The tokens are good for this run only. Start --workers workers with the
 same scenario files and the join token. --wait then waits for the verdict
 and exits with its code (0 pass, 1 objectives failed, 2 invalid, 3 no
-verdict).`,
+verdict).
+
+When the controller queues runs (serve --max-queued) and this one does not
+fit now, it is queued: submit says so on stderr with its place and what it
+waits for, and the tokens are good for the queue wait too. Workers started
+now keep retrying until the run leaves the queue; --wait-admitted instead
+blocks until it does (exit 0, or 3 if it left the queue unadmitted; with
+a controller older than the queue, once the run is past queued), so the
+workers can be started after. --no-queue refuses the run when it does
+not fit now; --queue-timeout shortens the controller's queue timeout.
+
+With --execution-id, --min-workers K makes a strict quorum: the controller
+seals the fleet when every worker is registered, or when the register
+timeout passes with at least K, and the sealed workers then prepare within
+--prepare-timeout (ADR-031).`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if workers < 1 || minWorkers < 0 || minWorkers > workers {
 				return &ExitError{Code: 3, Err: fmt.Errorf("controller submit: --workers must be at least 1 and --min-workers between 0 and --workers")}
+			}
+			if queueTimeout < 0 {
+				return &ExitError{Code: 3, Err: fmt.Errorf("controller submit: --queue-timeout must not be negative")}
+			}
+			if noQueue && waitAdmitted {
+				return &ExitError{Code: 3, Err: fmt.Errorf("controller submit: --wait-admitted waits for a queued run, and --no-queue never queues one")}
 			}
 			if err := checkMaxLostShare(maxLost); err != nil {
 				return &ExitError{Code: 3, Err: fmt.Errorf("controller submit: %w", err)}
@@ -356,9 +438,12 @@ verdict).`,
 				MaxArrivals:         maxArrivals,
 				RegisterTimeoutNano: int64(registerTimeout),
 				FinishGraceNano:     int64(finishGrace),
+				PrepareTimeoutNano:  int64(prepareTimeout),
 				AllowPause:          allowPause,
 				Gates:               gates,
 				Team:                team,
+				NoQueue:             noQueue,
+				QueueTimeoutNano:    int64(queueTimeout),
 			})
 			if err != nil {
 				return &ExitError{Code: 3, Err: fmt.Errorf("controller submit: %w", err)}
@@ -366,17 +451,25 @@ verdict).`,
 			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "run_id %s\nevidence_id %s\njoin_token %s\nviewer_token %s\noperator_token %s\n",
 				res.GetRunId(), res.GetEvidenceId(), res.GetJoinToken(), res.GetViewerToken(), res.GetOperatorToken())
+			if s := res.GetRun(); s.GetPhase() == string(controller.PhaseQueued) {
+				fmt.Fprintf(cmd.ErrOrStderr(), "controller submit: run %s is queued (%s)\n", res.GetRunId(), queueText(s))
+			}
+			octx := controller.WithBearer(cmd.Context(), res.GetOperatorToken())
+			if waitAdmitted {
+				if err := waitForAdmission(octx, cmd, client, res.GetRunId(), res.GetRun().GetPhase() == string(controller.PhaseQueued)); err != nil {
+					return err
+				}
+			}
 			if !wait {
 				return nil
 			}
-			octx := controller.WithBearer(cmd.Context(), res.GetOperatorToken())
 			return waitForRun(octx, cmd, client, res.GetRunId())
 		},
 	}
 	cf.register(cmd)
 	f := cmd.Flags()
 	f.IntVar(&workers, "workers", 1, "worker slots the plan is sharded over")
-	f.IntVar(&minWorkers, "min-workers", 0, "start with at least this many workers when the register timeout passes (0: wait for every worker); not with --execution-id")
+	f.IntVar(&minWorkers, "min-workers", 0, "start with at least this many workers when the register timeout passes (0: wait for every worker); with --execution-id the controller seals the fleet first")
 	f.StringVar(&executionID, "execution-id", "", "strict profile: run as this execution (or set "+executionEnv+")")
 	f.StringVar(&team, "team", "", "label for the team that owns the run, shown in listings")
 	f.Float64Var(&maxLost, "max-lost-share", 0, maxLostShareHelp)
@@ -385,8 +478,12 @@ verdict).`,
 	f.BoolVar(&allowPause, "allow-pause", false, "let a run that was paused pass")
 	f.StringSliceVar(&gates, "gate", nil, "override one validity gate of the run's verdict, as controller --gate")
 	f.DurationVar(&registerTimeout, "register-timeout", 5*time.Minute, "how long the run waits for its workers")
+	f.DurationVar(&prepareTimeout, "prepare-timeout", 0, "strict with --min-workers: how long the sealed workers may take to prepare after the fleet is sealed (0: 5m)")
 	f.DurationVar(&finishGrace, "finish-grace", 0, "how long after the hard end the run waits for uploads (0: 2m plus 250ms per worker)")
 	f.BoolVar(&wait, "wait", false, "wait for the verdict and exit with its code")
+	f.BoolVar(&noQueue, "no-queue", false, "refuse the run if it does not fit now, even when the controller queues runs")
+	f.DurationVar(&queueTimeout, "queue-timeout", 0, "longest the run may wait in the queue, if shorter than the controller's --queue-timeout (0: the controller's)")
+	f.BoolVar(&waitAdmitted, "wait-admitted", false, "block until the run leaves the queue: exit 0 once it is admitted (or with --wait go on to the verdict), 3 if it left unadmitted")
 	return cmd
 }
 
@@ -454,6 +551,59 @@ func waitForRun(ctx context.Context, cmd *cobra.Command, client interface {
 	}
 }
 
+// waitForAdmission polls a run until it has left the queue. It prints the
+// run once admitted and returns nil, or an exit-3 error when the run left
+// the queue without being admitted (timed out, cancelled, the controller
+// stopped). queued says whether the submission answered phase queued.
+// A controller older than the queue never sets admitted_unix_nano and
+// never answers queued: a run that was never seen queued was admitted
+// when it was submitted.
+func waitForAdmission(ctx context.Context, cmd *cobra.Command, client interface {
+	GetRun(context.Context, *workerv0.GetRunRequest) (*workerv0.RunSummary, error)
+}, runID string, queued bool) error {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		s, err := client.GetRun(ctx, &workerv0.GetRunRequest{RunId: runID})
+		if err != nil {
+			return &ExitError{Code: 3, Err: fmt.Errorf("controller submit: %w", err)}
+		}
+		if s.GetPhase() == string(controller.PhaseQueued) {
+			queued = true
+		} else {
+			printHostedRun(cmd.OutOrStdout(), s)
+			if s.GetAdmittedUnixNano() == 0 && queued {
+				return &ExitError{Code: 3, Err: fmt.Errorf("run %s left the queue without being admitted (phase %s): %s", runID, s.GetPhase(), s.GetError())}
+			}
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return &ExitError{Code: 3, Err: ctx.Err()}
+		case <-t.C:
+		}
+	}
+}
+
+// queueText describes a queued run's place: its position, what it waits
+// for and when it leaves the queue unadmitted.
+func queueText(s *workerv0.RunSummary) string {
+	parts := []string{}
+	if p := s.GetQueuePosition(); p > 0 {
+		parts = append(parts, fmt.Sprintf("position %d", p))
+	}
+	if r := s.GetQueueReason(); r != "" {
+		parts = append(parts, "waiting for "+r)
+	}
+	if d := s.GetQueueDeadlineUnixNano(); d > 0 {
+		parts = append(parts, "times out "+time.Unix(0, d).UTC().Format(time.RFC3339))
+	}
+	if len(parts) == 0 {
+		return "leaving the queue"
+	}
+	return strings.Join(parts, ", ")
+}
+
 func printHostedRun(w io.Writer, s *workerv0.RunSummary) {
 	verdict := "-"
 	if s.GetVerdictReady() {
@@ -464,6 +614,9 @@ func printHostedRun(w io.Writer, s *workerv0.RunSummary) {
 		team = "-"
 	}
 	line := fmt.Sprintf("%s\t%s\t%s\tworkers=%d registered=%d uploaded=%d\tverdict %s\t%s", s.GetRunId(), team, s.GetPhase(), s.GetWorkers(), s.GetRegistered(), s.GetUploaded(), verdict, s.GetEvidenceId())
+	if s.GetPhase() == string(controller.PhaseQueued) {
+		line += "\tqueued: " + queueText(s)
+	}
 	if e := s.GetError(); e != "" {
 		line += "\t" + e
 	}
@@ -478,8 +631,10 @@ func newControllerRuns() *cobra.Command {
 		Short: "List the runs of a multi-run controller, or show one",
 		Long: `List the runs a multi-run controller (typhon controller serve) holds, in
 progress first and newest first, one per line: run id, team, phase, worker
-counts, verdict and evidence id. With a run id, show that run only (the
-run's own viewer or operator token is then enough).`,
+counts, verdict and evidence id. Queued runs (phase queued) are in progress
+and also show their expected place in the queue, what they wait for and
+when they time out. With a run id, show that run only (the run's own
+viewer or operator token is then enough).`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, client, closeIdle, err := cf.client(cmd.Context())
@@ -516,7 +671,8 @@ func newControllerCancel() *cobra.Command {
 		Use:   "cancel <run-id>",
 		Short: "Cancel a run on a multi-run controller",
 		Long: `Cancel a run on a multi-run controller (admin token or the run's operator
-token). A run that has not started is aborted. A started run stops its
+token). A queued run leaves the queue (aborted, "cancelled while queued").
+A run that has not started is aborted. A started run stops its
 load, merges what its workers upload within 30 seconds and is finished
 partially, so its verdict is invalid.`,
 		Args: cobra.ExactArgs(1),
@@ -539,4 +695,36 @@ partially, so its verdict is invalid.`,
 	}
 	cf.register(cmd)
 	return cmd
+}
+
+// reloadQuotasOnHangup reloads the quota file into host on every SIGHUP
+// until the returned func is called. A file that does not load keeps the
+// quotas in force; the error is logged (serve.quotas_reload_failed) and
+// written to errOut.
+func reloadQuotasOnHangup(ctx context.Context, host *controller.Host, path string, errOut io.Writer) func() {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGHUP)
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-ch:
+			}
+			q, err := controller.LoadQuotas(path)
+			if err != nil {
+				logging.Event(logging.FromContext(ctx), slog.LevelError, "serve.quotas_reload_failed", "the quota file did not load; the quotas in force stay", slog.String("error", err.Error()))
+				fmt.Fprintf(errOut, "controller serve: quotas not reloaded: %v\n", err)
+				continue
+			}
+			host.SetQuotas(q)
+		}
+	}()
+	return func() {
+		signal.Stop(ch)
+		close(done)
+	}
 }

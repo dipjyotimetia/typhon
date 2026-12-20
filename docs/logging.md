@@ -98,6 +98,7 @@ Used by `typhon controller` and the controller inside `typhon local`.
 | `clock.offset` | info (warn when the uncertainty exceeds `--max-clock-skew`) | A worker's clock offset was first measured | `worker_id`, `offset_ms` (controller minus worker), `rtt_ms`, `uncertainty_ms` (rtt/2), `skew_bound_ms` |
 | `worker.lost` | warn | A worker's lease expired before it uploaded evidence | `worker_id`, `lease_ttl_ms`, `phase`, `last_heartbeat` |
 | `run.quorum_start` | warn | `--min-workers`: fewer workers than expected registered, and Start re-sharded the plan over those that did | `planned_workers`, `started_workers`, `min_workers` |
+| `run.sealed` | warn | A strict quorum (`--execution-id` with `--min-workers`) sealed its fleet: `fleet-seal.json` is written and the sealed workers are told their shares; error when a sealed worker was lost while the seal was written (the run cannot start) | `planned_workers`, `sealed_workers`, `min_workers`, `fence` |
 | `run.rehydrated` | warn | `--resume`: a restarted controller picked up a strict execution from its journal | `resume`, `scheduled_start`, `last_alive`, `outage_ms`, `committed_slots` |
 | `lease.expired` | debug | A lease expired after the worker uploaded, or after the run ended | same as `worker.lost` |
 | `worker.fenced` | warn | A lease renewal was refused (expired, or the slot moved on); the worker must stop | `worker_id`, `reason` |
@@ -110,7 +111,14 @@ Used by `typhon controller` and the controller inside `typhon local`.
 | `run.failed` | error | The run was marked failed | |
 | `serve.run_admitted` | info | `controller serve`: a run was admitted (its tokens are never logged) | `run_id`, `evidence_id`, `team`, `workers`, `memory_reserved_bytes`, `evidence_reserved_bytes` |
 | `serve.quorum_start` | warn | `controller serve`: a hosted run's register timeout passed with at least `min_workers` registered | `run_id`, `registered`, `slots`, `min_workers` |
-| `serve.run_cancel` | warn | `controller serve`: CancelRun was called for a run | `run_id` |
+| `serve.fleet_sealed` | warn | `controller serve`: a hosted strict quorum sealed its fleet | `run_id`, `sealed`, `planned`, `min_workers` |
+| `serve.run_cancel` | warn | `controller serve`: CancelRun was called for a run (a queued run leaves the queue at once) | `run_id`, `queued` |
+| `serve.run_queued` | info | `controller serve`: a run that does not fit now was queued (ADR-033) | `run_id`, `evidence_id`, `team`, `workers`, `reason`, `position`, `queue_timeout_ms` |
+| `serve.run_dequeued` | info | `controller serve`: a queued run left the queue and was opened (`serve.run_admitted` follows) | `run_id`, `team`, `waited_ms` |
+| `serve.queue_expired` | warn | `controller serve`: a queued run reached its queue timeout and ended unadmitted | `run_id`, `team`, `reason`, `waited_ms` |
+| `serve.run_open_failed` | error | `controller serve`: a run that left the queue could not be opened (for example a strict execution whose directory appeared while it waited); it ends failed and gives its reservation back | `run_id`, `team`, `error` |
+| `serve.quotas_reloaded` | info | `controller serve`: the quota file was reloaded (SIGHUP) | `teams`, `default`, `queued_aborted` |
+| `serve.quotas_reload_failed` | error | `controller serve`: the quota file did not load on SIGHUP; the quotas in force stay | `error` |
 | `serve.stage_failed` | error | `controller serve`: a submitted plan could not be written to the state directory (the caller is told only that staging failed) | `error` |
 | `serve.run_finished` | info | `controller serve`: a hosted run ended and gave back its reservations | `run_id`, `evidence_id`, `verdict`, `exit_code`, `error` |
 | `run.finalizing` | info | The hard end passed; waiting for uploads | `hard_end` |
@@ -128,6 +136,7 @@ Every record carries `run_id` and `worker_id`.
 | --- | --- | --- | --- |
 | `worker.registering` | debug | Dialling the controller | `controller` (URL, without any user info) |
 | `worker.register_retry` | info (debug for a spare) | The controller is not up yet or has no free slot; retrying | `code`, `reason`, `backoff_ms` |
+| `worker.run_queued` | info | The run waits in a multi-run controller's queue (`run is queued`); the worker asks again about every second until it is admitted | |
 | `worker.spare_waiting` | info | `worker --spare`: the worker keeps retrying Register until a slot frees up or the run ends | |
 | `worker.spare_unused` | info | `worker --spare`: the run ended before a slot freed up; the worker exits 0 | `reason` |
 | `worker.registered` | info | Registered | `scenarios`, `shard`, `shard_count`, `fence`, `heartbeat_ms`, `lease_expiry`, `join` |
@@ -137,6 +146,7 @@ Every record carries `run_id` and `worker_id`.
 | `worker.reconnected` | info | A reopened stream is working again | `reconnects` |
 | `session.ended` | error | The session gave up (credentials refused, or the controller unreachable past the retry window) | `reason`, `code` or `down_ms` |
 | `worker.preflight_refused` | error | After registering, the worker's share does not fit its own resources (its open-files limit is below the connections its share certainly holds), so it leaves before the start instead of failing after it; also at a quorum start, when the re-sharded share it is given does not fit, before any load | `error` |
+| `worker.prepare_received` | info | A worker of a strict quorum waits for the fleet seal before preparing, then the seal arrived and it prepares for its sealed share | `scenarios`, `shard`, `shard_count`, `fence` (on the second) |
 | `run.start_received` | info | Start arrived | `scheduled_start`, `hard_end`, `max_arrivals` |
 | `run.shard_started` | info | The shard begins (after waiting for the common start) | `start_wait_ms`, `clock_offset_ms`, `shard`, `shard_count` |
 | `run.paused` / `run.resumed` | info | Pause state applied | |
