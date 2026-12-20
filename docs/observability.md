@@ -299,7 +299,9 @@ directory. It is derived from the bundle's files, so it is not listed in
 
 `verdict` is `PASS`, `FAIL`, `INVALID` or `ERROR` (exit codes 0 to 3).
 `metrics` has one entry per latency series in the bundle, including windowed
-threshold series and `scheduler_lag_nano`. `count` is the metric's op count,
+threshold series and the generator's `scheduler_lag_nano`,
+`queue_wait_nano` and `wake_delay_nano` (see the guide's
+[Verdicts and exit codes](guide.md#verdicts-and-exit-codes)). `count` is the metric's op count,
 `errors` its failed ops, and `rate_per_s` is count divided by the send
 window (`send_window_s`: start to the hard end, or to the natural finish).
 `duration_s` is the whole collection window, the graceful drain

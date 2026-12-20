@@ -153,7 +153,7 @@ func (c *Comparison) compareLatency(baseline, candidate map[string]*hdr.Histogra
 		if bh == nil || bh.TotalCount() == 0 {
 			continue
 		}
-		counts := k != "scheduler_lag_nano" && k != "queue_wait_nano"
+		counts := k != "scheduler_lag_nano" && k != "queue_wait_nano" && k != "wake_delay_nano"
 		if ch == nil || ch.TotalCount() == 0 {
 			c.add(counts, "%s: no samples in the candidate", k)
 			continue

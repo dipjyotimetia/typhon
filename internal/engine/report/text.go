@@ -263,7 +263,7 @@ func WriteText(ev *Evidence, w io.Writer, opts TextOptions) error {
 		var rows [][]string
 		for _, st := range pb.Run {
 			r := []string{st.Phase, "avg " + fmtMs(st.Avg), "min " + fmtMs(float64(st.Min)), "med " + fmtMs(float64(st.Med)),
-				"max " + fmtMs(float64(st.Max)), "p90 " + fmtMs(float64(st.P90)), "p95 " + fmtMs(float64(st.P95))}
+				"max " + fmtMs(float64(st.Max)), "p90 " + fmtMs(float64(st.P90)), "p95 " + fmtMs(float64(st.P95)), "p99 " + fmtMs(float64(st.P99))}
 			if st.Partial() {
 				r = append(r, "in "+phaseCount(st))
 			}
@@ -376,6 +376,17 @@ func WriteText(ev *Evidence, w io.Writer, opts TextOptions) error {
 			}
 		}
 		gen = append(gen, line)
+	}
+	if h := ev.Histograms[wakeDelay]; h != nil && h.TotalCount() > 0 {
+		// The columns line up with scheduler lag and queue wait; the
+		// median, the floor a typical request carries, comes last.
+		line := []string{"wake delay", "p99 " + pctl(h, 99), "max " + fmtMs(float64(h.Max()))}
+		for i := range ev.Report.Validity {
+			if r := &ev.Report.Validity[i]; r.GetSignal() == "p99_wake_delay" {
+				line = append(line, "gate "+fmtMs(r.GetLimit())+" "+p.check(r.GetPassed()))
+			}
+		}
+		gen = append(gen, append(line, p.dim("p50 "+pctl(h, 50))))
 	}
 	if len(gen) > 0 {
 		p.section("GENERATOR  " + p.dim("latency counts from each request's intended send time"))

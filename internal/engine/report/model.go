@@ -204,6 +204,22 @@ func errClass(n, of uint64) string {
 	return ""
 }
 
+// onlyInvalid reports whether every invalid reason is about signal (and
+// there is one).
+func onlyInvalid(rs []reasons.Reason, signal string) bool {
+	n := 0
+	for _, x := range rs {
+		if x.Severity != reasons.Invalid {
+			continue
+		}
+		if x.Subject != signal {
+			return false
+		}
+		n++
+	}
+	return n > 0
+}
+
 // verdictWords names the verdict and gives a one-line headline that says
 // why, from the first reasons.
 func verdictWords(r reportExit, rs []reasons.Reason) (status, banner, headline string) {
@@ -211,6 +227,9 @@ func verdictWords(r reportExit, rs []reasons.Reason) (status, banner, headline s
 	case r.invalid || r.exit == 2:
 		status, banner = "invalid", "INVALID"
 		headline = "The run cannot be judged: the load generator did not deliver what it promised."
+		if onlyInvalid(rs, "p99_wake_delay") {
+			headline = "The run cannot be judged: the load generator was too slow to time responses accurately."
+		}
 	case r.exit == 3:
 		status, banner = "error", "ERROR"
 		headline = "The run could not be evaluated (tool or configuration error)."

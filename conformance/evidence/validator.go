@@ -233,8 +233,9 @@ func validityObserved(dir, signal string, counters map[string]uint64) (float64, 
 			return 0, nil
 		}
 		return float64(counters["missed"]) / float64(sched), nil
-	case "p99_scheduler_lag":
-		h, err := loadHistogram(dir, "scheduler_lag_nano")
+	case "p99_scheduler_lag", "p99_queue_wait", "p99_wake_delay":
+		series := map[string]string{"p99_scheduler_lag": "scheduler_lag_nano", "p99_queue_wait": "queue_wait_nano", "p99_wake_delay": "wake_delay_nano"}[signal]
+		h, err := loadHistogram(dir, series)
 		if err != nil {
 			if os.IsNotExist(err) {
 				return 0, nil

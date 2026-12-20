@@ -305,7 +305,7 @@ func Build(in Input) *Summary {
 	s.Reasons = reasons.Compute(reasons.Input{
 		ExitCode: in.ExitCode, Validity: in.Validity, Objectives: in.Objectives, Counters: in.Counters,
 		JourneysStarted: in.JourneysStarted, JourneysFailed: in.JourneysFailed, JourneysInterrupted: in.JourneysInterrupted,
-		Failovers: in.Failovers, MissingWorkers: in.MissingWorkers,
+		Failovers: in.Failovers, MissingWorkers: in.MissingWorkers, WakeDelayP99: wakeDelayP99(in.Histograms),
 	})
 	if s.Reasons == nil {
 		s.Reasons = []reasons.Reason{}
@@ -931,4 +931,12 @@ func hasSLO(recs []evidencev1.ObjectiveRecord) bool {
 		}
 	}
 	return false
+}
+
+// wakeDelayP99 is the p99 of the generator's wake delay, 0 without it.
+func wakeDelayP99(hists map[string]*hdr.Histogram) float64 {
+	if h := hists[verdict.WakeDelaySeries]; h != nil && h.TotalCount() > 0 {
+		return float64(h.ValueAtPercentile(99))
+	}
+	return 0
 }

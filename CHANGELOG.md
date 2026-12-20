@@ -186,6 +186,28 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Added
 
+- Every run on Linux measures the generator's wake delay, how late its
+  goroutines run once what they wait for is ready, as a response waits
+  for its executor before it is timed (`wake_delay_nano`, ADR-036): a
+  kernel timer read through the network poller and handed between two
+  goroutines, about 500 times a second, in open- and closed-loop runs.
+  The summary shows it under GENERATOR (`wake delay`, p99, max and p50),
+  the HTML report under Generator health and in the generator delays
+  chart, and `summary.json` under `metrics.wake_delay_nano`. A p99 over
+  2 ms adds a warning to the verdict's reasons (kind `wake_delay`). The
+  latency tail was inflated by the generator with every gate green: at
+  3,000 req/s against a 2 ms server the reported p99 was 1.3-3.5 ms above
+  the server's, and 1,000 closed-loop users on 2 saturated cores reported
+  a p99 of 43-59 ms against the server's 4-5 ms in a valid run; the probe
+  read 37-55 ms there and 0.1-0.7 ms on healthy runs. It is a lower bound
+  (on 2 cores at 15,000 req/s it read 0.7-1.9 ms with the reported p99
+  3.4-9.5 ms above the server's).
+- Opt-in validity gate `p99_wake_delay` (`--gate
+  p99_wake_delay=lte:2000000`), judged per worker in a fleet like
+  scheduler lag. It is not a default: it also crosses 2 ms whenever other
+  processes take the CPU, and in Typhon's own test suite run in parallel it
+  made eight valid runs invalid, the quick start among them.
+- The REQUEST PHASES table of the text summary has a p99 column.
 - Counters `ops.ok` (requests that succeeded) and `journey.failed`
   (journeys that failed), so every count says what it counts. Both can be
   named in `--gate`.
@@ -378,6 +400,13 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Fixed
 
+- The advice for a large `blocked` phase no longer says to lower the
+  in-flight ceiling: the HTTP adapter caps its connections at the run's
+  concurrency, so waiting at the cap means the run's journeys held every
+  connection (the target was slower than the rate allows, or connections
+  were being reopened). It now says so, suggests sizing `inFlight` to rate
+  x latency (which raises the cap), and still names `maxConnsPerHost` and
+  `connsPerTarget` when the plan sets them.
 - The last progress line printed the rate of its final few milliseconds
   (1535.2 req/s for a 497 req/s run); it now prints the run's mean,
   `req/s mean`, and drops a p95 taken over less than half a print

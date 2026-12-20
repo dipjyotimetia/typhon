@@ -20,6 +20,7 @@ var workerOutlierGates = map[string]bool{
 	"missed_arrival_rate": true,
 	"p99_scheduler_lag":   true,
 	"p99_queue_wait":      true,
+	"p99_wake_delay":      true,
 }
 
 // workerOutlier reports whether a worker that failed one of
@@ -42,11 +43,8 @@ func workerOutlier(sig string, g verdict.Gate, c map[string]uint64, hists map[st
 	switch sig {
 	case "missed_arrival_rate":
 		k, n, p = c["missed"], c["scheduled"], g.Limit
-	case "p99_scheduler_lag", "p99_queue_wait":
-		series := "scheduler_lag_nano"
-		if sig == "p99_queue_wait" {
-			series = verdict.QueueWaitSeries
-		}
+	case "p99_scheduler_lag", "p99_queue_wait", "p99_wake_delay":
+		series, _ := verdict.LagSeries(sig)
 		h := hists[series]
 		if h == nil {
 			return true

@@ -153,3 +153,31 @@ func TestTimingHintsSayLateNotFewer(t *testing.T) {
 		t.Errorf("scheduler lag hint asks for more CPU: %s", l)
 	}
 }
+
+// A wake delay p99 over the limit is a warning when no p99_wake_delay
+// gate was set, and nothing more: the opted-in gate's own record speaks
+// for it, and a delay under the limit says nothing.
+func TestWakeDelayWarning(t *testing.T) {
+	over := float64(5_000_000)
+	rs := Compute(Input{WakeDelayP99: over})
+	if len(rs) != 1 || rs[0].Kind != KindWakeDelay || rs[0].Severity != Warn {
+		t.Fatalf("reasons %+v", rs)
+	}
+	for _, want := range []string{"5 ms", "over 2 ms", "--gate p99_wake_delay=lte:2000000", "spare cores"} {
+		if !strings.Contains(rs[0].Message, want) {
+			t.Errorf("warning lacks %q: %s", want, rs[0].Message)
+		}
+	}
+	if rs := Compute(Input{WakeDelayP99: 1_000_000}); len(rs) != 0 {
+		t.Fatalf("under the limit: %+v", rs)
+	}
+	gated := []evidencev1.ValidityRecord{{Signal: "p99_wake_delay", Observed: over, Limit: 10_000_000, Comparison: "lte", Passed: true}}
+	if rs := Compute(Input{WakeDelayP99: over, Validity: gated}); len(rs) != 0 {
+		t.Fatalf("gate set and passed: %+v", rs)
+	}
+	gated[0].Limit, gated[0].Passed = 2_000_000, false
+	rs = Compute(Input{ExitCode: 2, WakeDelayP99: over, Validity: gated})
+	if len(rs) != 1 || rs[0].Severity != Invalid || !strings.Contains(rs[0].Message, "Generator wake delay p99") || !strings.Contains(rs[0].Message, "its own delay") {
+		t.Fatalf("gate failed: %+v", rs)
+	}
+}

@@ -831,7 +831,8 @@ The default validity gates are:
 | `interrupted_journey_rate` | 5% | journeys were cut off at the hard end with a request the target left unanswered |
 | `generator_resource_faults` | 0 | a request failed because this machine ran out of open files or local ports (error class `generator_fault`) |
 
-and, beyond the gates, `no_load_offered` (the plan meant to send load and
+and one opt-in gate, `p99_wake_delay` (below). Beyond the gates there is
+`no_load_offered` (the plan meant to send load and
 nothing was scheduled or started; check that setup does not take the whole
 run) and, in a fleet, the worker records below. Those are not gates: a run
 that sent nothing cannot pass, so `--gate` cannot turn them off.
@@ -847,6 +848,32 @@ invalid instead of passing. It is the larger of two rates: interrupted over
 started journeys for the whole run, and, with a graceful stop, journeys cut
 with a hanging request over those started in the last op timeout plus
 graceful stop, so a long run's early journeys do not dilute it.
+
+**Generator wake delay.** Latency runs from a request's intended time to
+the moment its executor sees the response, so a response that sits
+readable on its socket while the generator's goroutines wait for a CPU is
+counted as the target's time. Scheduler lag and queue wait only cover the
+time before a request is sent. Every run on Linux therefore measures its
+wake delay: a kernel timer that becomes readable at a known time through
+the network poller that delivers responses, read by one goroutine and
+handed to another, as an HTTP or gRPC response is; the series
+`wake_delay_nano` records how late the second one ran. It runs for
+closed-loop runs too. The summary shows its p99, max and p50 under
+GENERATOR (`wake delay`), the HTML report under Generator health, and
+`summary.json` under `metrics.wake_delay_nano`. Read it as a lower bound
+of what the generator added to the latency tail: on 2 cores at 15,000
+req/s its p99 was 0.8-1.9 ms while the reported p99 was 3.4-9.5 ms above
+the server's own. On an otherwise idle machine it stayed at 0.1-0.7 ms
+from 1,000 to 15,000 req/s; with the generator saturated it reached
+37-55 ms.
+
+Over 2 ms the summary warns ("Generator wake delay p99 was ..."). It is
+not a default gate, because it also crosses 2 ms whenever other processes
+take the CPU, where the other gates pass (in Typhon's own test suite run
+in parallel it made eight valid runs invalid). Add `--gate
+p99_wake_delay=lte:2000000` to make such a run invalid; in a fleet it is
+then judged per worker like scheduler lag. It is Linux only: elsewhere
+the series is absent and the gate passes.
 
 A failed request whose cause is the generator (`EMFILE`, `ENFILE`,
 `EADDRNOTAVAIL` or `EADDRINUSE` from Typhon's own dial, socket or file
@@ -1016,7 +1043,7 @@ and `journey.failed` instead.
 | --- | --- |
 | `--duration 2m` | Override the plan's `hardEnd`. |
 | `--gate ci` | Loosen the timing gates for shared CI runners: p99 scheduler lag 10 ms, p99 queue wait 20 ms, missed arrivals 1%. |
-| `--gate signal=lte:LIMIT` / `--gate signal=off` | Change or drop one validity gate (`missed_arrival_rate`, `p99_scheduler_lag` and `p99_queue_wait` in ns, `in_flight_ceiling_hit`, `adapter_backpressure_time_fraction`, `interrupted_journey_rate`, `generator_resource_faults`), or add one on a counter such as `arrivals.truncated`, `arrivals.beyond_end`, `vu_iterations_not_run`, `ops.cut_off` or `ops.failed.cut_off`; the others keep their defaults. `no_load_offered` and the fleet records (`missing_worker_evidence`, `worker_failover`, `late_worker_start_seconds` and so on) are not gates and cannot be changed this way. |
+| `--gate signal=lte:LIMIT` / `--gate signal=off` | Change or drop one validity gate (`missed_arrival_rate`, `p99_scheduler_lag` and `p99_queue_wait` in ns, `in_flight_ceiling_hit`, `adapter_backpressure_time_fraction`, `interrupted_journey_rate`, `generator_resource_faults`), add the opt-in `p99_wake_delay` (ns), or add one on a counter such as `arrivals.truncated`, `arrivals.beyond_end`, `vu_iterations_not_run`, `ops.cut_off` or `ops.failed.cut_off`; the others keep their defaults. `no_load_offered` and the fleet records (`missing_worker_evidence`, `worker_failover`, `late_worker_start_seconds` and so on) are not gates and cannot be changed this way. |
 | `--executors N` | Fix the executor pool at N journeys instead of the elastic default. |
 | `--allow-high-load` | Run past the 100,000,000-arrival typo guard. |
 | `--allow-low-fd-limit` | Run even when the journeys that each hold a connection do not fit under the open-files limit (see [Running at enterprise scale](#running-at-enterprise-scale)). |

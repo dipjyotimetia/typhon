@@ -649,13 +649,14 @@ func markInvalid(report *verdict.Report) {
 // generatorHealthGates are the default gates that judge the load
 // generator itself rather than the target: each worker must pass them on
 // its own. Merged, one saturated worker's lag, missed arrivals, queue
-// wait or backpressure is diluted by the healthy rest (one worker of 50
+// wait, wake delay or backpressure is diluted by the healthy rest (one worker of 50
 // missing 5% of its arrivals is 0.1% of the fleet's), yet its share of
 // the load was not sent as planned.
 var generatorHealthGates = []string{
 	"missed_arrival_rate",
 	"p99_scheduler_lag",
 	"p99_queue_wait",
+	"p99_wake_delay",
 	"in_flight_ceiling_hit",
 	"adapter_backpressure_time_fraction",
 	verdict.GeneratorResourceFaults,
@@ -704,7 +705,7 @@ func workerHealthValidity(report *verdict.Report, gates map[string]verdict.Gate,
 	var failed []evidencev1.ValidityRecord
 	for i, b := range bundles {
 		hists := map[string]*hdr.Histogram{}
-		for _, series := range []string{"scheduler_lag_nano", verdict.QueueWaitSeries} {
+		for _, series := range []string{"scheduler_lag_nano", verdict.QueueWaitSeries, verdict.WakeDelaySeries} {
 			raw, ok := b.histograms[series]
 			if !ok {
 				continue

@@ -179,8 +179,10 @@ const pageHTML = `<!DOCTYPE html>
     {{if .Correct.Lag}}<h4>Scheduler lag</h4><p class="desc">How late arrivals left the scheduler.</p><dl class="stats compact">{{range .Correct.Lag}}<div><dt>{{.Label}}</dt><dd>{{.Value}}</dd></div>{{end}}</dl>
     {{with .Correct.LagMeter}}<div class="gauge"><span class="meter wide"><span class="fill st-{{.Class}}" style="width:{{printf "%.1f" .Pct}}%"></span></span><span class="sub">{{.Label}}</span></div>{{end}}{{end}}
     {{if .Correct.Queue}}<h4>Queue wait</h4><p class="desc">How long arrivals waited for a free executor.</p><dl class="stats compact">{{range .Correct.Queue}}<div><dt>{{.Label}}</dt><dd>{{.Value}}</dd></div>{{end}}</dl>{{end}}
+    {{if .Correct.Wake}}<h4>Wake delay</h4><p class="desc">How late the generator ran after a wake-up was due, as a response waits to be timed: the measurement floor of the latency tail.</p><dl class="stats compact">{{range .Correct.Wake}}<div><dt>{{.Label}}</dt><dd>{{.Value}}</dd></div>{{end}}</dl>
+    {{with .Correct.WakeMeter}}<div class="gauge"><span class="meter wide"><span class="fill st-{{.Class}}" style="width:{{printf "%.1f" .Pct}}%"></span></span><span class="sub">{{.Label}}</span></div>{{end}}{{end}}
     {{if .Correct.Causes}}<h4>Missed-arrival causes</h4>{{template "bars" .Correct.Causes}}{{end}}
-    {{if not (or .Correct.Lag .Correct.Queue .Correct.Causes)}}<p class="empty">No generator health series in this evidence.</p>{{end}}
+    {{if not (or .Correct.Lag .Correct.Queue .Correct.Wake .Correct.Causes)}}<p class="empty">No generator health series in this evidence.</p>{{end}}
   </section>
 </div>
 {{if .Correct.Charts}}<div class="grid2 gap-top">{{range .Correct.Charts}}<figure class="card chart-card" id="{{.ID}}"><figcaption><h3>{{.Title}}</h3><p class="desc">{{.Desc}}</p></figcaption>{{.SVG}}</figure>{{end}}</div>{{end}}

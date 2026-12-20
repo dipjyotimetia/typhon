@@ -231,7 +231,7 @@ func StatisticUnit(stat string) Unit {
 func SignalUnit(sig string) Unit {
 	sig, _ = splitWorkerSignal(sig)
 	switch {
-	case sig == "p99_scheduler_lag", sig == "p99_queue_wait":
+	case sig == "p99_scheduler_lag", sig == "p99_queue_wait", sig == "p99_wake_delay":
 		return UnitNanos
 	case strings.HasSuffix(sig, "_rate"), strings.HasSuffix(sig, "_fraction"):
 		return UnitFraction
@@ -265,6 +265,7 @@ var signalLabels = map[string]string{
 	"missed_arrival_rate":                "Missed arrivals (share of scheduled)",
 	"p99_scheduler_lag":                  "Scheduler lag p99",
 	"p99_queue_wait":                     "Executor queue wait p99",
+	"p99_wake_delay":                     "Generator wake delay p99",
 	"in_flight_ceiling_hit":              "Arrivals refused at the in-flight ceiling",
 	"adapter_backpressure_time_fraction": "Adapter backpressure (share of worker time)",
 	"clock_skew_uncertainty_ms":          "Clock skew uncertainty",

@@ -46,6 +46,7 @@ const (
 	KindInterrupted = "interrupted"
 	KindFailover    = "failover"
 	KindWorker      = "missing_worker"
+	KindWakeDelay   = "wake_delay"
 	KindUnexplained = "unexplained"
 )
 
@@ -78,6 +79,10 @@ type Input struct {
 	Failovers           int
 	// MissingWorkers are fleet workers whose evidence was not merged.
 	MissingWorkers []string
+	// WakeDelayP99 is the p99 of wake_delay_nano in nanoseconds, 0 when
+	// the evidence has none. Over verdict.WakeDelayLimit it is a warning,
+	// unless the opt-in p99_wake_delay gate judged it.
+	WakeDelayP99 float64
 }
 
 // Compute lists the reasons for the verdict, most severe first. A passing
@@ -159,6 +164,9 @@ func Compute(in Input) []Reason {
 		out = append(out, Reason{Kind: KindInterrupted, Severity: Warn, Count: j.interrupted,
 			Message: interruptedMessage(j.interrupted, in)})
 	}
+	if w := wakeDelayWarning(in); w != nil {
+		out = append(out, *w)
+	}
 	if in.Failovers > 0 {
 		out = append(out, Reason{Kind: KindFailover, Severity: Warn, Count: uint64(in.Failovers),
 			Message: humanize.Plural(uint64(in.Failovers), "worker failed", "workers failed") + " over to a replacement during the run."})
@@ -171,10 +179,32 @@ func Compute(in Input) []Reason {
 	return out
 }
 
+// wakeDelayWarning warns when the generator's wake delay p99 is over
+// verdict.WakeDelayLimit and no p99_wake_delay gate was set (a failed one
+// is already a reason, a passed one met the limit the operator chose).
+func wakeDelayWarning(in Input) *Reason {
+	if in.WakeDelayP99 <= verdict.WakeDelayLimit {
+		return nil
+	}
+	for i := range in.Validity {
+		if in.Validity[i].GetSignal() == "p99_wake_delay" {
+			return nil
+		}
+	}
+	obs, lim := in.WakeDelayP99, float64(verdict.WakeDelayLimit)
+	return &Reason{Kind: KindWakeDelay, Severity: Warn, Subject: "p99_wake_delay", Observed: &obs, Limit: &lim, Comparison: "lte",
+		Message: fmt.Sprintf("%s was %s, over %s: the generator ran its goroutines late, so latency percentiles, the tail most, include up to about that much of its own delay. "+
+			"Leave spare cores, run fewer processes beside the generator, or spread the load over more workers; --gate p99_wake_delay=lte:%d makes such a run invalid.",
+			humanize.SignalLabel("p99_wake_delay"), humanize.FormatUnit(humanize.UnitNanos, obs), humanize.FormatUnit(humanize.UnitNanos, lim), verdict.WakeDelayLimit)}
+}
+
 // signalMeaning is what a failed validity signal says about the run.
 func signalMeaning(signal string) string {
 	if signal == "interrupted_journey_rate" {
 		return "the target left requests unanswered until the run ended, so how they would have ended is unknown."
+	}
+	if signal == "p99_wake_delay" {
+		return "the generator was too slow to see responses as they arrived, so its latency tail includes its own delay."
 	}
 	return "the generator did not deliver the load it promised."
 }
@@ -230,6 +260,8 @@ var signalHints = map[string]string{
 		"Check that setup (hooks, data loading) does not take the whole run, or lengthen hardEnd.",
 	"p99_scheduler_lag": "The scheduler's thread woke late, so arrivals were sent late. CPU contention causes this well below full CPU use: " +
 		"leave spare cores (about half), run fewer processes beside the generator, or spread the load over more workers.",
+	"p99_wake_delay": "Responses waited for a generator goroutine to run before they were timed, which adds the delay to the reported latency (most to the tail). " +
+		"The generator is short of CPU even when it does not use all of it: leave spare cores, run fewer processes beside the generator, or spread the load over more workers.",
 	"generator_resource_faults": "Requests failed because this machine ran out of open files or local ports, not because the target failed. " +
 		"Raise the open-files limit (ulimit -n), widen net.ipv4.ip_local_port_range, set the http adapter's localAddrs, or spread the load over more workers.",
 }

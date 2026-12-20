@@ -339,6 +339,7 @@ func Execute(ctx context.Context, cfg Config) (sum Summary, err error) {
 	}
 	r.startTimeline()
 
+	stopProbe := r.startWakeProbe()
 	executors := r.startExecutors()
 	users := r.startVUs()
 	stopStatus := r.startStatus()
@@ -347,6 +348,7 @@ func Execute(ctx context.Context, cfg Config) (sum Summary, err error) {
 	r.execs.close()
 	executors.Wait()
 	users.Wait()
+	stopProbe()
 	stopStatus()
 	return r.finish(schedErr)
 }

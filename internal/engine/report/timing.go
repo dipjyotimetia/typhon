@@ -194,7 +194,10 @@ func (s phaseShares) blockedHigh() bool {
 
 const (
 	connAdvice    = "Connections are probably not being reused: check that the target and any proxy keep connections alive, and that requests are not closing them."
-	blockedAdvice = "The connection pool or the server's stream limit is saturated: if the plan sets adapters.http maxConnsPerHost or adapters.grpc connsPerTarget, raise it, or lower the in-flight ceiling."
+	blockedAdvice = "Every connection the adapter may open to the host was busy, or the server's stream limit was reached. " +
+		"The HTTP adapter opens at most one connection per journey or user the run can have in flight, so at that default the run's own journeys held them all: " +
+		"the target answered more slowly than the rate allows (set inFlight to about rate x latency, which raises the cap with it), or closed connections that then had to be opened again. " +
+		"If the plan sets adapters.http maxConnsPerHost or adapters.grpc connsPerTarget, raise it."
 )
 
 // phaseHints explain phase mixes that point at the client side: new
