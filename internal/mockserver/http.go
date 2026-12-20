@@ -78,26 +78,68 @@ func (s *Server) httpRoutes() http.Handler {
 }
 
 // reply sleeps ep's service time, then writes status and body unless the
-// draw is a scripted error, and records the request. ok decides the
-// recorded outcome of a non-error reply (a 4xx the client caused is an
-// error too).
-func (s *Server) reply(w http.ResponseWriter, r *http.Request, ep string, in int, status int, body any) {
+// draw is a scripted error, and records the request. A status of 400 or
+// more is recorded as an error (a 4xx the client caused is one too).
+// entry is when the handler was entered: the request's total time runs
+// from it.
+func (s *Server) reply(w http.ResponseWriter, r *http.Request, entry time.Time, ep string, in int, status int, body any) {
 	start := time.Now()
-	failed, err := s.work(r.Context(), ep)
+	failed, queued, err := s.work(r.Context(), ep)
+	if rejected(err) {
+		s.rejectHTTP(w, entry, start, ep, in, queued)
+		return
+	}
 	if err != nil {
 		return // client went away
 	}
+	var raw []byte
 	if failed {
 		status = s.beh.errorStatus(ep)
-		body = map[string]string{"error": "scripted failure", "endpoint": ep}
+		raw = s.bodies[ep].failed
+	} else {
+		raw, _ = json.Marshal(body)
 	}
-	raw, _ := json.Marshal(body)
-	service := time.Since(start)
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Server-Timing", fmt.Sprintf("app;dur=%.3f", float64(service.Microseconds())/1000))
+	service := time.Since(start) - queued
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	h.Set("Server-Timing", serverTiming(service))
 	w.WriteHeader(status)
 	n, _ := w.Write(raw)
-	s.stats.Record(ep, service, status >= 400, in, n)
+	s.stats.Observe(ep, Observation{Service: service, Queue: queued, Total: time.Since(entry), Failed: status >= 400, In: in, Out: n})
+}
+
+// rejectHTTP answers a request ep's capacity turned away with its
+// overflow status, and records it.
+func (s *Server) rejectHTTP(w http.ResponseWriter, entry, start time.Time, ep string, in int, queued time.Duration) {
+	raw := s.bodies[ep].rejected
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(s.beh.overflowStatus(ep))
+	n, _ := w.Write(raw)
+	s.stats.Observe(ep, Observation{Service: time.Since(start) - queued, Queue: queued, Total: time.Since(entry), Rejected: true, In: in, Out: n})
+}
+
+// serverTiming is the Server-Timing header value for a service time, in
+// ms with three decimals, built without fmt on the request path.
+func serverTiming(service time.Duration) string {
+	b := make([]byte, 0, 24)
+	b = append(b, "app;dur="...)
+	b = strconv.AppendFloat(b, float64(service.Microseconds())/1000, 'f', 3, 64)
+	return string(b)
+}
+
+// cannedBodies are an endpoint's fixed error bodies, marshalled once.
+type cannedBodies struct {
+	failed, rejected []byte
+}
+
+func newCannedBodies() map[string]cannedBodies {
+	out := make(map[string]cannedBodies, len(EndpointNames))
+	for _, ep := range EndpointNames {
+		f, _ := json.Marshal(map[string]string{"error": "scripted failure", "endpoint": ep})
+		r, _ := json.Marshal(map[string]string{"error": "over capacity", "endpoint": ep})
+		out[ep] = cannedBodies{failed: f, rejected: r}
+	}
+	return out
 }
 
 func readBody(r *http.Request) ([]byte, error) {
@@ -105,15 +147,16 @@ func readBody(r *http.Request) ([]byte, error) {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	entry := time.Now()
 	raw, _ := readBody(r)
 	var req struct {
 		User string `json:"user"`
 	}
 	if json.Unmarshal(raw, &req) != nil || req.User == "" {
-		s.reply(w, r, EPLogin, len(raw), http.StatusBadRequest, map[string]string{"error": `body must be {"user": "..."}`})
+		s.reply(w, r, entry, EPLogin, len(raw), http.StatusBadRequest, map[string]string{"error": `body must be {"user": "..."}`})
 		return
 	}
-	s.reply(w, r, EPLogin, len(raw), http.StatusOK, map[string]any{
+	s.reply(w, r, entry, EPLogin, len(raw), http.StatusOK, map[string]any{
 		"token":      "tok_" + req.User + "_" + strconv.FormatUint(idSeq.Add(1), 36),
 		"user":       req.User,
 		"expires_in": 3600,
@@ -121,6 +164,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleProducts(w http.ResponseWriter, r *http.Request) {
+	entry := time.Now()
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	if page < 1 {
 		page = 1
@@ -131,16 +175,17 @@ func (s *Server) handleProducts(w http.ResponseWriter, r *http.Request) {
 		id := ((page-1)*per+i)%catalogSize + 1
 		items = append(items, productByID(id))
 	}
-	s.reply(w, r, EPProducts, 0, http.StatusOK, map[string]any{"page": page, "per_page": per, "total": catalogSize, "items": items})
+	s.reply(w, r, entry, EPProducts, 0, http.StatusOK, map[string]any{"page": page, "per_page": per, "total": catalogSize, "items": items})
 }
 
 func (s *Server) handleProduct(w http.ResponseWriter, r *http.Request) {
+	entry := time.Now()
 	id, err := strconv.Atoi(r.PathValue("id"))
 	if err != nil || id < 1 {
-		s.reply(w, r, EPProduct, 0, http.StatusNotFound, map[string]string{"error": "no such product"})
+		s.reply(w, r, entry, EPProduct, 0, http.StatusNotFound, map[string]string{"error": "no such product"})
 		return
 	}
-	s.reply(w, r, EPProduct, 0, http.StatusOK, productByID(id))
+	s.reply(w, r, entry, EPProduct, 0, http.StatusOK, productByID(id))
 }
 
 func authorized(r *http.Request) bool {
@@ -148,9 +193,10 @@ func authorized(r *http.Request) bool {
 }
 
 func (s *Server) handleCart(w http.ResponseWriter, r *http.Request) {
+	entry := time.Now()
 	raw, _ := readBody(r)
 	if !authorized(r) {
-		s.reply(w, r, EPCart, len(raw), http.StatusUnauthorized, map[string]string{"error": "missing bearer token"})
+		s.reply(w, r, entry, EPCart, len(raw), http.StatusUnauthorized, map[string]string{"error": "missing bearer token"})
 		return
 	}
 	var req struct {
@@ -158,32 +204,33 @@ func (s *Server) handleCart(w http.ResponseWriter, r *http.Request) {
 		Qty int    `json:"qty"`
 	}
 	if json.Unmarshal(raw, &req) != nil || req.SKU == "" {
-		s.reply(w, r, EPCart, len(raw), http.StatusBadRequest, map[string]string{"error": `body must be {"sku": "...", "qty": N}`})
+		s.reply(w, r, entry, EPCart, len(raw), http.StatusBadRequest, map[string]string{"error": `body must be {"sku": "...", "qty": N}`})
 		return
 	}
 	if req.Qty < 1 {
 		req.Qty = 1
 	}
-	s.reply(w, r, EPCart, len(raw), http.StatusCreated, map[string]any{
+	s.reply(w, r, entry, EPCart, len(raw), http.StatusCreated, map[string]any{
 		"cart_id": nextID("cart"),
 		"items":   []map[string]any{{"sku": req.SKU, "qty": req.Qty}},
 	})
 }
 
 func (s *Server) handleCheckout(w http.ResponseWriter, r *http.Request) {
+	entry := time.Now()
 	raw, _ := readBody(r)
 	if !authorized(r) {
-		s.reply(w, r, EPCheckout, len(raw), http.StatusUnauthorized, map[string]string{"error": "missing bearer token"})
+		s.reply(w, r, entry, EPCheckout, len(raw), http.StatusUnauthorized, map[string]string{"error": "missing bearer token"})
 		return
 	}
 	var req struct {
 		CartID string `json:"cart_id"`
 	}
 	if json.Unmarshal(raw, &req) != nil || req.CartID == "" {
-		s.reply(w, r, EPCheckout, len(raw), http.StatusBadRequest, map[string]string{"error": `body must be {"cart_id": "..."}`})
+		s.reply(w, r, entry, EPCheckout, len(raw), http.StatusBadRequest, map[string]string{"error": `body must be {"cart_id": "..."}`})
 		return
 	}
-	s.reply(w, r, EPCheckout, len(raw), http.StatusOK, map[string]any{
+	s.reply(w, r, entry, EPCheckout, len(raw), http.StatusOK, map[string]any{
 		"order_id": nextID("ord"),
 		"cart_id":  req.CartID,
 		"status":   "confirmed",
@@ -194,23 +241,27 @@ func (s *Server) handleCheckout(w http.ResponseWriter, r *http.Request) {
 // is answered {"type":"joined"}, any other with {"type":"ack","echo":...},
 // each after ws.message's service time.
 func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
-	start := time.Now()
-	failed, err := s.work(r.Context(), EPWSConnect)
+	entry := time.Now()
+	failed, queued, err := s.work(r.Context(), EPWSConnect)
+	if rejected(err) {
+		s.rejectHTTP(w, entry, entry, EPWSConnect, 0, queued)
+		return
+	}
 	if err != nil {
 		return
 	}
 	if failed {
 		st := s.beh.errorStatus(EPWSConnect)
 		http.Error(w, "scripted failure", st)
-		s.stats.Record(EPWSConnect, time.Since(start), true, 0, 0)
+		s.stats.Observe(EPWSConnect, Observation{Service: time.Since(entry) - queued, Queue: queued, Total: time.Since(entry), Failed: true})
 		return
 	}
 	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	service := time.Since(entry) - queued
+	s.stats.Observe(EPWSConnect, Observation{Service: service, Queue: queued, Total: time.Since(entry), Failed: err != nil})
 	if err != nil {
-		s.stats.Record(EPWSConnect, time.Since(start), true, 0, 0)
 		return
 	}
-	s.stats.Record(EPWSConnect, time.Since(start), false, 0, 0)
 	defer c.CloseNow()
 	c.SetReadLimit(1 << 20)
 	ctx := r.Context()
@@ -220,12 +271,13 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		start := time.Now()
-		failed, err := s.work(ctx, EPWSMessage)
-		if err != nil {
-			return
-		}
+		failed, queued, err := s.work(ctx, EPWSMessage)
 		var out []byte
 		switch {
+		case rejected(err):
+			out = []byte(`{"type":"error","error":"over capacity"}`)
+		case err != nil:
+			return
 		case failed:
 			out = []byte(`{"type":"error","error":"scripted failure"}`)
 		case strings.Contains(string(msg), "join"):
@@ -233,15 +285,18 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		default:
 			echo := string(msg)
 			if typ == websocket.MessageBinary {
-				echo = fmt.Sprintf("%d binary bytes", len(msg))
+				echo = strconv.Itoa(len(msg)) + " binary bytes"
 			}
 			out, _ = json.Marshal(map[string]string{"type": "ack", "echo": echo})
 		}
-		service := time.Since(start)
+		service := time.Since(start) - queued
 		if err := c.Write(ctx, websocket.MessageText, out); err != nil {
 			return
 		}
-		s.stats.Record(EPWSMessage, service, failed, len(msg), len(out))
+		s.stats.Observe(EPWSMessage, Observation{
+			Service: service, Queue: queued, Total: time.Since(start),
+			Failed: failed, Rejected: rejected(err), In: len(msg), Out: len(out),
+		})
 	}
 }
 

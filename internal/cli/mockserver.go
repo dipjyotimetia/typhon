@@ -30,7 +30,8 @@ for demos and for checking what Typhon reports against the truth:
     POST /api/cart            Bearer token; {"sku":"...","qty":1} -> 201 {"cart_id":...}
     POST /api/checkout        Bearer token; {"cart_id":"..."} -> {"order_id":...} (1% 503 by default)
     GET  /ws/chat             WebSocket: "join" -> {"type":"joined"}, else {"type":"ack","echo":...}
-    GET  /mock/stats          server-side count, errors, bytes and p50/p90/p95/p99 per endpoint
+    GET  /mock/stats          server-side count, errors, rejected, bytes and p50/p90/p95/p99
+                              per endpoint: service time, plus queue and total (entry to reply)
     POST /mock/reset          clear the stats
     GET  /mock/config         the effective configuration
     GET  /metrics             the same as Prometheus metrics (typhon_mock_*)
@@ -43,9 +44,13 @@ for demos and for checking what Typhon reports against the truth:
     sidecar's http option
 
 --config reads a YAML or JSON file over the defaults (see --print-config):
-per-endpoint latency (fixed, uniform, or lognormal by median and p99),
-errorRate and errorStatus, Pub/Sub subscriptions, and the seed. An empty
-listen address turns a protocol off.`,
+per-endpoint latency (fixed, uniform, lognormal by median and p99, or a
+weighted mixture of those for a multi-modal service), errorRate and
+errorStatus, an optional capacity (workers, queue, overflowStatus,
+queueTimeout: requests past the workers wait, past the queue get 503), Pub/Sub
+subscriptions, and the seed. Each endpoint draws from its own stream of the
+seed. An empty listen address turns a protocol off. examples/mocks has a
+config that saturates.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := mockserver.LoadConfig(configPath)

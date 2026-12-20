@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -20,35 +21,62 @@ import (
 var bucketBounds = export.DurationBuckets
 
 // endpointStats is one endpoint's server-side record: every request's
-// service time (handler entry to the response being handed to the
-// transport), exact to three significant digits.
+// service time (the handler's work, from after any queueing for a worker
+// to the response being handed to the transport), exact to three
+// significant digits, and beside it the time queued for a worker and the
+// total (handler entry to the response written). Each endpoint has its own
+// lock, so endpoints do not contend.
 type endpointStats struct {
-	hist     *hdr.Histogram
-	count    int64
-	errors   int64
-	bytesIn  int64
-	bytesOut int64
-	sumNS    int64
-	buckets  []int64 // cumulative counts per bucketBounds, +Inf is count
+	mu        sync.Mutex
+	hist      *hdr.Histogram
+	queueHist *hdr.Histogram
+	totalHist *hdr.Histogram
+	count     int64
+	errors    int64
+	rejected  int64
+	bytesIn   int64
+	bytesOut  int64
+	sumNS     int64
+	queueNS   int64
+	totalNS   int64
+	buckets   []int64 // counts per bucketBounds slot (not cumulative); the last is +Inf
 }
 
 func newEndpointStats() *endpointStats {
-	return &endpointStats{
-		hist:    hdr.New(1_000, int64(time.Hour), 3),
-		buckets: make([]int64, len(bucketBounds)),
+	e := &endpointStats{}
+	e.reset()
+	return e
+}
+
+func (e *endpointStats) reset() {
+	if e.hist == nil {
+		e.hist = hdr.New(1_000, int64(time.Hour), 3)
+		e.queueHist = hdr.New(1_000, int64(time.Hour), 3)
+		e.totalHist = hdr.New(1_000, int64(time.Hour), 3)
+	} else {
+		e.hist.Reset()
+		e.queueHist.Reset()
+		e.totalHist.Reset()
 	}
+	e.count, e.errors, e.rejected, e.bytesIn, e.bytesOut = 0, 0, 0, 0, 0
+	e.sumNS, e.queueNS, e.totalNS = 0, 0, 0
+	e.buckets = make([]int64, len(bucketBounds)+1)
 }
 
 // Stats keeps per-endpoint server-side truth.
 type Stats struct {
-	mu      sync.Mutex
+	// mu guards started and the eps map; each endpoint's figures have
+	// their own lock.
+	mu      sync.RWMutex
 	started time.Time
 	eps     map[string]*endpointStats
 }
 
 func newStats() *Stats {
-	s := &Stats{}
-	s.Reset()
+	s := &Stats{started: time.Now(), eps: make(map[string]*endpointStats, len(EndpointNames))}
+	for _, n := range EndpointNames {
+		s.eps[n] = newEndpointStats()
+	}
 	return s
 }
 
@@ -57,42 +85,85 @@ func (s *Stats) Reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.started = time.Now()
-	s.eps = make(map[string]*endpointStats, len(EndpointNames))
-	for _, n := range EndpointNames {
-		s.eps[n] = newEndpointStats()
+	for _, e := range s.eps {
+		e.mu.Lock()
+		e.reset()
+		e.mu.Unlock()
 	}
 }
 
-// Record adds one handled request.
+// Observation is one handled request.
+type Observation struct {
+	// Service is the handler's work, without time queued for a worker.
+	Service time.Duration
+	// Queue is the time spent waiting for a worker (0 without a capacity).
+	Queue time.Duration
+	// Total is handler entry to the response written: queueing, reading
+	// the request, service and writing the response.
+	Total time.Duration
+	// Failed marks an error answer; Rejected one the capacity turned away
+	// (it is Failed too).
+	Failed, Rejected bool
+	In, Out          int
+}
+
+// Record adds one handled request that did not queue: its total is its
+// service time.
 func (s *Stats) Record(ep string, service time.Duration, failed bool, in, out int) {
-	ns := service.Nanoseconds()
-	sec := service.Seconds()
+	s.Observe(ep, Observation{Service: service, Total: service, Failed: failed, In: in, Out: out})
+}
+
+func (s *Stats) endpoint(ep string) *endpointStats {
+	s.mu.RLock()
+	e := s.eps[ep]
+	s.mu.RUnlock()
+	if e != nil {
+		return e
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e := s.eps[ep]
-	if e == nil {
+	if e = s.eps[ep]; e == nil {
 		e = newEndpointStats()
 		s.eps[ep] = e
 	}
-	_ = e.hist.RecordValue(max(ns, 1_000))
-	e.count++
-	if failed {
-		e.errors++
-	}
-	e.bytesIn += int64(in)
-	e.bytesOut += int64(out)
-	e.sumNS += ns
-	for i, b := range bucketBounds {
-		if sec <= b {
-			e.buckets[i]++
-		}
-	}
+	return e
 }
 
-// EndpointSnapshot is one endpoint's totals, in milliseconds.
+// Observe adds one handled request.
+func (s *Stats) Observe(ep string, o Observation) {
+	ns := max(o.Service.Nanoseconds(), 0)
+	qns := max(o.Queue.Nanoseconds(), 0)
+	tns := max(o.Total.Nanoseconds(), ns+qns)
+	slot := sort.SearchFloat64s(bucketBounds, o.Service.Seconds())
+	e := s.endpoint(ep)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	_ = e.hist.RecordValue(max(ns, 1_000))
+	_ = e.queueHist.RecordValue(qns)
+	_ = e.totalHist.RecordValue(max(tns, 1_000))
+	e.count++
+	if o.Failed || o.Rejected {
+		e.errors++
+	}
+	if o.Rejected {
+		e.rejected++
+	}
+	e.bytesIn += int64(o.In)
+	e.bytesOut += int64(o.Out)
+	e.sumNS += ns
+	e.queueNS += qns
+	e.totalNS += tns
+	e.buckets[slot]++
+}
+
+// EndpointSnapshot is one endpoint's totals, in milliseconds. The
+// top-level latency figures are service time; Queue and Total break out
+// the time waiting for a worker and handler entry to response written.
 type EndpointSnapshot struct {
-	Count    int64   `json:"count"`
-	Errors   int64   `json:"errors"`
+	Count  int64 `json:"count"`
+	Errors int64 `json:"errors"`
+	// Rejected is how many of Errors the endpoint's capacity turned away.
+	Rejected int64   `json:"rejected"`
 	BytesIn  int64   `json:"bytes_in"`
 	BytesOut int64   `json:"bytes_out"`
 	RatePerS float64 `json:"rate_per_s"`
@@ -102,6 +173,37 @@ type EndpointSnapshot struct {
 	P95MS    float64 `json:"p95_ms"`
 	P99MS    float64 `json:"p99_ms"`
 	MaxMS    float64 `json:"max_ms"`
+	Queue    Timing  `json:"queue"`
+	Total    Timing  `json:"total"`
+}
+
+// Timing is one time's mean and percentiles, in milliseconds.
+type Timing struct {
+	MeanMS float64 `json:"mean_ms"`
+	P50MS  float64 `json:"p50_ms"`
+	P90MS  float64 `json:"p90_ms"`
+	P95MS  float64 `json:"p95_ms"`
+	P99MS  float64 `json:"p99_ms"`
+	MaxMS  float64 `json:"max_ms"`
+}
+
+// timing summarises h. The histograms resolve 1 µs, so a value under
+// that (a request that did not queue) reads as 0.
+func timing(h *hdr.Histogram, sumNS, count int64) Timing {
+	v := func(ns int64) float64 {
+		if ns < 1_000 {
+			return 0
+		}
+		return ms(ns)
+	}
+	return Timing{
+		MeanMS: ms(sumNS / count),
+		P50MS:  v(h.ValueAtQuantile(50)),
+		P90MS:  v(h.ValueAtQuantile(90)),
+		P95MS:  v(h.ValueAtQuantile(95)),
+		P99MS:  v(h.ValueAtQuantile(99)),
+		MaxMS:  v(h.Max()),
+	}
 }
 
 // Snapshot is every endpoint that served at least one request.
@@ -115,64 +217,93 @@ func ms(ns int64) float64 { return math.Round(float64(ns)/1e3) / 1e3 }
 
 // Snapshot returns the current totals.
 func (s *Stats) Snapshot() Snapshot {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	el := time.Since(s.started).Seconds()
 	out := Snapshot{Since: s.started.UTC(), ElapsedS: math.Round(el*1000) / 1000, Endpoints: map[string]EndpointSnapshot{}}
 	for name, e := range s.eps {
-		if e.count == 0 {
-			continue
+		e.mu.Lock()
+		if e.count > 0 {
+			out.Endpoints[name] = EndpointSnapshot{
+				Count:    e.count,
+				Errors:   e.errors,
+				Rejected: e.rejected,
+				BytesIn:  e.bytesIn,
+				BytesOut: e.bytesOut,
+				RatePerS: math.Round(float64(e.count)/max(el, 1e-9)*100) / 100,
+				MeanMS:   ms(e.sumNS / e.count),
+				P50MS:    ms(e.hist.ValueAtQuantile(50)),
+				P90MS:    ms(e.hist.ValueAtQuantile(90)),
+				P95MS:    ms(e.hist.ValueAtQuantile(95)),
+				P99MS:    ms(e.hist.ValueAtQuantile(99)),
+				MaxMS:    ms(e.hist.Max()),
+				Queue:    timing(e.queueHist, e.queueNS, e.count),
+				Total:    timing(e.totalHist, e.totalNS, e.count),
+			}
 		}
-		out.Endpoints[name] = EndpointSnapshot{
-			Count:    e.count,
-			Errors:   e.errors,
-			BytesIn:  e.bytesIn,
-			BytesOut: e.bytesOut,
-			RatePerS: math.Round(float64(e.count)/max(el, 1e-9)*100) / 100,
-			MeanMS:   ms(e.sumNS / e.count),
-			P50MS:    ms(e.hist.ValueAtQuantile(50)),
-			P90MS:    ms(e.hist.ValueAtQuantile(90)),
-			P95MS:    ms(e.hist.ValueAtQuantile(95)),
-			P99MS:    ms(e.hist.ValueAtQuantile(99)),
-			MaxMS:    ms(e.hist.Max()),
-		}
+		e.mu.Unlock()
 	}
 	return out
 }
 
 func fmtFloat(v float64) string { return strconv.FormatFloat(v, 'g', -1, 64) }
 
+// promRow is one endpoint's figures copied out under its lock.
+type promRow struct {
+	name, proto                                       string
+	count, errors, rejected, bytesIn, bytesOut, sumNS int64
+	queueNS                                           int64
+	buckets                                           []int64
+}
+
 // WritePrometheus writes the server-side metrics in the Prometheus text
-// format: requests by outcome, a service-time histogram and bytes, all
-// labelled by endpoint and protocol.
+// format: requests by outcome, a service-time histogram, time queued for
+// a worker and bytes, all labelled by endpoint and protocol.
 func (s *Stats) WritePrometheus(w io.Writer) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	fmt.Fprintln(w, "# HELP typhon_mock_requests_total Requests the mock server handled, by endpoint and outcome.")
-	fmt.Fprintln(w, "# TYPE typhon_mock_requests_total counter")
+	rows := make([]promRow, 0, len(EndpointNames))
+	s.mu.RLock()
 	for _, name := range EndpointNames {
 		e := s.eps[name]
-		fmt.Fprintf(w, "typhon_mock_requests_total{endpoint=%q,protocol=%q,outcome=\"ok\"} %d\n", name, protocolOf(name), e.count-e.errors)
-		fmt.Fprintf(w, "typhon_mock_requests_total{endpoint=%q,protocol=%q,outcome=\"error\"} %d\n", name, protocolOf(name), e.errors)
+		e.mu.Lock()
+		rows = append(rows, promRow{
+			name: name, proto: protocolOf(name),
+			count: e.count, errors: e.errors, rejected: e.rejected,
+			bytesIn: e.bytesIn, bytesOut: e.bytesOut, sumNS: e.sumNS, queueNS: e.queueNS,
+			buckets: append([]int64(nil), e.buckets...),
+		})
+		e.mu.Unlock()
 	}
-	fmt.Fprintln(w, "# HELP typhon_mock_service_seconds Server-side service time: handler entry to the response handed to the transport.")
+	s.mu.RUnlock()
+
+	fmt.Fprintln(w, "# HELP typhon_mock_requests_total Requests the mock server handled, by endpoint and outcome (rejected: turned away by the endpoint's capacity).")
+	fmt.Fprintln(w, "# TYPE typhon_mock_requests_total counter")
+	for _, r := range rows {
+		fmt.Fprintf(w, "typhon_mock_requests_total{endpoint=%q,protocol=%q,outcome=\"ok\"} %d\n", r.name, r.proto, r.count-r.errors)
+		fmt.Fprintf(w, "typhon_mock_requests_total{endpoint=%q,protocol=%q,outcome=\"error\"} %d\n", r.name, r.proto, r.errors-r.rejected)
+		fmt.Fprintf(w, "typhon_mock_requests_total{endpoint=%q,protocol=%q,outcome=\"rejected\"} %d\n", r.name, r.proto, r.rejected)
+	}
+	fmt.Fprintln(w, "# HELP typhon_mock_service_seconds Server-side service time: the handler's work, without time queued for a worker, to the response handed to the transport.")
 	fmt.Fprintln(w, "# TYPE typhon_mock_service_seconds histogram")
-	for _, name := range EndpointNames {
-		e := s.eps[name]
-		p := protocolOf(name)
+	for _, r := range rows {
+		var cum int64
 		for i, b := range bucketBounds {
-			fmt.Fprintf(w, "typhon_mock_service_seconds_bucket{endpoint=%q,protocol=%q,le=%q} %d\n", name, p, fmtFloat(b), e.buckets[i])
+			cum += r.buckets[i]
+			fmt.Fprintf(w, "typhon_mock_service_seconds_bucket{endpoint=%q,protocol=%q,le=%q} %d\n", r.name, r.proto, fmtFloat(b), cum)
 		}
-		fmt.Fprintf(w, "typhon_mock_service_seconds_bucket{endpoint=%q,protocol=%q,le=\"+Inf\"} %d\n", name, p, e.count)
-		fmt.Fprintf(w, "typhon_mock_service_seconds_sum{endpoint=%q,protocol=%q} %s\n", name, p, fmtFloat(float64(e.sumNS)/1e9))
-		fmt.Fprintf(w, "typhon_mock_service_seconds_count{endpoint=%q,protocol=%q} %d\n", name, p, e.count)
+		fmt.Fprintf(w, "typhon_mock_service_seconds_bucket{endpoint=%q,protocol=%q,le=\"+Inf\"} %d\n", r.name, r.proto, r.count)
+		fmt.Fprintf(w, "typhon_mock_service_seconds_sum{endpoint=%q,protocol=%q} %s\n", r.name, r.proto, fmtFloat(float64(r.sumNS)/1e9))
+		fmt.Fprintf(w, "typhon_mock_service_seconds_count{endpoint=%q,protocol=%q} %d\n", r.name, r.proto, r.count)
+	}
+	fmt.Fprintln(w, "# HELP typhon_mock_queue_seconds_total Time requests spent waiting for a worker of the endpoint's capacity.")
+	fmt.Fprintln(w, "# TYPE typhon_mock_queue_seconds_total counter")
+	for _, r := range rows {
+		fmt.Fprintf(w, "typhon_mock_queue_seconds_total{endpoint=%q,protocol=%q} %s\n", r.name, r.proto, fmtFloat(float64(r.queueNS)/1e9))
 	}
 	fmt.Fprintln(w, "# HELP typhon_mock_bytes_total Request (in) and response (out) payload bytes, by endpoint.")
 	fmt.Fprintln(w, "# TYPE typhon_mock_bytes_total counter")
-	for _, name := range EndpointNames {
-		e := s.eps[name]
-		fmt.Fprintf(w, "typhon_mock_bytes_total{endpoint=%q,protocol=%q,direction=\"in\"} %d\n", name, protocolOf(name), e.bytesIn)
-		fmt.Fprintf(w, "typhon_mock_bytes_total{endpoint=%q,protocol=%q,direction=\"out\"} %d\n", name, protocolOf(name), e.bytesOut)
+	for _, r := range rows {
+		fmt.Fprintf(w, "typhon_mock_bytes_total{endpoint=%q,protocol=%q,direction=\"in\"} %d\n", r.name, r.proto, r.bytesIn)
+		fmt.Fprintf(w, "typhon_mock_bytes_total{endpoint=%q,protocol=%q,direction=\"out\"} %d\n", r.name, r.proto, r.bytesOut)
 	}
 }
 

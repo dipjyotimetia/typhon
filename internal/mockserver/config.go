@@ -3,6 +3,7 @@ package mockserver
 import (
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"maps"
 	"math"
 	"math/rand/v2"
@@ -13,6 +14,8 @@ import (
 	"time"
 
 	"github.com/goccy/go-yaml"
+
+	"github.com/dipjyotimetia/typhon/internal/admission"
 )
 
 // Duration is a time.Duration written as text ("15ms", "1.5s") in config
@@ -38,6 +41,8 @@ func (d Duration) MarshalText() ([]byte, error) { return []byte(time.Duration(d)
 //	uniform:   drawn evenly from [min, max]
 //	lognormal: median and p99 set the shape (a long right tail, like real
 //	           services); max caps the draw (default 20 x p99)
+//	mixture:   each request draws from one of components, picked by
+//	           weight (a multi-modal service: a fast path and a slow one)
 type Latency struct {
 	Kind   string   `json:"kind" yaml:"kind"`
 	Fixed  Duration `json:"fixed,omitempty" yaml:"fixed,omitempty"`
@@ -45,12 +50,59 @@ type Latency struct {
 	Max    Duration `json:"max,omitempty" yaml:"max,omitempty"`
 	Median Duration `json:"median,omitempty" yaml:"median,omitempty"`
 	P99    Duration `json:"p99,omitempty" yaml:"p99,omitempty"`
+	// Components are the mixture kind's parts. Weights are relative: they
+	// need not sum to 1.
+	Components []Component `json:"components,omitempty" yaml:"components,omitempty"`
+}
+
+// Component is one part of a mixture latency.
+type Component struct {
+	Weight  float64 `json:"weight" yaml:"weight"`
+	Latency Latency `json:"latency" yaml:"latency"`
+}
+
+// Capacity is an endpoint's finite capacity: at most Workers requests are
+// served at once, up to Queue more wait for a worker, and any beyond that
+// are rejected at once with OverflowStatus. Off when absent: every request
+// is served at once.
+type Capacity struct {
+	Workers int `json:"workers" yaml:"workers"`
+	Queue   int `json:"queue,omitempty" yaml:"queue,omitempty"`
+	// OverflowStatus is the HTTP status of a rejected request (default
+	// 503). gRPC answers RESOURCE_EXHAUSTED; a WebSocket message an error
+	// frame.
+	OverflowStatus int `json:"overflowStatus,omitempty" yaml:"overflowStatus,omitempty"`
+	// QueueTimeout, when set, rejects a request that has waited this long
+	// for a worker.
+	QueueTimeout Duration `json:"queueTimeout,omitempty" yaml:"queueTimeout,omitempty"`
+}
+
+func (c *Capacity) validate() error {
+	if c == nil {
+		return nil
+	}
+	if c.Workers < 1 {
+		return fmt.Errorf("workers must be at least 1")
+	}
+	if c.Queue < 0 {
+		return fmt.Errorf("queue must not be negative")
+	}
+	if c.OverflowStatus != 0 && (c.OverflowStatus < 400 || c.OverflowStatus > 599) {
+		return fmt.Errorf("overflowStatus must be 4xx or 5xx")
+	}
+	if c.QueueTimeout < 0 {
+		return fmt.Errorf("queueTimeout must not be negative")
+	}
+	return nil
 }
 
 // z99 is the standard normal quantile at 0.99.
 const z99 = 2.3263478740408408
 
 func (l Latency) validate() error {
+	if l.Kind != "mixture" && len(l.Components) > 0 {
+		return fmt.Errorf("components need kind mixture")
+	}
 	switch l.Kind {
 	case "", "fixed":
 		if l.Fixed < 0 {
@@ -67,10 +119,127 @@ func (l Latency) validate() error {
 		if l.Max != 0 && l.Max < l.P99 {
 			return fmt.Errorf("lognormal max must be at least p99")
 		}
+	case "mixture":
+		if len(l.Components) == 0 {
+			return fmt.Errorf("mixture needs components")
+		}
+		for i, c := range l.Components {
+			if !(c.Weight > 0) || math.IsInf(c.Weight, 0) {
+				return fmt.Errorf("mixture component %d: weight must be positive", i)
+			}
+			if c.Latency.Kind == "mixture" {
+				return fmt.Errorf("mixture component %d: mixtures do not nest", i)
+			}
+			if err := c.Latency.validate(); err != nil {
+				return fmt.Errorf("mixture component %d: %w", i, err)
+			}
+		}
 	default:
-		return fmt.Errorf("kind %q: want fixed, uniform or lognormal", l.Kind)
+		return fmt.Errorf("kind %q: want fixed, uniform, lognormal or mixture", l.Kind)
 	}
 	return nil
+}
+
+// draw takes one service time from r. A mixture first picks a component
+// by weight, then draws from it.
+func (l Latency) draw(r *rand.Rand) time.Duration {
+	if l.Kind == "mixture" && len(l.Components) > 0 {
+		var total float64
+		for _, c := range l.Components {
+			total += c.Weight
+		}
+		p := r.Float64() * total
+		pick := l.Components[len(l.Components)-1].Latency
+		for _, c := range l.Components {
+			if p < c.Weight {
+				pick = c.Latency
+				break
+			}
+			p -= c.Weight
+		}
+		return pick.sample(r.Float64(), r.NormFloat64())
+	}
+	return l.sample(r.Float64(), r.NormFloat64())
+}
+
+// cdf is P(service time <= x) for a non-mixture kind.
+func (l Latency) cdf(x float64) float64 {
+	switch l.Kind {
+	case "uniform":
+		lo, hi := float64(l.Min), float64(l.Max)
+		switch {
+		case x < lo:
+			return 0
+		case x >= hi:
+			return 1
+		}
+		return (x - lo) / (hi - lo)
+	case "lognormal":
+		ceiling := float64(l.Max)
+		if ceiling == 0 {
+			ceiling = 20 * float64(l.P99)
+		}
+		if x >= ceiling {
+			return 1
+		}
+		if x <= 0 {
+			return 0
+		}
+		sigma := math.Log(float64(l.P99)/float64(l.Median)) / z99
+		if sigma == 0 {
+			if x >= float64(l.Median) {
+				return 1
+			}
+			return 0
+		}
+		return 0.5 * math.Erfc(-math.Log(x/float64(l.Median))/(sigma*math.Sqrt2))
+	default:
+		if x >= float64(l.Fixed) {
+			return 1
+		}
+		return 0
+	}
+}
+
+// mixtureQuantile inverts the mixture's CDF by bisection, to 1 µs.
+func (l Latency) mixtureQuantile(q float64) time.Duration {
+	var total, hi float64
+	for _, c := range l.Components {
+		total += c.Weight
+		hi = math.Max(hi, float64(c.Latency.upper()))
+	}
+	cdf := func(x float64) float64 {
+		var p float64
+		for _, c := range l.Components {
+			p += c.Weight / total * c.Latency.cdf(x)
+		}
+		return p
+	}
+	lo := 0.0
+	for hi-lo > 1_000 {
+		mid := (lo + hi) / 2
+		if cdf(mid) >= q {
+			hi = mid
+		} else {
+			lo = mid
+		}
+	}
+	return time.Duration(hi)
+}
+
+// upper is the largest service time the kind can draw.
+func (l Latency) upper() time.Duration {
+	switch l.Kind {
+	case "uniform":
+		return l.Max.d()
+	case "lognormal":
+		if l.Max != 0 {
+			return l.Max.d()
+		}
+		return 20 * l.P99.d()
+	default:
+		return l.Fixed.d()
+	}
 }
 
 // sample draws one service time. u is uniform in [0,1) and n standard
@@ -108,6 +277,8 @@ func (l Latency) Quantile(q float64) time.Duration {
 			sigma = math.Log(float64(l.P99)/float64(l.Median)) / z99
 		}
 		return time.Duration(float64(l.Median) * math.Exp(sigma*normQuantile(q)))
+	case "mixture":
+		return l.mixtureQuantile(q)
 	default:
 		return l.Fixed.d()
 	}
@@ -149,6 +320,9 @@ type Endpoint struct {
 	ErrorRate float64 `json:"errorRate,omitempty" yaml:"errorRate,omitempty"`
 	// ErrorStatus is the HTTP status of a scripted error (default 503).
 	ErrorStatus int `json:"errorStatus,omitempty" yaml:"errorStatus,omitempty"`
+	// Capacity, when set, limits how many requests the endpoint serves at
+	// once (see Capacity). Off by default.
+	Capacity *Capacity `json:"capacity,omitempty" yaml:"capacity,omitempty"`
 }
 
 // Listen holds the listen address of each protocol. An empty address
@@ -296,6 +470,9 @@ func (c Config) Validate() error {
 		if e.ErrorStatus != 0 && (e.ErrorStatus < 400 || e.ErrorStatus > 599) {
 			return fmt.Errorf("endpoint %s: errorStatus must be 4xx or 5xx", k)
 		}
+		if err := e.Capacity.validate(); err != nil {
+			return fmt.Errorf("endpoint %s capacity: %w", k, err)
+		}
 	}
 	if c.QueueLimit < 0 {
 		return fmt.Errorf("queueLimit must not be negative")
@@ -309,12 +486,27 @@ func (c Config) JSON() []byte {
 	return b
 }
 
-// behaviour draws service times and scripted errors from one seeded
-// source, shared by every protocol.
+// behaviour draws service times and scripted errors. Each endpoint has
+// its own seeded stream, derived from the config's seed and the endpoint's
+// name, so one endpoint's sequence does not depend on how requests to the
+// others interleave.
 type behaviour struct {
+	eps     map[string]Endpoint
+	streams map[string]*stream
+	limits  map[string]*admission.Limiter
+}
+
+// stream is one endpoint's random source.
+type stream struct {
 	mu  sync.Mutex
 	rng *rand.Rand
-	eps map[string]Endpoint
+}
+
+// streamSeed derives an endpoint's stream from the run's seed.
+func streamSeed(seed uint64, ep string) (uint64, uint64) {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(ep))
+	return seed, h.Sum64()
 }
 
 func newBehaviour(c Config) *behaviour {
@@ -322,22 +514,46 @@ func newBehaviour(c Config) *behaviour {
 	if seed == 0 {
 		seed = uint64(time.Now().UnixNano())
 	}
-	return &behaviour{rng: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)), eps: c.Endpoints}
+	b := &behaviour{
+		eps:     c.Endpoints,
+		streams: make(map[string]*stream, len(c.Endpoints)),
+		limits:  make(map[string]*admission.Limiter),
+	}
+	for name, e := range c.Endpoints {
+		b.streams[name] = &stream{rng: rand.New(rand.NewPCG(streamSeed(seed, name)))}
+		if e.Capacity != nil {
+			b.limits[name] = admission.New(e.Capacity.Workers, e.Capacity.Queue, e.Capacity.QueueTimeout.d())
+		}
+	}
+	return b
 }
 
 // draw returns endpoint ep's service time for one request and whether the
 // request is a scripted error.
 func (b *behaviour) draw(ep string) (time.Duration, bool) {
+	st := b.streams[ep]
+	if st == nil {
+		return 0, false
+	}
 	e := b.eps[ep]
-	b.mu.Lock()
-	u, n, f := b.rng.Float64(), b.rng.NormFloat64(), b.rng.Float64()
-	b.mu.Unlock()
-	return e.Latency.sample(u, n), e.ErrorRate > 0 && f < e.ErrorRate
+	st.mu.Lock()
+	d := e.Latency.draw(st.rng)
+	f := st.rng.Float64()
+	st.mu.Unlock()
+	return d, e.ErrorRate > 0 && f < e.ErrorRate
 }
 
 func (b *behaviour) errorStatus(ep string) int {
 	if s := b.eps[ep].ErrorStatus; s != 0 {
 		return s
+	}
+	return 503
+}
+
+// overflowStatus is the HTTP status of a request ep's capacity rejected.
+func (b *behaviour) overflowStatus(ep string) int {
+	if c := b.eps[ep].Capacity; c != nil && c.OverflowStatus != 0 {
+		return c.OverflowStatus
 	}
 	return 503
 }

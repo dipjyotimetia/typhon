@@ -28,18 +28,24 @@ type echoGRPC struct {
 }
 
 func (e *echoGRPC) Echo(ctx context.Context, req *refserverv1.EchoRequest) (*refserverv1.EchoResponse, error) {
-	start := time.Now()
-	failed, err := e.s.work(ctx, EPGRPCEcho)
+	entry := time.Now()
+	failed, queued, err := e.s.work(ctx, EPGRPCEcho)
+	in := proto.Size(req)
+	if rejected(err) {
+		e.s.stats.Observe(EPGRPCEcho, Observation{Service: time.Since(entry) - queued, Queue: queued, Total: time.Since(entry), Rejected: true, In: in})
+		return nil, status.Error(codes.ResourceExhausted, "over capacity")
+	}
 	if err != nil {
 		return nil, status.FromContextError(err).Err()
 	}
-	in := proto.Size(req)
 	if failed {
-		e.s.stats.Record(EPGRPCEcho, time.Since(start), true, in, 0)
+		e.s.stats.Observe(EPGRPCEcho, Observation{Service: time.Since(entry) - queued, Queue: queued, Total: time.Since(entry), Failed: true, In: in})
 		return nil, status.Error(codes.Unavailable, "scripted failure")
 	}
 	resp := &refserverv1.EchoResponse{Body: req.GetBody()}
-	e.s.stats.Record(EPGRPCEcho, time.Since(start), false, in, proto.Size(resp))
+	// gRPC writes the response after the handler returns, so total ends
+	// here too.
+	e.s.stats.Observe(EPGRPCEcho, Observation{Service: time.Since(entry) - queued, Queue: queued, Total: time.Since(entry), In: in, Out: proto.Size(resp)})
 	return resp, nil
 }
 
@@ -62,19 +68,23 @@ func (s *Server) talkDesc() *grpc.ServiceDesc {
 					return err
 				}
 				start := time.Now()
-				failed, err := s.work(stream.Context(), EPGRPCTalk)
+				failed, queued, err := s.work(stream.Context(), EPGRPCTalk)
+				if rejected(err) {
+					s.stats.Observe(EPGRPCTalk, Observation{Service: time.Since(start) - queued, Queue: queued, Total: time.Since(start), Rejected: true, In: len(frame)})
+					return status.Error(codes.ResourceExhausted, "over capacity")
+				}
 				if err != nil {
 					return status.FromContextError(err).Err()
 				}
 				if failed {
-					s.stats.Record(EPGRPCTalk, time.Since(start), true, len(frame), 0)
+					s.stats.Observe(EPGRPCTalk, Observation{Service: time.Since(start) - queued, Queue: queued, Total: time.Since(start), Failed: true, In: len(frame)})
 					return status.Error(codes.Unavailable, "scripted failure")
 				}
-				service := time.Since(start)
+				service := time.Since(start) - queued
 				if err := stream.SendMsg(&frame); err != nil {
 					return err
 				}
-				s.stats.Record(EPGRPCTalk, service, false, len(frame), len(frame))
+				s.stats.Observe(EPGRPCTalk, Observation{Service: service, Queue: queued, Total: time.Since(start), In: len(frame), Out: len(frame)})
 			}
 		},
 	}}

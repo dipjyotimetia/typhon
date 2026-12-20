@@ -89,10 +89,15 @@ func (s *Server) temporalRoutes() http.Handler {
 
 // temporalCall runs ep's service time and, unless it is a scripted error,
 // answers with fn's status and body.
-func (s *Server) temporalCall(w http.ResponseWriter, r *http.Request, ep string, fn func(raw []byte) (int, any)) {
+func (s *Server) temporalCall(w http.ResponseWriter, r *http.Request, entry time.Time, ep string, fn func(raw []byte) (int, any)) {
 	raw, _ := readBody(r)
 	start := time.Now()
-	failed, err := s.work(r.Context(), ep)
+	failed, queued, err := s.work(r.Context(), ep)
+	if rejected(err) {
+		writeJSON(w, s.beh.overflowStatus(ep), map[string]any{"message": "over capacity"})
+		s.stats.Observe(ep, Observation{Service: time.Since(start) - queued, Queue: queued, Total: time.Since(entry), Rejected: true, In: len(raw)})
+		return
+	}
 	if err != nil {
 		return
 	}
@@ -101,15 +106,16 @@ func (s *Server) temporalCall(w http.ResponseWriter, r *http.Request, ep string,
 		status, body = fn(raw)
 	}
 	out, _ := json.Marshal(body)
-	service := time.Since(start)
+	service := time.Since(start) - queued
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_, _ = w.Write(out)
-	s.stats.Record(ep, service, status >= 400, len(raw), len(out))
+	s.stats.Observe(ep, Observation{Service: service, Queue: queued, Total: time.Since(entry), Failed: status >= 400, In: len(raw), Out: len(out)})
 }
 
 func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
-	s.temporalCall(w, r, EPTemporalStart, func(raw []byte) (int, any) {
+	entry := time.Now()
+	s.temporalCall(w, r, entry, EPTemporalStart, func(raw []byte) (int, any) {
 		var req struct {
 			WorkflowType struct {
 				Name string `json:"name"`
@@ -130,7 +136,8 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSignal(w http.ResponseWriter, r *http.Request) {
-	s.temporalCall(w, r, EPTemporalSignal, func([]byte) (int, any) {
+	entry := time.Now()
+	s.temporalCall(w, r, entry, EPTemporalSignal, func([]byte) (int, any) {
 		if !s.temporal.signal(r.PathValue("id"), r.PathValue("name")) {
 			return http.StatusNotFound, map[string]any{"message": "workflow not found for ID: " + r.PathValue("id")}
 		}
@@ -139,7 +146,8 @@ func (s *Server) handleSignal(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleQuery(w http.ResponseWriter, r *http.Request) {
-	s.temporalCall(w, r, EPTemporalQuery, func([]byte) (int, any) {
+	entry := time.Now()
+	s.temporalCall(w, r, entry, EPTemporalQuery, func([]byte) (int, any) {
 		wf, ok := s.temporal.get(r.PathValue("id"))
 		if !ok {
 			return http.StatusNotFound, map[string]any{"message": "workflow not found for ID: " + r.PathValue("id")}
