@@ -22,6 +22,7 @@ var adapterOptionKeys = map[string]map[string]optionSpec{
 		"maxConnsPerHost":     {key: "max_conns_per_host", kind: optInt},
 		"maxIdleConnsPerHost": {key: "max_idle_per_host", kind: optInt},
 		"transportShards":     {key: "transport_shards", kind: optInt},
+		"idleConnTimeout":     {key: "idle_conn_timeout", kind: optDuration},
 		"connectionMode":      {key: "connection_mode", kind: optString, values: map[string]string{"shared": "shared", "perUser": "per_user"}},
 		"localAddrs":          {key: "local_addrs", kind: optList},
 		"idempotencyKey":      {key: "idempotency_key", kind: optBool},

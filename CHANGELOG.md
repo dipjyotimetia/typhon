@@ -253,6 +253,18 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Changed
 
+- The HTTP adapter caps its connections per host at the run's concurrency
+  (the `inFlight` ceilings plus closed-loop users) across its pools, splits
+  `maxIdleConnsPerHost` over the pools instead of applying it to each, and
+  closes idle connections after 10 s instead of 90 s (new option
+  `adapters.http.idleConnTimeout`). After a stall, a run at 12,500/s with
+  `inFlight: 12500` on 2 cores opened 17,000 sockets (more than its
+  ceiling, past the open-files limit at 15,000/s) and kept most of them
+  for the rest of the run; now it stays under the ceiling and closes the
+  surplus within 10 s. Waiting for a connection at the cap is reported as
+  the `blocked` phase. A journey idle on a host for longer than
+  `idleConnTimeout` now reconnects.
+
 - `typhon local` gives each worker process its share of the CPU cores:
   `GOMAXPROCS` = usable cores / processes (at least 1) plus one for the
   timing thread, within the usable cores, which follow CPU affinity and the
