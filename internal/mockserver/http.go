@@ -246,17 +246,27 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleProducts(w http.ResponseWriter, r *http.Request) {
 	entry := time.Now()
-	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	q := r.URL.Query()
+	page, _ := strconv.Atoi(q.Get("page"))
 	if page < 1 {
 		page = 1
 	}
-	const per = 20
-	items := make([]product, 0, per)
-	for i := range per {
-		id := ((page-1)*per+i)%catalogSize + 1
-		items = append(items, productByID(id))
+	per := 20
+	if v, err := strconv.Atoi(q.Get("per_page")); err == nil {
+		per = min(max(v, 1), 100)
 	}
-	s.reply(w, r, entry, EPProducts, 0, http.StatusOK, map[string]any{"page": page, "per_page": per, "total": catalogSize, "items": items})
+	term := strings.ToLower(strings.TrimSpace(q.Get("q")))
+	items, total := s.productPage(page, per, term)
+	body := map[string]any{"page": page, "per_page": per, "total": total, "items": items}
+	// The link to the next page is new: it is added for a client that
+	// asks for pages (per_page or q) or a config that sizes payloads, so
+	// an existing config answers as before.
+	if s.catalog != nil || q.Has("per_page") || q.Has("q") {
+		if next := nextPage(page, per, total, term); next != "" {
+			body["next"] = next
+		}
+	}
+	s.reply(w, r, entry, EPProducts, 0, http.StatusOK, body)
 }
 
 func (s *Server) handleProduct(w http.ResponseWriter, r *http.Request) {
@@ -266,7 +276,7 @@ func (s *Server) handleProduct(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, entry, EPProduct, 0, http.StatusNotFound, map[string]string{"error": "no such product"})
 		return
 	}
-	s.reply(w, r, entry, EPProduct, 0, http.StatusOK, productByID(id))
+	s.reply(w, r, entry, EPProduct, 0, http.StatusOK, s.product(id))
 }
 
 func authorized(r *http.Request) bool {

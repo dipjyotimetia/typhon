@@ -31,6 +31,8 @@ type Server struct {
 
 	pubsub   *pubsubState
 	temporal *temporalState
+	// catalog draws product descriptions; nil keeps the fixed text.
+	catalog *catalog
 	// clock is the timeline pauses, bursts and warm-up run on; reset
 	// replaces it.
 	clock atomic.Pointer[timeline]
@@ -65,6 +67,9 @@ func New(cfg Config) (*Server, error) {
 		pubsub:   newPubSub(cfg.Subscriptions, cfg.QueueLimit),
 		temporal: newTemporal(),
 		done:     make(chan struct{}),
+	}
+	if cfg.Payload != nil {
+		s.catalog = newCatalog(s.beh.seed, *cfg.Payload)
 	}
 	s.clock.Store(newTimeline(cfg, s.beh.seed))
 	return s, nil

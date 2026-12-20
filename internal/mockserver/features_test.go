@@ -2,10 +2,13 @@ package mockserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -381,5 +384,69 @@ func TestWSCloseKind(t *testing.T) {
 	}
 	if k := s.Snapshot().Endpoints[EPWSMessage].ErrorsByKind; k["close_1013"] != 1 {
 		t.Errorf("byKind %v", k)
+	}
+}
+
+func getJSON(t *testing.T, url string) (map[string]any, int) {
+	t.Helper()
+	res, err := http.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(res.Body)
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("%s: %v", url, err)
+	}
+	return out, len(raw)
+}
+
+// M4: drawn description sizes, repeatable per seed and page; per_page, q
+// and the next link.
+func TestPayloadAndPagination(t *testing.T) {
+	cfg := Config{Seed: 7, Endpoints: map[string]Endpoint{EPProducts: {Latency: fixedMS(0)}}, Payload: &Payload{DescriptionMedian: 180, DescriptionP99: 2500}}
+	s := start(t, cfg)
+	base := "http://" + s.HTTPAddr + "/api/products"
+	var sizes []int
+	for p := 1; p <= 25; p++ {
+		_, n := getJSON(t, base+"?page="+strconv.Itoa(p))
+		sizes = append(sizes, n)
+	}
+	slices.Sort(sizes)
+	if sizes[0] < 3_000 || sizes[len(sizes)-1] > 60_000 || sizes[0] == sizes[len(sizes)-1] {
+		t.Errorf("page sizes %v, want 3-40 KB and varied", sizes)
+	}
+	a, na := getJSON(t, base+"?page=3")
+	other := start(t, cfg)
+	b, nb := getJSON(t, "http://"+other.HTTPAddr+"/api/products?page=3")
+	if na != nb || a["items"].([]any)[0].(map[string]any)["description"] != b["items"].([]any)[0].(map[string]any)["description"] {
+		t.Error("the same seed and page gave different bodies")
+	}
+	if a["next"] != "/api/products?page=4&per_page=20" {
+		t.Errorf("next %v", a["next"])
+	}
+	big, _ := getJSON(t, base+"?per_page=500")
+	if len(big["items"].([]any)) != 100 || big["per_page"].(float64) != 100 {
+		t.Errorf("per_page 500 gave %d items", len(big["items"].([]any)))
+	}
+	books, _ := getJSON(t, base+"?q=Book&per_page=50")
+	if books["total"].(float64) != 83 || len(books["items"].([]any)) != 50 || books["next"] != "/api/products?page=2&per_page=50&q=book" {
+		t.Errorf("q=book: total %v items %d next %v", books["total"], len(books["items"].([]any)), books["next"])
+	}
+	for _, it := range books["items"].([]any) {
+		if it.(map[string]any)["category"] != "books" {
+			t.Fatalf("q=book listed %v", it)
+		}
+	}
+	last, _ := getJSON(t, base+"?q=book&per_page=50&page=2")
+	if len(last["items"].([]any)) != 33 || last["next"] != nil {
+		t.Errorf("last page: %d items, next %v", len(last["items"].([]any)), last["next"])
+	}
+	// Without payload and without per_page or q the body is as before.
+	plain := start(t, Config{Endpoints: map[string]Endpoint{EPProducts: {Latency: fixedMS(0)}}})
+	old, _ := getJSON(t, "http://"+plain.HTTPAddr+"/api/products?page=2")
+	if _, ok := old["next"]; ok || len(old["items"].([]any)) != 20 {
+		t.Errorf("default listing changed: %v", old["next"])
 	}
 }
