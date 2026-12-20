@@ -234,7 +234,9 @@ All notable changes to Typhon are listed here. The format follows
 
 - `grpcstream` takes `pause` (a duration or a range such as
   `200ms-1s`) to wait between a stream's messages instead of sending
-  them in one burst. gRPC streams and WebSocket ops count their messages
+  them in one burst. Its fields may also go in `payload` beside a JSON
+  `url` (they override the url's), which used to fail every op as
+  rejected. gRPC streams and WebSocket ops count their messages
   as `messages.sent` and `messages.received` (run-wide and per step), in
   `summary.json` counters and the text report, so frame counts can be
   checked against the server's.

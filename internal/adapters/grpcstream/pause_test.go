@@ -85,3 +85,22 @@ func TestParsePause(t *testing.T) {
 		}
 	}
 }
+
+// A step that sets payload fields beside its JSON url compiles to
+// {"url": "<json>", ...}: the url's JSON is the request and the fields
+// override it; a plain url is the target.
+func TestDecodePayloadWrapped(t *testing.T) {
+	p, err := decodePayload([]byte(`{"url":"{\"target\":\"h:1\",\"messages\":[\"a\"],\"pause\":\"1s\"}","pause":"5ms","mode":"client"}`))
+	if err != nil || p.Target != "h:1" || len(p.Messages) != 1 || p.Pause != "5ms" || p.Mode != "client" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if p, err := decodePayload([]byte(`{"url":"h:2","messages":["x"]}`)); err != nil || p.Target != "h:2" || len(p.Messages) != 1 {
+		t.Fatalf("plain url: %+v %v", p, err)
+	}
+	if p, err := decodePayload([]byte(`{"target":"h:3"}`)); err != nil || p.Target != "h:3" {
+		t.Fatalf("bare: %+v %v", p, err)
+	}
+	if _, err := decodePayload([]byte(`{"url":"{bad"}`)); err == nil {
+		t.Fatal("bad url JSON accepted")
+	}
+}

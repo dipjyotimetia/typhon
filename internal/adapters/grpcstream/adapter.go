@@ -192,8 +192,8 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 	if err := ctx.Err(); err != nil {
 		return failed(ctx, op, dispatched, err, false), nil
 	}
-	var payload requestPayload
-	if err := json.Unmarshal(op.GetPayload(), &payload); err != nil {
+	payload, err := decodePayload(op.GetPayload())
+	if err != nil {
 		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "invalid payload"), nil
 	}
 	payload.Target = strings.TrimSpace(payload.Target)
@@ -515,6 +515,34 @@ func readToEnd(stream grpc.ClientStream, res *exchangeResult, keep bool) error {
 			res.extra++
 		}
 	}
+}
+
+// decodePayload reads an op's request. A step whose url is the whole
+// request as JSON compiles to that JSON; a step that also sets payload
+// fields compiles to {"url": "<that JSON>", ...fields}, so the url's JSON
+// is read first and the step's fields override it. A url that is not JSON
+// is the target.
+func decodePayload(raw []byte) (requestPayload, error) {
+	var payload requestPayload
+	var outer struct {
+		URL *string `json:"url"`
+	}
+	if err := json.Unmarshal(raw, &outer); err != nil {
+		return payload, err
+	}
+	if outer.URL != nil {
+		if u := strings.TrimSpace(*outer.URL); strings.HasPrefix(u, "{") {
+			if err := json.Unmarshal([]byte(u), &payload); err != nil {
+				return payload, err
+			}
+		} else {
+			payload.Target = u
+		}
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return payload, err
+	}
+	return payload, nil
 }
 
 func hostOf(target string) (string, error) {
