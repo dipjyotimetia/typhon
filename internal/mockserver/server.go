@@ -181,5 +181,13 @@ func (s *Server) work(ctx context.Context, ep string) (failed bool, queued time.
 	return failed, queued, nil
 }
 
+// cancelled records a request ep could not answer because its client
+// went away (ctx ended) while it waited for a worker or was served, so
+// the server's count agrees with what the client sent. start is when the
+// work began (queueing included), entry when the handler was entered.
+func (s *Server) cancelled(ep string, entry, start time.Time, queued time.Duration, in int) {
+	s.stats.Observe(ep, Observation{Service: time.Since(start) - queued, Queue: queued, Total: time.Since(entry), Cancelled: true, In: in})
+}
+
 // rejected reports whether err is a capacity rejection.
 func rejected(err error) bool { return errors.Is(err, admission.ErrRejected) }

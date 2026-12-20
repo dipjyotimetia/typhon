@@ -90,7 +90,8 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request, entry time.Time, 
 		return
 	}
 	if err != nil {
-		return // client went away
+		s.cancelled(ep, entry, start, queued, in) // client went away
+		return
 	}
 	var raw []byte
 	if failed {
@@ -248,6 +249,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		s.cancelled(EPWSConnect, entry, entry, queued, 0)
 		return
 	}
 	if failed {
@@ -277,6 +279,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		case rejected(err):
 			out = []byte(`{"type":"error","error":"over capacity"}`)
 		case err != nil:
+			s.cancelled(EPWSMessage, start, start, queued, len(msg))
 			return
 		case failed:
 			out = []byte(`{"type":"error","error":"scripted failure"}`)

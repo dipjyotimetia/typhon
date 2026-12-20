@@ -1,6 +1,7 @@
 package refserver
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -182,4 +183,33 @@ func TestCapacityOffByDefault(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+// A request whose client goes away while it queues, or while it is
+// served, leaves a cancelled truth record, so the server's count agrees
+// with the client's; it carries no service time.
+func TestCancelledRequestsAreRecorded(t *testing.T) {
+	s, _ := newTestServer(t, `{"latency":{"kind":"fixed","fixed_ns":200000000},"concurrency":1,"queue_limit":1}`)
+	e := &echoGRPC{srv: s}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = e.Echo(ctx, &refserverv1.EchoRequest{}) // served, cut at 50 ms
+	}()
+	time.Sleep(10 * time.Millisecond)
+	if _, err := e.Echo(ctx, &refserverv1.EchoRequest{}); status.Code(err) == codes.OK {
+		t.Fatal("queued request answered after its client went away")
+	}
+	<-done
+	recs := s.truth.query(0)
+	if len(recs) != 2 {
+		t.Fatalf("truth %+v, want 2 records", recs)
+	}
+	for _, r := range recs {
+		if !r.Cancelled || r.ServiceTimeNS != 0 || r.GRPCCode != codes.Canceled.String() {
+			t.Fatalf("record %+v, want cancelled with no service time", r)
+		}
+	}
 }

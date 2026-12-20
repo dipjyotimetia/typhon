@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 
 	"github.com/dipjyotimetia/typhon/internal/admission"
 )
@@ -124,10 +125,12 @@ func (s *Server) handleHTTPEcho(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		return // client went away while queued
+		s.truth.append(s.cancelledRecord("http", r.Method, entry, queued)) // client went away while queued
+		return
 	}
 	serviceNS, ok := s.serve(r.Context(), lim)
 	if !ok {
+		s.truth.append(s.cancelledRecord("http", r.Method, entry, queued))
 		return
 	}
 
@@ -183,6 +186,22 @@ func (s *Server) handleHTTPEcho(w http.ResponseWriter, r *http.Request) {
 		SojournNS:     time.Since(entry).Nanoseconds(),
 		StatusCode:    200,
 	})
+}
+
+// cancelledRecord is the truth record of a request whose client went away
+// before it was answered.
+func (s *Server) cancelledRecord(transport, method string, entry time.Time, queued time.Duration) TruthRecord {
+	rec := TruthRecord{
+		Transport: transport,
+		Method:    method,
+		QueueNS:   queued.Nanoseconds(),
+		SojournNS: time.Since(entry).Nanoseconds(),
+		Cancelled: true,
+	}
+	if transport == "grpc" {
+		rec.GRPCCode = codes.Canceled.String()
+	}
+	return rec
 }
 
 // serve runs the scripted work (a stall, then the service time) while

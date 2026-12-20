@@ -99,6 +99,7 @@ func (s *Server) temporalCall(w http.ResponseWriter, r *http.Request, entry time
 		return
 	}
 	if err != nil {
+		s.cancelled(ep, entry, start, queued, len(raw))
 		return
 	}
 	status, body := s.beh.errorStatus(ep), any(map[string]any{"message": "scripted failure"})

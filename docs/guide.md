@@ -68,9 +68,12 @@ endpoints:
 served (the top-level percentiles and mean; time waiting for a worker is
 not in it, nor are rejected requests, which were never served), `queue`
 (the wait for a worker), `total` (handler entry to the response written;
-both over every request, rejected ones included) and `rejected` (requests
-the capacity turned away; they count in `count` and as errors too).
-`/metrics` has `outcome="rejected"` and `typhon_mock_queue_seconds_total`;
+both over every request, rejected ones included), `rejected` (requests
+the capacity turned away; they count in `count` and as errors too) and
+`cancelled` (requests whose client went away before the answer, while
+queued or served; also in `count` and errors, not in service time).
+`/metrics` has `outcome="rejected"`, `outcome="cancelled"` and
+`typhon_mock_queue_seconds_total`;
 `typhon_mock_service_seconds` counts served requests only.
 With a capacity on, a client's latency follows `total`, so
 `typhon mock-server verify`, which compares service time, reports the

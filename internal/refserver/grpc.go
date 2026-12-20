@@ -34,10 +34,12 @@ func (e *echoGRPC) Echo(ctx context.Context, req *refserverv1.EchoRequest) (*ref
 		return nil, status.Error(codes.ResourceExhausted, "over capacity")
 	}
 	if err != nil {
+		e.srv.truth.append(e.srv.cancelledRecord("grpc", "Echo", entry, queued))
 		return nil, status.FromContextError(err).Err()
 	}
 	serviceNS, ok := e.srv.serve(ctx, lim)
 	if !ok {
+		e.srv.truth.append(e.srv.cancelledRecord("grpc", "Echo", entry, queued))
 		return nil, status.Error(codes.Canceled, context.Canceled.Error())
 	}
 

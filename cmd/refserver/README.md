@@ -30,7 +30,10 @@ not by position), `service_time_ns` (the scripted work, without queueing),
 `sojourn_ns` (handler entry to the response written) and `rejected`
 (turned away by the `concurrency` limit, never served: its
 `service_time_ns` is 0, so leave rejected records out of service-time
-percentiles; their `queue_ns` and `sojourn_ns` are real). The
+percentiles; their `queue_ns` and `sojourn_ns` are real) and `cancelled`
+(the client went away while the request queued or was served: no answer,
+no service time; recorded so the server's count agrees with the
+client's). The
 `-truth-log` file is written through a buffer, flushed at least every
 100 ms, on each `/control/truth` query and on shutdown.
 

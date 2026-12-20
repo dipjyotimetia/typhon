@@ -311,3 +311,64 @@ func TestVerifySkipsLatencyWhenRejected(t *testing.T) {
 		t.Fatal("a count mismatch passed")
 	}
 }
+
+// A request whose client gives up while it waits for a worker is
+// recorded as cancelled (an error), so the server's count agrees with
+// what the client sent; it is not a service-time sample.
+func TestCancelledWhileQueuedIsRecorded(t *testing.T) {
+	s, err := New(Config{Seed: 1, Listen: Listen{HTTP: "127.0.0.1:0"}, Endpoints: map[string]Endpoint{
+		EPProduct: {
+			Latency:  Latency{Kind: "fixed", Fixed: Duration(200 * time.Millisecond)},
+			Capacity: &Capacity{Workers: 1, Queue: 1, OverflowStatus: 429},
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	url := "http://" + s.HTTPAddr + "/api/products/7"
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		res, err := http.Get(url)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		_ = res.Body.Close()
+	})
+	time.Sleep(30 * time.Millisecond)
+	impatient := &http.Client{Timeout: 50 * time.Millisecond}
+	if res, err := impatient.Get(url); err == nil {
+		_ = res.Body.Close()
+		t.Fatal("queued request answered within 50 ms")
+	}
+	wg.Wait()
+	deadline := time.Now().Add(time.Second)
+	var e EndpointSnapshot
+	for time.Now().Before(deadline) {
+		if e = s.Stats().Snapshot().Endpoints[EPProduct]; e.Count == 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if e.Count != 2 || e.Errors != 1 || e.Cancelled != 1 || e.Rejected != 0 {
+		t.Fatalf("count %d errors %d cancelled %d rejected %d, want 2 1 1 0", e.Count, e.Errors, e.Cancelled, e.Rejected)
+	}
+	if e.P50MS < 190 {
+		t.Errorf("service p50 %.1f ms: the cancelled request is in the service time", e.P50MS)
+	}
+	var prom bytes.Buffer
+	s.Stats().WritePrometheus(&prom)
+	for _, want := range []string{
+		`typhon_mock_requests_total{endpoint="http.product",protocol="http",outcome="cancelled"} 1`,
+		`typhon_mock_requests_total{endpoint="http.product",protocol="http",outcome="error"} 0`,
+		`typhon_mock_service_seconds_count{endpoint="http.product",protocol="http"} 1`,
+	} {
+		if !strings.Contains(prom.String(), want) {
+			t.Errorf("/metrics lacks %s", want)
+		}
+	}
+}

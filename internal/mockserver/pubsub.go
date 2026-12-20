@@ -141,6 +141,7 @@ func (s *Server) handleTopic(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
+			s.cancelled(EPPubSubPublish, entry, start, queued, len(raw))
 			return
 		}
 		if failed {
@@ -217,6 +218,7 @@ func (s *Server) handlePull(w http.ResponseWriter, r *http.Request, entry time.T
 		return
 	}
 	if err != nil {
+		s.cancelled(EPPubSubPull, entry, start, queued, len(raw))
 		return
 	}
 	if failed {

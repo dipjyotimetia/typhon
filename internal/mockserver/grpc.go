@@ -36,6 +36,7 @@ func (e *echoGRPC) Echo(ctx context.Context, req *refserverv1.EchoRequest) (*ref
 		return nil, status.Error(codes.ResourceExhausted, "over capacity")
 	}
 	if err != nil {
+		e.s.cancelled(EPGRPCEcho, entry, entry, queued, in)
 		return nil, status.FromContextError(err).Err()
 	}
 	if failed {
@@ -74,6 +75,7 @@ func (s *Server) talkDesc() *grpc.ServiceDesc {
 					return status.Error(codes.ResourceExhausted, "over capacity")
 				}
 				if err != nil {
+					s.cancelled(EPGRPCTalk, start, start, queued, len(frame))
 					return status.FromContextError(err).Err()
 				}
 				if failed {

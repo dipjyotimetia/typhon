@@ -355,6 +355,13 @@ All notable changes to Typhon are listed here. The format follows
   `typhon mock-server verify` compares only counts and errors on an
   endpoint that rejected requests. refserver truth records and the
   accuracy harness leave `rejected` records out of service time.
+- `typhon mock-server` and refserver record a request whose client went
+  away while it queued for a worker or was served, which they used to
+  drop, so their counts agree with the client's: `/mock/stats`
+  `cancelled` (counted in `count` and `errors`, not in service time),
+  `typhon_mock_requests_total{outcome="cancelled"}`, and a refserver truth
+  record with `cancelled: true`. The demo dashboard's error rate counts
+  them.
 - refserver's truth ring no longer moves 10,000 records on every append
   once full, and the `--truth-log` file is written through a buffer
   (flushed every 100 ms, on each `/control/truth` query and on shutdown).

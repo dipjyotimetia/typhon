@@ -35,6 +35,11 @@ type TruthRecord struct {
 	// ServiceTimeNS is 0, so leave it out of service-time percentiles
 	// (its QueueNS and SojournNS are real).
 	Rejected bool `json:"rejected,omitempty"`
+	// Cancelled marks a request whose client went away while it waited
+	// for a worker slot or was served: no answer was written. Like a
+	// rejected one it is not a service-time sample (ServiceTimeNS is 0);
+	// it is recorded so the server's count agrees with the client's.
+	Cancelled bool `json:"cancelled,omitempty"`
 }
 
 // truthFlushEvery bounds how stale the --truth-log file may be while the

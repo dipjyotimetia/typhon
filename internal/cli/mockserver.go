@@ -30,8 +30,8 @@ for demos and for checking what Typhon reports against the truth:
     POST /api/cart            Bearer token; {"sku":"...","qty":1} -> 201 {"cart_id":...}
     POST /api/checkout        Bearer token; {"cart_id":"..."} -> {"order_id":...} (1% 503 by default)
     GET  /ws/chat             WebSocket: "join" -> {"type":"joined"}, else {"type":"ack","echo":...}
-    GET  /mock/stats          server-side count, errors, rejected, bytes and p50/p90/p95/p99
-                              per endpoint: service time (requests served, not rejected),
+    GET  /mock/stats          server-side count, errors, rejected, cancelled, bytes and
+                              p50/p90/p95/p99 per endpoint: service time (requests served),
                               plus queue and total (entry to reply, every request)
     POST /mock/reset          clear the stats
     GET  /mock/config         the effective configuration
