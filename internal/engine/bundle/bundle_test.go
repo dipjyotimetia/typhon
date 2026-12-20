@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	ce "github.com/dipjyotimetia/typhon/conformance/evidence"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/record"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
@@ -30,6 +30,9 @@ func TestWriteValidates(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := ce.ValidateBundleDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := ce.CheckJSONSchema(dir); err != nil {
 		t.Fatal(err)
 	}
 
@@ -91,10 +94,10 @@ func TestWriteValidates(t *testing.T) {
 
 func TestIntervalMismatchRejected(t *testing.T) {
 	files, _ := tinyFiles(t)
-	files.Intervals = []*evidencev0.IntervalSnapshot{{
+	files.Intervals = []*evidencev1.IntervalSnapshot{{
 		StartUnixNano: files.StartUnixNano,
 		EndUnixNano:   files.EndUnixNano,
-		Counters:      &evidencev0.Counters{Values: map[string]uint64{"browse.fetch.latency_nano": 1}},
+		Counters:      &evidencev1.Counters{Values: map[string]uint64{"browse.fetch.latency_nano": 1}},
 	}}
 	dir := filepath.Join(t.TempDir(), "bad")
 	if err := Write(dir, files); err == nil {
@@ -223,7 +226,7 @@ func tinyFiles(t *testing.T) (Files, verdict.Report) {
 		WorkerIDs:     []string{"w0"},
 		Counters:      rec.Counters(),
 		Histograms:    rec.Histograms(),
-		Journeys:      &evidencev0.JourneyOutcomes{JourneysStarted: n, JourneysCompleted: n},
+		Journeys:      &evidencev1.JourneyOutcomes{JourneysStarted: n, JourneysCompleted: n},
 		Validity:      rep.Validity,
 		Objectives:    rep.Objectives,
 		Environment:   map[string]any{"hostname": "test"},

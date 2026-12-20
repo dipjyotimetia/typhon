@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 	"github.com/dipjyotimetia/typhon/internal/evidence"
 	"google.golang.org/protobuf/proto"
@@ -51,7 +51,7 @@ func readHist(t *testing.T, dir, series string) (count int64, p50 int64) {
 	if err != nil {
 		t.Fatalf("series %s: %v", series, err)
 	}
-	msg := new(evidencev0.Histogram)
+	msg := new(evidencev1.Histogram)
 	if err := proto.Unmarshal(raw, msg); err != nil {
 		t.Fatal(err)
 	}

@@ -15,9 +15,9 @@ import (
 
 	"connectrpc.com/connect/v2"
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"google.golang.org/protobuf/proto"
@@ -108,7 +108,7 @@ func submit(t *testing.T, th *testHost, name string, workers uint32) *workerv0.C
 func countingExec(t *testing.T, n uint64) ExecFunc {
 	return func(context.Context, run.Config) (run.Summary, error) {
 		dir := t.TempDir()
-		raw, err := proto.Marshal(&evidencev0.Counters{Values: map[string]uint64{"completed": n}})
+		raw, err := proto.Marshal(&evidencev1.Counters{Values: map[string]uint64{"completed": n}})
 		if err != nil {
 			return run.Summary{}, err
 		}

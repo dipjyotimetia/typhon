@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
@@ -89,13 +89,13 @@ func readFleetJSON(t *testing.T, m *Manager) map[string]any {
 	return doc
 }
 
-func validityOf(rep *verdict.Report, sig string) (*evidencev0.ValidityRecord, bool) {
+func validityOf(rep *verdict.Report, sig string) (*evidencev1.ValidityRecord, bool) {
 	for i := range rep.Validity {
 		if v := &rep.Validity[i]; v.Signal == sig {
 			return v, true
 		}
 	}
-	return &evidencev0.ValidityRecord{}, false
+	return &evidencev1.ValidityRecord{}, false
 }
 
 // A resumable legacy run whose controller is replaced mid-run: the new
@@ -562,7 +562,7 @@ func legacyBundleExec(t *testing.T, cut *atomic.Int32) ExecFunc {
 			cut.Add(1)
 		}
 		out := t.TempDir()
-		counters, _ := proto.Marshal(&evidencev0.Counters{Values: map[string]uint64{"ops.completed": 1, "scheduled": 1, "started": 1}})
+		counters, _ := proto.Marshal(&evidencev1.Counters{Values: map[string]uint64{"ops.completed": 1, "scheduled": 1, "started": 1}})
 		pb, _ := proto.Marshal(cfg.Plan)
 		for name, b := range map[string][]byte{"counters.pb": counters, "plan.pb": pb} {
 			if err := os.WriteFile(filepath.Join(out, name), b, 0o644); err != nil {

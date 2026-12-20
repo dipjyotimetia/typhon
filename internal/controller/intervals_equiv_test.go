@@ -9,7 +9,7 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 	"google.golang.org/protobuf/proto"
 )
@@ -59,10 +59,10 @@ func TestMergeIntervalsSparseMatchesDense(t *testing.T) {
 // mergeIntervalsDense is MergeIntervals as it was before the sparse merge
 // (each histogram decoded into a dense counts array and merged densely).
 // It is the reference the sparse path is checked against.
-func mergeIntervalsDense(parts []IntervalPart, origin int64) ([]*evidencev0.IntervalSnapshot, error) {
+func mergeIntervalsDense(parts []IntervalPart, origin int64) ([]*evidencev1.IntervalSnapshot, error) {
 	type shifted struct {
 		start, end int64
-		snap       *evidencev0.IntervalSnapshot
+		snap       *evidencev1.IntervalSnapshot
 		worker     string
 	}
 	var all []shifted
@@ -126,7 +126,7 @@ func mergeIntervalsDense(parts []IntervalPart, origin int64) ([]*evidencev0.Inte
 	}
 	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(idxs[a], idxs[b]) })
 
-	out := make([]*evidencev0.IntervalSnapshot, 0, maxIdx+1)
+	out := make([]*evidencev1.IntervalSnapshot, 0, maxIdx+1)
 	next := 0
 	for idx := 0; idx <= maxIdx; idx++ {
 		counters := map[string]uint64{}
@@ -169,10 +169,10 @@ func mergeIntervalsDense(parts []IntervalPart, origin int64) ([]*evidencev0.Inte
 			keys = append(keys, k)
 		}
 		slices.Sort(keys)
-		snap := &evidencev0.IntervalSnapshot{
+		snap := &evidencev1.IntervalSnapshot{
 			StartUnixNano: start,
 			EndUnixNano:   end,
-			Counters:      &evidencev0.Counters{Values: counters},
+			Counters:      &evidencev1.Counters{Values: counters},
 		}
 		for _, k := range keys {
 			msg, err := iev.ToProto(k, hists[k])

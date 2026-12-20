@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/adapters/driver"
 	grpcadapter "github.com/dipjyotimetia/typhon/internal/adapters/grpc"
 	grpcstream "github.com/dipjyotimetia/typhon/internal/adapters/grpcstream"
@@ -128,7 +128,7 @@ type runner struct {
 	// stops; finish reads them after.
 	con       *console
 	lastTick  time.Time
-	intervals []*evidencev0.IntervalSnapshot
+	intervals []*evidencev1.IntervalSnapshot
 	lastSnap  int64
 	// partial streams interval snapshots to disk as they are cut.
 	partial *partialWriter

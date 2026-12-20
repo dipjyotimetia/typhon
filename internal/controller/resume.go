@@ -15,7 +15,7 @@ import (
 	"slices"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 	"github.com/dipjyotimetia/typhon/internal/logging"
 )
@@ -392,7 +392,7 @@ func outageValidity(report *verdict.Report, outages []resumeRecord, bound time.D
 	}
 	observed := float64(total) / 1e9
 	passed := time.Duration(total) <= bound
-	report.Validity = append(report.Validity, evidencev0.ValidityRecord{
+	report.Validity = append(report.Validity, evidencev1.ValidityRecord{
 		Signal: "controller_outage_seconds", Observed: observed, Limit: bound.Seconds(), Comparison: "lte", Passed: passed,
 	})
 	if !passed {

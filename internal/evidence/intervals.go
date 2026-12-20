@@ -12,7 +12,7 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -46,7 +46,7 @@ func ReadIntervals(dir string, keep func(series string) bool) ([]Interval, error
 		if err != nil {
 			return nil, err
 		}
-		var snap evidencev0.IntervalSnapshot
+		var snap evidencev1.IntervalSnapshot
 		if err := proto.Unmarshal(raw, &snap); err != nil {
 			return nil, fmt.Errorf("intervals/%s: %w", e.Name(), err)
 		}

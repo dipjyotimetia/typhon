@@ -10,8 +10,8 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
@@ -33,8 +33,8 @@ func TestWriteHuman(t *testing.T) {
 		},
 		Histograms: map[string]*hdr.Histogram{"http_nano": h, "empty_nano": hdr.New(1, 10, 1), "nil_nano": nil},
 		Report: verdict.Report{
-			Validity:   []evidencev0.ValidityRecord{{Signal: "missed", Observed: 2, Comparison: "lte", Limit: 0}, {Signal: "ok", Passed: true}},
-			Objectives: []evidencev0.ObjectiveRecord{{MetricKey: "http_nano", Statistic: "p99", Observed: 3000, Comparison: "lte", Limit: 1000}},
+			Validity:   []evidencev1.ValidityRecord{{Signal: "missed", Observed: 2, Comparison: "lte", Limit: 0}, {Signal: "ok", Passed: true}},
+			Objectives: []evidencev1.ObjectiveRecord{{MetricKey: "http_nano", Statistic: "p99", Observed: 3000, Comparison: "lte", Limit: 1000}},
 		},
 	}
 	var b bytes.Buffer

@@ -18,8 +18,8 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/record"
 	"github.com/dipjyotimetia/typhon/internal/engine/report/phases"
 	"github.com/dipjyotimetia/typhon/internal/engine/slo"
@@ -52,7 +52,7 @@ type Evidence struct {
 	// the histograms the report draws over time (IntervalSeries).
 	Intervals []Interval
 	Plan      *planv0.Plan
-	Journeys  *evidencev0.JourneyOutcomes
+	Journeys  *evidencev1.JourneyOutcomes
 	// Workers is the fleet's per-worker breakdown; empty for a single run.
 	Workers   []Worker
 	Failovers int
@@ -138,6 +138,9 @@ func Load(dir string) (*Evidence, error) {
 	if !st.IsDir() {
 		return nil, fmt.Errorf("report: %s is not a directory", dir)
 	}
+	if err := iev.CheckBundleContract(dir); err != nil {
+		return nil, fmt.Errorf("report: %w", err)
+	}
 	ev := &Evidence{
 		Dir:        dir,
 		Fleet:      isFleetDir(dir),
@@ -166,7 +169,7 @@ func Load(dir string) (*Evidence, error) {
 		}
 	}
 	if raw, err := os.ReadFile(filepath.Join(dir, "journeys.pb")); err == nil {
-		var j evidencev0.JourneyOutcomes
+		var j evidencev1.JourneyOutcomes
 		if proto.Unmarshal(raw, &j) == nil {
 			ev.Journeys = &j
 		}
@@ -187,7 +190,7 @@ func Load(dir string) (*Evidence, error) {
 func loadCounters(dir string, into map[string]uint64) error {
 	raw, err := os.ReadFile(filepath.Join(dir, "counters.pb"))
 	if err == nil {
-		var c evidencev0.Counters
+		var c evidencev1.Counters
 		if err := proto.Unmarshal(raw, &c); err != nil {
 			return fmt.Errorf("counters.pb: %w", err)
 		}
@@ -228,7 +231,7 @@ func loadHistogramDir(dir string) (map[string]*hdr.Histogram, map[string]*hdr.Pa
 		if err != nil {
 			return nil, nil, err
 		}
-		var msg evidencev0.Histogram
+		var msg evidencev1.Histogram
 		if err := proto.Unmarshal(raw, &msg); err != nil {
 			return nil, nil, fmt.Errorf("%s: %w", e.Name(), err)
 		}
@@ -257,7 +260,7 @@ func loadHistogramDir(dir string) (map[string]*hdr.Histogram, map[string]*hdr.Pa
 // series whose burn it charts. Phase, success-only and journey series are
 // never drawn over time, and on a run of many steps they are most of the
 // intervals' bytes.
-func IntervalSeries(objectives []evidencev0.ObjectiveRecord) func(string) bool {
+func IntervalSeries(objectives []evidencev1.ObjectiveRecord) func(string) bool {
 	isSLO := slo.IntervalSeries(objectives)
 	return func(k string) bool {
 		if isSLO(k) {

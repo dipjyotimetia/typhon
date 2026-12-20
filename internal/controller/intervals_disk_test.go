@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"google.golang.org/protobuf/proto"
 )
 
 // writeBundle writes snapshots as a bundle zip and returns its interval
 // index as inspectBundle builds it.
-func writeBundle(t *testing.T, dir, name string, snaps []*evidencev0.IntervalSnapshot) IntervalPart {
+func writeBundle(t *testing.T, dir, name string, snaps []*evidencev1.IntervalSnapshot) IntervalPart {
 	t.Helper()
 	body := zipWithIntervals(t, map[string]uint64{"ops.total": 1}, snaps)
 	path := filepath.Join(dir, name+".zip")

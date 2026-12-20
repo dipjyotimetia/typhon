@@ -11,8 +11,8 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/bundle"
 	"github.com/dipjyotimetia/typhon/internal/engine/summary"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
@@ -45,7 +45,7 @@ func writeRun(t *testing.T) string {
 	start := time.Unix(1_700_000_000, 0)
 	totals := map[string]uint64{}
 	total := iev.NewLatencyHistogram()
-	var ivs []*evidencev0.IntervalSnapshot
+	var ivs []*evidencev1.IntervalSnapshot
 	for i := range 3 {
 		c := map[string]uint64{"ops.total": 100, "ops.failed": uint64(i), "ops.status.200": 100 - uint64(i), step + ".total": 100, step: 100,
 			"journeys.browse.completed": 99, "journeys.browse.failed": 1, "bytes.sent": 10_000, "bytes.received": 250_000,
@@ -69,11 +69,11 @@ func writeRun(t *testing.T) string {
 		for k, v := range c {
 			totals[k] += v
 		}
-		ivs = append(ivs, &evidencev0.IntervalSnapshot{
+		ivs = append(ivs, &evidencev1.IntervalSnapshot{
 			StartUnixNano: start.Add(time.Duration(i) * 10 * time.Second).UnixNano(),
 			EndUnixNano:   start.Add(time.Duration(i+1) * 10 * time.Second).UnixNano(),
-			Counters:      &evidencev0.Counters{Values: c},
-			Histograms:    []*evidencev0.Histogram{msg},
+			Counters:      &evidencev1.Counters{Values: c},
+			Histograms:    []*evidencev1.Histogram{msg},
 		})
 	}
 	err := bundle.Write(dir, bundle.Files{
@@ -85,12 +85,12 @@ func writeRun(t *testing.T) string {
 		Counters:      totals,
 		Intervals:     ivs,
 		Histograms:    map[string]*hdr.Histogram{step: total, "scheduler_lag_nano": hist(100_000, 2_500_000), "journey_nano:browse": hist(10_000_000, 20_000_000, 90_000_000)},
-		Journeys:      &evidencev0.JourneyOutcomes{JourneysStarted: 300, JourneysCompleted: 297, JourneysFailed: 3},
-		Validity: []evidencev0.ValidityRecord{
+		Journeys:      &evidencev1.JourneyOutcomes{JourneysStarted: 300, JourneysCompleted: 297, JourneysFailed: 3},
+		Validity: []evidencev1.ValidityRecord{
 			{Signal: "p99_scheduler_lag", Observed: 2_725_887, Limit: 2_000_000, Comparison: "lte", Passed: false},
 			{Signal: "missed_arrival_rate", Observed: 0.0004, Limit: 0.001, Comparison: "lte", Passed: true},
 		},
-		Objectives: []evidencev0.ObjectiveRecord{
+		Objectives: []evidencev1.ObjectiveRecord{
 			{MetricKey: step + "@5s..", Statistic: "p99", Observed: 123_600_895, Limit: 250_000_000, Comparison: "lte", Passed: true},
 			{ThresholdId: 1, MetricKey: step, Statistic: "error_rate", Observed: 0.0666, Limit: 0.05, Comparison: "lte"},
 		},

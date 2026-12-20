@@ -9,7 +9,7 @@ import (
 	"io"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 )
 
 // ADR-012 default histogram configuration.
@@ -20,8 +20,8 @@ const (
 )
 
 // DefaultConfig returns the standard Typhon histogram config proto.
-func DefaultConfig() *evidencev0.HistogramConfig {
-	return &evidencev0.HistogramConfig{
+func DefaultConfig() *evidencev1.HistogramConfig {
+	return &evidencev1.HistogramConfig{
 		LowestTrackableNano:  LowestTrackableNano,
 		HighestTrackableNano: HighestTrackableNano,
 		SignificantFigures:   SignificantFigures,
@@ -101,12 +101,12 @@ func peekGeometry(data []byte) (lo, hi, sig int64, ok bool) {
 }
 
 // ToProto wraps compressed bytes in evidence.v0.Histogram.
-func ToProto(seriesKey string, h *hdr.Histogram) (*evidencev0.Histogram, error) {
+func ToProto(seriesKey string, h *hdr.Histogram) (*evidencev1.Histogram, error) {
 	compressed, err := Compress(h)
 	if err != nil {
 		return nil, err
 	}
-	return &evidencev0.Histogram{
+	return &evidencev1.Histogram{
 		Config:        DefaultConfig(),
 		HdrCompressed: compressed,
 		SeriesKey:     seriesKey,

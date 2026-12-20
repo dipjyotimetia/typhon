@@ -6,7 +6,7 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 )
 
@@ -93,7 +93,7 @@ func TestEvaluateBudgetAndBurn(t *testing.T) {
 		return Source{Counters: c}
 	}
 	spec := Spec{Name: "avail", SLI: Availability, Enforced: true}
-	rec := []evidencev0.ObjectiveRecord{{MetricKey: "s.p.latency_nano", Statistic: spec.Statistic(), Limit: 0.99}}
+	rec := []evidencev1.ObjectiveRecord{{MetricKey: "s.p.latency_nano", Statistic: spec.Statistic(), Limit: 0.99}}
 
 	bad := make([]uint64, 120)
 	for i := 60; i < 70; i++ {

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 )
 
@@ -262,7 +262,7 @@ func windowOf(r Run) time.Duration {
 
 // compareObjectives flags each objective the baseline passed and the
 // candidate fails.
-func (c *Comparison) compareObjectives(baseline, candidate []evidencev0.ObjectiveRecord) {
+func (c *Comparison) compareObjectives(baseline, candidate []evidencev1.ObjectiveRecord) {
 	passed := map[string]bool{}
 	for i := range baseline {
 		o := &baseline[i]

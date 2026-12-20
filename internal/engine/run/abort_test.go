@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 )
 
@@ -25,7 +25,7 @@ func TestAbortPlanKeepsOnlyAbortThresholds(t *testing.T) {
 }
 
 func TestJudgeAbort(t *testing.T) {
-	base := verdict.Report{Validity: []evidencev0.ValidityRecord{
+	base := verdict.Report{Validity: []evidencev1.ValidityRecord{
 		{Signal: "interrupted_journey_rate", Passed: false},
 		{Signal: "missed_arrival_rate", Passed: true},
 	}, ExitCode: 2, Invalid: true}
@@ -33,7 +33,7 @@ func TestJudgeAbort(t *testing.T) {
 	if got.ExitCode != 1 || got.Invalid || !got.ObjectiveFail {
 		t.Fatalf("an abort's own interruptions make it invalid: %+v", got)
 	}
-	base.Validity = append(base.Validity, evidencev0.ValidityRecord{Signal: "p99_scheduler_lag", Passed: false})
+	base.Validity = append(base.Validity, evidencev1.ValidityRecord{Signal: "p99_scheduler_lag", Passed: false})
 	if got := judgeAbort(base, "x"); got.ExitCode != 2 || !got.Invalid {
 		t.Fatalf("another failed gate must keep the run invalid: %+v", got)
 	}

@@ -21,8 +21,8 @@ import (
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
 	"github.com/dipjyotimetia/typhon/contracts"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 	"github.com/klauspost/compress/zstd"
@@ -38,7 +38,7 @@ type Files struct {
 	StartUnixNano, EndUnixNano int64
 	WorkerIDs                  []string
 	Counters                   map[string]uint64
-	Intervals                  []*evidencev0.IntervalSnapshot
+	Intervals                  []*evidencev1.IntervalSnapshot
 	// IntervalFiles are interval snapshots already on disk (one
 	// serialized evidence.v0.IntervalSnapshot a file, as a run streams them
 	// while it goes), oldest first. They come before Intervals and are
@@ -49,10 +49,10 @@ type Files struct {
 	// Encoded holds run-total histograms already encoded (from sparse
 	// histograms), by series, written as they are. A series must not be
 	// in both Histograms and Encoded.
-	Encoded                       map[string]*evidencev0.Histogram
-	Journeys                      *evidencev0.JourneyOutcomes
-	Validity                      []evidencev0.ValidityRecord
-	Objectives                    []evidencev0.ObjectiveRecord
+	Encoded                       map[string]*evidencev1.Histogram
+	Journeys                      *evidencev1.JourneyOutcomes
+	Validity                      []evidencev1.ValidityRecord
+	Objectives                    []evidencev1.ObjectiveRecord
 	Environment, Shards, Adapters map[string]any
 	Samples, Ambiguous            []string
 	Forbidden                     []string
@@ -233,10 +233,10 @@ func prepare(f Files) (Files, error) {
 		f.Counters = copyU64(f.Counters)
 	}
 	if len(f.Intervals) == 0 && len(f.IntervalFiles) == 0 {
-		f.Intervals = []*evidencev0.IntervalSnapshot{{
+		f.Intervals = []*evidencev1.IntervalSnapshot{{
 			StartUnixNano: f.StartUnixNano,
 			EndUnixNano:   f.EndUnixNano,
-			Counters:      &evidencev0.Counters{Values: copyU64(f.Counters)},
+			Counters:      &evidencev1.Counters{Values: copyU64(f.Counters)},
 		}}
 	}
 	if err := intervalSumsMatch(f.Counters, f.IntervalFiles, f.Intervals); err != nil {
@@ -246,10 +246,10 @@ func prepare(f Files) (Files, error) {
 		f.WorkerIDs = []string{}
 	}
 	if f.Validity == nil {
-		f.Validity = []evidencev0.ValidityRecord{}
+		f.Validity = []evidencev1.ValidityRecord{}
 	}
 	if f.Objectives == nil {
-		f.Objectives = []evidencev0.ObjectiveRecord{}
+		f.Objectives = []evidencev1.ObjectiveRecord{}
 	}
 	if f.Environment == nil {
 		f.Environment = map[string]any{}
@@ -261,7 +261,7 @@ func prepare(f Files) (Files, error) {
 		f.Adapters = map[string]any{}
 	}
 	if f.Journeys == nil {
-		f.Journeys = &evidencev0.JourneyOutcomes{}
+		f.Journeys = &evidencev1.JourneyOutcomes{}
 	}
 	if f.Histograms == nil {
 		f.Histograms = map[string]*hdr.Histogram{}
@@ -311,7 +311,7 @@ func writeTree(root string, f Files) error {
 	if err := t.addDocuments(f); err != nil {
 		return err
 	}
-	if err := t.addProto("counters.pb", &evidencev0.Counters{Values: f.Counters}); err != nil {
+	if err := t.addProto("counters.pb", &evidencev1.Counters{Values: f.Counters}); err != nil {
 		return err
 	}
 	if err := t.addProto("journeys.pb", f.Journeys); err != nil {
@@ -358,7 +358,7 @@ func (t *tree) addDocuments(f Files) error {
 
 // addHistograms writes one histograms/<series>.pb per series, in series
 // order.
-func (t *tree) addHistograms(hists map[string]*hdr.Histogram, encoded map[string]*evidencev0.Histogram) error {
+func (t *tree) addHistograms(hists map[string]*hdr.Histogram, encoded map[string]*evidencev1.Histogram) error {
 	series := make([]string, 0, len(hists)+len(encoded))
 	for k := range hists {
 		series = append(series, k)
@@ -395,9 +395,9 @@ func (t *tree) addHistograms(hists map[string]*hdr.Histogram, encoded map[string
 
 // addIntervals writes intervals/NNN.pb for each snapshot: those in files
 // first, read one at a time, then those in memory.
-func (t *tree) addIntervals(files []string, intervals []*evidencev0.IntervalSnapshot) error {
+func (t *tree) addIntervals(files []string, intervals []*evidencev1.IntervalSnapshot) error {
 	n := 0
-	err := eachFileInterval(files, func(snap *evidencev0.IntervalSnapshot) error {
+	err := eachFileInterval(files, func(snap *evidencev1.IntervalSnapshot) error {
 		err := t.addProto(fmt.Sprintf("intervals/%03d.pb", n), snap)
 		n++
 		return err
@@ -419,13 +419,13 @@ func (t *tree) addIntervals(files []string, intervals []*evidencev0.IntervalSnap
 
 // eachFileInterval reads each interval snapshot file in turn and calls fn
 // with it.
-func eachFileInterval(files []string, fn func(*evidencev0.IntervalSnapshot) error) error {
+func eachFileInterval(files []string, fn func(*evidencev1.IntervalSnapshot) error) error {
 	for _, path := range files {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			return fmt.Errorf("bundle: interval snapshot: %w", err)
 		}
-		var snap evidencev0.IntervalSnapshot
+		var snap evidencev1.IntervalSnapshot
 		if err := proto.Unmarshal(raw, &snap); err != nil {
 			return fmt.Errorf("bundle: interval snapshot %s: %w", path, err)
 		}
@@ -486,9 +486,9 @@ func planDigestHex(p *planv0.Plan) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-func intervalSumsMatch(totals map[string]uint64, files []string, intervals []*evidencev0.IntervalSnapshot) error {
+func intervalSumsMatch(totals map[string]uint64, files []string, intervals []*evidencev1.IntervalSnapshot) error {
 	sum := map[string]uint64{}
-	add := func(snap *evidencev0.IntervalSnapshot) error {
+	add := func(snap *evidencev1.IntervalSnapshot) error {
 		if snap == nil {
 			return fmt.Errorf("bundle: nil interval snapshot")
 		}

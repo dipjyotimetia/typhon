@@ -6,7 +6,7 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 )
 
@@ -108,7 +108,7 @@ type BurnPoint struct {
 // Evaluate finds the SLOs among a run's objective records and evaluates
 // each over the run totals and its intervals (which may be empty: the
 // burn-over-time fields are then left out).
-func Evaluate(records []evidencev0.ObjectiveRecord, totals Source, intervals []iev.Interval) []Result {
+func Evaluate(records []evidencev1.ObjectiveRecord, totals Source, intervals []iev.Interval) []Result {
 	var out []Result
 	for i := range records {
 		rec := &records[i]
@@ -242,7 +242,7 @@ func intervalSource(spec Spec, series string, iv iev.Interval) Source {
 // IntervalSeries is the histogram series Evaluate may read from intervals:
 // the series of the SLOs among records. Readers of an evidence directory
 // pass it to evidence.ReadIntervals so they decode nothing else.
-func IntervalSeries(records []evidencev0.ObjectiveRecord) func(string) bool {
+func IntervalSeries(records []evidencev1.ObjectiveRecord) func(string) bool {
 	keys := map[string]bool{}
 	for i := range records {
 		if _, ok := Parse(records[i].GetStatistic()); ok {

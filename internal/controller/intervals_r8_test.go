@@ -6,20 +6,20 @@ import (
 	"testing"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 )
 
 // flatWorker is n one-second intervals from start, each with ops requests
 // and the given gauges.
-func flatWorker(start time.Time, n int, ops uint64, gauges map[string]uint64) []*evidencev0.IntervalSnapshot {
-	var out []*evidencev0.IntervalSnapshot
+func flatWorker(start time.Time, n int, ops uint64, gauges map[string]uint64) []*evidencev1.IntervalSnapshot {
+	var out []*evidencev1.IntervalSnapshot
 	for i := range n {
 		c := map[string]uint64{"ops.total": ops}
 		maps.Copy(c, gauges)
-		out = append(out, &evidencev0.IntervalSnapshot{
+		out = append(out, &evidencev1.IntervalSnapshot{
 			StartUnixNano: start.Add(time.Duration(i) * time.Second).UnixNano(),
 			EndUnixNano:   start.Add(time.Duration(i+1) * time.Second).UnixNano(),
-			Counters:      &evidencev0.Counters{Values: c},
+			Counters:      &evidencev1.Counters{Values: c},
 		})
 	}
 	return out
@@ -27,14 +27,14 @@ func flatWorker(start time.Time, n int, ops uint64, gauges map[string]uint64) []
 
 // edgeWorker sends a flat 100/s in intervals with the given edges (ms
 // after start): the worker's interval timer jitters around its period.
-func edgeWorker(start time.Time, edgesMs []int) []*evidencev0.IntervalSnapshot {
-	var out []*evidencev0.IntervalSnapshot
+func edgeWorker(start time.Time, edgesMs []int) []*evidencev1.IntervalSnapshot {
+	var out []*evidencev1.IntervalSnapshot
 	for i := 0; i+1 < len(edgesMs); i++ {
 		st, en := edgesMs[i], edgesMs[i+1]
-		out = append(out, &evidencev0.IntervalSnapshot{
+		out = append(out, &evidencev1.IntervalSnapshot{
 			StartUnixNano: start.Add(time.Duration(st) * time.Millisecond).UnixNano(),
 			EndUnixNano:   start.Add(time.Duration(en) * time.Millisecond).UnixNano(),
-			Counters:      &evidencev0.Counters{Values: map[string]uint64{"ops.total": uint64(en-st) / 10}},
+			Counters:      &evidencev1.Counters{Values: map[string]uint64{"ops.total": uint64(en-st) / 10}},
 		})
 	}
 	return out

@@ -24,9 +24,9 @@ import (
 	"unicode"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
@@ -419,7 +419,7 @@ type Manager struct {
 	mergedHists map[string]*hdr.Histogram
 	// mergedJourneys and mergedSpan are the fleet's journey outcomes and
 	// the length of its collection window, from the last Finish.
-	mergedJourneys *evidencev0.JourneyOutcomes
+	mergedJourneys *evidencev1.JourneyOutcomes
 	mergedSpan     time.Duration
 	// mergedSend is the fleet's send window (see fleetSendWindow).
 	mergedSend time.Duration

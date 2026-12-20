@@ -16,8 +16,8 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 	"github.com/dipjyotimetia/typhon/internal/engine/slo"
 	runsummary "github.com/dipjyotimetia/typhon/internal/engine/summary"
@@ -39,7 +39,7 @@ type storedEvidence struct {
 	// p99Nano is the worker's p99 over its op latency series, taken at
 	// upload for the per-worker status.
 	p99Nano  int64
-	journeys *evidencev0.JourneyOutcomes
+	journeys *evidencev1.JourneyOutcomes
 	// failedValidity holds the worker's own failed validity signals.
 	failedValidity []string
 	// intervals indexes the worker's time series (intervals/NNN.pb) in
@@ -136,13 +136,28 @@ func inspectBundleAt(r io.ReaderAt, size int64, lim bundleLimits) (storedEvidenc
 	// counters.pb is what the fleet verdict is computed from. A bundle
 	// without it cannot be judged, so it never fills a slot.
 	hasCounters := false
+	var manifest *zip.File
 	for _, f := range zr.File {
-		if f.Name == "counters.pb" {
+		switch f.Name {
+		case "counters.pb":
 			hasCounters = true
+		case "manifest.json":
+			manifest = f
 		}
 	}
 	if !hasCounters {
 		return storedEvidence{}, errors.New("bundle has no counters.pb")
+	}
+	// A bundle written under another contract major version is refused
+	// before any member is read.
+	if manifest != nil {
+		buf, err := readZipEntry(manifest)
+		if err != nil {
+			return storedEvidence{}, err
+		}
+		if err := iev.CheckManifestContract(buf); err != nil {
+			return storedEvidence{}, err
+		}
 	}
 	var total uint64
 	for member, f := range zr.File {
@@ -176,7 +191,7 @@ func inspectBundleAt(r io.ReaderAt, size int64, lim bundleLimits) (storedEvidenc
 		}
 		switch {
 		case isCounters:
-			var msg evidencev0.Counters
+			var msg evidencev1.Counters
 			if err := proto.Unmarshal(buf, &msg); err != nil {
 				return storedEvidence{}, fmt.Errorf("counters.pb: %w", err)
 			}
@@ -184,7 +199,7 @@ func inspectBundleAt(r io.ReaderAt, size int64, lim bundleLimits) (storedEvidenc
 				out.counters = msg.GetValues()
 			}
 		case isJourneys:
-			var msg evidencev0.JourneyOutcomes
+			var msg evidencev1.JourneyOutcomes
 			if err := proto.Unmarshal(buf, &msg); err != nil {
 				return storedEvidence{}, fmt.Errorf("journeys.pb: %w", err)
 			}
@@ -210,7 +225,7 @@ func inspectBundleAt(r io.ReaderAt, size int64, lim bundleLimits) (storedEvidenc
 				out.sendEndUnixNano, out.drainNano = max(info.SendEnd, 0), max(info.Drain, 0)
 			}
 		case isInterval:
-			var msg evidencev0.IntervalSnapshot
+			var msg evidencev1.IntervalSnapshot
 			if err := proto.Unmarshal(buf, &msg); err != nil {
 				return storedEvidence{}, fmt.Errorf("%s: %w", f.Name, err)
 			}
@@ -228,7 +243,7 @@ func inspectBundleAt(r io.ReaderAt, size int64, lim bundleLimits) (storedEvidenc
 			sum := sha256.Sum256(buf)
 			out.files = append(out.files, FileDigest{Path: "plan.pb", Digest: hex.EncodeToString(sum[:])})
 		case isHist:
-			var msg evidencev0.Histogram
+			var msg evidencev1.Histogram
 			if err := proto.Unmarshal(buf, &msg); err != nil {
 				return storedEvidence{}, fmt.Errorf("%s: %w", f.Name, err)
 			}
@@ -453,7 +468,7 @@ type finishInput struct {
 type mergedRun struct {
 	counters map[string]uint64
 	hists    map[string]*hdr.Histogram
-	journeys *evidencev0.JourneyOutcomes
+	journeys *evidencev1.JourneyOutcomes
 	report   verdict.Report
 	// loss is the lost-load section of fleet.json; nil when no worker
 	// was lost and no tolerance was set.
@@ -549,7 +564,7 @@ func mergeFleet(in *finishInput) (*mergedRun, error) {
 	parts := make([]map[string]uint64, 0, len(in.ids))
 	fileParts := make([][]FileDigest, 0, len(in.ids))
 	histParts := make([]map[string][]byte, 0, len(in.ids))
-	journeys := &evidencev0.JourneyOutcomes{}
+	journeys := &evidencev1.JourneyOutcomes{}
 	workerFailed := map[string]int{}
 	for _, b := range in.bundles {
 		parts = append(parts, b.counters)
@@ -585,7 +600,7 @@ func mergeFleet(in *finishInput) (*mergedRun, error) {
 		// autonomous holder that never uploaded may have sent its whole
 		// share (cut off from the controller, not from the target), so
 		// the merged totals would understate what the target took.
-		report.Validity = append(report.Validity, evidencev0.ValidityRecord{
+		report.Validity = append(report.Validity, evidencev1.ValidityRecord{
 			Signal: AutonomousSlotUnaccounted, Observed: float64(n), Limit: 0, Comparison: "lte", Passed: false,
 		})
 		markInvalid(&report)
@@ -593,7 +608,7 @@ func mergeFleet(in *finishInput) (*mergedRun, error) {
 	if q := in.quorum; q != nil {
 		// A quorum start re-sharded the whole plan over fewer workers:
 		// the load is the plan's, sent by fewer generators. Say so.
-		report.Validity = append(report.Validity, evidencev0.ValidityRecord{
+		report.Validity = append(report.Validity, evidencev1.ValidityRecord{
 			Signal: "workers_started", Observed: float64(q.Started), Limit: float64(q.Min), Comparison: "gte", Passed: q.Started >= q.Min,
 		})
 	}
@@ -604,7 +619,7 @@ func mergeFleet(in *finishInput) (*mergedRun, error) {
 	pausedValidity(&report, merged, in.wasPaused, in.allowPause)
 	if in.interrupted {
 		if !hasSignal(report.Validity, "run_interrupted") {
-			report.Validity = append(report.Validity, evidencev0.ValidityRecord{
+			report.Validity = append(report.Validity, evidencev1.ValidityRecord{
 				Signal: "run_interrupted", Observed: 1, Limit: 0, Comparison: "eq", Passed: false,
 			})
 		}
@@ -613,7 +628,7 @@ func mergeFleet(in *finishInput) (*mergedRun, error) {
 	if in.workerLost {
 		// A strict run stopped when a worker that was sending load was
 		// lost: the fleet sent less than the plan, whatever the rest shows.
-		report.Validity = append(report.Validity, evidencev0.ValidityRecord{
+		report.Validity = append(report.Validity, evidencev1.ValidityRecord{
 			Signal: "worker_lost", Observed: 1, Limit: 0, Comparison: "eq", Passed: false,
 		})
 		markInvalid(&report)
@@ -686,7 +701,7 @@ func workerHealthValidity(report *verdict.Report, gates map[string]verdict.Gate,
 		return nil
 	}
 	alpha := workerOutlierAlpha / float64(max(1, tests*len(bundles)))
-	var failed []evidencev0.ValidityRecord
+	var failed []evidencev1.ValidityRecord
 	for i, b := range bundles {
 		hists := map[string]*hdr.Histogram{}
 		for _, series := range []string{"scheduler_lag_nano", verdict.QueueWaitSeries} {
@@ -709,7 +724,7 @@ func workerHealthValidity(report *verdict.Report, gates map[string]verdict.Gate,
 			if workerOutlierGates[rec.Signal] && !workerOutlier(rec.Signal, sub[rec.Signal], b.counters, hists, alpha) {
 				continue
 			}
-			failed = append(failed, evidencev0.ValidityRecord{
+			failed = append(failed, evidencev1.ValidityRecord{
 				Signal:     workerSignal(ids[i], rec.Signal),
 				Observed:   rec.Observed,
 				Limit:      rec.Limit,
@@ -736,7 +751,7 @@ func noLoadValidity(report *verdict.Report, plan *planv0.Plan, hardEnd time.Dura
 	if !planIntendsLoad(plan, hardEnd) || hasSignal(report.Validity, "no_load_offered") {
 		return
 	}
-	report.Validity = append(report.Validity, evidencev0.ValidityRecord{
+	report.Validity = append(report.Validity, evidencev1.ValidityRecord{
 		Signal: "no_load_offered", Observed: 1, Limit: 0, Comparison: "eq", Passed: false,
 	})
 	markInvalid(report)
@@ -769,7 +784,7 @@ func clockSkewValidity(report *verdict.Report, maxSkew, worst time.Duration, unm
 	if unmeasured > 0 {
 		observed = -1
 	}
-	report.Validity = append(report.Validity, evidencev0.ValidityRecord{
+	report.Validity = append(report.Validity, evidencev1.ValidityRecord{
 		Signal:     "clock_skew_uncertainty_ms",
 		Observed:   observed,
 		Limit:      float64(maxSkew) / float64(time.Millisecond),
@@ -887,7 +902,7 @@ func writeMergedHistograms(dir string, hists map[string]*hdr.Histogram) error {
 // validity signal (an overload abort, say), a slot with no upload, or a slot
 // whose first holder died, since that holder's share of the load hit the
 // target but was never measured.
-func fleetVerdict(plan *planv0.Plan, counters map[string]uint64, hists map[string]*hdr.Histogram, journeys *evidencev0.JourneyOutcomes, workerFailed map[string]int, missing, failovers int) verdict.Report {
+func fleetVerdict(plan *planv0.Plan, counters map[string]uint64, hists map[string]*hdr.Histogram, journeys *evidencev1.JourneyOutcomes, workerFailed map[string]int, missing, failovers int) verdict.Report {
 	return fleetVerdictGates(plan, nil, counters, hists, journeys, workerFailed, missing, failovers, fleetTolerance{})
 }
 
@@ -903,7 +918,7 @@ type fleetTolerance struct {
 	lateExcluded uint64
 }
 
-func fleetVerdictGates(plan *planv0.Plan, gates map[string]verdict.Gate, counters map[string]uint64, hists map[string]*hdr.Histogram, journeys *evidencev0.JourneyOutcomes, workerFailed map[string]int, missing, failovers int, tol fleetTolerance) verdict.Report {
+func fleetVerdictGates(plan *planv0.Plan, gates map[string]verdict.Gate, counters map[string]uint64, hists map[string]*hdr.Histogram, journeys *evidencev1.JourneyOutcomes, workerFailed map[string]int, missing, failovers int, tol fleetTolerance) verdict.Report {
 	if gates == nil {
 		gates = verdict.DefaultGates()
 	}
@@ -914,7 +929,7 @@ func fleetVerdictGates(plan *planv0.Plan, gates map[string]verdict.Gate, counter
 		Gates:      gates,
 	})
 	fail := func(signal string, observed float64) {
-		report.Validity = append(report.Validity, evidencev0.ValidityRecord{
+		report.Validity = append(report.Validity, evidencev1.ValidityRecord{
 			Signal:     signal,
 			Observed:   observed,
 			Limit:      0,
@@ -1030,7 +1045,7 @@ func pausedValidity(report *verdict.Report, counters map[string]uint64, wasPause
 	if allow {
 		limit, passed = 1, true
 	}
-	report.Validity = append(report.Validity, evidencev0.ValidityRecord{
+	report.Validity = append(report.Validity, evidencev1.ValidityRecord{
 		Signal:     "paused_arrival_rate",
 		Observed:   observed,
 		Limit:      limit,
@@ -1042,7 +1057,7 @@ func pausedValidity(report *verdict.Report, counters map[string]uint64, wasPause
 	}
 }
 
-func hasSignal(recs []evidencev0.ValidityRecord, sig string) bool {
+func hasSignal(recs []evidencev1.ValidityRecord, sig string) bool {
 	for i := range recs {
 		if recs[i].Signal == sig {
 			return true

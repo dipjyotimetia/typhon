@@ -9,12 +9,14 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	"github.com/dipjyotimetia/typhon/contracts"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 	"google.golang.org/grpc/codes"
@@ -309,7 +311,7 @@ func zipWithHistogram(t *testing.T, series string, h *hdr.Histogram) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	counters, err := proto.Marshal(&evidencev0.Counters{Values: map[string]uint64{"ops": 1}})
+	counters, err := proto.Marshal(&evidencev1.Counters{Values: map[string]uint64{"ops": 1}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -433,5 +435,29 @@ func TestNewSessionSupersedesOld(t *testing.T) {
 	}
 	if frame.GetScenarioCommand().GetStart() == nil {
 		t.Fatalf("new session frame %+v", frame)
+	}
+}
+
+// A worker bundle whose manifest names another contract major version is
+// refused before any member is read; one under this binary's contract is
+// accepted.
+func TestUploadRefusesOtherContractMajor(t *testing.T) {
+	counters, err := proto.Marshal(&evidencev1.Counters{Values: map[string]uint64{"ops.total": 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for v, wantOK := range map[string]bool{
+		contracts.Version: true,
+		"99.0.0":          false,
+		"":                false,
+	} {
+		manifest := []byte(`{"contract_version":"` + v + `"}`)
+		_, err := inspectBundle(zipFiles(t, map[string][]byte{"counters.pb": counters, "manifest.json": manifest}))
+		if wantOK && err != nil {
+			t.Errorf("contract %q refused: %v", v, err)
+		}
+		if !wantOK && (err == nil || !strings.Contains(err.Error(), "read it with the Typhon release that wrote it")) {
+			t.Errorf("contract %q: err %v", v, err)
+		}
 	}
 }

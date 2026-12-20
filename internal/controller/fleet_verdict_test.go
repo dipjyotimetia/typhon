@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 )
@@ -117,7 +117,7 @@ func TestFleetGeneratorResourceFaults(t *testing.T) {
 // an objective failure, as a standalone run reports them.
 func TestFleetJourneyFailIsNotObjectiveFail(t *testing.T) {
 	b := healthyWorker(t, 10, time.Microsecond)
-	b.journeys = &evidencev0.JourneyOutcomes{JourneysStarted: 10, JourneysFailed: 1}
+	b.journeys = &evidencev1.JourneyOutcomes{JourneysStarted: 10, JourneysFailed: 1}
 	run, err := mergeFleet(fleetInput(b))
 	if err != nil {
 		t.Fatal(err)
@@ -152,7 +152,7 @@ func TestFleetNoLoadOffered(t *testing.T) {
 	}
 }
 
-func hasPassed(recs []evidencev0.ValidityRecord, sig string) bool {
+func hasPassed(recs []evidencev1.ValidityRecord, sig string) bool {
 	for i := range recs {
 		if r := &recs[i]; r.Signal == sig && r.Passed {
 			return true

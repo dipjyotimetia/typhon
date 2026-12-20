@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/summary"
 )
 
@@ -16,24 +16,24 @@ import (
 func TestBundleReadersAgreeOnAbortRuns(t *testing.T) {
 	cases := []struct {
 		name     string
-		val      []evidencev0.ValidityRecord
-		obj      []evidencev0.ObjectiveRecord
+		val      []evidencev1.ValidityRecord
+		obj      []evidencev1.ObjectiveRecord
 		exit     int
 		wantExit int
 		objFail  bool
 		jrnFail  bool
 	}{
 		{"abort, objective passed at the end",
-			[]evidencev0.ValidityRecord{{Signal: "interrupted_journey_rate", Passed: false}, {Signal: "threshold_abort", Passed: true}},
-			[]evidencev0.ObjectiveRecord{{Statistic: "p95", Passed: true}}, 1, 1, true, false},
+			[]evidencev1.ValidityRecord{{Signal: "interrupted_journey_rate", Passed: false}, {Signal: "threshold_abort", Passed: true}},
+			[]evidencev1.ObjectiveRecord{{Statistic: "p95", Passed: true}}, 1, 1, true, false},
 		{"abort, objective failed",
-			[]evidencev0.ValidityRecord{{Signal: "threshold_abort", Passed: true}},
-			[]evidencev0.ObjectiveRecord{{Statistic: "p95", Passed: false}}, 1, 1, true, false},
+			[]evidencev1.ValidityRecord{{Signal: "threshold_abort", Passed: true}},
+			[]evidencev1.ObjectiveRecord{{Statistic: "p95", Passed: false}}, 1, 1, true, false},
 		{"failed journeys",
-			[]evidencev0.ValidityRecord{{Signal: "missed_arrival_rate", Passed: true}},
-			[]evidencev0.ObjectiveRecord{{Statistic: "p95", Passed: true}}, 1, 1, false, true},
+			[]evidencev1.ValidityRecord{{Signal: "missed_arrival_rate", Passed: true}},
+			[]evidencev1.ObjectiveRecord{{Statistic: "p95", Passed: true}}, 1, 1, false, true},
 		{"invalid",
-			[]evidencev0.ValidityRecord{{Signal: "interrupted_journey_rate", Passed: false}},
+			[]evidencev1.ValidityRecord{{Signal: "interrupted_journey_rate", Passed: false}},
 			nil, 2, 2, false, false},
 	}
 	for _, tc := range cases {
@@ -50,7 +50,7 @@ func TestBundleReadersAgreeOnAbortRuns(t *testing.T) {
 			}
 			obj := tc.obj
 			if obj == nil {
-				obj = []evidencev0.ObjectiveRecord{}
+				obj = []evidencev1.ObjectiveRecord{}
 			}
 			write("validity.json", tc.val)
 			write("objectives.json", obj)

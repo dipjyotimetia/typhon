@@ -8,7 +8,7 @@ import (
 	"sync"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 )
 
@@ -155,7 +155,7 @@ func (r *Recorder) observeLocked(series string, nanos int64) {
 // Snapshot moves interval counters and interval histograms into an IntervalSnapshot
 // and resets only those interval buffers. Run totals are unchanged.
 // startUnix and endUnix are unix timestamps in nanoseconds.
-func (r *Recorder) Snapshot(startUnix, endUnix int64) *evidencev0.IntervalSnapshot {
+func (r *Recorder) Snapshot(startUnix, endUnix int64) *evidencev1.IntervalSnapshot {
 	return r.SnapshotWith(startUnix, endUnix, nil)
 }
 
@@ -169,7 +169,7 @@ type laneCut struct {
 // the interval (active journeys, users) that are stored in the interval's
 // counters only, never in the run totals. A gauge replaces any interval
 // counter of the same name.
-func (r *Recorder) SnapshotWith(startUnix, endUnix int64, gauges map[string]uint64) *evidencev0.IntervalSnapshot {
+func (r *Recorder) SnapshotWith(startUnix, endUnix int64, gauges map[string]uint64) *evidencev1.IntervalSnapshot {
 	// Only the swaps and the fold of the lanes into the run totals
 	// happen under the lock. Encoding a histogram costs ~0.3 ms, so
 	// encoding a plan's few hundred series while holding the lock stalled
@@ -230,7 +230,7 @@ func (r *Recorder) SnapshotWith(startUnix, endUnix int64, gauges map[string]uint
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
-	hists := make([]*evidencev0.Histogram, 0, len(keys))
+	hists := make([]*evidencev1.Histogram, 0, len(keys))
 	for _, k := range keys {
 		h := hs[k]
 		if h == nil {
@@ -245,10 +245,10 @@ func (r *Recorder) SnapshotWith(startUnix, endUnix int64, gauges map[string]uint
 	maps.Copy(r.spare, hs)
 	r.mu.Unlock()
 
-	return &evidencev0.IntervalSnapshot{
+	return &evidencev1.IntervalSnapshot{
 		StartUnixNano: startUnix,
 		EndUnixNano:   endUnix,
-		Counters:      &evidencev0.Counters{Values: values},
+		Counters:      &evidencev1.Counters{Values: values},
 		Histograms:    hists,
 	}
 }
@@ -368,8 +368,8 @@ func (r *Recorder) Series() []string {
 // EncodedHistograms encodes every run-total series (lanes' current
 // intervals included) for the evidence bundle, from the sparse histograms:
 // no dense copy is made.
-func (r *Recorder) EncodedHistograms() (map[string]*evidencev0.Histogram, error) {
-	out := map[string]*evidencev0.Histogram{}
+func (r *Recorder) EncodedHistograms() (map[string]*evidencev1.Histogram, error) {
+	out := map[string]*evidencev1.Histogram{}
 	var err error
 	r.mu.Lock()
 	defer r.mu.Unlock()

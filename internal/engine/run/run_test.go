@@ -13,8 +13,8 @@ import (
 	"time"
 
 	ce "github.com/dipjyotimetia/typhon/conformance/evidence"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
@@ -99,7 +99,7 @@ func TestExecuteAgainstHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var counters evidencev0.Counters
+	var counters evidencev1.Counters
 	if err := proto.Unmarshal(raw, &counters); err != nil {
 		t.Fatal(err)
 	}

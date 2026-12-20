@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"google.golang.org/protobuf/proto"
 )
@@ -23,7 +23,7 @@ import (
 // the plan it ran and run.json naming the execution.
 func strictBundle(t *testing.T, plan *planv0.Plan, runID string, counters map[string]uint64) []byte {
 	t.Helper()
-	raw, err := proto.Marshal(&evidencev0.Counters{Values: counters})
+	raw, err := proto.Marshal(&evidencev1.Counters{Values: counters})
 	if err != nil {
 		t.Fatal(err)
 	}

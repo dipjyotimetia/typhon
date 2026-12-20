@@ -1,8 +1,8 @@
 package verdict
 
 import (
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 )
 
 // ThresholdAbortSignal is the informational validity record of a run an
@@ -17,7 +17,7 @@ func AbortExcused(signal string) bool {
 }
 
 // HasThresholdAbort reports whether the records hold a threshold_abort.
-func HasThresholdAbort(val []evidencev0.ValidityRecord) bool {
+func HasThresholdAbort(val []evidencev1.ValidityRecord) bool {
 	for i := range val {
 		if val[i].GetSignal() == ThresholdAbortSignal {
 			return true
@@ -39,7 +39,7 @@ func HasThresholdAbort(val []evidencev0.ValidityRecord) bool {
 //   - the recorded exit code is authoritative and records can only make
 //     it worse; exit 1 with no objective failure is failed journeys
 //     (JourneyFail).
-func FromRecords(val []evidencev0.ValidityRecord, obj []evidencev0.ObjectiveRecord, recorded *int) Report {
+func FromRecords(val []evidencev1.ValidityRecord, obj []evidencev1.ObjectiveRecord, recorded *int) Report {
 	rep := Report{Validity: val, Objectives: obj}
 	abort := HasThresholdAbort(val)
 	for i := range val {

@@ -6,8 +6,8 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 	"google.golang.org/protobuf/proto"
 )
@@ -121,6 +121,6 @@ func hasSamples(series string, counters map[string]uint64, hists map[string]*hdr
 
 // abortSignal records that a threshold stopped the run. It is informational
 // (passed), so it never makes the verdict invalid on its own.
-func abortSignal() evidencev0.ValidityRecord {
-	return evidencev0.ValidityRecord{Signal: verdict.ThresholdAbortSignal, Observed: 1, Limit: 1, Comparison: "lte", Passed: true}
+func abortSignal() evidencev1.ValidityRecord {
+	return evidencev1.ValidityRecord{Signal: verdict.ThresholdAbortSignal, Observed: 1, Limit: 1, Comparison: "lte", Passed: true}
 }

@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -52,7 +52,7 @@ func newPartialWriter(out string, warn io.Writer) *partialWriter {
 // and a rename so a crash mid-write leaves no torn file. It reports
 // whether the snapshot is on disk: the run keeps only the ones that are
 // not in memory, and builds the bundle from the files.
-func (p *partialWriter) add(snap *evidencev0.IntervalSnapshot) bool {
+func (p *partialWriter) add(snap *evidencev1.IntervalSnapshot) bool {
 	if p == nil || p.failed {
 		return false
 	}
@@ -84,7 +84,7 @@ func (p *partialWriter) path(i int) string {
 	return filepath.Join(p.dir, "intervals", fmt.Sprintf("%03d.pb", i))
 }
 
-func (p *partialWriter) write(snap *evidencev0.IntervalSnapshot) error {
+func (p *partialWriter) write(snap *evidencev1.IntervalSnapshot) error {
 	dir := filepath.Join(p.dir, "intervals")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err

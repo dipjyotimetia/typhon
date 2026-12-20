@@ -2,7 +2,7 @@ package evidence
 
 import (
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 )
 
 // NewPackedHistogram constructs an empty sparse HDR histogram with Typhon
@@ -35,12 +35,12 @@ func Dense(p *hdr.PackedHistogram) *hdr.Histogram {
 
 // PackedToProto encodes p as evidence.v0.Histogram, byte for byte what
 // ToProto gives for its dense equivalent.
-func PackedToProto(seriesKey string, p *hdr.PackedHistogram) (*evidencev0.Histogram, error) {
+func PackedToProto(seriesKey string, p *hdr.PackedHistogram) (*evidencev1.Histogram, error) {
 	b, err := p.Encode()
 	if err != nil {
 		return nil, err
 	}
-	return &evidencev0.Histogram{Config: DefaultConfig(), HdrCompressed: b, SeriesKey: seriesKey}, nil
+	return &evidencev1.Histogram{Config: DefaultConfig(), HdrCompressed: b, SeriesKey: seriesKey}, nil
 }
 
 // DecompressPacked decodes an HDR V2 payload into a sparse histogram, with

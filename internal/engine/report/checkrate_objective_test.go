@@ -3,7 +3,7 @@ package report
 import (
 	"testing"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 )
 
@@ -13,7 +13,7 @@ import (
 func TestCheckRateObjectiveShownAsNoSamples(t *testing.T) {
 	ev := &Evidence{
 		Counters: map[string]uint64{"checks.status_ok.total": 100, "checks.status_ok.pass": 0},
-		Report: verdict.Report{ExitCode: 1, ObjectiveFail: true, Objectives: []evidencev0.ObjectiveRecord{{
+		Report: verdict.Report{ExitCode: 1, ObjectiveFail: true, Objectives: []evidencev1.ObjectiveRecord{{
 			MetricKey: "checks.status_ok", Statistic: "rate", Observed: 0, Limit: 0.99, Comparison: "gte", Passed: false,
 		}}},
 	}

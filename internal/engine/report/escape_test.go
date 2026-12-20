@@ -8,8 +8,8 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 )
 
 // hostileEvidence names every user-controlled thing (plan, run, scenario,
@@ -47,7 +47,7 @@ func hostileEvidence(t *testing.T, payloads map[string]string) *Evidence {
 		Workers:    []Worker{{ID: payloads["worker"], Uploaded: true, HasStats: true, Requests: 10, Errors: 1, P99: time.Millisecond}},
 	}
 	ev.Report.ExitCode = 1
-	ev.Report.Objectives = []evidencev0.ObjectiveRecord{{MetricKey: key, Statistic: "p95", Observed: 5e6, Limit: 1e6, Comparison: "lte"}}
+	ev.Report.Objectives = []evidencev1.ObjectiveRecord{{MetricKey: key, Statistic: "p95", Observed: 5e6, Limit: 1e6, Comparison: "lte"}}
 	for i := range 3 {
 		ev.Intervals = append(ev.Intervals, Interval{
 			Start: start.Add(time.Duration(i) * time.Second), End: start.Add(time.Duration(i+1) * time.Second),

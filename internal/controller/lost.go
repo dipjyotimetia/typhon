@@ -6,8 +6,8 @@ import (
 	"slices"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 )
@@ -177,7 +177,7 @@ func lossValidity(report *verdict.Report, plan *planv0.Plan, hardEnd time.Durati
 	if in.maxShare <= 0 && len(in.windows) > 0 {
 		passed = false
 	}
-	report.Validity = append(report.Validity, evidencev0.ValidityRecord{Signal: LostLoadShare, Observed: observed, Limit: limit, Comparison: "lte", Passed: passed})
+	report.Validity = append(report.Validity, evidencev1.ValidityRecord{Signal: LostLoadShare, Observed: observed, Limit: limit, Comparison: "lte", Passed: passed})
 	if !passed {
 		markInvalid(report)
 	}

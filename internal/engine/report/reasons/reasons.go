@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/report/humanize"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 )
@@ -69,8 +69,8 @@ type Reason struct {
 // they are derived from the journeys.<scenario>.* counters.
 type Input struct {
 	ExitCode            int
-	Validity            []evidencev0.ValidityRecord
-	Objectives          []evidencev0.ObjectiveRecord
+	Validity            []evidencev1.ValidityRecord
+	Objectives          []evidencev1.ObjectiveRecord
 	Counters            map[string]uint64
 	JourneysStarted     uint64
 	JourneysFailed      uint64

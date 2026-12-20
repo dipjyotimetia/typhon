@@ -12,8 +12,8 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/report/phases"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 	"google.golang.org/protobuf/proto"
@@ -337,5 +337,5 @@ func TestScenarioNamesFromBytes(t *testing.T) {
 	if b := scenarioBytes(ev.Counters); len(b) != 1 || b["ws"] != [2]uint64{5, 9} {
 		t.Errorf("bytes %v", b)
 	}
-	_ = evidencev0.Counters{}
+	_ = evidencev1.Counters{}
 }

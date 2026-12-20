@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
@@ -41,7 +41,7 @@ func TestRunStreamsIntervalsWhileRunning(t *testing.T) {
 				if err != nil {
 					continue
 				}
-				var snap evidencev0.IntervalSnapshot
+				var snap evidencev1.IntervalSnapshot
 				if proto.Unmarshal(b, &snap) == nil && snap.GetEndUnixNano() > snap.GetStartUnixNano() {
 					seen.Add(1)
 				}
@@ -128,7 +128,7 @@ func TestPartialWriterKeepsEarlierUnfinishedRun(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(PartialDir(out)+".prev", "intervals", "000.pb")); err != nil {
 		t.Fatalf("earlier partial not kept: %v", err)
 	}
-	p.add(&evidencev0.IntervalSnapshot{StartUnixNano: 1, EndUnixNano: 2})
+	p.add(&evidencev1.IntervalSnapshot{StartUnixNano: 1, EndUnixNano: 2})
 	if _, err := os.Stat(filepath.Join(PartialDir(out), "intervals", "000.pb")); err != nil {
 		t.Fatal(err)
 	}

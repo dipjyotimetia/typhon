@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/cli"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 	"google.golang.org/protobuf/proto"
@@ -81,7 +81,7 @@ func seriesCount(t *testing.T, bundle, series string) int64 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var msg evidencev0.Histogram
+	var msg evidencev1.Histogram
 	if err := proto.Unmarshal(raw, &msg); err != nil {
 		t.Fatal(err)
 	}

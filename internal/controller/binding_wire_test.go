@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/data"
 	"google.golang.org/protobuf/proto"
@@ -23,7 +23,7 @@ import (
 // that is exactly size bytes long.
 func zipOfSize(t *testing.T, size int) []byte {
 	t.Helper()
-	counters, err := proto.Marshal(&evidencev0.Counters{Values: map[string]uint64{"completed": 1}})
+	counters, err := proto.Marshal(&evidencev1.Counters{Values: map[string]uint64{"completed": 1}})
 	if err != nil {
 		t.Fatal(err)
 	}

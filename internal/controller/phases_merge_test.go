@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 	"github.com/dipjyotimetia/typhon/internal/engine/report"
@@ -149,7 +149,7 @@ func TestFleetMergesPhasesAndScenarioBytes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("merged %s: %v", k, err)
 		}
-		var msg evidencev0.Histogram
+		var msg evidencev1.Histogram
 		if err := proto.Unmarshal(b, &msg); err != nil {
 			t.Fatal(err)
 		}

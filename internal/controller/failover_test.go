@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
@@ -27,14 +27,14 @@ import (
 type fakeBundle struct {
 	counters map[string]uint64
 	latency  map[string]int64 // series -> value recorded 100 times
-	journeys *evidencev0.JourneyOutcomes
+	journeys *evidencev1.JourneyOutcomes
 	validity string // raw validity.json
 }
 
 func (b fakeBundle) zip(t *testing.T) []byte {
 	t.Helper()
 	files := map[string][]byte{"plan.pb": []byte("same-plan")}
-	c, err := proto.Marshal(&evidencev0.Counters{Values: b.counters})
+	c, err := proto.Marshal(&evidencev1.Counters{Values: b.counters})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +298,7 @@ func TestFleetVerdict(t *testing.T) {
 	})
 	t.Run("failed journey is an objective failure", func(t *testing.T) {
 		a := fast
-		a.journeys = &evidencev0.JourneyOutcomes{JourneysStarted: 10, JourneysCompleted: 9, JourneysFailed: 1}
+		a.journeys = &evidencev1.JourneyOutcomes{JourneysStarted: 10, JourneysCompleted: 9, JourneysFailed: 1}
 		_, code := finishTwo(t, thresholdPlan(1e12), a, fast)
 		if c, _ := code(); c != 1 {
 			t.Fatalf("exit %d", c)
@@ -405,7 +405,7 @@ func TestRunWorkerPauseResume(t *testing.T) {
 	}
 }
 
-func hasFailed(recs []evidencev0.ValidityRecord, signal string) bool {
+func hasFailed(recs []evidencev1.ValidityRecord, signal string) bool {
 	for i := range recs {
 		if recs[i].Signal == signal && !recs[i].Passed {
 			return true

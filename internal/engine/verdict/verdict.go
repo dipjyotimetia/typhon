@@ -10,8 +10,8 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/slo"
 )
 
@@ -38,8 +38,8 @@ type Input struct {
 // Report is the validity-then-objective verdict.
 // Exit codes: 0 pass, 1 objective fail, 2 invalid, 3 tool error.
 type Report struct {
-	Validity   []evidencev0.ValidityRecord
-	Objectives []evidencev0.ObjectiveRecord
+	Validity   []evidencev1.ValidityRecord
+	Objectives []evidencev1.ObjectiveRecord
 	ExitCode   int
 	Invalid    bool
 	// ObjectiveFail is true when an objective (a threshold, an enforced
@@ -96,7 +96,7 @@ func CIGates() map[string]Gate {
 // A failed validity gate forces exit code 2 even when an objective also fails.
 // An unknown objective statistic forces exit code 3 when validity passed.
 func Evaluate(in Input) Report {
-	validity := make([]evidencev0.ValidityRecord, 0)
+	validity := make([]evidencev1.ValidityRecord, 0)
 	signals := make([]string, 0, len(in.Gates))
 	for sig := range in.Gates {
 		signals = append(signals, sig)
@@ -112,7 +112,7 @@ func Evaluate(in Input) Report {
 		if !passed {
 			invalid = true
 		}
-		validity = append(validity, evidencev0.ValidityRecord{
+		validity = append(validity, evidencev1.ValidityRecord{
 			Signal:     sig,
 			Observed:   observed,
 			Limit:      g.Limit,
@@ -121,7 +121,7 @@ func Evaluate(in Input) Report {
 		})
 	}
 
-	objectives := make([]evidencev0.ObjectiveRecord, 0)
+	objectives := make([]evidencev1.ObjectiveRecord, 0)
 	objectiveFail := false
 	toolError := false
 	var thresholds []*planv0.Threshold
@@ -139,7 +139,7 @@ func Evaluate(in Input) Report {
 		stat := th.GetStatistic()
 		if !keyOK {
 			toolError = true
-			objectives = append(objectives, evidencev0.ObjectiveRecord{
+			objectives = append(objectives, evidencev1.ObjectiveRecord{
 				ThresholdId: uint32(i),
 				Statistic:   stat,
 				Limit:       th.GetLimit(),
@@ -170,7 +170,7 @@ func Evaluate(in Input) Report {
 		}
 		if !known || !KnownComparison(cmp) {
 			toolError = true
-			objectives = append(objectives, evidencev0.ObjectiveRecord{
+			objectives = append(objectives, evidencev1.ObjectiveRecord{
 				ThresholdId: uint32(i),
 				MetricKey:   series,
 				Statistic:   stat,
@@ -181,7 +181,7 @@ func Evaluate(in Input) Report {
 			continue
 		}
 		if empty && reportOnly {
-			objectives = append(objectives, evidencev0.ObjectiveRecord{
+			objectives = append(objectives, evidencev1.ObjectiveRecord{
 				ThresholdId: uint32(i),
 				MetricKey:   series,
 				Statistic:   stat,
@@ -194,7 +194,7 @@ func Evaluate(in Input) Report {
 		if empty {
 			// No samples: a latency objective cannot pass on nothing.
 			objectiveFail = true
-			objectives = append(objectives, evidencev0.ObjectiveRecord{
+			objectives = append(objectives, evidencev1.ObjectiveRecord{
 				ThresholdId: uint32(i),
 				MetricKey:   series,
 				Statistic:   stat,
@@ -215,7 +215,7 @@ func Evaluate(in Input) Report {
 		if !passed {
 			objectiveFail = true
 		}
-		objectives = append(objectives, evidencev0.ObjectiveRecord{
+		objectives = append(objectives, evidencev1.ObjectiveRecord{
 			ThresholdId: uint32(i),
 			MetricKey:   series,
 			Statistic:   stat,
@@ -658,7 +658,7 @@ type ObjectiveJSON struct {
 }
 
 // ValidityRecords converts records for JSON output; never nil.
-func ValidityRecords(in []evidencev0.ValidityRecord) []ValidityJSON {
+func ValidityRecords(in []evidencev1.ValidityRecord) []ValidityJSON {
 	out := make([]ValidityJSON, 0, len(in))
 	for i := range in {
 		v := &in[i]
@@ -668,7 +668,7 @@ func ValidityRecords(in []evidencev0.ValidityRecord) []ValidityJSON {
 }
 
 // ObjectiveRecords converts records for JSON output; never nil.
-func ObjectiveRecords(in []evidencev0.ObjectiveRecord) []ObjectiveJSON {
+func ObjectiveRecords(in []evidencev1.ObjectiveRecord) []ObjectiveJSON {
 	out := make([]ObjectiveJSON, 0, len(in))
 	for i := range in {
 		o := &in[i]

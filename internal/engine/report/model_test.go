@@ -12,8 +12,8 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 )
 
 func TestStepAndScenarioAggregation(t *testing.T) {
@@ -183,7 +183,7 @@ func TestVerdictHeadline(t *testing.T) {
 	ev := &Evidence{Counters: map[string]uint64{"journeys.shop.completed": 585, "journeys.shop.failed": 415, "journey.failed.op_failed": 415, "journey.failed.op_failed@pay": 400},
 		Histograms: map[string]*hdr.Histogram{}}
 	ev.Report.ExitCode = 1
-	ev.Report.Objectives = []evidencev0.ObjectiveRecord{{MetricKey: "shop.pay.latency_nano", Statistic: "p95", Observed: 1e7, Limit: 5e7, Comparison: "lte", Passed: true}}
+	ev.Report.Objectives = []evidencev1.ObjectiveRecord{{MetricKey: "shop.pay.latency_nano", Statistic: "p95", Observed: 1e7, Limit: 5e7, Comparison: "lte", Passed: true}}
 	v := build(ev, Options{})
 	if v.Banner != "FAIL" || v.Headline != "Every objective passed, but journeys failed." {
 		t.Errorf("verdict %q: %q", v.Banner, v.Headline)

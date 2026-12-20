@@ -10,7 +10,7 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 	"google.golang.org/protobuf/proto"
@@ -34,6 +34,9 @@ type Bundle struct {
 // LoadBundle reads an evidence directory's verdict, counters and run-total
 // histograms.
 func LoadBundle(dir string) (Bundle, error) {
+	if err := iev.CheckBundleContract(dir); err != nil {
+		return Bundle{}, err
+	}
 	rep, err := LoadSummary(dir)
 	if err != nil {
 		return Bundle{}, err
@@ -43,7 +46,7 @@ func LoadBundle(dir string) (Bundle, error) {
 	if err != nil {
 		return Bundle{}, err
 	}
-	var c evidencev0.Counters
+	var c evidencev1.Counters
 	if err := proto.Unmarshal(raw, &c); err != nil {
 		return Bundle{}, fmt.Errorf("counters.pb: %w", err)
 	}
@@ -77,7 +80,7 @@ func LoadBundle(dir string) (Bundle, error) {
 		if err != nil {
 			return Bundle{}, err
 		}
-		var msg evidencev0.Histogram
+		var msg evidencev1.Histogram
 		if err := proto.Unmarshal(raw, &msg); err != nil {
 			return Bundle{}, fmt.Errorf("%s: %w", e.Name(), err)
 		}
