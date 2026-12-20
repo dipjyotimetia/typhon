@@ -12,6 +12,7 @@ typhon run examples/scenarios/rest-journey.yaml --html report.html
 | --- | --- |
 | [rest-journey.yaml](rest-journey.yaml) | Log in, browse, add to cart, check out; a captured token used by name; per-step thresholds |
 | [ramp-stages.yaml](ramp-stages.yaml) | Open-loop ramp up, hold, ramp down; a threshold that aborts the run early |
+| [saturation.yaml](saturation.yaml) | A ramp past a service's capacity to find the knee, against [../mocks/saturation.yaml](../mocks/saturation.yaml) (workers, a queue and a multi-modal latency) |
 | [spike.yaml](spike.yaml) | A sudden 20x spike and recovery |
 | [soak-users.yaml](soak-users.yaml) | Closed-loop users with think time for an hour; an availability SLO |
 | [csv-data.yaml](csv-data.yaml) | Rows from [users.csv](users.csv) as named variables; an `if` branch |

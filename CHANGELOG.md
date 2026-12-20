@@ -180,6 +180,22 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Added
 
+- `typhon mock-server`: an endpoint can have a finite `capacity`
+  (`workers`, `queue`, `overflowStatus`, `queueTimeout`): at most
+  `workers` requests are served at once, up to `queue` more wait, and the
+  rest are rejected at once (503 by default). Off unless configured, so the
+  demo and CI configs behave as before. A new latency kind, `mixture`, is
+  a weighted list of fixed, uniform and lognormal parts for a multi-modal
+  service. `/mock/stats` adds, per endpoint, `rejected`, `queue` (the wait
+  for a worker) and `total` (handler entry to the response written);
+  `/metrics` adds `outcome="rejected"` and
+  `typhon_mock_queue_seconds_total`. `examples/mocks/saturation.yaml` and
+  `examples/scenarios/saturation.yaml` ramp past such a service's knee.
+- `typhon demo-server` (refserver): `concurrency`, `queue_limit` and
+  `overflow_status` in the script model the same finite capacity. Truth
+  records add `seq` (keeps growing when the ring wraps), `queue_ns`,
+  `sojourn_ns` and `rejected`; `service_time_ns` keeps its meaning.
+
 - Legacy resume (ADR-032): `controller --resume --evidence-id ID` without
   `--execution-id` makes a run survive a controller restart. The run keeps
   a journal under `<evidence-dir>/<ID>/journal/` (options, start instant,
@@ -237,6 +253,20 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Changed
 
+- `typhon mock-server` draws each endpoint's latency and errors from its
+  own stream, derived from the seed and the endpoint's name, so a seed
+  gives the same sequence per endpoint whatever the traffic to the others.
+  The sequences differ from earlier versions for the same seed.
+- `typhon mock-server` records stats under a lock per endpoint instead of
+  one for the whole server, and builds no strings per request.
+- `/mock/stats` and `/metrics`: a request the capacity rejects counts as an
+  error in `errors`, and under `outcome="rejected"` (not `"error"`) in
+  `typhon_mock_requests_total`; the demo dashboard's error rate counts
+  both.
+- refserver's truth ring no longer moves 10,000 records on every append
+  once full, and the `--truth-log` file is written through a buffer
+  (flushed every 100 ms, on each `/control/truth` query and on shutdown).
+
 - `--help` text: `--lab` on `run`, `debug` and `capacity` now lists all
   its effects, as on `worker` and `local` (in-memory Kafka, Pub/Sub and
   Temporal stand-ins, and sidecars not pinned in adapters.lock);
@@ -292,6 +322,13 @@ All notable changes to Typhon are listed here. The format follows
   original specs are listed under "Design history".
 
 ### Fixed
+
+- refserver: `"fixed_ns": 0` was taken as "unset" and slept 1 ms, so the
+  accuracy harness's zero-latency baseline was 1 ms too high. 0 now means
+  no sleep; left out, it is still 1 ms.
+- bench/accuracy took "the records after the run started" by slice
+  position, which is empty once the server's ring is full; it now uses
+  the records' `seq`.
 
 - The allowlist check before a run read only steps whose request was a
   bare URL. A step that also set `headers`, `body`, `json`, `query`,

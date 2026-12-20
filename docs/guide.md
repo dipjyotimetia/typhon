@@ -43,6 +43,38 @@ the Temporal HTTP API on 7243, on all interfaces. `--http`, `--grpc`,
 protocol off. `--config FILE` (YAML or JSON) changes each endpoint's
 latency and error rate over the defaults that `--print-config` prints.
 
+Latency is `fixed`, `uniform` (min..max), `lognormal` (median and p99) or
+`mixture`: a weighted list of the others, for a service with a fast path
+and a slow one. Each endpoint draws from its own stream of the config's
+seed, so one endpoint's sequence does not depend on traffic to the others.
+By default the mock serves every request at once. `capacity` gives an
+endpoint a finite number of workers, so a ramp finds a knee:
+
+<!-- fragment -->
+```yaml
+endpoints:
+  http.product:
+    latency:
+      kind: mixture
+      components:
+        - {weight: 0.95, latency: {kind: lognormal, median: 20ms, p99: 60ms}}
+        - {weight: 0.05, latency: {kind: fixed, fixed: 800ms}}
+    # 8 requests in service at once, 64 more wait (at most 1s), the rest
+    # get a 503 at once.
+    capacity: {workers: 8, queue: 64, overflowStatus: 503, queueTimeout: 1s}
+```
+
+`/mock/stats` reports, per endpoint, the service time (the top-level
+percentiles; time waiting for a worker is not in it), `queue` (the wait
+for a worker), `total` (handler entry to the response written) and
+`rejected` (requests the capacity turned away; they count as errors too).
+`/metrics` has `outcome="rejected"` and `typhon_mock_queue_seconds_total`.
+With a capacity on, a client's latency follows `total`, so
+`typhon mock-server verify`, which compares service time, reports the
+queueing as a gap. [examples/mocks/saturation.yaml](../examples/mocks/saturation.yaml)
+and [examples/scenarios/saturation.yaml](../examples/scenarios/saturation.yaml)
+ramp past such a service's knee.
+
 `typhon init DIR` writes a starter `scenario.yaml` (a shopper journey
 against `mock-server` on 127.0.0.1:8080), a `.typhon/allow` allowlist and a
 `.gitignore` that keeps evidence out of Git. `--target URL` writes a

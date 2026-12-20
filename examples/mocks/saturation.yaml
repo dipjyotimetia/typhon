@@ -1,0 +1,24 @@
+# A mock service that saturates, for finding a knee with a ramp
+# (examples/scenarios/saturation.yaml):
+#
+#   typhon mock-server --config examples/mocks/saturation.yaml &
+#   typhon run examples/scenarios/saturation.yaml --html report.html
+#
+# http.product has 8 workers. Each request takes 20 ms at the median
+# (lognormal, p99 60 ms), except 1 in 20, which hits a slow path of about
+# 800 ms (a cache miss, a cold shard). The mean service time is about 60 ms,
+# so 8 workers serve about 130 requests a second. Below that, latency is
+# the service time. Above it, requests wait for a worker (up to 64 of them,
+# for at most 1s), so latency climbs; past that they are turned away with
+# a 503 at once. /mock/stats shows the split: the top-level percentiles are
+# service time, `queue` the wait for a worker, `total` both, and
+# `rejected` the requests turned away.
+seed: 7
+endpoints:
+  http.product:
+    latency:
+      kind: mixture
+      components:
+        - {weight: 0.95, latency: {kind: lognormal, median: 20ms, p99: 60ms}}
+        - {weight: 0.05, latency: {kind: lognormal, median: 800ms, p99: 1200ms}}
+    capacity: {workers: 8, queue: 64, overflowStatus: 503, queueTimeout: 1s}
