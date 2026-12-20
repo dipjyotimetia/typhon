@@ -2,12 +2,15 @@ package refserver
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	refserverv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/refserver/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/dipjyotimetia/typhon/internal/admission"
 )
 
 type echoGRPC struct {
@@ -16,25 +19,35 @@ type echoGRPC struct {
 }
 
 func (e *echoGRPC) Echo(ctx context.Context, req *refserverv1.EchoRequest) (*refserverv1.EchoResponse, error) {
-	start := time.Now()
-	e.srv.script.waitStall(ctx)
-	serviceSleep := e.srv.script.sampleServiceTime()
-	if serviceSleep > 0 {
-		timer := time.NewTimer(serviceSleep)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return nil, status.Error(codes.Canceled, ctx.Err().Error())
-		case <-timer.C:
-		}
+	entry := time.Now()
+	lim, _ := e.srv.script.admission()
+	queued, err := lim.Acquire(ctx)
+	if errors.Is(err, admission.ErrRejected) {
+		e.srv.truth.append(TruthRecord{
+			Transport: "grpc",
+			Method:    "Echo",
+			QueueNS:   queued.Nanoseconds(),
+			SojournNS: time.Since(entry).Nanoseconds(),
+			GRPCCode:  codes.ResourceExhausted.String(),
+			Rejected:  true,
+		})
+		return nil, status.Error(codes.ResourceExhausted, "over capacity")
 	}
-	serviceNS := time.Since(start).Nanoseconds()
+	if err != nil {
+		return nil, status.FromContextError(err).Err()
+	}
+	serviceNS, ok := e.srv.serve(ctx, lim)
+	if !ok {
+		return nil, status.Error(codes.Canceled, context.Canceled.Error())
+	}
 
 	if e.srv.script.shouldError() {
 		e.srv.truth.append(TruthRecord{
 			Transport:     "grpc",
 			Method:        "Echo",
 			ServiceTimeNS: serviceNS,
+			QueueNS:       queued.Nanoseconds(),
+			SojournNS:     time.Since(entry).Nanoseconds(),
 			GRPCCode:      codes.Internal.String(),
 		})
 		return nil, status.Error(codes.Internal, "scripted error")
@@ -46,10 +59,14 @@ func (e *echoGRPC) Echo(ctx context.Context, req *refserverv1.EchoRequest) (*ref
 		body = make([]byte, sb.BodyBytes)
 	}
 
+	// The response is written after the handler returns, so the gRPC
+	// sojourn ends at the handler's return.
 	e.srv.truth.append(TruthRecord{
 		Transport:     "grpc",
 		Method:        "Echo",
 		ServiceTimeNS: serviceNS,
+		QueueNS:       queued.Nanoseconds(),
+		SojournNS:     time.Since(entry).Nanoseconds(),
 		StatusCode:    200,
 	})
 

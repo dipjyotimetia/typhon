@@ -3,10 +3,13 @@ package refserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"math/rand"
 	"sync"
 	"time"
+
+	"github.com/dipjyotimetia/typhon/internal/admission"
 )
 
 // LatencyKind selects the service-time distribution.
@@ -22,6 +25,8 @@ const (
 type LatencyScript struct {
 	Kind LatencyKind `json:"kind"`
 
+	// FixedNS is the fixed kind's service time. Left out it is 1 ms; an
+	// explicit 0 means no sleep at all (a zero-latency baseline).
 	FixedNS int64 `json:"fixed_ns,omitempty"`
 
 	// Bimodal: two modes with given weights (0–1, should sum to ~1).
@@ -49,6 +54,18 @@ type Script struct {
 	RandSeed  int64          `json:"rand_seed"`
 	ResetConn bool           `json:"reset_connection"`
 
+	// Concurrency, when positive, is how many requests are served at once
+	// (the server's workers). Off (0) by default: every request is served
+	// at once.
+	Concurrency int `json:"concurrency,omitempty"`
+	// QueueLimit is how many requests may wait for a worker when all are
+	// busy; past it a request is rejected at once with OverflowStatus.
+	// Needs Concurrency.
+	QueueLimit int `json:"queue_limit,omitempty"`
+	// OverflowStatus is the HTTP status of a rejected request (default
+	// 503). gRPC answers RESOURCE_EXHAUSTED.
+	OverflowStatus int `json:"overflow_status,omitempty"`
+
 	// StallUntilMono pauses all handlers until this monotonic instant (0 = off).
 	StallUntilMono int64 `json:"stall_until_mono_ns,omitempty"`
 	// StallFor parses as duration string on ingest (see ApplyScriptJSON).
@@ -62,6 +79,11 @@ type scriptState struct {
 	// rngMu serialises use of rng, which is not safe for concurrent use.
 	rngMu sync.Mutex
 	rng   *rand.Rand
+
+	// limiter is the capacity model of the current script (nil when
+	// Concurrency is 0). A request keeps the limiter it acquired from, so a
+	// new script never releases a slot it did not hand out.
+	limiter *admission.Limiter
 }
 
 func newScriptState(seed int64) *scriptState {
@@ -82,12 +104,30 @@ func (s *scriptState) apply(raw json.RawMessage) error {
 		Script
 		StallFor string `json:"stall_for"`
 	}
+	// probe tells a fixed_ns left out (default 1 ms) from an explicit 0.
+	var probe struct {
+		Latency struct {
+			FixedNS *int64 `json:"fixed_ns"`
+		} `json:"latency"`
+	}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &envelope); err != nil {
 			return err
 		}
+		if err := json.Unmarshal(raw, &probe); err != nil {
+			return err
+		}
 	}
 	cfg := envelope.Script
+	if cfg.Concurrency < 0 || cfg.QueueLimit < 0 {
+		return fmt.Errorf("concurrency and queue_limit must not be negative")
+	}
+	if cfg.QueueLimit > 0 && cfg.Concurrency == 0 {
+		return fmt.Errorf("queue_limit needs concurrency")
+	}
+	if cfg.OverflowStatus != 0 && (cfg.OverflowStatus < 400 || cfg.OverflowStatus > 599) {
+		return fmt.Errorf("overflow_status must be 4xx or 5xx")
+	}
 	if envelope.StallFor != "" {
 		d, err := time.ParseDuration(envelope.StallFor)
 		if err != nil {
@@ -104,9 +144,10 @@ func (s *scriptState) apply(raw json.RawMessage) error {
 	if cfg.Latency.Kind == "" {
 		cfg.Latency.Kind = LatencyFixed
 	}
-	if cfg.Latency.Kind == LatencyFixed && cfg.Latency.FixedNS == 0 {
+	if cfg.Latency.Kind == LatencyFixed && probe.Latency.FixedNS == nil {
 		cfg.Latency.FixedNS = 1_000_000
 	}
+	s.limiter = admission.New(cfg.Concurrency, cfg.QueueLimit, 0)
 	s.rngMu.Lock()
 	s.rng = rand.New(rand.NewSource(cfg.RandSeed))
 	s.rngMu.Unlock()
@@ -126,6 +167,18 @@ func (s *scriptState) normFloat64() float64 {
 	s.rngMu.Lock()
 	defer s.rngMu.Unlock()
 	return s.rng.NormFloat64()
+}
+
+// admission returns the current capacity model (nil when off) and the
+// status a rejected HTTP request gets.
+func (s *scriptState) admission() (*admission.Limiter, int) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	st := s.script.OverflowStatus
+	if st == 0 {
+		st = 503
+	}
+	return s.limiter, st
 }
 
 func (s *scriptState) snapshot() Script {

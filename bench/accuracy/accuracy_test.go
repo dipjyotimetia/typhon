@@ -80,7 +80,7 @@ func TestAccuracyHealthy(t *testing.T) {
 			if err := h.ApplyScript(ctx, []byte(tc.script)); err != nil {
 				t.Fatal(err)
 			}
-			before, err := h.FetchTruth(ctx, 10_000)
+			before, err := h.FetchTruth(ctx, 1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -98,7 +98,9 @@ func TestAccuracyHealthy(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			truth := after[len(before):]
+			// Seq, not slice positions: once the server's ring is full a
+			// query returns the same number of records before and after.
+			truth := After(after, LastSeq(before))
 			if err := CompareLatency(arrivals, truth, baseline, tc.tol.Nanoseconds()); err != nil {
 				t.Fatal(err)
 			}
@@ -124,4 +126,17 @@ func measureBaseline(ctx context.Context, t *testing.T, h *Harness, n int) int64
 		sum += a
 	}
 	return sum / int64(len(arrivals))
+}
+
+func TestAfterSeq(t *testing.T) {
+	// A full ring returns as many records after a run as before it: only
+	// seq tells which are new.
+	before := []TruthRecord{{Seq: 8}, {Seq: 9}, {Seq: 10}}
+	after := []TruthRecord{{Seq: 11}, {Seq: 12}, {Seq: 13}}
+	if got := After(append(before[1:], after[:2]...), LastSeq(before)); len(got) != 2 || got[0].Seq != 11 {
+		t.Fatalf("After = %+v", got)
+	}
+	if LastSeq(nil) != 0 {
+		t.Fatal("LastSeq(nil) != 0")
+	}
 }

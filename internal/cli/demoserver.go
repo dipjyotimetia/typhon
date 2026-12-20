@@ -23,8 +23,11 @@ documentation samples, until interrupted. To try Typhon, use
   GET  /control/health   {"status":"ok"}
   GET  /http/echo        echoes the request, after a scripted service time
   POST /http/echo
-  POST /control/script   sets latency, error and stall behaviour (JSON)
-  GET  /control/truth    the server-side service times it recorded
+  POST /control/script   sets latency, error, stall and capacity behaviour (JSON;
+                         fixed_ns 0 means no sleep, left out 1ms; concurrency,
+                         queue_limit and overflow_status model a server that saturates)
+  GET  /control/truth    the server-side records: service, queue and sojourn time,
+                         numbered by seq
 
 --grpc also serves the gRPC echo service. Port 0 picks a free port; the
 bound address is printed.`,

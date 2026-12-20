@@ -58,8 +58,11 @@ func (h *Harness) ApplyScript(ctx context.Context, scriptJSON []byte) error {
 
 // TruthRecord mirrors refserver ground truth.
 type TruthRecord struct {
-	ServiceTimeNS int64 `json:"service_time_ns"`
-	StatusCode    int   `json:"status_code,omitempty"`
+	// Seq grows by one per record and keeps growing when the server's
+	// ring wraps; use it, not slice positions, to take new records.
+	Seq           uint64 `json:"seq"`
+	ServiceTimeNS int64  `json:"service_time_ns"`
+	StatusCode    int    `json:"status_code,omitempty"`
 }
 
 type truthResp struct {
@@ -82,6 +85,27 @@ func (h *Harness) FetchTruth(ctx context.Context, limit int) ([]TruthRecord, err
 		return nil, err
 	}
 	return out.Records, nil
+}
+
+// After returns the records with a Seq above seq: the ones appended after
+// a query whose newest record had that Seq.
+func After(recs []TruthRecord, seq uint64) []TruthRecord {
+	out := make([]TruthRecord, 0, len(recs))
+	for _, r := range recs {
+		if r.Seq > seq {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// LastSeq is the newest Seq in recs (0 when empty).
+func LastSeq(recs []TruthRecord) uint64 {
+	var m uint64
+	for _, r := range recs {
+		m = max(m, r.Seq)
+	}
+	return m
 }
 
 // Percentile computes p in [0,1] from sorted samples.
