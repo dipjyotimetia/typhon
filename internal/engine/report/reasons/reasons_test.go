@@ -128,3 +128,28 @@ func TestReasonTextNamesTheCause(t *testing.T) {
 		t.Fatalf("objective reason %q does not say every request failed", rs[1].Message)
 	}
 }
+
+// Queue wait and scheduler lag delay arrivals; they do not by themselves
+// lower the rate the target saw, and lag appears from contention below
+// full CPU use, so the advice must not claim fewer requests or ask only
+// for more CPU.
+func TestTimingHintsSayLateNotFewer(t *testing.T) {
+	q := SignalHint("p99_queue_wait")
+	for _, want := range []string{"sent late", "may still have seen the planned rate", "in_flight_ceiling_hit", "spare CPU"} {
+		if !strings.Contains(q, want) {
+			t.Errorf("queue wait hint lacks %q: %s", want, q)
+		}
+	}
+	if strings.Contains(q, "less than the planned rate") {
+		t.Errorf("queue wait hint claims a lower rate: %s", q)
+	}
+	l := SignalHint("p99_scheduler_lag")
+	for _, want := range []string{"woke late", "below full CPU use", "spare cores", "fewer processes"} {
+		if !strings.Contains(l, want) {
+			t.Errorf("scheduler lag hint lacks %q: %s", want, l)
+		}
+	}
+	if strings.Contains(l, "more CPU") {
+		t.Errorf("scheduler lag hint asks for more CPU: %s", l)
+	}
+}

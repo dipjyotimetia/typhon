@@ -222,12 +222,14 @@ func compareOK(cmp string, observed, limit float64) bool {
 // signalHints say what to change when a validity signal fails, for the
 // signals whose fix is not obvious from their name.
 var signalHints = map[string]string{
-	"p99_queue_wait": "Arrivals queued for a free executor, so the target saw less than the planned rate. " +
-		"The pool reached its limit or the generator is short of CPU: raise --executors (or drop it for the elastic pool), " +
-		"set the scenario's inFlight to the concurrency the rate needs (rate x latency), or spread the load over more workers, and run again.",
+	"p99_queue_wait": "Arrivals waited for a free executor, so requests were sent late: the target may still have seen the planned rate, " +
+		"but they were delayed and latency from the intended time includes the wait. " +
+		"If arrivals hit the pool's limit (in_flight_ceiling_hit), raise --executors or drop it for the elastic pool, or set the scenario's inFlight to rate x latency. " +
+		"Otherwise executors started late for lack of spare CPU: leave cores free, run fewer processes beside the generator, or spread the load over more workers.",
 	"no_load_offered": "The plan intended load but no arrival or iteration was offered before the hard end. " +
 		"Check that setup (hooks, data loading) does not take the whole run, or lengthen hardEnd.",
-	"p99_scheduler_lag": "The scheduler's own thread ran late; give the generator more CPU or spread the load over more workers.",
+	"p99_scheduler_lag": "The scheduler's thread woke late, so arrivals were sent late. CPU contention causes this well below full CPU use: " +
+		"leave spare cores (about half), run fewer processes beside the generator, or spread the load over more workers.",
 	"generator_resource_faults": "Requests failed because this machine ran out of open files or local ports, not because the target failed. " +
 		"Raise the open-files limit (ulimit -n), widen net.ipv4.ip_local_port_range, set the http adapter's localAddrs, or spread the load over more workers.",
 }

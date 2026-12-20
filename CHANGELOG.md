@@ -337,6 +337,12 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Fixed
 
+- The invalid-run advice for queue wait no longer says the target saw
+  less than the planned rate (arrivals were sent late; the count can still
+  match the plan) and names the in-flight ceiling before CPU. The
+  scheduler-lag advice says lag comes from CPU contention below full CPU
+  use and points at spare cores and fewer co-located processes instead of
+  "more CPU".
 - Request phases that did not happen are no longer recorded: a reused
   connection's `dns`, `connect` and `tls` (reported as 0) were stored at
   the histogram's 1 µs floor, so `summary.json` showed connect mean
