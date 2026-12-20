@@ -702,3 +702,26 @@ func TestPubSubSubscriptionTruth(t *testing.T) {
 		t.Errorf("after reset b = %+v, want the backlog carried as published", got)
 	}
 }
+
+// verify: hung requests skip the latency comparison; extra server
+// requests up to the reset and hang count are a resend, not a mismatch.
+func TestVerifyErrorKinds(t *testing.T) {
+	maps := []Mapping{{Endpoint: EPProduct, Steps: []string{"get"}}}
+	snap := Snapshot{Endpoints: map[string]EndpointSnapshot{EPProduct: {
+		Count: 100, Errors: 3, P50MS: 10, P95MS: 10, P99MS: 10, MeanMS: 10,
+		ErrorsByKind: map[string]int64{"hang": 1, "reset": 1, "status_503": 1},
+	}}}
+	sum := ClientSummary{Metrics: map[string]clientMetric{"get.latency_nano": {Count: 99, Errors: 2, P50MS: 10, P95MS: 900, P99MS: 1000, MeanMS: 20}}}
+	rows := Compare(sum, snap, maps, DefaultTolerance)
+	if !rows[0].OK() || !strings.Contains(rows[0].Note, "hung") || !strings.Contains(rows[0].Note, "resend") {
+		t.Fatalf("row %+v", rows[0])
+	}
+	sum.Metrics["get.latency_nano"] = clientMetric{Count: 97, Errors: 2}
+	if rows := Compare(sum, snap, maps, DefaultTolerance); rows[0].OK() {
+		t.Fatal("3 extra server requests passed with only 2 reset or hang answers")
+	}
+	sum.Metrics["get.latency_nano"] = clientMetric{Count: 100, Errors: 1}
+	if rows := Compare(sum, snap, maps, DefaultTolerance); rows[0].OK() {
+		t.Fatal("an error mismatch with equal counts passed")
+	}
+}

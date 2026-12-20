@@ -219,19 +219,39 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 				row.MeanOnly = true
 			}
 		}
-		if row.ClientCount != row.ServerCount {
+		// A reset or hang closes the connection without an answer, and an
+		// HTTP client may send an idempotent request again on a new
+		// connection (Go's transport does, for a GET on a reused one):
+		// the server then counts one more request, and one more error,
+		// than the client. Up to that many extra are allowed, and said.
+		unanswered := srv.ErrorsByKind["reset"] + srv.ErrorsByKind["hang"]
+		extra := row.ServerCount - row.ClientCount
+		resent := m.PerOp <= 1 && extra > 0 && extra <= unanswered
+		if row.ClientCount != row.ServerCount && !resent {
 			row.Problems = append(row.Problems, fmt.Sprintf("requests: client %d, server %d", row.ClientCount, row.ServerCount))
 		}
-		if m.PerOp <= 1 && row.ClientErrs != row.ServerErrs {
+		switch errGap := row.ServerErrs - row.ClientErrs; {
+		case m.PerOp > 1:
+		case resent && errGap >= 0 && errGap <= extra:
+			row.Note = joinNote(row.Note, fmt.Sprintf("the server counted %d more requests than the client, within its %d reset or hang answers, which a client may resend", extra, unanswered))
+		case errGap != 0:
 			row.Problems = append(row.Problems, fmt.Sprintf("errors: client %d, server %d", row.ClientErrs, row.ServerErrs))
 		}
+		skip := false
 		if row.Latency && srv.Rejected > 0 {
 			// The client timed the rejected requests' quick answers; the
 			// server's service time leaves them out (never served), so the
 			// two distributions differ by design.
-			row.Note = fmt.Sprintf("latency not compared: the server rejected %d requests, which the client timed and the server's service time leaves out", srv.Rejected)
+			row.Note = joinNote(row.Note, fmt.Sprintf("latency not compared: the server rejected %d requests, which the client timed and the server's service time leaves out", srv.Rejected))
+			skip = true
 		}
-		if row.Latency && row.Note == "" && weights > 0 && ok {
+		if hung := srv.ErrorsByKind["hang"]; row.Latency && !skip && hung > 0 {
+			// A hang lasts until the client gives up or the server's hold
+			// ends, whichever is first: the two sides time it differently.
+			row.Note = joinNote(row.Note, fmt.Sprintf("latency not compared: %d requests hung, which the client timed to its own timeout and the server to its hold", hung))
+			skip = true
+		}
+		if row.Latency && !skip && weights > 0 && ok {
 			for i, name := range []string{"p50", "p95", "p99", "mean"} {
 				if row.MeanOnly && name != "mean" {
 					continue
@@ -249,6 +269,13 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 		rows = append(rows, row)
 	}
 	return rows
+}
+
+func joinNote(a, b string) string {
+	if a == "" {
+		return b
+	}
+	return a + "; " + b
 }
 
 // WriteRows prints the comparison as a table and returns the problem count.
