@@ -82,6 +82,97 @@ counts and errors only, and says latency was not compared. [examples/mocks/satur
 and [examples/scenarios/saturation.yaml](../examples/scenarios/saturation.yaml)
 ramp past such a service's knee.
 
+### Make the mock realistic
+
+A production service does more than take a drawn time per request: it
+pauses, starts cold, fails in several ways and in bursts, sends payloads
+of very different sizes, and closes connections. The sections below add
+that. Each is off unless the config has it, so a config without them
+behaves as before; [examples/mocks/realistic.yaml](../examples/mocks/realistic.yaml)
+turns them all on.
+
+<!-- fragment -->
+```yaml
+# Process-wide stalls (GC, a noisy neighbour): every 12s, give or take 4s,
+# the server stops for a drawn time. A request that starts or would end
+# inside a pause waits for it to end.
+pauses: {every: 12s, jitter: 4s, duration: {kind: lognormal, median: 40ms, p99: 250ms}}
+# Service time x3 at start, falling linearly to x1 over 30s.
+warmup: {duration: 30s, factor: 3}
+# Product descriptions: lognormal length in bytes, a pure function of the
+# seed and the product id. A page of 20 is then 3-40 KB.
+payload: {descriptionMedian: 180, descriptionP99: 2500}
+# The shop listener (--http): close connections idle 5s, answer every
+# 100th request on a connection with Connection: close, accept at most
+# 2000 connections (more are closed at once).
+http: {idleTimeout: 5s, maxRequestsPerConn: 100, maxConns: 2000}
+# gRPC transport limits: streams per connection, GOAWAY after a
+# connection's age, the shortest keep-alive ping interval allowed.
+grpc: {maxConcurrentStreams: 100, maxConnectionAge: 30s, maxConnectionAgeGrace: 5s, keepaliveMinTime: 10s}
+# WebSocket sessions: server pings (no pong in time closes 1001), close
+# 1001 after 60s without a client message, close 1012 after a drawn
+# lifetime, push other users' messages ({"type":"msg",...}, 200 bytes)
+# every 2-8s, and answer an upgrade past 10000 sessions with 503. A client
+# that does not read fills its session's queue of 16 and is closed 1008.
+ws:
+  pingInterval: 10s
+  idleTimeout: 60s
+  maxSession: {kind: lognormal, median: 120s, p99: 300s}
+  push: {every: {kind: uniform, min: 2s, max: 8s}, size: 200}
+  maxConns: 10000
+endpoints:
+  http.checkout:
+    # Several error kinds, each at its own rate, instead of errorRate.
+    errors:
+      - {rate: 0.006, kind: status, status: 503}
+      - {rate: 0.004, kind: status, status: 429, retryAfter: 1s}
+      - {rate: 0.002, kind: status, status: 504, after: 3s}   # a slow failure
+      - {rate: 0.001, kind: reset}                            # TCP RST, no answer
+      - {rate: 0.0005, kind: hang, for: 10s}                  # hold, then close
+      - {rate: 0.0005, kind: truncate}                        # half the body, then close
+    # Every 90s (give or take 20s), the rates x30 for 4s.
+    burst: {every: 90s, jitter: 20s, duration: 4s, factor: 30}
+```
+
+Error kinds by endpoint: HTTP endpoints take `status`, `reset`, `hang`
+and `truncate`; `ws.connect` takes `status`, `reset` and `hang`;
+`ws.message` takes `status` (an error frame), `close` (with `code` 1011,
+1012 or 1013) and `reset`; `grpc.echo` takes `status` (with `code`
+UNAVAILABLE, RESOURCE_EXHAUSTED, DEADLINE_EXCEEDED or INTERNAL) and
+`hang` (until the client's deadline, or `for`); `grpc.talk` takes those
+and `reset` (the frame is answered, then the stream ends UNAVAILABLE);
+Pub/Sub and Temporal take `status`. An HTTP client may resend an
+idempotent request (a GET) that was reset or hung up on, which the server
+then counts twice, so keep `reset` and `hang` to POST endpoints and gRPC
+when the counts must match. Each feature draws from its own stream of the
+seed, so turning one on does not change the latency an endpoint draws.
+Pauses, bursts and warm-up run on a clock that starts with the server and
+restarts at `POST /mock/reset`, with the same schedule each time.
+
+`GET /api/products` takes `page`, `per_page` (1-100, default 20) and `q`
+(part of a category name: books, garden, kitchen, music, outdoor, toys),
+and answers with `next`, the link to the following page (absent on the
+last), when the config has `payload` or the request names `per_page` or
+`q`.
+
+`/mock/stats` reports each effect. Per endpoint: `errorsByKind`, the
+errors by kind (`status_503`, `code_UNAVAILABLE`, `reset`, `hang`,
+`truncate`, `close_1013`, `error_frame`, `refused`, `rejected`,
+`cancelled`; they sum to `errors`), and `stalled` (`count`, `totalMs`,
+`maxMs` of requests a pause held; the stall is in their service time).
+At the top: `events`, the pause and burst windows begun since the reset
+(`kind`, `endpoint`, `startMs`, `endMs`, at most 1000);
+`connections.http` (`accepted`, `active`, `peak`, `closedIdle`,
+`closedMaxRequests`, `refused`) and, with the grpc section,
+`connections.grpc` (`accepted`, `active`, `peak`, `closed`); `ws`
+(`active`, `peak`, `refused`, `closesByCode`: 1001, 1008, 1011-1013,
+`ping_timeout`, `reset`, `client`, `dropped`); and `subscriptions`, per
+Pub/Sub subscription `published`, `delivered`, `acked`, `dropped` and
+`backlog` (published = delivered + backlog + dropped). The endpoint
+`ws.push` counts the pushed messages. `typhon mock-server verify` does
+not compare latency on an endpoint with hung requests, and allows the
+server up to its reset and hang count of extra requests, which it notes.
+
 `typhon init DIR` writes a starter `scenario.yaml` (a shopper journey
 against `mock-server` on 127.0.0.1:8080), a `.typhon/allow` allowlist and a
 `.gitignore` that keeps evidence out of Git. `--target URL` writes a

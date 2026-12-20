@@ -25,15 +25,17 @@ for demos and for checking what Typhon reports against the truth:
 
   HTTP (--http, default :8080)
     POST /api/login           {"user":"u1"} -> {"token":"tok_..."}
-    GET  /api/products        a page of 20 products (?page=N)
+    GET  /api/products        a page of products (?page=N&per_page=M&q=category)
     GET  /api/products/{id}   one product (any positive id, else 404)
     POST /api/cart            Bearer token; {"sku":"...","qty":1} -> 201 {"cart_id":...}
     POST /api/checkout        Bearer token; {"cart_id":"..."} -> {"order_id":...} (1% 503 by default)
     GET  /ws/chat             WebSocket: "join" -> {"type":"joined"}, else {"type":"ack","echo":...}
     GET  /mock/stats          server-side count, errors, rejected, cancelled, bytes and
                               p50/p90/p95/p99 per endpoint: service time (requests served),
-                              plus queue and total (entry to reply, every request)
-    POST /mock/reset          clear the stats
+                              plus queue and total (entry to reply, every request),
+                              errorsByKind and stalled; pause and burst events,
+                              connections, ws sessions and Pub/Sub subscriptions
+    POST /mock/reset          clear the stats and restart the pause, burst and warm-up clock
     GET  /mock/config         the effective configuration
     GET  /metrics             the same as Prometheus metrics (typhon_mock_*)
   gRPC (--grpc, default :50051): typhon.refserver.v1.EchoService/Echo (unary,
@@ -50,8 +52,18 @@ weighted mixture of those for a multi-modal service), errorRate and
 errorStatus, an optional capacity (workers, queue, overflowStatus,
 queueTimeout: requests past the workers wait, past the queue get 503), Pub/Sub
 subscriptions, and the seed. Each endpoint draws from its own stream of the
-seed. An empty listen address turns a protocol off. examples/mocks has a
-config that saturates.`,
+seed. An empty listen address turns a protocol off.
+
+To behave like a production service (all off unless set): per endpoint,
+errors (a mix of kinds at their own rates: status with retryAfter or
+after, reset, hang, truncate, gRPC codes, WebSocket close codes) and
+burst (error rates x factor in recurring windows); and the top-level
+sections pauses (process-wide stalls), warmup (slow start), payload
+(long-tailed description sizes), http (idleTimeout, maxRequestsPerConn,
+maxConns), grpc (maxConcurrentStreams, maxConnectionAge,
+maxConnectionAgeGrace, keepaliveMinTime) and ws (pingInterval,
+idleTimeout, maxSession, push, maxConns). examples/mocks has a config
+that saturates and one that turns all of this on (realistic.yaml).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := mockserver.LoadConfig(configPath)

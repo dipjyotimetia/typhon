@@ -198,6 +198,25 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Added
 
+- `typhon mock-server` can behave like a production service, each part
+  off unless its config section is set: `pauses` (process-wide stalls),
+  `warmup` (a slow start after start and reset), per endpoint `errors` (a
+  mix of error kinds at their own rates: statuses with `retryAfter` or a
+  slow `after`, TCP `reset`, `hang`, `truncate`, gRPC codes, WebSocket
+  close codes) and `burst` (error rates multiplied in recurring windows),
+  `payload` (long-tailed product description sizes), `http`
+  (`idleTimeout`, `maxRequestsPerConn`, `maxConns`), `grpc`
+  (`maxConcurrentStreams`, `maxConnectionAge`, `maxConnectionAgeGrace`,
+  `keepaliveMinTime`) and `ws` (server pings, idle and maximum-session
+  closes, unsolicited pushes, slow-consumer close, a session cap).
+  `GET /api/products` takes `per_page` and `q` and links the `next` page.
+  `/mock/stats` gains `errorsByKind` and `stalled` per endpoint, and
+  `events` (pause and burst windows), `connections`, `ws` and
+  `subscriptions` (Pub/Sub published, delivered, acked, dropped, backlog);
+  the endpoint `ws.push` counts pushed messages. `mock-server verify`
+  skips latency on an endpoint with hung requests and allows the extra
+  requests a client may resend after a reset or hang.
+  `examples/mocks/realistic.yaml` turns it all on.
 - Every run on Linux measures the generator's wake delay, how late its
   goroutines run once what they wait for is ready, as a response waits
   for its executor before it is timed (`wake_delay_nano`, ADR-036): a
