@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 )
 
@@ -137,7 +137,7 @@ type Accounting struct {
 // Account applies overload policy to the plan. It runs in O(arrivals) time
 // and O(scenarios) memory and does not retain the arrival list. A nil stall
 // never stalls. Abort is set and the triggering arrival is not counted.
-func Account(plan *planv0.Plan, cfg Config, stall func(executor int, index uint64) bool) (Accounting, error) {
+func Account(plan *planv1.Plan, cfg Config, stall func(executor int, index uint64) bool) (Accounting, error) {
 	d, err := newDriver(plan, cfg, stall, false, false)
 	if err != nil {
 		return Accounting{}, err
@@ -150,7 +150,7 @@ func Account(plan *planv0.Plan, cfg Config, stall func(executor int, index uint6
 
 // Simulate returns the dispatch and miss sequences Account would tally.
 // Two calls with the same plan, config, and stall agree arrival for arrival.
-func Simulate(plan *planv0.Plan, cfg Config, stall func(executor int, index uint64) bool) ([]Dispatch, []Miss, error) {
+func Simulate(plan *planv1.Plan, cfg Config, stall func(executor int, index uint64) bool) ([]Dispatch, []Miss, error) {
 	d, err := newDriver(plan, cfg, stall, true, true)
 	if err != nil {
 		return nil, nil, err
@@ -166,12 +166,12 @@ func Simulate(plan *planv0.Plan, cfg Config, stall func(executor int, index uint
 // recording CauseQueueFull. onDispatch runs on the timing thread
 // before Run continues. A live dispatch holds a queue slot until Done.
 // Stall is not part of this entry point.
-func Run(ctx context.Context, plan *planv0.Plan, cfg Config, clock port.Clock, onDispatch func(Dispatch)) ([]Miss, error) {
+func Run(ctx context.Context, plan *planv1.Plan, cfg Config, clock port.Clock, onDispatch func(Dispatch)) ([]Miss, error) {
 	return run(ctx, plan, cfg, nil, clock, onDispatch)
 }
 
 // run is Run with an optional stall hook so tests can wedge a slot.
-func run(ctx context.Context, plan *planv0.Plan, cfg Config, stall func(executor int, index uint64) bool, clock port.Clock, onDispatch func(Dispatch)) ([]Miss, error) {
+func run(ctx context.Context, plan *planv1.Plan, cfg Config, stall func(executor int, index uint64) bool, clock port.Clock, onDispatch func(Dispatch)) ([]Miss, error) {
 	if ctx == nil {
 		return nil, fmt.Errorf("scheduler: nil context")
 	}
@@ -254,7 +254,7 @@ type driver struct {
 	pauseFrom, pauseTo int64
 }
 
-func newDriver(plan *planv0.Plan, cfg Config, stall func(executor int, index uint64) bool, keepMiss, keepDispatch bool) (*driver, error) {
+func newDriver(plan *planv1.Plan, cfg Config, stall func(executor int, index uint64) bool, keepMiss, keepDispatch bool) (*driver, error) {
 	cfg = normalize(cfg)
 	gens, err := compile(plan, cfg)
 	if err != nil {

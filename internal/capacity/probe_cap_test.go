@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 )
 
@@ -15,11 +15,11 @@ import (
 // 300/s over 20s are 6,000 each but 12,000 in all. The context is
 // cancelled so a probe that does start ends at once.
 func TestExecuteProbeLiftsCapForAllScenarios(t *testing.T) {
-	plan := &planv0.Plan{
-		Header: &planv0.Header{Name: "p"},
-		Scenarios: []*planv0.Scenario{
-			{WorkloadModel: "constant:1/s", OverloadPolicy: "Drop"},
-			{WorkloadModel: "constant:1/s", OverloadPolicy: "Drop"},
+	plan := &planv1.Plan{
+		Header: &planv1.Header{Name: "p"},
+		Scenarios: []*planv1.Scenario{
+			{WorkloadModel: "constant:1/s", OverloadPolicy: planv1.OverloadPolicy_OVERLOAD_POLICY_DROP},
+			{WorkloadModel: "constant:1/s", OverloadPolicy: planv1.OverloadPolicy_OVERLOAD_POLICY_DROP},
 		},
 	}
 	window := 20 * time.Second
@@ -36,7 +36,7 @@ func TestExecuteProbeLiftsCapForAllScenarios(t *testing.T) {
 }
 
 func TestProbeArrivalsCountsSelectedScenarios(t *testing.T) {
-	plan := &planv0.Plan{Scenarios: []*planv0.Scenario{{}, {}, {}}}
+	plan := &planv1.Plan{Scenarios: []*planv1.Scenario{{}, {}, {}}}
 	if got := ProbeArrivals(plan, nil, 300, 20*time.Second); got != 18000 {
 		t.Errorf("3 scenarios at 300/s x 20s = %d arrivals, want 18000", got)
 	}

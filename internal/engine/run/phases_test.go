@@ -17,7 +17,7 @@ import (
 
 	evidencecheck "github.com/dipjyotimetia/typhon/conformance/evidence"
 	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/export"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
@@ -96,7 +96,7 @@ func (a *phaseAdapter) Execute(_ context.Context, req port.ExecuteRequest) (*ada
 	}, nil
 }
 
-func (a *phaseAdapter) Stream(ctx context.Context, _ planv0.Opcode, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
+func (a *phaseAdapter) Stream(ctx context.Context, _ planv1.Opcode, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
 	return a.Execute(ctx, req)
 }
 

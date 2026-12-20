@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/goccy/go-yaml"
 )
 
 func TestCalibrateCeilings(t *testing.T) {
-	plan := &planv0.Plan{
-		Scenarios: []*planv0.Scenario{
+	plan := &planv1.Plan{
+		Scenarios: []*planv1.Scenario{
 			{InFlightCeiling: 2},
 			{InFlightCeiling: 4},
 		},
@@ -41,16 +41,16 @@ func TestCalibrateCeilings(t *testing.T) {
 }
 
 func TestCalibrateClamp(t *testing.T) {
-	empty, err := Calibrate(&planv0.Plan{}, 1)
+	empty, err := Calibrate(&planv1.Plan{}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if empty.CPUMillis != 250 || empty.MemoryMi != 128 {
 		t.Fatalf("floor %+v", empty)
 	}
-	hot := &planv0.Plan{Scenarios: []*planv0.Scenario{{InFlightCeiling: 1_000_000}}}
+	hot := &planv1.Plan{Scenarios: []*planv1.Scenario{{InFlightCeiling: 1_000_000}}}
 	for range 99 {
-		hot.Scenarios = append(hot.Scenarios, &planv0.Scenario{})
+		hot.Scenarios = append(hot.Scenarios, &planv1.Scenario{})
 	}
 	capped, err := Calibrate(hot, 1)
 	if err != nil {
@@ -65,21 +65,21 @@ func TestCalibrateClamp(t *testing.T) {
 // share of the arrival rate and a long run's interval histograms, not
 // only the scenario count.
 func TestCalibrateSizesForLoad(t *testing.T) {
-	small, err := Calibrate(&planv0.Plan{Scenarios: []*planv0.Scenario{{WorkloadModel: "constant:10/s"}}}, 1)
+	small, err := Calibrate(&planv1.Plan{Scenarios: []*planv1.Scenario{{WorkloadModel: "constant:10/s"}}}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	users, _ := Calibrate(&planv0.Plan{Scenarios: []*planv0.Scenario{{WorkloadModel: "vus:40000"}}}, 4)
+	users, _ := Calibrate(&planv1.Plan{Scenarios: []*planv1.Scenario{{WorkloadModel: "vus:40000"}}}, 4)
 	if users.MemoryMi < small.MemoryMi+200 || users.CPUMillis <= small.CPUMillis { // 10,000 users x 25 KiB each
 		t.Fatalf("40,000 users on 4 workers: %+v (10/s: %+v)", users, small)
 	}
-	hot, _ := Calibrate(&planv0.Plan{Scenarios: []*planv0.Scenario{{WorkloadModel: "constant:200000/s"}}}, 2)
+	hot, _ := Calibrate(&planv1.Plan{Scenarios: []*planv1.Scenario{{WorkloadModel: "constant:200000/s"}}}, 2)
 	if hot.MemoryMi < small.MemoryMi+150 || hot.CPUMillis < small.CPUMillis+15000/5 {
 		t.Fatalf("200,000/s on 2 workers: %+v", hot)
 	}
-	long := &planv0.Plan{Header: &planv0.Header{HardEndUnixNano: int64(4 * time.Hour)}, Scenarios: []*planv0.Scenario{{WorkloadModel: "constant:10/s"}}}
+	long := &planv1.Plan{Header: &planv1.Header{HardEndOffsetNano: int64(4 * time.Hour)}, Scenarios: []*planv1.Scenario{{WorkloadModel: "constant:10/s"}}}
 	for range 50 {
-		long.Metrics = append(long.Metrics, &planv0.MetricDef{})
+		long.Metrics = append(long.Metrics, &planv1.MetricDef{})
 	}
 	lr, _ := Calibrate(long, 1)
 	if lr.MemoryMi < small.MemoryMi+150 { // 158 series x 1,441 intervals x 1 KiB
@@ -88,7 +88,7 @@ func TestCalibrateSizesForLoad(t *testing.T) {
 }
 
 func TestCalibrateSpreadsAcrossReplicas(t *testing.T) {
-	plan := &planv0.Plan{Scenarios: []*planv0.Scenario{{InFlightCeiling: 2}, {InFlightCeiling: 4}}}
+	plan := &planv1.Plan{Scenarios: []*planv1.Scenario{{InFlightCeiling: 2}, {InFlightCeiling: 4}}}
 	got, err := Calibrate(plan, 2)
 	if err != nil {
 		t.Fatal(err)
@@ -102,18 +102,18 @@ func TestCalibrateSpreadsAcrossReplicas(t *testing.T) {
 // about 1.4 cores), while a high request rate still scales its CPU up
 // (H4).
 func TestCalibrateUsersAreCheap(t *testing.T) {
-	users, err := Calibrate(&planv0.Plan{Scenarios: []*planv0.Scenario{{WorkloadModel: "vus:200"}}}, 1)
+	users, err := Calibrate(&planv1.Plan{Scenarios: []*planv1.Scenario{{WorkloadModel: "vus:200"}}}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if users.CPUMillis >= 1000 {
 		t.Fatalf("200 users: %dm CPU, want under 1 CPU", users.CPUMillis)
 	}
-	thinking, _ := Calibrate(&planv0.Plan{Scenarios: []*planv0.Scenario{{WorkloadModel: "vus:2000,think=1s"}}}, 1)
+	thinking, _ := Calibrate(&planv1.Plan{Scenarios: []*planv1.Scenario{{WorkloadModel: "vus:2000,think=1s"}}}, 1)
 	if thinking.CPUMillis != 250+2*2000+2000/5 {
 		t.Fatalf("2,000 users at up to 2,000 iterations/s: %dm", thinking.CPUMillis)
 	}
-	hot, _ := Calibrate(&planv0.Plan{Scenarios: []*planv0.Scenario{{WorkloadModel: "constant:20000/s"}}}, 1)
+	hot, _ := Calibrate(&planv1.Plan{Scenarios: []*planv1.Scenario{{WorkloadModel: "constant:20000/s"}}}, 1)
 	if hot.CPUMillis < 4000 {
 		t.Fatalf("20,000/s: %dm CPU, want at least 4 CPUs", hot.CPUMillis)
 	}
@@ -170,9 +170,9 @@ func findDoc(t *testing.T, docs []doc, kind, name string) doc {
 }
 
 func TestRender(t *testing.T) {
-	plan := &planv0.Plan{
-		Header:    &planv0.Header{HardEndUnixNano: int64(time.Minute)},
-		Scenarios: []*planv0.Scenario{{InFlightCeiling: 2}, {InFlightCeiling: 4}},
+	plan := &planv1.Plan{
+		Header:    &planv1.Header{HardEndOffsetNano: int64(time.Minute)},
+		Scenarios: []*planv1.Scenario{{InFlightCeiling: 2}, {InFlightCeiling: 4}},
 	}
 	files := []ScenarioFile{{Name: "dir/base.yaml", Content: []byte("name: run-1\n")}, {Name: "over lay.yaml", Content: []byte("seed: 2\n")}}
 	if _, err := Render(RenderInput{Plan: plan, Workers: 2, RunID: "run-1", Scenarios: files}); err == nil {
@@ -273,7 +273,7 @@ func TestRender(t *testing.T) {
 
 func TestRenderCorrelatorAndClaim(t *testing.T) {
 	docs := renderDocs(t, RenderInput{
-		Image: "img", Plan: &planv0.Plan{}, Workers: 1, RunID: "r",
+		Image: "img", Plan: &planv1.Plan{}, Workers: 1, RunID: "r",
 		Scenarios:     []ScenarioFile{{Name: "s.yaml", Content: []byte("x: 1\n")}},
 		SecretName:    "custom",
 		EvidenceClaim: "evidence-pvc",
@@ -297,7 +297,7 @@ func TestRenderCorrelatorAndClaim(t *testing.T) {
 
 func TestRenderTLS(t *testing.T) {
 	docs := renderDocs(t, RenderInput{
-		Image: "img", Plan: &planv0.Plan{}, Workers: 1, RunID: "r", Namespace: "load",
+		Image: "img", Plan: &planv1.Plan{}, Workers: 1, RunID: "r", Namespace: "load",
 		Scenarios: []ScenarioFile{{Name: "s.yaml", Content: []byte("x: 1\n")}},
 		TLSSecret: "pf-tls",
 	})
@@ -361,12 +361,11 @@ func TestRenderShipsSupportFilesWithLayout(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "perf/bin.dat"), []byte{0xff, 0xfe, 0}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	plan := &planv0.Plan{DataSources: []*planv0.DataSource{
-		{Location: "../data/users.csv", Format: "csv"},
-		{Location: "bin.dat", Format: "jsonl"},
-		{Location: "seq", Format: "generator"},
-		{Location: "example.com", Format: "allow"},
-	}}
+	plan := &planv1.Plan{DataSources: []*planv1.DataSource{
+		{Location: "../data/users.csv", Format: planv1.DataFormat_DATA_FORMAT_CSV},
+		{Location: "bin.dat", Format: planv1.DataFormat_DATA_FORMAT_JSONL},
+		{Location: "seq", Format: planv1.DataFormat_DATA_FORMAT_GENERATOR},
+	}, AllowedHosts: []string{"example.com"}}
 	support, err := SupportFiles([]string{base}, []string{base, inc, inc}, plan)
 	if err != nil {
 		t.Fatal(err)
@@ -402,10 +401,10 @@ func TestRenderShipsSupportFilesWithLayout(t *testing.T) {
 		t.Fatalf("scenario arg %s", last)
 	}
 
-	if _, err := SupportFiles([]string{base}, nil, &planv0.Plan{DataSources: []*planv0.DataSource{{Location: "/abs/users.csv", Format: "csv"}}}); err == nil {
+	if _, err := SupportFiles([]string{base}, nil, &planv1.Plan{DataSources: []*planv1.DataSource{{Location: "/abs/users.csv", Format: planv1.DataFormat_DATA_FORMAT_CSV}}}); err == nil {
 		t.Fatal("an absolute data path must be refused")
 	}
-	if _, err := SupportFiles([]string{base}, nil, &planv0.Plan{DataSources: []*planv0.DataSource{{Location: "missing.csv", Format: "csv"}}}); err == nil {
+	if _, err := SupportFiles([]string{base}, nil, &planv1.Plan{DataSources: []*planv1.DataSource{{Location: "missing.csv", Format: planv1.DataFormat_DATA_FORMAT_CSV}}}); err == nil {
 		t.Fatal("a missing data file must be an error")
 	}
 }
@@ -413,7 +412,7 @@ func TestRenderShipsSupportFilesWithLayout(t *testing.T) {
 func TestRenderRefusesOversizedFiles(t *testing.T) {
 	big := bytes.Repeat([]byte("a"), maxConfigMapBytes+1)
 	_, err := Render(RenderInput{
-		Image: "img", Plan: &planv0.Plan{}, RunID: "r",
+		Image: "img", Plan: &planv1.Plan{}, RunID: "r",
 		Scenarios: []ScenarioFile{{Name: "s.yaml", Content: []byte("x: 1\n")}},
 		Files:     []ScenarioFile{{Name: "big.csv", Content: big}},
 	})
@@ -424,7 +423,7 @@ func TestRenderRefusesOversizedFiles(t *testing.T) {
 
 func TestRenderJoinSecret(t *testing.T) {
 	in := RenderInput{
-		Image: "img", Plan: &planv0.Plan{}, RunID: "r",
+		Image: "img", Plan: &planv1.Plan{}, RunID: "r",
 		Scenarios:      []ScenarioFile{{Name: "s.yaml", Content: []byte("x: 1\n")}},
 		JoinSecretName: "my-join",
 	}
@@ -451,7 +450,7 @@ func TestRenderJoinSecret(t *testing.T) {
 // LogFormat reaches the controller and worker containers as --log-format;
 // empty passes nothing, and an unknown format is refused.
 func TestRenderLogFormat(t *testing.T) {
-	plan := &planv0.Plan{Header: &planv0.Header{HardEndUnixNano: int64(time.Minute)}, Scenarios: []*planv0.Scenario{{InFlightCeiling: 2}}}
+	plan := &planv1.Plan{Header: &planv1.Header{HardEndOffsetNano: int64(time.Minute)}, Scenarios: []*planv1.Scenario{{InFlightCeiling: 2}}}
 	files := []ScenarioFile{{Name: "s.yaml", Content: []byte("name: run-1\n")}}
 	in := RenderInput{Image: "img", RunID: "run-1", Workers: 1, Plan: plan, Scenarios: files, InsecurePlaintext: true}
 	argsOf := func(in RenderInput) (ctrl, worker string) {

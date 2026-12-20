@@ -275,11 +275,11 @@ func TestOpLowering(t *testing.T) {
 		t.Fatalf("%v %v", err, diags)
 	}
 	st := plan.Steps[0]
-	if st.FailureClass != 0 || st.TimeoutNano != 2e9 || len(st.CaptureIds) != 2 || st.Kind != "request" {
+	if st.FailureClass != 0 || st.TimeoutNano != 2e9 || len(st.CaptureIndexes) != 2 || st.Kind != "request" {
 		t.Fatalf("step %v", st)
 	}
 	var text strings.Builder
-	for _, seg := range plan.Templates[st.TemplateId].Segments {
+	for _, seg := range plan.Templates[st.TemplateIndex].Segments {
 		text.Write(seg.GetLiteral())
 	}
 	if got := text.String(); !strings.Contains(got, `"method":"PATCH"`) || !strings.Contains(got, `"expect_status":["200","4xx"]`) {

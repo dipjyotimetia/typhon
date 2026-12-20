@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	pfcel "github.com/dipjyotimetia/typhon/internal/cel"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -41,7 +41,7 @@ func fuzzSeeds(tb testing.TB) []string {
 	return out
 }
 
-func compileSource(t *testing.T, src string) (*planv0.Plan, []Diagnostic, error) {
+func compileSource(t *testing.T, src string) (*planv1.Plan, []Diagnostic, error) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "plan.yaml")
 	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
@@ -94,7 +94,7 @@ func FuzzCompileYAML(f *testing.F) {
 
 // reachableSteps walks the compiled plan's control flow from entry the way
 // the interpreter dispatches it and returns every pc it can reach.
-func reachableSteps(plan *planv0.Plan, entry uint32) map[uint32]bool {
+func reachableSteps(plan *planv1.Plan, entry uint32) map[uint32]bool {
 	seen := map[uint32]bool{}
 	q := []uint32{entry}
 	for len(q) > 0 {
@@ -106,13 +106,13 @@ func reachableSteps(plan *planv0.Plan, entry uint32) map[uint32]bool {
 		seen[pc] = true
 		st := plan.GetSteps()[pc]
 		switch st.GetOpcode() {
-		case planv0.Opcode_END:
-		case planv0.Opcode_JUMP:
-			q = append(q, st.GetTargetStep())
-		case planv0.Opcode_JUMP_IF, planv0.Opcode_FORK:
-			q = append(q, st.GetTargetStep(), pc+1)
-		case planv0.Opcode_LOOP:
-			q = append(q, st.GetBodyStart(), st.GetBodyEnd()+1)
+		case planv1.Opcode_OPCODE_END:
+		case planv1.Opcode_OPCODE_JUMP:
+			q = append(q, st.GetTargetStepIndex())
+		case planv1.Opcode_OPCODE_JUMP_IF, planv1.Opcode_OPCODE_FORK:
+			q = append(q, st.GetTargetStepIndex(), pc+1)
+		case planv1.Opcode_OPCODE_LOOP:
+			q = append(q, st.GetBodyStartIndex(), st.GetBodyEndIndex()+1)
 		default:
 			q = append(q, pc+1)
 		}
@@ -140,8 +140,8 @@ func TestScenarioCannotFallIntoNextScenario(t *testing.T) {
 				}
 				return
 			}
-			bStart := plan.GetScenarios()[1].GetEntryStep()
-			for pc := range reachableSteps(plan, plan.GetScenarios()[0].GetEntryStep()) {
+			bStart := plan.GetScenarios()[1].GetEntryStepIndex()
+			for pc := range reachableSteps(plan, plan.GetScenarios()[0].GetEntryStepIndex()) {
 				if pc >= bStart {
 					t.Fatalf("scenario a can run step %d (%v), which belongs to scenario b (entry %d)", pc, plan.GetSteps()[pc].GetOpcode(), bStart)
 				}

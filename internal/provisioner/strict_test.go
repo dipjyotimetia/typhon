@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 const pinned = "ghcr.io/example/typhon@sha256:" + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -19,7 +19,7 @@ func strictInput(id string) RenderInput {
 		RunID:             "demo",
 		ExecutionID:       id,
 		Workers:           2,
-		Plan:              &planv0.Plan{Header: &planv0.Header{Name: "demo", HardEndUnixNano: int64(time.Minute)}, Scenarios: []*planv0.Scenario{{InFlightCeiling: 1}}},
+		Plan:              &planv1.Plan{Header: &planv1.Header{Name: "demo", HardEndOffsetNano: int64(time.Minute)}, Scenarios: []*planv1.Scenario{{InFlightCeiling: 1}}},
 		Scenarios:         []ScenarioFile{{Name: "s.yaml", Content: []byte("name: demo\n")}},
 		EvidenceSize:      "1Gi",
 		InsecurePlaintext: true,
@@ -121,7 +121,7 @@ func TestSupportFilesShipAdapterLock(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	plan := &planv0.Plan{Capabilities: []*planv0.Capability{{Adapter: "http"}, {Adapter: "db", Options: map[string]string{"pf.sidecar.command": `["/opt/pf/sql"]`}}}}
+	plan := &planv1.Plan{Capabilities: []*planv1.Capability{{Adapter: "http"}, {Adapter: "db", Options: map[string]string{"pf.sidecar.command": `["/opt/pf/sql"]`}}}}
 	files, err := SupportFiles([]string{base}, nil, plan)
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +129,7 @@ func TestSupportFilesShipAdapterLock(t *testing.T) {
 	if len(files) != 1 || files[0].Name != lock {
 		t.Fatalf("support files %v, want the lock", files)
 	}
-	if files, _ := SupportFiles([]string{base}, nil, &planv0.Plan{}); len(files) != 0 {
+	if files, _ := SupportFiles([]string{base}, nil, &planv1.Plan{}); len(files) != 0 {
 		t.Fatalf("a plan without sidecars shipped %v", files)
 	}
 }

@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"google.golang.org/grpc"
@@ -29,10 +29,10 @@ import (
 
 const testSecret = "typhon-test-secret-0123456789abcdef"
 
-func testPlan(name string, hard int64, ceilings ...uint32) *planv0.Plan {
-	p := &planv0.Plan{Header: &planv0.Header{Name: name, HardEndUnixNano: hard}}
+func testPlan(name string, hard int64, ceilings ...uint32) *planv1.Plan {
+	p := &planv1.Plan{Header: &planv1.Header{Name: name, HardEndOffsetNano: hard}}
 	for _, c := range ceilings {
-		p.Scenarios = append(p.Scenarios, &planv0.Scenario{InFlightCeiling: c})
+		p.Scenarios = append(p.Scenarios, &planv1.Scenario{InFlightCeiling: c})
 	}
 	return p
 }

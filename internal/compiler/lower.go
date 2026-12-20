@@ -11,17 +11,19 @@ import (
 	"unicode"
 
 	"github.com/dipjyotimetia/typhon/contracts"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	pfcel "github.com/dipjyotimetia/typhon/internal/cel"
 	"github.com/dipjyotimetia/typhon/internal/engine/data"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
+	"github.com/dipjyotimetia/typhon/internal/engine/slo"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 )
 
 type builder struct {
 	// unboundMetric holds metrics that name no step, by index.
 	unboundMetric map[int]*yNode
-	plan          *planv0.Plan
+	plan          *planv1.Plan
 	env           *pfcel.Env
 	diags         []Diagnostic
 	rootFile      string
@@ -54,7 +56,7 @@ type builder struct {
 }
 
 type emitted struct {
-	step        *planv0.Step
+	step        *planv1.Step
 	scenario    string
 	name        string
 	file        string
@@ -102,9 +104,9 @@ func (b *builder) diagf(n *yNode, code, field, format string, args ...any) {
 	})
 }
 
-func build(doc *yNode, env *pfcel.Env, dataRoot string) (*planv0.Plan, []Diagnostic) {
+func build(doc *yNode, env *pfcel.Env, dataRoot string) (*planv1.Plan, []Diagnostic) {
 	b := &builder{
-		plan:        &planv0.Plan{Header: &planv0.Header{ContractVersion: contracts.Version}},
+		plan:        &planv1.Plan{Header: &planv1.Header{ContractVersion: contracts.Version}},
 		env:         env,
 		cardinality: 32,
 		dataRoot:    dataRoot,
@@ -229,7 +231,7 @@ func (b *builder) buildHeader(doc *yNode) {
 		if !ok {
 			b.diagf(n, "PF009", "hardEnd", "hardEnd must be a duration")
 		} else {
-			b.plan.Header.HardEndUnixNano = d
+			b.plan.Header.HardEndOffsetNano = d
 		}
 	}
 	if n := doc.get("labelCardinality"); n != nil {
@@ -267,8 +269,8 @@ func (b *builder) buildCapabilities(doc *yNode) {
 
 // lowerCapability lowers one capabilities entry. A field of the wrong type
 // is reported and left unset.
-func (b *builder) lowerCapability(item *yNode, field string) *planv0.Capability {
-	c := &planv0.Capability{}
+func (b *builder) lowerCapability(item *yNode, field string) *planv1.Capability {
+	c := &planv1.Capability{}
 	if a := item.get("adapter"); a != nil {
 		s, ok := a.str()
 		if !ok {
@@ -359,7 +361,7 @@ func (b *builder) buildScenarios(doc *yNode) {
 }
 
 func (b *builder) buildScenario(item *yNode, field string) {
-	scen := &planv0.Scenario{}
+	scen := &planv1.Scenario{}
 	b.scenarioWorkload(scen, item, field)
 	b.scenarioOverload(scen, item, field)
 	slots := b.scenarioLimits(scen, item, field)
@@ -370,7 +372,7 @@ func (b *builder) buildScenario(item *yNode, field string) {
 	b.names = map[string]int{}
 	b.emitScenarioSteps(item, field, slots)
 	if implicitEnd(item.get("steps")) && len(b.emitted) > begin {
-		idx := b.addStep(&planv0.Step{Opcode: planv0.Opcode_END}, item.get("steps").items[len(item.get("steps").items)-1], field+".steps", "")
+		idx := b.addStep(&planv1.Step{Opcode: planv1.Opcode_OPCODE_END}, item.get("steps").items[len(item.get("steps").items)-1], field+".steps", "")
 		b.emitted[idx].implicit = true
 	}
 	b.vars = nil
@@ -381,7 +383,7 @@ func (b *builder) buildScenario(item *yNode, field string) {
 		if entry < begin || entry >= end {
 			entry = begin
 		}
-		scen.EntryStep = uint32(entry)
+		scen.EntryStepIndex = uint32(entry)
 		b.ranges = append(b.ranges, scenRange{begin: begin, end: end, entry: entry, slots: slots})
 	}
 	b.plan.Scenarios = append(b.plan.Scenarios, scen)
@@ -389,7 +391,7 @@ func (b *builder) buildScenario(item *yNode, field string) {
 
 // scenarioWorkload sets scen's workload model from stages, users or
 // workload, then appends the gracefulStop option.
-func (b *builder) scenarioWorkload(scen *planv0.Scenario, item *yNode, field string) {
+func (b *builder) scenarioWorkload(scen *planv1.Scenario, item *yNode, field string) {
 	if n := item.get("stages"); n != nil {
 		if item.get("workload") != nil {
 			b.diagf(n, "PF016", field+".stages", "set either workload or stages, not both")
@@ -445,17 +447,18 @@ func (b *builder) scenarioWorkload(scen *planv0.Scenario, item *yNode, field str
 }
 
 // scenarioOverload sets scen's overload policy, Drop when none is given.
-func (b *builder) scenarioOverload(scen *planv0.Scenario, item *yNode, field string) {
+func (b *builder) scenarioOverload(scen *planv1.Scenario, item *yNode, field string) {
 	n := item.get("overload")
 	if n == nil {
 		// Without a policy the scheduler would refuse the plan at run
 		// time. Drop is the open-loop default: an arrival that cannot be
 		// admitted is counted as missed, never queued behind the target.
-		scen.OverloadPolicy = "Drop"
+		scen.OverloadPolicy = planv1.OverloadPolicy_OVERLOAD_POLICY_DROP
 		return
 	}
 	s, ok := n.str()
-	if !ok || !validOverload(s) {
+	pol, known := plantoken.ParseOverloadPolicy(s)
+	if !ok || !validOverload(s) || !known {
 		shown := ""
 		if ok {
 			shown = s
@@ -463,12 +466,12 @@ func (b *builder) scenarioOverload(scen *planv0.Scenario, item *yNode, field str
 		b.diagf(n, "PF016", field+".overload", "unknown overload %q", shown)
 		return
 	}
-	scen.OverloadPolicy = s
+	scen.OverloadPolicy = pol
 }
 
 // scenarioLimits sets scen's slot count, in-flight ceiling and phases, and
 // returns the slot count.
-func (b *builder) scenarioLimits(scen *planv0.Scenario, item *yNode, field string) uint32 {
+func (b *builder) scenarioLimits(scen *planv1.Scenario, item *yNode, field string) uint32 {
 	var slots uint32
 	if n := item.get("slots"); n != nil {
 		v, ok := n.uint32()
@@ -536,7 +539,7 @@ func (b *builder) resolveJumpTargets(begin, end int) {
 			continue
 		}
 		if idx, ok := b.names[e.targetName]; ok {
-			e.step.TargetStep = uint32(idx)
+			e.step.TargetStepIndex = uint32(idx)
 		} else {
 			b.diagf(e.targetNode, "PF009", e.targetField, "unknown jump target %q", e.targetName)
 			e.unresolved = true
@@ -581,16 +584,16 @@ func (b *builder) finishSteps() {
 		// so the plan, and its digest, are the same wherever it is compiled
 		// from: a remote worker in another directory, or a pod's mount.
 		file = relToRoot(file, b.rootFile)
-		b.plan.SourceMap = append(b.plan.SourceMap, &planv0.SourceMapEntry{
-			StepId: uint32(i),
-			File:   file,
-			Line:   uint32(line),
-			Column: uint32(col),
+		b.plan.SourceMap = append(b.plan.SourceMap, &planv1.SourceMapEntry{
+			StepIndex: uint32(i),
+			File:      file,
+			Line:      uint32(line),
+			Column:    uint32(col),
 		})
 	}
 }
 
-func (b *builder) addStep(st *planv0.Step, n *yNode, field, name string) int {
+func (b *builder) addStep(st *planv1.Step, n *yNode, field, name string) int {
 	e := emitted{
 		step:     st,
 		scenario: b.curScenario,
@@ -647,10 +650,16 @@ func (b *builder) checkCapture(ruleType, rule string, at *yNode, field string) b
 	return true
 }
 
+// addCapture appends a capture whose type checkCapture accepted, with the
+// jsonpointer alias normalised to json_pointer.
 func (b *builder) addCapture(ruleType, rule string, slot uint32) uint32 {
+	if ruleType == "jsonpointer" {
+		ruleType = "json_pointer"
+	}
+	src, _ := plantoken.ParseCaptureSource(ruleType)
 	id := uint32(len(b.plan.Captures))
-	b.plan.Captures = append(b.plan.Captures, &planv0.Capture{
-		RuleType:   ruleType,
+	b.plan.Captures = append(b.plan.Captures, &planv1.Capture{
+		Source:     src,
 		Rule:       rule,
 		TargetSlot: slot,
 	})
@@ -670,7 +679,7 @@ func (b *builder) measureEveryOp() {
 	for i := range b.emitted {
 		e := &b.emitted[i]
 		st := e.step
-		if st == nil || st.GetOpcode() != planv0.Opcode_OP || st.GetMetricId() != 0 || e.scenario == "" {
+		if st == nil || st.GetOpcode() != planv1.Opcode_OPCODE_OP || plantoken.StepMetricID(st) != 0 || e.scenario == "" {
 			continue
 		}
 		name := e.name
@@ -686,8 +695,8 @@ func (b *builder) measureEveryOp() {
 			}
 		}
 		taken[[2]string{e.scenario, name}] = true
-		b.plan.Metrics = append(b.plan.Metrics, &planv0.MetricDef{Scenario: e.scenario, Step: name, Measure: "latency_nano"})
-		st.MetricId = uint32(len(b.plan.Metrics))
+		b.plan.Metrics = append(b.plan.Metrics, &planv1.MetricDef{Scenario: e.scenario, Step: name, Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY})
+		plantoken.SetStepMetricID(st, uint32(len(b.plan.Metrics)))
 	}
 }
 
@@ -709,13 +718,13 @@ func generatedStepName(line int, kind string) string {
 	return sb.String()
 }
 
-func labelCombinations(metrics []*planv0.MetricDef) int {
+func labelCombinations(metrics []*planv1.MetricDef) int {
 	seen := map[string]struct{}{}
 	for _, m := range metrics {
 		if m == nil {
 			continue
 		}
-		key := m.GetScenario() + "\x00" + m.GetStep() + "\x00" + m.GetMeasure()
+		key := m.GetScenario() + "\x00" + m.GetStep() + "\x00" + plantoken.MeasureToken(m.GetMeasure())
 		seen[key] = struct{}{}
 	}
 	return len(seen)
@@ -738,9 +747,9 @@ func (b *builder) adapterID(name string, at *yNode, field string) (uint32, bool)
 		if len(b.plan.Capabilities) == 0 {
 			// With no capabilities, op: http resolves to adapter 0; keep
 			// that true once capabilities exist.
-			b.plan.Capabilities = append(b.plan.Capabilities, &planv0.Capability{Adapter: "http"})
+			b.plan.Capabilities = append(b.plan.Capabilities, &planv1.Capability{Adapter: "http"})
 		}
-		b.plan.Capabilities = append(b.plan.Capabilities, &planv0.Capability{Adapter: name})
+		b.plan.Capabilities = append(b.plan.Capabilities, &planv1.Capability{Adapter: name})
 		return uint32(len(b.plan.Capabilities) - 1), true
 	}
 	b.diagf(at, "PF009", field, "unknown adapter %q%s", name, movedHint(name))
@@ -811,21 +820,21 @@ func (b *builder) emitStep(n *yNode, field string, slots uint32) {
 	case "fork":
 		b.emitFork(val, vfield, name)
 	case "join":
-		b.emitFlag(val, vfield, name, planv0.Opcode_JOIN, "join")
+		b.emitFlag(val, vfield, name, planv1.Opcode_OPCODE_JOIN, "join")
 	case "txnBegin":
-		b.emitFlag(val, vfield, name, planv0.Opcode_TXN_BEGIN, "txnBegin")
+		b.emitFlag(val, vfield, name, planv1.Opcode_OPCODE_TXN_BEGIN, "txnBegin")
 	case "txnEnd":
-		b.emitFlag(val, vfield, name, planv0.Opcode_TXN_END, "txnEnd")
+		b.emitFlag(val, vfield, name, planv1.Opcode_OPCODE_TXN_END, "txnEnd")
 	case "streamOpen":
-		b.emitStream(val, vfield, name, planv0.Opcode_STREAM_OPEN, false)
+		b.emitStream(val, vfield, name, planv1.Opcode_OPCODE_STREAM_OPEN, false)
 	case "streamSend":
-		b.emitStream(val, vfield, name, planv0.Opcode_STREAM_SEND, false)
+		b.emitStream(val, vfield, name, planv1.Opcode_OPCODE_STREAM_SEND, false)
 	case "streamRecv":
-		b.emitStream(val, vfield, name, planv0.Opcode_STREAM_RECV, true)
+		b.emitStream(val, vfield, name, planv1.Opcode_OPCODE_STREAM_RECV, true)
 	case "streamClose":
-		b.emitStream(val, vfield, name, planv0.Opcode_STREAM_CLOSE, false)
+		b.emitStream(val, vfield, name, planv1.Opcode_OPCODE_STREAM_CLOSE, false)
 	case "end":
-		b.emitFlag(val, vfield, name, planv0.Opcode_END, "end")
+		b.emitFlag(val, vfield, name, planv1.Opcode_OPCODE_END, "end")
 	case "if":
 		b.emitIf(n, field, name, slots)
 	default:
@@ -901,7 +910,7 @@ func (b *builder) emitOp(n *yNode, field, name string, slots uint32) {
 	if !okID {
 		return
 	}
-	st := &planv0.Step{Opcode: planv0.Opcode_OP, AdapterId: adapter, FailureClass: b.opFailureClass(n.get("onError"), field)}
+	st := &planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, CapabilityIndex: adapter, FailureClass: b.opFailureClass(n.get("onError"), field)}
 	b.checkSidecarOp(opName, n.get("kind"), n, field)
 	if k := n.get("kind"); k != nil {
 		s, ok := k.str()
@@ -931,11 +940,11 @@ func (b *builder) emitOp(n *yNode, field, name string, slots uint32) {
 	b.checkParamFields(n, opName, field)
 	if n.get("method") != nil || n.get("headers") != nil || n.get("body") != nil || n.get("expectStatus") != nil || n.get("payload") != nil ||
 		n.get("query") != nil || n.get("form") != nil || n.get("json") != nil || n.get("multipart") != nil {
-		st.TemplateId = b.requestTemplate(n, url, slots, urlNode, field)
+		st.TemplateIndex = b.requestTemplate(n, url, slots, urlNode, field)
 	} else {
 		// A bare URL keeps its original one-template form, so plans that
 		// set no headers or body keep their digest.
-		st.TemplateId = b.splitTemplate(url, slots, urlNode, field+".url")
+		st.TemplateIndex = b.splitTemplate(url, slots, urlNode, field+".url")
 	}
 	if t := n.get("timeout"); t != nil && t.kind != yNull {
 		d, ok := durationNanos(t)
@@ -946,7 +955,7 @@ func (b *builder) emitOp(n *yNode, field, name string, slots uint32) {
 		}
 	}
 	if c := n.get("captures"); c != nil {
-		st.CaptureIds = append(st.CaptureIds, b.opCaptures(c, field, slots)...)
+		st.CaptureIndexes = append(st.CaptureIndexes, b.opCaptures(c, field, slots)...)
 	}
 	b.addStep(st, n, field+".op", name)
 }
@@ -1149,14 +1158,14 @@ func (b *builder) emitSet(n *yNode, field, name string, slots uint32) {
 		slot = s
 	}
 	b.checkSlot(slot, slots, sn, field+".slot")
-	st := &planv0.Step{Opcode: planv0.Opcode_SET, HandleSlot: slot}
+	st := &planv1.Step{Opcode: planv1.Opcode_OPCODE_SET, HandleSlot: slot}
 	if vn != nil {
 		text, ok := literalText(vn)
 		if !ok {
 			b.diagf(vn, "PF009", field+".value", "set value must be a scalar")
 			return
 		}
-		st.TemplateId = b.addLiteralTemplate(text)
+		st.TemplateIndex = b.addLiteralTemplate(text)
 	} else {
 		s, ok := en.str()
 		if !ok {
@@ -1164,7 +1173,7 @@ func (b *builder) emitSet(n *yNode, field, name string, slots uint32) {
 			return
 		}
 		if id, ok := b.compileExpr(s, slots, en, field+".expr"); ok {
-			st.ExprId = id
+			plantoken.SetStepExprID(st, id)
 		}
 	}
 	b.addStep(st, n, field, name)
@@ -1176,13 +1185,13 @@ func (b *builder) emitAssert(n *yNode, field, name string, slots uint32) {
 		b.diagf(n, "PF009", field, "assert must be a string expression")
 		return
 	}
-	st := &planv0.Step{Opcode: planv0.Opcode_ASSERT}
+	st := &planv1.Step{Opcode: planv1.Opcode_OPCODE_ASSERT}
 	if name != "" {
 		// Names the step in the run's failure breakdown.
 		st.Kind = "assert:" + name
 	}
 	if id, ok := b.compileExpr(s, slots, n, field); ok {
-		st.ExprId = id
+		plantoken.SetStepExprID(st, id)
 	}
 	b.addStep(st, n, field, name)
 }
@@ -1205,7 +1214,7 @@ func (b *builder) emitPause(n *yNode, field, name string) {
 				b.diagf(n, "PF009", field, "pause range %q must be MIN-MAX durations with MIN <= MAX, such as 1s-3s", s)
 				return
 			}
-			st := &planv0.Step{Opcode: planv0.Opcode_PAUSE, TimeoutNano: a.Nanoseconds()}
+			st := &planv1.Step{Opcode: planv1.Opcode_OPCODE_PAUSE, TimeoutNano: a.Nanoseconds()}
 			if z > a {
 				st.Kind = pauseRangeKind(z)
 			}
@@ -1218,7 +1227,7 @@ func (b *builder) emitPause(n *yNode, field, name string) {
 		b.diagf(n, "PF009", field, "pause must be a duration such as 1s, or a range such as 1s-3s")
 		return
 	}
-	b.addStep(&planv0.Step{Opcode: planv0.Opcode_PAUSE, TimeoutNano: d}, n, field, name)
+	b.addStep(&planv1.Step{Opcode: planv1.Opcode_OPCODE_PAUSE, TimeoutNano: d}, n, field, name)
 }
 
 func (b *builder) emitJump(n *yNode, field, name string) {
@@ -1227,7 +1236,7 @@ func (b *builder) emitJump(n *yNode, field, name string) {
 		b.diagf(n, "PF009", field, "jump target must be a string")
 		return
 	}
-	idx := b.addStep(&planv0.Step{Opcode: planv0.Opcode_JUMP}, n, field, name)
+	idx := b.addStep(&planv1.Step{Opcode: planv1.Opcode_OPCODE_JUMP}, n, field, name)
 	b.emitted[idx].targetName = s
 	b.emitted[idx].targetField = field
 	b.emitted[idx].targetNode = n
@@ -1263,9 +1272,9 @@ func (b *builder) emitJumpIf(n *yNode, field, name string, slots uint32) {
 		b.diagf(tn, "PF009", field+".target", "jumpIf target must be a string")
 		return
 	}
-	st := &planv0.Step{Opcode: planv0.Opcode_JUMP_IF}
+	st := &planv1.Step{Opcode: planv1.Opcode_OPCODE_JUMP_IF}
 	if id, ok := b.compileExpr(es, slots, en, field+".expr"); ok {
-		st.ExprId = id
+		plantoken.SetStepExprID(st, id)
 	}
 	idx := b.addStep(st, n, field, name)
 	b.emitted[idx].targetName = ts
@@ -1290,7 +1299,7 @@ func (b *builder) emitLoop(n *yNode, field, name string, slots uint32) {
 	} else {
 		b.diagf(cn, "PF003", field+".count", "loop count must be a positive integer")
 	}
-	st := &planv0.Step{Opcode: planv0.Opcode_LOOP, LoopBound: bound}
+	st := &planv1.Step{Opcode: planv1.Opcode_OPCODE_LOOP, LoopBound: bound}
 	loopIdx := b.addStep(st, n, field, name)
 	bodyStart := len(b.emitted)
 	if sn := n.get("steps"); sn != nil && sn.kind != yNull {
@@ -1302,10 +1311,10 @@ func (b *builder) emitLoop(n *yNode, field, name string, slots uint32) {
 			}
 		}
 	}
-	jump := &planv0.Step{Opcode: planv0.Opcode_JUMP, TargetStep: uint32(loopIdx)}
+	jump := &planv1.Step{Opcode: planv1.Opcode_OPCODE_JUMP, TargetStepIndex: uint32(loopIdx)}
 	jumpIdx := b.addStep(jump, n, field, "")
-	b.emitted[loopIdx].step.BodyStart = uint32(bodyStart)
-	b.emitted[loopIdx].step.BodyEnd = uint32(jumpIdx)
+	b.emitted[loopIdx].step.BodyStartIndex = uint32(bodyStart)
+	b.emitted[loopIdx].step.BodyEndIndex = uint32(jumpIdx)
 }
 
 func (b *builder) emitAwaitReg(n *yNode, field, name string, slots uint32) {
@@ -1333,7 +1342,7 @@ func (b *builder) emitAwaitReg(n *yNode, field, name string, slots uint32) {
 		return
 	}
 	b.checkSlot(slot, slots, sn, field+".slot")
-	st := &planv0.Step{Opcode: planv0.Opcode_AWAIT_REG, HandleSlot: slot}
+	st := &planv1.Step{Opcode: planv1.Opcode_OPCODE_AWAIT_REG, HandleSlot: slot}
 	if kn != nil {
 		s, ok := kn.str()
 		if !ok {
@@ -1348,7 +1357,7 @@ func (b *builder) emitAwaitReg(n *yNode, field, name string, slots uint32) {
 			return
 		}
 		if id, ok := b.compileExpr(s, slots, en, field+".expr"); ok {
-			st.KeyExprId = id
+			plantoken.SetStepKeyExprID(st, id)
 		}
 	}
 	b.addStep(st, n, field, name)
@@ -1374,7 +1383,7 @@ func (b *builder) emitAwait(n *yNode, field, name string, slots uint32) {
 		return
 	}
 	b.checkSlot(slot, slots, sn, field+".slot")
-	st := &planv0.Step{Opcode: planv0.Opcode_AWAIT, HandleSlot: slot}
+	st := &planv1.Step{Opcode: planv1.Opcode_OPCODE_AWAIT, HandleSlot: slot}
 	tn := n.get("timeout")
 	if tn == nil || tn.kind == yNull {
 		b.diagf(n, "PF004", field+".timeout", "await requires a timeout")
@@ -1416,7 +1425,7 @@ func (b *builder) emitBind(n *yNode, field, name string, slots uint32) {
 		return
 	}
 	id := b.addCapture(ts, rs, slot)
-	b.addStep(&planv0.Step{Opcode: planv0.Opcode_BIND, CaptureIds: []uint32{id}}, n, field, name)
+	b.addStep(&planv1.Step{Opcode: planv1.Opcode_OPCODE_BIND, CaptureIndexes: []uint32{id}}, n, field, name)
 }
 
 func (b *builder) emitFork(n *yNode, field, name string) {
@@ -1438,7 +1447,7 @@ func (b *builder) emitFork(n *yNode, field, name string) {
 		b.diagf(en, "PF009", field+".entry", "fork entry must be a string")
 		return
 	}
-	st := &planv0.Step{Opcode: planv0.Opcode_FORK}
+	st := &planv1.Step{Opcode: planv1.Opcode_OPCODE_FORK}
 	if pn := n.get("policy"); pn != nil {
 		ps, ok := pn.str()
 		if !ok {
@@ -1446,9 +1455,9 @@ func (b *builder) emitFork(n *yNode, field, name string) {
 		} else {
 			switch ps {
 			case "wait":
-				st.JoinPolicy = 0
+				st.FailOnBranchFailure = false
 			case "abort":
-				st.JoinPolicy = 1
+				st.FailOnBranchFailure = true
 			default:
 				b.diagf(pn, "PF009", field+".policy", "unknown fork policy %q", ps)
 			}
@@ -1460,15 +1469,15 @@ func (b *builder) emitFork(n *yNode, field, name string) {
 	b.emitted[idx].targetNode = en
 }
 
-func (b *builder) emitFlag(n *yNode, field, name string, op planv0.Opcode, what string) {
+func (b *builder) emitFlag(n *yNode, field, name string, op planv1.Opcode, what string) {
 	if n == nil || n.kind != yBool || !n.boolV {
 		b.diagf(n, "PF009", field, "%s must be true", what)
 		return
 	}
-	b.addStep(&planv0.Step{Opcode: op}, n, field, name)
+	b.addStep(&planv1.Step{Opcode: op}, n, field, name)
 }
 
-func (b *builder) emitStream(n *yNode, field, name string, op planv0.Opcode, needTimeout bool) {
+func (b *builder) emitStream(n *yNode, field, name string, op planv1.Opcode, needTimeout bool) {
 	if n == nil || n.kind != yMap {
 		b.diagf(n, "PF009", field, "stream step must be a mapping")
 		return
@@ -1481,7 +1490,7 @@ func (b *builder) emitStream(n *yNode, field, name string, op planv0.Opcode, nee
 		b.diagf(n.vals[k], "PF009", field+"."+k, "unknown field %q", k)
 		return
 	}
-	st := &planv0.Step{Opcode: op}
+	st := &planv1.Step{Opcode: op}
 	if kn := n.get("kind"); kn != nil {
 		s, ok := kn.str()
 		if !ok {
@@ -1562,19 +1571,21 @@ func (b *builder) buildMetrics(doc *yNode) {
 			continue
 		}
 		b.unknownKeys(item, field, allowed)
-		m := &planv0.MetricDef{}
+		m := &planv1.MetricDef{}
+		var measure string
 		if !b.takeString(item, "scenario", field, &m.Scenario) ||
 			!b.takeString(item, "step", field, &m.Step) ||
-			!b.takeString(item, "measure", field, &m.Measure) {
+			!b.takeString(item, "measure", field, &measure) {
 			continue
 		}
-		if m.Measure == "" {
-			m.Measure = "latency_nano"
+		if measure == "" {
+			measure = "latency_nano"
 		}
-		if !knownMeasure(m.Measure) {
-			b.diagf(item.get("measure"), "PF009", field+".measure", "unknown measure %q (want %s)", m.Measure, strings.Join(Measures, ", "))
+		if !knownMeasure(measure) {
+			b.diagf(item.get("measure"), "PF009", field+".measure", "unknown measure %q (want %s)", measure, strings.Join(Measures, ", "))
 			continue
 		}
+		m.Measure, _ = plantoken.ParseMeasure(measure)
 		if _, ok := b.stepByName[[2]string{m.Scenario, m.Step}]; !ok {
 			// Kept, so metric indexes stay put; a threshold on it is refused.
 			if b.unboundMetric == nil {
@@ -1583,13 +1594,12 @@ func (b *builder) buildMetrics(doc *yNode) {
 			b.unboundMetric[len(b.plan.Metrics)] = item
 		}
 		b.plan.Metrics = append(b.plan.Metrics, m)
-		// Bind the metric to the step it names. Step.metric_id is 1-based so
-		// that 0 keeps meaning "no metric". The first metric naming a step
-		// wins; the runtime records into every metric with the same
+		// Bind the metric to the step it names. The first metric naming a
+		// step wins; the runtime records into every metric with the same
 		// scenario and step.
 		if idx, ok := b.stepByName[[2]string{m.Scenario, m.Step}]; ok && idx < len(b.emitted) {
-			if st := b.emitted[idx].step; st != nil && st.MetricId == 0 {
-				st.MetricId = uint32(len(b.plan.Metrics))
+			if st := b.emitted[idx].step; st != nil && plantoken.StepMetricID(st) == 0 {
+				plantoken.SetStepMetricID(st, uint32(len(b.plan.Metrics)))
 			}
 		}
 	}
@@ -1648,34 +1658,40 @@ func (b *builder) buildThresholds(doc *yNode) {
 
 // lowerThreshold lowers one thresholds entry. ok is false when the entry
 // was reported and should be skipped.
-func (b *builder) lowerThreshold(item *yNode, field string, nMetrics uint64) (*planv0.Threshold, bool) {
-	th := &planv0.Threshold{}
+func (b *builder) lowerThreshold(item *yNode, field string, nMetrics uint64) (*planv1.Threshold, bool) {
+	th := &planv1.Threshold{}
 	id, ok := b.thresholdMetric(item, field, nMetrics)
 	if !ok {
 		return nil, false
 	}
-	th.MetricId = id
-	if !b.takeString(item, "statistic", field, &th.Statistic) ||
-		!b.takeString(item, "comparison", field, &th.Comparison) ||
+	th.MetricIndex = id
+	var stat, cmp string
+	if !b.takeString(item, "statistic", field, &stat) ||
+		!b.takeString(item, "comparison", field, &cmp) ||
 		!b.takeString(item, "window", field, &th.Window) {
 		return nil, false
 	}
-	if !verdict.KnownStatistic(th.Statistic) {
-		b.diagf(item.get("statistic"), "PF009", field+".statistic", "unknown statistic %q (want %s)", th.Statistic, strings.Join(verdict.Statistics, ", "))
+	if !verdict.KnownStatistic(stat) {
+		b.diagf(item.get("statistic"), "PF009", field+".statistic", "unknown statistic %q (want %s)", stat, strings.Join(verdict.Statistics, ", "))
 		return nil, false
 	}
-	if !b.checkThresholdStatistic(item, field, th.MetricId, th.Statistic) {
+	if !b.checkThresholdStatistic(item, field, th.MetricIndex, stat) {
 		return nil, false
 	}
-	if !verdict.KnownComparison(th.Comparison) {
-		b.diagf(item.get("comparison"), "PF009", field+".comparison", "unknown comparison %q (want lte, lt, gte or gt)", th.Comparison)
+	if !verdict.KnownComparison(cmp) {
+		b.diagf(item.get("comparison"), "PF009", field+".comparison", "unknown comparison %q (want lte, lt, gte or gt)", cmp)
 		return nil, false
 	}
+	if !setThresholdStatistic(th, stat) {
+		b.diagf(item.get("statistic"), "PF009", field+".statistic", "unknown statistic %q (want %s)", stat, strings.Join(verdict.Statistics, ", "))
+		return nil, false
+	}
+	th.Comparison, _ = plantoken.ParseComparison(canonicalComparison(cmp))
 	if _, err := verdict.ParseWindow(th.Window); err != nil {
 		b.diagf(item.get("window"), "PF009", field+".window", "%v", err)
 		return nil, false
 	}
-	limit, ok := b.thresholdLimit(item, field, th.Statistic)
+	limit, ok := b.thresholdLimit(item, field, stat)
 	if !ok {
 		return nil, false
 	}
@@ -1701,6 +1717,35 @@ func (b *builder) lowerThreshold(item *yNode, field string, nMetrics uint64) (*p
 		th.AbortGraceNano = d.Nanoseconds()
 	}
 	return th, true
+}
+
+// setThresholdStatistic stores stat, a statistic verdict.KnownStatistic
+// accepted, in th: an SLO encoding in th.Slo, any other token as its
+// Statistic value. It reports false for a token with no value.
+func setThresholdStatistic(th *planv1.Threshold, stat string) bool {
+	if slo.IsStatistic(stat) {
+		th.Slo = stat
+		return true
+	}
+	v, ok := plantoken.ParseStatistic(stat)
+	th.Statistic = v
+	return ok && v != planv1.Statistic_STATISTIC_UNSPECIFIED
+}
+
+// canonicalComparison maps the <=, <, >= and > aliases to lte, lt, gte and
+// gt; the plan stores only the canonical tokens.
+func canonicalComparison(cmp string) string {
+	switch cmp {
+	case "<=":
+		return "lte"
+	case "<":
+		return "lt"
+	case ">=":
+		return "gte"
+	case ">":
+		return "gt"
+	}
+	return cmp
 }
 
 // thresholdMetric resolves a threshold's metric: an index into the plan's
@@ -1881,27 +1926,36 @@ func (b *builder) buildDataSources(doc *yNode) {
 			continue
 		}
 		b.unknownKeys(item, field, allowed)
-		ds := &planv0.DataSource{}
+		ds := &planv1.DataSource{}
+		var format, selection, partition string
 		if !b.takeString(item, "location", field, &ds.Location) ||
-			!b.takeString(item, "format", field, &ds.Format) ||
-			!b.takeString(item, "selection", field, &ds.SelectionMode) ||
-			!b.takeString(item, "partition", field, &ds.PartitionRule) {
+			!b.takeString(item, "format", field, &format) ||
+			!b.takeString(item, "selection", field, &selection) ||
+			!b.takeString(item, "partition", field, &partition) {
 			continue
 		}
-		if !oneOf(ds.Format, dataFormats...) {
-			b.diagf(item.get("format"), "PF009", field+".format", "unknown format %q (want %s)", ds.Format, strings.Join(dataFormats, ", "))
+		if !oneOf(format, dataFormats...) {
+			b.diagf(item.get("format"), "PF009", field+".format", "unknown format %q (want %s)", format, strings.Join(dataFormats, ", "))
 			continue
 		}
-		if ds.SelectionMode != "" && !oneOf(ds.SelectionMode, dataModes...) {
-			b.diagf(item.get("selection"), "PF009", field+".selection", "unknown selection %q (want %s)", ds.SelectionMode, strings.Join(dataModes, ", "))
+		if selection != "" && !oneOf(selection, dataModes...) {
+			b.diagf(item.get("selection"), "PF009", field+".selection", "unknown selection %q (want %s)", selection, strings.Join(dataModes, ", "))
 			continue
 		}
-		if ds.PartitionRule != "" && !oneOf(ds.PartitionRule, data.Partitions...) {
-			b.diagf(item.get("partition"), "PF009", field+".partition", "unknown partition %q (want %s)", ds.PartitionRule, strings.Join(data.Partitions, ", "))
+		if partition != "" && !oneOf(partition, data.Partitions...) {
+			b.diagf(item.get("partition"), "PF009", field+".partition", "unknown partition %q (want %s)", partition, strings.Join(data.Partitions, ", "))
 			continue
 		}
-		if ds.SelectionMode == "unique" && (ds.PartitionRule == "none" || ds.PartitionRule == "shared") {
-			b.diagf(item.get("partition"), "PF009", field+".partition", "selection unique cannot use partition %s: every shard would send every row", ds.PartitionRule)
+		if selection == "unique" && (partition == "none" || partition == "shared") {
+			b.diagf(item.get("partition"), "PF009", field+".partition", "selection unique cannot use partition %s: every shard would send every row", partition)
+			continue
+		}
+		var fok, sok, pok bool
+		ds.Format, fok = plantoken.ParseDataFormat(format)
+		ds.SelectionMode, sok = plantoken.ParseSelectionMode(selection)
+		ds.PartitionRule, pok = plantoken.ParsePartitionRule(partition)
+		if !fok || !sok || !pok {
+			b.diagf(item, "PF009", field, "data source has a format, selection or partition with no plan value")
 			continue
 		}
 		b.plan.DataSources = append(b.plan.DataSources, ds)
@@ -1970,8 +2024,8 @@ func (b *builder) buildHooks(doc *yNode) {
 	}
 	allowed := map[string]bool{"setup": true, "teardown": true, "sessionInit": true}
 	b.unknownKeys(n, "hooks", allowed)
-	b.appendHook(n, "setup", "setup")
-	b.appendHook(n, "teardown", "teardown")
+	b.appendHook(n, "setup", planv1.HookPhase_HOOK_PHASE_SETUP)
+	b.appendHook(n, "teardown", planv1.HookPhase_HOOK_PHASE_TEARDOWN)
 	if si := n.get("sessionInit"); si != nil {
 		// A shell command per journey would dominate the timing it is meant
 		// to prepare; per-journey setup belongs in steps.
@@ -1979,7 +2033,7 @@ func (b *builder) buildHooks(doc *yNode) {
 	}
 }
 
-func (b *builder) appendHook(hooks *yNode, key, mode string) {
+func (b *builder) appendHook(hooks *yNode, key string, phase planv1.HookPhase) {
 	n := hooks.get(key)
 	if n == nil {
 		return
@@ -1995,11 +2049,7 @@ func (b *builder) appendHook(hooks *yNode, key, mode string) {
 			b.diagf(item, "PF009", fmt.Sprintf("%s[%d]", field, i), "hook command must be a string")
 			continue
 		}
-		b.plan.DataSources = append(b.plan.DataSources, &planv0.DataSource{
-			Location:      mode + ":" + s,
-			Format:        "hook",
-			SelectionMode: mode,
-		})
+		b.plan.Hooks = append(b.plan.Hooks, &planv1.Hook{Phase: phase, Command: s})
 	}
 }
 
@@ -2018,10 +2068,7 @@ func (b *builder) buildAllowHosts(doc *yNode) {
 			b.diagf(item, "PF009", fmt.Sprintf("allowHosts[%d]", i), "host must be a string")
 			continue
 		}
-		b.plan.DataSources = append(b.plan.DataSources, &planv0.DataSource{
-			Location: s,
-			Format:   "allow",
-		})
+		b.plan.AllowedHosts = append(b.plan.AllowedHosts, s)
 	}
 }
 
@@ -2221,7 +2268,7 @@ func (b *builder) usersCountWorkload(n *yNode, field, think string) (string, boo
 // method, headers or a body. Every string may hold {{slot}} substitutions;
 // the slot values are JSON-escaped when rendered.
 func (b *builder) requestTemplate(n *yNode, url string, slots uint32, urlNode *yNode, field string) uint32 {
-	var segs []*planv0.TemplateSegment
+	var segs []*planv1.TemplateSegment
 	add := func(s string) { segs = append(segs, literalSegment(s)) }
 	str := func(raw string, at *yNode, f string) {
 		add(`"`)
@@ -2293,7 +2340,7 @@ func (b *builder) requestTemplate(n *yNode, url string, slots uint32, urlNode *y
 	segs = append(segs, b.payloadSegments(n.get("payload"), slots, field+".payload")...)
 	add("}")
 	id := uint32(len(b.plan.Templates))
-	b.plan.Templates = append(b.plan.Templates, &planv0.Template{Segments: mergeLiterals(segs)})
+	b.plan.Templates = append(b.plan.Templates, &planv1.Template{Segments: mergeLiterals(segs)})
 	return id
 }
 
@@ -2342,11 +2389,11 @@ func validStatusSpec(s string) bool {
 }
 
 // mergeLiterals joins adjacent literal segments.
-func mergeLiterals(segs []*planv0.TemplateSegment) []*planv0.TemplateSegment {
+func mergeLiterals(segs []*planv1.TemplateSegment) []*planv1.TemplateSegment {
 	out := segs[:0:0]
 	for _, s := range segs {
-		if l, ok := s.GetPart().(*planv0.TemplateSegment_Literal); ok && len(out) > 0 {
-			if prev, ok := out[len(out)-1].GetPart().(*planv0.TemplateSegment_Literal); ok {
+		if l, ok := s.GetPart().(*planv1.TemplateSegment_Literal); ok && len(out) > 0 {
+			if prev, ok := out[len(out)-1].GetPart().(*planv1.TemplateSegment_Literal); ok {
 				joined := append(append([]byte(nil), prev.Literal...), l.Literal...)
 				out[len(out)-1] = literalSegment(string(joined))
 				continue

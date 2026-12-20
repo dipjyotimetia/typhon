@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 // The Host's /metrics names every team's runs, so it needs the admin token
@@ -65,7 +65,7 @@ func TestHostMetricsAndRunPagesNeedATokenOfTheirOwn(t *testing.T) {
 // by where the controller staged them.
 func TestHostPlanErrorsHideTheStateDir(t *testing.T) {
 	th := newTestHost(t, func(o *HostOptions) {
-		o.Compile = func(_ string, scenarios []string, _ bool) (*planv0.Plan, []byte, error) {
+		o.Compile = func(_ string, scenarios []string, _ bool) (*planv1.Plan, []byte, error) {
 			return nil, nil, fmt.Errorf("compiler: %s:3:1: bad step", scenarios[0])
 		}
 	})

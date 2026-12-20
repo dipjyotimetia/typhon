@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/extadapter"
 )
 
@@ -50,8 +50,8 @@ func TestSidecarAdapterLowers(t *testing.T) {
 	}
 	var ids []uint32
 	for _, st := range plan.GetSteps() {
-		if st.GetOpcode() == planv0.Opcode_OP {
-			ids = append(ids, st.GetAdapterId())
+		if st.GetOpcode() == planv1.Opcode_OPCODE_OP {
+			ids = append(ids, st.GetCapabilityIndex())
 		}
 	}
 	if len(ids) != 2 || ids[0] != 0 || ids[1] != 1 {

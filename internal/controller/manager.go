@@ -24,14 +24,15 @@ import (
 	"unicode"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 	"github.com/dipjyotimetia/typhon/internal/logging"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -387,7 +388,7 @@ type Manager struct {
 	// executions use their execution id for both.
 	evidenceID string
 	phase      Phase
-	plan       *planv0.Plan
+	plan       *planv1.Plan
 	digest     []byte
 	openedAt   time.Time
 	// startAt is the scheduled start instant sent to workers. The hard end
@@ -633,7 +634,7 @@ func New(opts Options) *Manager {
 // Open stores the plan and moves created to validated.
 // An empty header digest is stamped with canonical.Digest. A mismatch returns
 // an error and leaves the phase unchanged. Limits are checked before validation.
-func (m *Manager) Open(id Identity, plan *planv0.Plan) error {
+func (m *Manager) Open(id Identity, plan *planv1.Plan) error {
 	if err := Authorize(id, ActionOpen); err != nil {
 		return err
 	}
@@ -773,12 +774,12 @@ func (m *Manager) Open(id Identity, plan *planv0.Plan) error {
 		}
 	}
 	if plan.Header == nil {
-		plan.Header = &planv0.Header{}
+		plan.Header = &planv1.Header{}
 	}
 	if len(plan.Header.ContentDigest) == 0 {
 		plan.Header.ContentDigest = append([]byte(nil), sum[:]...)
 	}
-	cloned, ok := proto.Clone(plan).(*planv0.Plan)
+	cloned, ok := proto.Clone(plan).(*planv1.Plan)
 	if !ok || cloned == nil {
 		return fmt.Errorf("controller: clone plan")
 	}
@@ -1685,9 +1686,9 @@ func transitionError(from, to Phase) error {
 
 // PlanRunID is the run id the controller and workers derive from plan: its
 // header name, or "run". A join token's subject must equal it.
-func PlanRunID(plan *planv0.Plan) string { return planRunID(plan) }
+func PlanRunID(plan *planv1.Plan) string { return planRunID(plan) }
 
-func planRunID(plan *planv0.Plan) string {
+func planRunID(plan *planv1.Plan) string {
 	if n := plan.GetHeader().GetName(); n != "" {
 		return n
 	}
@@ -1769,12 +1770,14 @@ func (m *Manager) EvidenceID() string {
 	return m.evidenceID
 }
 
-// hardEndDuration reads Header.HardEndUnixNano as a duration when it is at
-// least one second. Smaller, zero, and negative values use 30s.
-func hardEndDuration(plan *planv0.Plan) time.Duration {
-	n := plan.GetHeader().GetHardEndUnixNano()
-	if n >= minHardEndNanos {
-		return time.Duration(n)
+// hardEndDuration reads the plan's hard end offset as a duration when it
+// is at least one second. Smaller, zero, and negative values use 30s. A
+// plan with an absolute deadline never gets here: Open and precheckPlan
+// refuse it.
+func hardEndDuration(plan *planv1.Plan) time.Duration {
+	n, _ := plantoken.HardEnd(plan)
+	if int64(n) >= minHardEndNanos {
+		return n
 	}
 	return defaultHardEnd
 }

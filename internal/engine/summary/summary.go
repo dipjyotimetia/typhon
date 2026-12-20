@@ -27,8 +27,8 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/report/phases"
 	"github.com/dipjyotimetia/typhon/internal/engine/report/reasons"
 	"github.com/dipjyotimetia/typhon/internal/engine/slo"
@@ -798,7 +798,7 @@ func uncoveredFailures(dir string, failed uint64) uint64 {
 	if err != nil {
 		return failed
 	}
-	var plan planv0.Plan
+	var plan planv1.Plan
 	if proto.Unmarshal(raw, &plan) != nil {
 		return failed
 	}

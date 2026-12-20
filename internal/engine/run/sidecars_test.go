@@ -15,7 +15,7 @@ import (
 
 	"github.com/dipjyotimetia/typhon/contracts"
 	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 	"github.com/dipjyotimetia/typhon/internal/extadapter"
 	"github.com/dipjyotimetia/typhon/pkg/adaptersdk"
@@ -78,7 +78,7 @@ func serveSidecar(t *testing.T, h adaptersdk.Handler) string {
 	return sock
 }
 
-func compileIn(t *testing.T, dir, src string) *planv0.Plan {
+func compileIn(t *testing.T, dir, src string) *planv1.Plan {
 	t.Helper()
 	p := filepath.Join(dir, "plan.yaml")
 	if err := os.WriteFile(p, []byte(src), 0o644); err != nil {

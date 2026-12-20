@@ -1,1 +1,1 @@
-{"header":{"contractVersion":"0.1.0","name":"pad_27","seed":"927"},"steps":[{"opcode":"AWAIT_REG","keyExprId":27},{"opcode":"BIND","handleSlot":2},{"opcode":"AWAIT","subscriptionId":27},{"opcode":"STREAM_SEND","handleSlot":1},{"opcode":"END"}]}
+{"header":{"contractVersion":"1.0.0","name":"pad_27","seed":"927"},"steps":[{"opcode":"OPCODE_AWAIT_REG","keyExpressionIndex":26},{"opcode":"OPCODE_BIND","handleSlot":2},{"opcode":"OPCODE_AWAIT"},{"opcode":"OPCODE_STREAM_SEND","handleSlot":1},{"opcode":"OPCODE_END"}]}

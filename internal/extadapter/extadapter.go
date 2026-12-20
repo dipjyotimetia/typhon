@@ -19,7 +19,7 @@ import (
 	"slices"
 	"strings"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 // Reserved capability option keys. Options under ReservedPrefix are the
@@ -62,7 +62,7 @@ func ValidOptionKey(key string) bool {
 
 // Sidecar is one declared adapter, as the plan carries it.
 type Sidecar struct {
-	// ID is the capability index, the value of Step.adapter_id.
+	// ID is the capability index, the value of Step.capability_index.
 	ID   uint32
 	Name string
 	// Command is the program and its arguments; empty when Socket is set.
@@ -74,13 +74,13 @@ type Sidecar struct {
 }
 
 // IsSidecar reports whether a capability declares a sidecar.
-func IsSidecar(c *planv0.Capability) bool {
+func IsSidecar(c *planv1.Capability) bool {
 	o := c.GetOptions()
 	return o[KeyCommand] != "" || o[KeySocket] != ""
 }
 
 // FromPlan returns the plan's declared adapters in capability order.
-func FromPlan(plan *planv0.Plan) ([]Sidecar, error) {
+func FromPlan(plan *planv1.Plan) ([]Sidecar, error) {
 	var out []Sidecar
 	for i, c := range plan.GetCapabilities() {
 		if !IsSidecar(c) {

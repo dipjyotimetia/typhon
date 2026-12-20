@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 )
@@ -25,8 +25,8 @@ func (p *phaseAdapter) Execute(ctx context.Context, req port.ExecuteRequest) (*a
 
 func TestOpSampleCarriesPhasesAndBytes(t *testing.T) {
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_OP, Kind: "echo"},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "echo"},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
 	cases := []struct {
 		name             string
@@ -70,8 +70,8 @@ func TestOpSampleCarriesPhasesAndBytes(t *testing.T) {
 
 func TestOpSampleWithoutPhases(t *testing.T) {
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_OP, Kind: "echo"},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "echo"},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
 	res := execOK(t, plan, Request{Clock: port.NewVirtual(1000), Adapter: &fakeAdapter{}, SessionKey: "s"})
 	if len(res.Ops) != 1 || !res.Ops[0].Phases.Empty() || res.Ops[0].BytesSent != 0 {

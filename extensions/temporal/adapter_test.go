@@ -189,7 +189,7 @@ func TestPrepareNonEmptyAddress(t *testing.T) {
 
 func TestDescriptorOmitsStep(t *testing.T) {
 	d := New(nil).Descriptor()
-	if d.GetName() != "temporal" || d.GetContractVersion() != "0.1.0" {
+	if d.GetName() != "temporal" || d.GetContractVersion() != "1.0.0" {
 		t.Fatalf("descriptor %+v", d)
 	}
 	got := map[string]string{}

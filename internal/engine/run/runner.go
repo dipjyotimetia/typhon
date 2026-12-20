@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/adapters/driver"
 	grpcadapter "github.com/dipjyotimetia/typhon/internal/adapters/grpc"
 	grpcstream "github.com/dipjyotimetia/typhon/internal/adapters/grpcstream"
@@ -116,7 +116,7 @@ type runner struct {
 
 	live *liveWindow
 	// abortOn holds the plan's abortOnFail thresholds, nil without any.
-	abortOn   *planv0.Plan
+	abortOn   *planv1.Plan
 	scenNames []string
 	// jkeys are each scenario's precomputed journey keys.
 	jkeys []journeyKeys

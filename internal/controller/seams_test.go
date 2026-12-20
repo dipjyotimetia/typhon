@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
 	"github.com/dipjyotimetia/typhon/contracts/worker/v0/workerv0connect"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"google.golang.org/grpc/codes"
@@ -270,7 +270,7 @@ func TestRetryLoops(t *testing.T) {
 	})
 }
 
-func digestOf(t *testing.T, plan *planv0.Plan) [32]byte {
+func digestOf(t *testing.T, plan *planv1.Plan) [32]byte {
 	t.Helper()
 	sum, err := canonical.Digest(plan)
 	if err != nil {

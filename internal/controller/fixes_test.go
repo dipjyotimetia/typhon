@@ -9,16 +9,16 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
 	"github.com/dipjyotimetia/typhon/contracts/worker/v0/workerv0connect"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
-func registerAs(t *testing.T, m *Manager, plan *planv0.Plan, sub string) (*workerv0.RegisterResponse, error) {
+func registerAs(t *testing.T, m *Manager, plan *planv1.Plan, sub string) (*workerv0.RegisterResponse, error) {
 	t.Helper()
 	sum, err := canonical.Digest(plan)
 	if err != nil {
@@ -57,7 +57,7 @@ func TestAssignWeightedByRate(t *testing.T) {
 
 	// Open sizes the split from the plan's workloads.
 	m := New(Options{Secret: testSecret, Dir: t.TempDir(), ExpectedWorkers: 4})
-	plan := &planv0.Plan{Header: &planv0.Header{Name: "w", HardEndUnixNano: int64(10 * time.Second)}, Scenarios: []*planv0.Scenario{
+	plan := &planv1.Plan{Header: &planv1.Header{Name: "w", HardEndOffsetNano: int64(10 * time.Second)}, Scenarios: []*planv1.Scenario{
 		{WorkloadModel: "constant:900/s", InFlightCeiling: 1},
 		{WorkloadModel: "constant:100/s", InFlightCeiling: 1},
 	}}

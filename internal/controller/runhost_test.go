@@ -15,9 +15,9 @@ import (
 
 	"connectrpc.com/connect/v2"
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"google.golang.org/protobuf/proto"
@@ -26,15 +26,15 @@ import (
 const hostAdminSecret = "typhon-host-admin-secret-0123456789abcdef"
 
 // hostPlan is the plan a hosted test run of the given name compiles to.
-func hostPlan(name string) *planv0.Plan {
-	return &planv0.Plan{
-		Header:    &planv0.Header{Name: name, HardEndUnixNano: int64(2 * time.Second)},
-		Scenarios: []*planv0.Scenario{{WorkloadModel: "constant:10/s", InFlightCeiling: 4}},
+func hostPlan(name string) *planv1.Plan {
+	return &planv1.Plan{
+		Header:    &planv1.Header{Name: name, HardEndOffsetNano: int64(2 * time.Second)},
+		Scenarios: []*planv1.Scenario{{WorkloadModel: "constant:10/s", InFlightCeiling: 4}},
 	}
 }
 
 // hostCompile reads the first scenario file's content as the plan name.
-func hostCompile(_ string, scenarios []string, _ bool) (*planv0.Plan, []byte, error) {
+func hostCompile(_ string, scenarios []string, _ bool) (*planv1.Plan, []byte, error) {
 	raw, err := os.ReadFile(scenarios[0])
 	if err != nil {
 		return nil, nil, err

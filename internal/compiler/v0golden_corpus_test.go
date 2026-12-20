@@ -10,7 +10,8 @@ import (
 
 // The v0 golden corpus (temporary, deleted with contracts/plan/v0): every
 // scenario below was compiled by the v0 compiler before the plan contract
-// moved to typhon.plan.v1, and its protojson is in testdata/v0golden.
+// moved to typhon.plan.v1 (commit "compiler: record the v0 plan golden
+// corpus"), and its protojson is in testdata/v0golden.
 // v0golden_test.go checks that the v1 compiler emits exactly the v1 image
 // of each recorded plan.
 
@@ -50,9 +51,9 @@ func goldenCorpus() []goldenCase {
 }
 
 // goldenPaths returns the files to compile for c. For an importer case it
-// runs the importer and checks its YAML against the recorded one (record
-// writes it instead), so a change in the importer shows here too.
-func goldenPaths(t *testing.T, c goldenCase, record bool) []string {
+// runs the importer and checks its YAML against the one recorded with the
+// v0 plan, so a change in the importer shows here too.
+func goldenPaths(t *testing.T, c goldenCase) []string {
 	t.Helper()
 	if c.importer == nil {
 		return c.paths
@@ -66,18 +67,12 @@ func goldenPaths(t *testing.T, c goldenCase, record bool) []string {
 		t.Fatal(err)
 	}
 	out := filepath.Join("testdata", "v0golden", c.name+".yaml")
-	if record {
-		if err := os.WriteFile(out, []byte(yaml), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	} else {
-		want, err := os.ReadFile(out)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if string(want) != yaml {
-			t.Fatalf("%s: importer output differs from the recorded %s", c.name, out)
-		}
+	want, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(want) != yaml {
+		t.Fatalf("%s: importer output differs from the recorded %s", c.name, out)
 	}
 	return []string{out}
 }

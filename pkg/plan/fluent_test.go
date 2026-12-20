@@ -108,7 +108,7 @@ func TestFluentMatchesYAML(t *testing.T) {
 	if c, _ := canonical.DigestHex(again); c != a {
 		t.Fatal("digest not stable across builds")
 	}
-	if built.Header.HardEndUnixNano != int64(time.Second) || built.Header.Seed != 7 || len(built.Thresholds) != 2 || len(built.Captures) != 1 {
+	if built.Header.HardEndOffsetNano != int64(time.Second) || built.Header.Seed != 7 || len(built.Thresholds) != 2 || len(built.Captures) != 1 {
 		t.Fatalf("plan %+v", built.Header)
 	}
 }

@@ -283,7 +283,7 @@ type failingServer struct {
 }
 
 func (failingServer) Describe(context.Context, *adapterv0.DescribeRequest) (*adapterv0.AdapterDescriptor, error) {
-	return &adapterv0.AdapterDescriptor{Name: "failing", ContractVersion: "0.1.0"}, nil
+	return &adapterv0.AdapterDescriptor{Name: "failing", ContractVersion: "1.0.0"}, nil
 }
 
 func (failingServer) Execute(stream grpc.BidiStreamingServer[adapterv0.ExecuteFrame, adapterv0.OutcomeFrame]) error {

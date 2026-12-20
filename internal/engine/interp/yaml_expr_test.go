@@ -8,9 +8,10 @@ import (
 	"time"
 
 	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 )
 
 func TestCompiledExpressionsRun(t *testing.T) {
@@ -51,19 +52,19 @@ scenarios:
 	if err != nil {
 		t.Fatal(err)
 	}
-	var jump, reg *planv0.Step
+	var jump, reg *planv1.Step
 	for _, st := range plan.GetSteps() {
 		switch st.GetOpcode() {
-		case planv0.Opcode_JUMP_IF:
+		case planv1.Opcode_OPCODE_JUMP_IF:
 			jump = st
-		case planv0.Opcode_AWAIT_REG:
+		case planv1.Opcode_OPCODE_AWAIT_REG:
 			reg = st
 		}
 	}
-	if jump == nil || jump.GetExprId() != 1 {
+	if jump == nil || plantoken.StepExprID(jump) != 1 {
 		t.Fatalf("jump expr id %+v", jump)
 	}
-	if reg == nil || reg.GetKeyExprId() == 0 || reg.GetExprId() != 0 {
+	if reg == nil || plantoken.StepKeyExprID(reg) == 0 || plantoken.StepExprID(reg) != 0 {
 		t.Fatalf("awaitReg ids %+v", reg)
 	}
 	res, err := Execute(context.Background(), Request{
@@ -88,18 +89,18 @@ func (okPort) CloseSession(context.Context, string) error                       
 func (okPort) Execute(context.Context, port.ExecuteRequest) (*adapterv0.Outcome, error) {
 	return &adapterv0.Outcome{Status: adapterv0.Status_OK}, nil
 }
-func (okPort) Stream(context.Context, planv0.Opcode, port.ExecuteRequest) (*adapterv0.Outcome, error) {
+func (okPort) Stream(context.Context, planv1.Opcode, port.ExecuteRequest) (*adapterv0.Outcome, error) {
 	return &adapterv0.Outcome{Status: adapterv0.Status_OK}, nil
 }
 func (okPort) Teardown(context.Context) error { return nil }
 func (okPort) Credits() int                   { return 1 }
 
 func TestStepTimeoutCancelsAdapter(t *testing.T) {
-	plan := &planv0.Plan{
-		Scenarios: []*planv0.Scenario{{}},
-		Steps: []*planv0.Step{
-			{Opcode: planv0.Opcode_OP, Kind: "http", TimeoutNano: int64(30 * time.Millisecond)},
-			{Opcode: planv0.Opcode_END},
+	plan := &planv1.Plan{
+		Scenarios: []*planv1.Scenario{{}},
+		Steps: []*planv1.Step{
+			{Opcode: planv1.Opcode_OPCODE_OP, Kind: "http", TimeoutNano: int64(30 * time.Millisecond)},
+			{Opcode: planv1.Opcode_OPCODE_END},
 		},
 	}
 	start := time.Now()
@@ -128,7 +129,7 @@ func (blockPort) Execute(ctx context.Context, _ port.ExecuteRequest) (*adapterv0
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
-func (blockPort) Stream(ctx context.Context, _ planv0.Opcode, _ port.ExecuteRequest) (*adapterv0.Outcome, error) {
+func (blockPort) Stream(ctx context.Context, _ planv1.Opcode, _ port.ExecuteRequest) (*adapterv0.Outcome, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }

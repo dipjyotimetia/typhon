@@ -24,7 +24,7 @@ type stuckHandler struct {
 }
 
 func (h *stuckHandler) Describe(context.Context) (*adapterv0.AdapterDescriptor, error) {
-	return &adapterv0.AdapterDescriptor{Name: "stuck", ContractVersion: "0.1.0",
+	return &adapterv0.AdapterDescriptor{Name: "stuck", ContractVersion: "1.0.0",
 		Kinds: []*adapterv0.OperationKind{{Name: "slow", InteractionShape: "Call"}, {Name: "fast", InteractionShape: "Call"}}}, nil
 }
 func (h *stuckHandler) Validate(context.Context, *adapterv0.ValidateRequest) (*adapterv0.ValidateResponse, error) {

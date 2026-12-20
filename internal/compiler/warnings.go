@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 // Warnings are findings in a compiled plan that do not stop it from running
@@ -14,7 +14,7 @@ import (
 // closed:N is a fixed batch: all N arrivals are intended at the start of the
 // run, a burst at t=0, and none after. It is not a closed loop. For N users
 // that repeat the journey, write users: {count: N} instead.
-func Warnings(plan *planv0.Plan) []string {
+func Warnings(plan *planv1.Plan) []string {
 	var out []string
 	for i, sc := range plan.GetScenarios() {
 		model := sc.GetWorkloadModel()

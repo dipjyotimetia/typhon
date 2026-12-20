@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/capacity"
 )
 
@@ -13,7 +13,7 @@ import (
 // 120,000,000 arrivals in all, past the guard, though each alone is
 // 60,000,000.
 func TestCapacityProbeLoadCountsAllScenarios(t *testing.T) {
-	plan := &planv0.Plan{Scenarios: []*planv0.Scenario{{}, {}}}
+	plan := &planv1.Plan{Scenarios: []*planv1.Scenario{{}, {}}}
 	n := capacity.ProbeArrivals(plan, nil, 3_000_000, 20*time.Second)
 	if err := checkProbeLoad(n, false); err == nil || !strings.Contains(err.Error(), "120000000") {
 		t.Fatalf("checkProbeLoad(%d, false) = %v, want a refusal naming 120000000", n, err)

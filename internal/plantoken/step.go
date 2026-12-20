@@ -74,3 +74,14 @@ func HardEnd(p *planv1.Plan) (offset time.Duration, absUnixNano int64) {
 	}
 	return time.Duration(h.GetHardEndOffsetNano()), 0
 }
+
+// ThresholdStatistic returns the statistic token a threshold judges: its
+// slo encoding (slo:..., slo-report:...) when set, otherwise
+// StatisticToken(statistic). Verdicts, objective records and live checks
+// read the statistic through it.
+func ThresholdStatistic(th *planv1.Threshold) string {
+	if s := th.GetSlo(); s != "" {
+		return s
+	}
+	return StatisticToken(th.GetStatistic())
+}

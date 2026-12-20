@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 // maxMultipartFile caps one file a multipart field embeds in the plan.
@@ -18,8 +18,8 @@ const maxMultipartFile = 1 << 20
 // contentType?} is a file part whose bytes are read now, relative to the
 // scenario file, and embedded base64 in the plan, so its digest covers the
 // upload.
-func (b *builder) multipartTemplate(n *yNode, slots uint32, field string) []*planv0.TemplateSegment {
-	segs := []*planv0.TemplateSegment{literalSegment("{")}
+func (b *builder) multipartTemplate(n *yNode, slots uint32, field string) []*planv1.TemplateSegment {
+	segs := []*planv1.TemplateSegment{literalSegment("{")}
 	keys := append([]string(nil), n.keys...)
 	slices.Sort(keys)
 	for i, k := range keys {

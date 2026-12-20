@@ -9,7 +9,8 @@ import (
 	"strings"
 
 	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 	"github.com/dipjyotimetia/typhon/internal/syncmap"
 )
 
@@ -31,11 +32,11 @@ func (s *Session) render(id uint32) bool {
 			continue
 		}
 		switch part := seg.Part.(type) {
-		case *planv0.TemplateSegment_Literal:
+		case *planv1.TemplateSegment_Literal:
 			if !s.appendCapture(part.Literal, limit) {
 				return false
 			}
-		case *planv0.TemplateSegment_Slot:
+		case *planv1.TemplateSegment_Slot:
 			if int(part.Slot) >= len(s.slots) {
 				return false
 			}
@@ -46,7 +47,7 @@ func (s *Session) render(id uint32) bool {
 			if !s.appendCaptureStr(v, limit) {
 				return false
 			}
-		case *planv0.TemplateSegment_Secret:
+		case *planv1.TemplateSegment_Secret:
 			v, ok := s.secrets[part.Secret]
 			if !ok {
 				return false
@@ -64,7 +65,7 @@ func (s *Session) render(id uint32) bool {
 
 // SecretRefs lists the secret:// URIs the plan's templates reference, in
 // first-use order, for the engine to resolve before the run.
-func SecretRefs(plan *planv0.Plan) []string {
+func SecretRefs(plan *planv1.Plan) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, t := range plan.GetTemplates() {
@@ -107,8 +108,8 @@ func (s *Session) captureRules(ids []uint32) []*adapterv0.CaptureRule {
 		if c == nil {
 			continue
 		}
-		rule := &adapterv0.CaptureRule{RuleType: c.RuleType, Rule: c.Rule}
-		if c.RuleType == "json_pointer" || c.RuleType == "jsonpointer" {
+		rule := &adapterv0.CaptureRule{RuleType: plantoken.CaptureSourceToken(c.GetSource()), Rule: c.Rule}
+		if c.GetSource() == planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER {
 			rule.JsonPointer = c.Rule
 		}
 		out = append(out, rule)
@@ -117,18 +118,18 @@ func (s *Session) captureRules(ids []uint32) []*adapterv0.CaptureRule {
 }
 
 // applyCapture reads one plan capture from the last outcome payload.
-func applyCapture(c *planv0.Capture, raw []byte) (string, bool) {
+func applyCapture(c *planv1.Capture, raw []byte) (string, bool) {
 	if c == nil {
 		return "", false
 	}
-	switch c.RuleType {
-	case "json_pointer", "jsonpointer":
+	switch c.GetSource() {
+	case planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER:
 		return capturePointer(raw, c.Rule)
-	case "header":
+	case planv1.CaptureSource_CAPTURE_SOURCE_HEADER:
 		return headerValue(raw, c.Rule)
-	case "body":
+	case planv1.CaptureSource_CAPTURE_SOURCE_BODY:
 		return bodyValue(raw)
-	case "regex":
+	case planv1.CaptureSource_CAPTURE_SOURCE_REGEX:
 		return regexValue(raw, c.Rule)
 	default:
 		return "", false

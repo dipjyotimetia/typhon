@@ -3,7 +3,7 @@ package compiler
 import (
 	"errors"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	pfcel "github.com/dipjyotimetia/typhon/internal/cel"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -29,7 +29,7 @@ type Options struct {
 // Compile merges paths[0] with overlay paths, lowers the document to a Plan,
 // and stamps Header.ContentDigest. I/O failures return a non-nil error.
 // Static findings return a nil plan, the diagnostics, and a non-nil error.
-func Compile(paths []string, opt Options) (*planv0.Plan, []Diagnostic, error) {
+func Compile(paths []string, opt Options) (*planv1.Plan, []Diagnostic, error) {
 	plan, diags, err := compile(paths, opt)
 	if err != nil {
 		return nil, diags, err
@@ -47,7 +47,7 @@ func Validate(paths []string, opt Options) ([]Diagnostic, error) {
 	return diags, err
 }
 
-func compile(paths []string, opt Options) (*planv0.Plan, []Diagnostic, error) {
+func compile(paths []string, opt Options) (*planv1.Plan, []Diagnostic, error) {
 	if len(paths) == 0 {
 		return nil, nil, errors.New("compiler: no paths")
 	}
@@ -72,7 +72,7 @@ func compile(paths []string, opt Options) (*planv0.Plan, []Diagnostic, error) {
 		return nil, nil, err
 	}
 	if plan.Header == nil {
-		plan.Header = &planv0.Header{}
+		plan.Header = &planv1.Header{}
 	}
 	plan.Header.ContentDigest = append([]byte(nil), sum[:]...)
 	return plan, nil, nil
@@ -80,14 +80,14 @@ func compile(paths []string, opt Options) (*planv0.Plan, []Diagnostic, error) {
 
 // LoadPlanJSON unmarshals a plan, rejecting unknown fields, and stamps the
 // content digest. It does not run YAML checks.
-func LoadPlanJSON(data []byte) (*planv0.Plan, error) {
-	plan := &planv0.Plan{}
+func LoadPlanJSON(data []byte) (*planv1.Plan, error) {
+	plan := &planv1.Plan{}
 	opts := protojson.UnmarshalOptions{DiscardUnknown: false}
 	if err := opts.Unmarshal(data, plan); err != nil {
 		return nil, err
 	}
 	if plan.Header == nil {
-		plan.Header = &planv0.Header{}
+		plan.Header = &planv1.Header{}
 	}
 	sum, err := canonical.Digest(plan)
 	if err != nil {

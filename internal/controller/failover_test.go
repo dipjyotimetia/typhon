@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
@@ -89,7 +89,7 @@ type fleet struct {
 	sum [32]byte
 }
 
-func newFleet(t *testing.T, plan *planv0.Plan, workers int) *fleet {
+func newFleet(t *testing.T, plan *planv1.Plan, workers int) *fleet {
 	t.Helper()
 	m := New(Options{Secret: testSecret, Dir: t.TempDir(), ExpectedWorkers: workers, StartLead: -1})
 	if err := m.Open(operator(), plan); err != nil {
@@ -241,14 +241,14 @@ func TestFinishPartial(t *testing.T) {
 	}
 }
 
-func thresholdPlan(limit float64) *planv0.Plan {
+func thresholdPlan(limit float64) *planv1.Plan {
 	p := testPlan("demo", int64(time.Minute), 1, 1)
-	p.Metrics = []*planv0.MetricDef{{Scenario: "s", Step: "get", Measure: "latency_nano"}}
-	p.Thresholds = []*planv0.Threshold{{MetricId: 0, Statistic: "p99", Comparison: "lte", Limit: limit}}
+	p.Metrics = []*planv1.MetricDef{{Scenario: "s", Step: "get", Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY}}
+	p.Thresholds = []*planv1.Threshold{{MetricIndex: 0, Statistic: planv1.Statistic_STATISTIC_P99, Comparison: planv1.Comparison_COMPARISON_LTE, Limit: limit}}
 	return p
 }
 
-func finishTwo(t *testing.T, plan *planv0.Plan, a, b fakeBundle) (*Manager, func() (int, bool)) {
+func finishTwo(t *testing.T, plan *planv1.Plan, a, b fakeBundle) (*Manager, func() (int, bool)) {
 	t.Helper()
 	f := newFleet(t, plan, 2)
 	ra, _ := f.register("a")

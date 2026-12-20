@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 	"github.com/dipjyotimetia/typhon/internal/controller"
 	"github.com/dipjyotimetia/typhon/internal/engine/data"
@@ -282,7 +282,7 @@ const metricsTokenEnv = "TYPHON_METRICS_TOKEN"
 // a location that is absolute or leaves dir is refused, and data is read
 // only through an os.Root on dir, so a submitted plan cannot make the
 // controller read its host's files.
-func compileHostedPlan(dir string, scenarios []string, strict bool) (*planv0.Plan, []byte, error) {
+func compileHostedPlan(dir string, scenarios []string, strict bool) (*planv1.Plan, []byte, error) {
 	plan, _, err := compiler.Compile(scenarios, compiler.Options{DataRoot: dir})
 	if err != nil {
 		return nil, nil, err

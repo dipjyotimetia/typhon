@@ -10,8 +10,8 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
@@ -119,11 +119,14 @@ func TestDiagSummary(t *testing.T) {
 
 func TestWarnHooks(t *testing.T) {
 	var b bytes.Buffer
-	warnHooks(&b, &planv0.Plan{}, "typhon controller")
+	warnHooks(&b, &planv1.Plan{}, "typhon controller")
 	if b.Len() != 0 {
 		t.Fatalf("warned without hooks: %q", b.String())
 	}
-	warnHooks(&b, &planv0.Plan{DataSources: []*planv0.DataSource{{Format: "hook", SelectionMode: "setup"}, {Format: "csv"}, {Format: "hook", SelectionMode: "teardown"}}}, "typhon controller")
+	warnHooks(&b, &planv1.Plan{
+		Hooks:       []*planv1.Hook{{Phase: planv1.HookPhase_HOOK_PHASE_SETUP}, {Phase: planv1.HookPhase_HOOK_PHASE_TEARDOWN}},
+		DataSources: []*planv1.DataSource{{Format: planv1.DataFormat_DATA_FORMAT_CSV}},
+	}, "typhon controller")
 	if !strings.Contains(b.String(), "declares 2 hook(s)") {
 		t.Fatalf("warnHooks = %q", b.String())
 	}
@@ -231,7 +234,7 @@ func TestHistoryWorstStepIgnoresGeneratorTiming(t *testing.T) {
 		}
 		s.Histograms[key] = h
 	}
-	if err := appendHistory(dir, &planv0.Plan{}, s); err != nil {
+	if err := appendHistory(dir, &planv1.Plan{}, s); err != nil {
 		t.Fatal(err)
 	}
 	recs, err := history.List(dir)

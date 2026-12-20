@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 )
@@ -129,7 +129,7 @@ func TestFleetJourneyFailIsNotObjectiveFail(t *testing.T) {
 
 // A fleet whose plan intends load but that offered none is invalid.
 func TestFleetNoLoadOffered(t *testing.T) {
-	plan := &planv0.Plan{Header: &planv0.Header{Name: "demo"}, Scenarios: []*planv0.Scenario{{WorkloadModel: "constant:10/s"}}}
+	plan := &planv1.Plan{Header: &planv1.Header{Name: "demo"}, Scenarios: []*planv1.Scenario{{WorkloadModel: "constant:10/s"}}}
 	empty := storedEvidence{counters: map[string]uint64{}}
 	in := fleetInput(empty, empty)
 	in.plan = plan

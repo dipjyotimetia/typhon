@@ -27,6 +27,7 @@ import (
 	"github.com/dipjyotimetia/typhon/internal/engine/report"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/logging"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 )
 
 // workerExecutable is the binary `local` starts for each worker process.
@@ -253,7 +254,13 @@ printed at the start.`,
 					scheme = "https"
 				}
 			}
-			hard := time.Duration(plan.GetHeader().GetHardEndUnixNano())
+			// An absolute deadline is read as its raw nanosecond count, as
+			// the controller reads it.
+			offset, abs := plantoken.HardEnd(plan)
+			hard := offset
+			if abs != 0 {
+				hard = time.Duration(abs)
+			}
 			if hard < time.Second {
 				hard = 30 * time.Second
 			}

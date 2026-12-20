@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 )
 
@@ -154,7 +154,7 @@ func TestTrickyValuesRoundTrip(t *testing.T) {
 	for _, tpl := range plan.GetTemplates() {
 		var sb strings.Builder
 		for _, sg := range tpl.GetSegments() {
-			if _, isLit := sg.GetPart().(*planv0.TemplateSegment_Literal); !isLit {
+			if _, isLit := sg.GetPart().(*planv1.TemplateSegment_Literal); !isLit {
 				t.Fatalf("recorded text became a substitution: %+v", sg)
 			}
 			sb.Write(sg.GetLiteral())

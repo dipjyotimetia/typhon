@@ -18,8 +18,8 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/record"
 	"github.com/dipjyotimetia/typhon/internal/engine/report/phases"
 	"github.com/dipjyotimetia/typhon/internal/engine/slo"
@@ -51,7 +51,7 @@ type Evidence struct {
 	// Intervals is the run's time series, oldest first. Load decodes only
 	// the histograms the report draws over time (IntervalSeries).
 	Intervals []Interval
-	Plan      *planv0.Plan
+	Plan      *planv1.Plan
 	Journeys  *evidencev1.JourneyOutcomes
 	// Workers is the fleet's per-worker breakdown; empty for a single run.
 	Workers   []Worker
@@ -163,7 +163,7 @@ func Load(dir string) (*Evidence, error) {
 	}
 	loadRunInfo(dir, ev)
 	if raw, err := os.ReadFile(filepath.Join(dir, "plan.pb")); err == nil {
-		var p planv0.Plan
+		var p planv1.Plan
 		if proto.Unmarshal(raw, &p) == nil {
 			ev.Plan = &p
 		}

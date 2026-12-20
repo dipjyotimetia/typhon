@@ -12,16 +12,16 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"google.golang.org/protobuf/proto"
 )
 
 // strictBundle is a worker bundle as a strict worker writes it: counters,
 // the plan it ran and run.json naming the execution.
-func strictBundle(t *testing.T, plan *planv0.Plan, runID string, counters map[string]uint64) []byte {
+func strictBundle(t *testing.T, plan *planv1.Plan, runID string, counters map[string]uint64) []byte {
 	t.Helper()
 	raw, err := proto.Marshal(&evidencev1.Counters{Values: counters})
 	if err != nil {
@@ -57,7 +57,7 @@ type strictRun struct {
 	m     *Manager
 	dir   string
 	id    string
-	plan  *planv0.Plan
+	plan  *planv1.Plan
 	sum   []byte
 	fence map[string]uint64
 }

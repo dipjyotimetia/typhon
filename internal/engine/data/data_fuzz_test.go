@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 // slotRows loads one sequential source and returns every row the way the
@@ -22,7 +22,7 @@ func slotRows(t *testing.T, format, body string) ([][]string, error) {
 	if err := os.WriteFile(filepath.Join(dir, "d"), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	plan := &planv0.Plan{DataSources: []*planv0.DataSource{{Location: "d", Format: format, SelectionMode: "sequential"}}}
+	plan := &planv1.Plan{DataSources: []*planv1.DataSource{{Location: "d", Format: formatOf(t, format), SelectionMode: planv1.SelectionMode_SELECTION_MODE_SEQUENTIAL}}}
 	set, err := Load(plan, dir, 0, 1, 1)
 	if err != nil {
 		return nil, err
@@ -108,7 +108,7 @@ func FuzzGeneratorRange(f *testing.F) {
 		loc := "range:" + itoa(a) + "-" + itoa(b)
 		seen := map[string]int{}
 		for s := uint32(0); s < uint32(shards); s++ {
-			plan := &planv0.Plan{DataSources: []*planv0.DataSource{{Location: loc, Format: "generator", SelectionMode: "sequential"}}}
+			plan := &planv1.Plan{DataSources: []*planv1.DataSource{{Location: loc, Format: planv1.DataFormat_DATA_FORMAT_GENERATOR, SelectionMode: planv1.SelectionMode_SELECTION_MODE_SEQUENTIAL}}}
 			set, err := Load(plan, t.TempDir(), s, uint32(shards), 1)
 			if err != nil {
 				t.Fatalf("%s: %v", loc, err)

@@ -6,14 +6,14 @@ import (
 	"strings"
 	"testing"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 )
 
 func TestDigestIgnoresContentDigestField(t *testing.T) {
-	plan := &planv0.Plan{
-		Header: &planv0.Header{
-			ContractVersion: "0.1.0",
+	plan := &planv1.Plan{
+		Header: &planv1.Header{
+			ContractVersion: "1.0.0",
 			Name:            "t",
 		},
 	}
@@ -32,11 +32,11 @@ func TestDigestIgnoresContentDigestField(t *testing.T) {
 }
 
 func TestCanonicalBytesDeterministic(t *testing.T) {
-	plan := &planv0.Plan{
-		Header: &planv0.Header{Name: "x", Seed: 42},
-		Steps: []*planv0.Step{
-			{Opcode: planv0.Opcode_OP, Kind: "GET"},
-			{Opcode: planv0.Opcode_END},
+	plan := &planv1.Plan{
+		Header: &planv1.Header{Name: "x", Seed: 42},
+		Steps: []*planv1.Step{
+			{Opcode: planv1.Opcode_OPCODE_OP, Kind: "GET"},
+			{Opcode: planv1.Opcode_OPCODE_END},
 		},
 	}
 	a, err := canonical.CanonicalBytes(plan)
@@ -65,20 +65,20 @@ func TestNilPlanErrors(t *testing.T) {
 }
 
 func TestDigestEdgeCases(t *testing.T) {
-	base := func() *planv0.Plan { return &planv0.Plan{Header: &planv0.Header{Name: "x"}} }
+	base := func() *planv1.Plan { return &planv1.Plan{Header: &planv1.Header{Name: "x"}} }
 	tests := []struct {
 		name string
-		a, b *planv0.Plan
+		a, b *planv1.Plan
 		same bool
 	}{
-		{"nil header equals empty header", &planv0.Plan{}, &planv0.Plan{Header: &planv0.Header{}}, true},
-		{"digest only header equals empty header", &planv0.Plan{}, &planv0.Plan{Header: &planv0.Header{ContentDigest: []byte{9}}}, true},
-		{"name changes digest", base(), &planv0.Plan{Header: &planv0.Header{Name: "y"}}, false},
-		{"step order matters", &planv0.Plan{Steps: []*planv0.Step{{Opcode: planv0.Opcode_OP}, {Opcode: planv0.Opcode_END}}},
-			&planv0.Plan{Steps: []*planv0.Step{{Opcode: planv0.Opcode_END}, {Opcode: planv0.Opcode_OP}}}, false},
+		{"nil header equals empty header", &planv1.Plan{}, &planv1.Plan{Header: &planv1.Header{}}, true},
+		{"digest only header equals empty header", &planv1.Plan{}, &planv1.Plan{Header: &planv1.Header{ContentDigest: []byte{9}}}, true},
+		{"name changes digest", base(), &planv1.Plan{Header: &planv1.Header{Name: "y"}}, false},
+		{"step order matters", &planv1.Plan{Steps: []*planv1.Step{{Opcode: planv1.Opcode_OPCODE_OP}, {Opcode: planv1.Opcode_OPCODE_END}}},
+			&planv1.Plan{Steps: []*planv1.Step{{Opcode: planv1.Opcode_OPCODE_END}, {Opcode: planv1.Opcode_OPCODE_OP}}}, false},
 		{"map insertion order ignored",
-			&planv0.Plan{Capabilities: []*planv0.Capability{{Adapter: "http", Options: map[string]string{"a": "1", "b": "2", "c": "3"}}}},
-			&planv0.Plan{Capabilities: []*planv0.Capability{{Adapter: "http", Options: map[string]string{"c": "3", "b": "2", "a": "1"}}}}, true},
+			&planv1.Plan{Capabilities: []*planv1.Capability{{Adapter: "http", Options: map[string]string{"a": "1", "b": "2", "c": "3"}}}},
+			&planv1.Plan{Capabilities: []*planv1.Capability{{Adapter: "http", Options: map[string]string{"c": "3", "b": "2", "a": "1"}}}}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -98,14 +98,14 @@ func TestDigestEdgeCases(t *testing.T) {
 }
 
 func TestCanonicalBytesDoesNotMutate(t *testing.T) {
-	plan := &planv0.Plan{Header: &planv0.Header{Name: "x", ContentDigest: []byte{1, 2}}}
+	plan := &planv1.Plan{Header: &planv1.Header{Name: "x", ContentDigest: []byte{1, 2}}}
 	if _, err := canonical.CanonicalBytes(plan); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(plan.Header.ContentDigest, []byte{1, 2}) {
 		t.Fatalf("input content digest changed to %x", plan.Header.ContentDigest)
 	}
-	empty := &planv0.Plan{}
+	empty := &planv1.Plan{}
 	if _, err := canonical.CanonicalBytes(empty); err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestCanonicalBytesDoesNotMutate(t *testing.T) {
 }
 
 func TestDigestHexMatchesDigest(t *testing.T) {
-	plan := &planv0.Plan{Header: &planv0.Header{Name: "hex", Seed: 7}}
+	plan := &planv1.Plan{Header: &planv1.Header{Name: "hex", Seed: 7}}
 	d, err := canonical.Digest(plan)
 	if err != nil {
 		t.Fatal(err)

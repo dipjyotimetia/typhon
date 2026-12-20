@@ -15,7 +15,7 @@ import (
 	"time"
 
 	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 	"google.golang.org/grpc"
@@ -300,7 +300,7 @@ func (a *adapter) executeInline(ctx context.Context, req port.ExecuteRequest) (o
 }
 
 // Stream shares the execute path. Built-ins have no separate stream RPC.
-func (a *adapter) Stream(ctx context.Context, _ planv0.Opcode, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
+func (a *adapter) Stream(ctx context.Context, _ planv1.Opcode, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
 	return a.Execute(ctx, req)
 }
 

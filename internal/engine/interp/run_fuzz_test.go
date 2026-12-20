@@ -9,9 +9,10 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 )
 
 var yamlBlock = regexp.MustCompile("(?s)```yaml\n(.*?)```")
@@ -37,7 +38,7 @@ func planSeeds(tb testing.TB) []string {
 	return out
 }
 
-func compileYAML(t *testing.T, src string) (*planv0.Plan, error) {
+func compileYAML(t *testing.T, src string) (*planv1.Plan, error) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "plan.yaml")
 	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
@@ -97,6 +98,7 @@ func FuzzApplyCapture(f *testing.F) {
 	f.Add("body", "", []byte(`plain`))
 	f.Add("json_pointer", "/a~1b/0", []byte(`{"a/b":[1,2]}`))
 	f.Fuzz(func(t *testing.T, ruleType, rule string, raw []byte) {
-		_, _ = applyCapture(&planv0.Capture{RuleType: ruleType, Rule: rule}, raw)
+		src, _ := plantoken.ParseCaptureSource(ruleType)
+		_, _ = applyCapture(&planv1.Capture{Source: src, Rule: rule}, raw)
 	})
 }

@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"google.golang.org/grpc/codes"
@@ -29,7 +29,7 @@ type sealRun struct {
 	m     *Manager
 	dir   string
 	id    string
-	plan  *planv0.Plan
+	plan  *planv1.Plan
 	sum   []byte
 	fence map[string]uint64
 }
@@ -529,7 +529,7 @@ func TestStrictQuorumEndToEnd(t *testing.T) {
 	const id = "xsealwire"
 	dir := t.TempDir()
 	plan := vuPlan("constant:10/s", "vus:8")
-	plan.Header.HardEndUnixNano = int64(1500 * time.Millisecond)
+	plan.Header.HardEndOffsetNano = int64(1500 * time.Millisecond)
 	m := New(Options{Secret: testSecret, Dir: dir, ExpectedWorkers: 3, MinWorkers: 2, ExecutionID: id})
 	if err := m.Open(op, plan); err != nil {
 		t.Fatal(err)

@@ -8,7 +8,7 @@ import (
 	"time"
 
 	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 )
 
@@ -38,24 +38,24 @@ func (b *branchAdapter) Execute(ctx context.Context, req port.ExecuteRequest) (*
 
 // forkPlan forks the failing branch (an assert with class 4) and then the
 // op branch of kind, and joins with joinPolicy.
-func forkPlan(forkPolicy, joinPolicy uint32, kind string) *planv0.Plan {
+func forkPlan(forkPolicy, joinPolicy uint32, kind string) *planv1.Plan {
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_FORK, TargetStep: 4, JoinPolicy: forkPolicy},
-		&planv0.Step{Opcode: planv0.Opcode_FORK, TargetStep: 6, JoinPolicy: forkPolicy},
-		&planv0.Step{Opcode: planv0.Opcode_JOIN, JoinPolicy: joinPolicy},
-		&planv0.Step{Opcode: planv0.Opcode_END},
-		&planv0.Step{Opcode: planv0.Opcode_ASSERT, ExprId: 0, FailureClass: 4},
-		&planv0.Step{Opcode: planv0.Opcode_END},
-		&planv0.Step{Opcode: planv0.Opcode_OP, Kind: kind},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_FORK, TargetStepIndex: 4, FailOnBranchFailure: forkPolicy == 1},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_FORK, TargetStepIndex: 6, FailOnBranchFailure: forkPolicy == 1},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_JOIN, FailOnBranchFailure: joinPolicy == 1},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_ASSERT, ExpressionIndex: nil, FailureClass: 4},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: kind},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
-	plan.Expressions = []*planv0.Expression{{Cel: "false"}}
+	plan.Expressions = []*planv1.Expression{{Cel: "false"}}
 	return plan
 }
 
 // execWithin runs plan and fails the test if the journey takes longer than
 // limit: a branch left running would hold it for the block op's 5 s.
-func execWithin(t *testing.T, plan *planv0.Plan, ad port.AdapterPort, limit time.Duration) Result {
+func execWithin(t *testing.T, plan *planv1.Plan, ad port.AdapterPort, limit time.Duration) Result {
 	t.Helper()
 	start := time.Now()
 	res := execOK(t, plan, Request{Adapter: ad, Pool: NewPool(4, 4, 1024), Clock: port.NewSystem()})
@@ -91,13 +91,13 @@ func TestForkAbortCancelsSiblings(t *testing.T) {
 	})
 	run("failed parent under fork policy abort", func(t *testing.T) {
 		plan := basePlan(
-			&planv0.Step{Opcode: planv0.Opcode_FORK, TargetStep: 3, JoinPolicy: 1},
-			&planv0.Step{Opcode: planv0.Opcode_ASSERT, ExprId: 0, FailureClass: 5},
-			&planv0.Step{Opcode: planv0.Opcode_END},
-			&planv0.Step{Opcode: planv0.Opcode_OP, Kind: "block"},
-			&planv0.Step{Opcode: planv0.Opcode_END},
+			&planv1.Step{Opcode: planv1.Opcode_OPCODE_FORK, TargetStepIndex: 3, FailOnBranchFailure: true},
+			&planv1.Step{Opcode: planv1.Opcode_OPCODE_ASSERT, ExpressionIndex: nil, FailureClass: 5},
+			&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
+			&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "block"},
+			&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 		)
-		plan.Expressions = []*planv0.Expression{{Cel: "false"}}
+		plan.Expressions = []*planv1.Expression{{Cel: "false"}}
 		ad := &branchAdapter{}
 		res := execWithin(t, plan, ad, 2*time.Second)
 		if res.Status != StatusFailed || res.FailureClass != 5 {

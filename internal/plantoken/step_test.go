@@ -99,3 +99,19 @@ func TestHardEnd(t *testing.T) {
 		t.Fatalf("HardEnd(nil) = %v, %d", offset, abs)
 	}
 }
+
+func TestThresholdStatistic(t *testing.T) {
+	for _, tc := range []struct {
+		th   *planv1.Threshold
+		want string
+	}{
+		{nil, ""},
+		{&planv1.Threshold{Statistic: planv1.Statistic_STATISTIC_P99}, "p99"},
+		{&planv1.Threshold{Slo: "slo:availability:pay"}, "slo:availability:pay"},
+		{&planv1.Threshold{Slo: "slo-report:latency:300000000:pay", Statistic: planv1.Statistic_STATISTIC_P99}, "slo-report:latency:300000000:pay"},
+	} {
+		if got := ThresholdStatistic(tc.th); got != tc.want {
+			t.Errorf("ThresholdStatistic(%v) = %q, want %q", tc.th, got, tc.want)
+		}
+	}
+}

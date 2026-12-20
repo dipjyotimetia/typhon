@@ -137,7 +137,7 @@ func TestNetworkAdaptersDoNotAdvertiseStep(t *testing.T) {
 
 func TestDescriptor(t *testing.T) {
 	d := New(nil).Descriptor()
-	if d.GetName() != "driver" || d.GetContractVersion() != "0.1.0" {
+	if d.GetName() != "driver" || d.GetContractVersion() != "1.0.0" {
 		t.Fatalf("descriptor %+v", d)
 	}
 	kinds := d.GetKinds()

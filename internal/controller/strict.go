@@ -37,8 +37,8 @@ import (
 	"strings"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	runsummary "github.com/dipjyotimetia/typhon/internal/engine/summary"
 	"github.com/dipjyotimetia/typhon/internal/execid"
@@ -204,7 +204,7 @@ func (m *Manager) execDir() string {
 // record. Any failure leaves the run unopened; a directory it created
 // stays claimed, so the execution can only be collected (as a setup
 // failure), never run again.
-func (m *Manager) admit(plan *planv0.Plan, sum [32]byte, hard time.Duration) error {
+func (m *Manager) admit(plan *planv1.Plan, sum [32]byte, hard time.Duration) error {
 	if err := execid.Check(m.execID); err != nil {
 		return fmt.Errorf("controller: %w", err)
 	}
@@ -474,7 +474,7 @@ func checkStrictBundle(body, planDigest []byte, execID string) error {
 			if err != nil {
 				return err
 			}
-			var p planv0.Plan
+			var p planv1.Plan
 			if err := proto.Unmarshal(buf, &p); err != nil {
 				return fmt.Errorf("plan.pb: %w", err)
 			}

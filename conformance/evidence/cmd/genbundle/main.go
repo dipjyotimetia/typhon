@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/dipjyotimetia/typhon/contracts"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 	"google.golang.org/protobuf/proto"
@@ -124,7 +125,7 @@ func main() {
 	}
 	bundleDigest := iev.BundleDigest(memberDigests)
 	manifest := map[string]any{
-		"contract_version":           "0.1.0",
+		"contract_version":           contracts.Version,
 		"run_id":                     "sample-run-0001",
 		"plan_content_digest":        iev.HexDigest(planDigest),
 		"collection_start_unix_nano": snap1.StartUnixNano,

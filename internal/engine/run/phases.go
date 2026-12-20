@@ -3,7 +3,7 @@ package run
 import (
 	"sync"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/interp"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/record"
@@ -96,7 +96,7 @@ func (k *opKeys) extraKeys(name string) (run, step string) {
 
 type opKeyID struct {
 	scenario uint32
-	step     *planv0.Step
+	step     *planv1.Step
 }
 
 // opKeyTable maps an op to its keys. Every op step of every scenario is
@@ -105,14 +105,14 @@ type opKeyID struct {
 type opKeyTable struct {
 	byOp      map[opKeyID]*opKeys
 	scenNames []string
-	stepNames map[*planv0.Step]string
+	stepNames map[*planv1.Step]string
 
 	mu   sync.Mutex
 	late map[opKeyID]*opKeys
 }
 
-func newOpKeyTable(plan *planv0.Plan, scenNames []string) *opKeyTable {
-	t := &opKeyTable{byOp: map[opKeyID]*opKeys{}, scenNames: scenNames, stepNames: map[*planv0.Step]string{}}
+func newOpKeyTable(plan *planv1.Plan, scenNames []string) *opKeyTable {
+	t := &opKeyTable{byOp: map[opKeyID]*opKeys{}, scenNames: scenNames, stepNames: map[*planv1.Step]string{}}
 	for st, info := range stepInfos(plan) {
 		t.stepNames[st] = info.name
 	}
@@ -130,9 +130,9 @@ func newOpKeyTable(plan *planv0.Plan, scenNames []string) *opKeyTable {
 	return t
 }
 
-func isOpStep(st *planv0.Step) bool {
+func isOpStep(st *planv1.Step) bool {
 	switch st.GetOpcode() {
-	case planv0.Opcode_OP, planv0.Opcode_STREAM_OPEN, planv0.Opcode_STREAM_SEND, planv0.Opcode_STREAM_RECV, planv0.Opcode_STREAM_CLOSE:
+	case planv1.Opcode_OPCODE_OP, planv1.Opcode_OPCODE_STREAM_OPEN, planv1.Opcode_OPCODE_STREAM_SEND, planv1.Opcode_OPCODE_STREAM_RECV, planv1.Opcode_OPCODE_STREAM_CLOSE:
 		return true
 	}
 	return false
@@ -145,7 +145,7 @@ func (t *opKeyTable) scenario(i uint32) string {
 	return "scenario_" + itoa(uint64(i))
 }
 
-func (t *opKeyTable) forOp(scenario uint32, st *planv0.Step) *opKeys {
+func (t *opKeyTable) forOp(scenario uint32, st *planv1.Step) *opKeys {
 	id := opKeyID{scenario, st}
 	if k := t.byOp[id]; k != nil {
 		return k

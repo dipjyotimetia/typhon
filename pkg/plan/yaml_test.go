@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/pkg/plan"
 )
 
@@ -129,7 +129,7 @@ func TestFluentRequiredFields(t *testing.T) {
 
 func TestBuilder(t *testing.T) {
 	p, err := plan.New("b").Scenario("constant:1/s", "Drop", 4).
-		Step(planv0.Opcode_OP, "get").Step(planv0.Opcode_END, "").
+		Step(planv1.Opcode_OPCODE_OP, "get").Step(planv1.Opcode_OPCODE_END, "").
 		Expr("1 + 1", "int").Build()
 	if err != nil {
 		t.Fatal(err)
@@ -144,7 +144,7 @@ func TestBuilder(t *testing.T) {
 		t.Fatal("empty name accepted")
 	}
 	var nilB *plan.Builder
-	if nilB.Scenario("a", "b", 0) != nil || nilB.Step(planv0.Opcode_END, "") != nil || nilB.Expr("1", "int") != nil {
+	if nilB.Scenario("a", "b", 0) != nil || nilB.Step(planv1.Opcode_OPCODE_END, "") != nil || nilB.Expr("1", "int") != nil {
 		t.Fatal("nil builder methods should return nil")
 	}
 	if _, err := nilB.Build(); err == nil {

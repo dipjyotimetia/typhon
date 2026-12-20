@@ -12,13 +12,13 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 func TestStepAndScenarioAggregation(t *testing.T) {
 	ev := &Evidence{
-		Plan: &planv0.Plan{Metrics: []*planv0.MetricDef{{Scenario: "shop", Step: "pay", Measure: "latency_nano"}, {Scenario: "browse", Step: "home", Measure: "latency_nano"}}},
+		Plan: &planv1.Plan{Metrics: []*planv1.MetricDef{{Scenario: "shop", Step: "pay", Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY}, {Scenario: "browse", Step: "home", Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY}}},
 		Counters: map[string]uint64{
 			"shop.pay.latency_nano.total": 10, "shop.pay.latency_nano.errors": 2,
 			"browse.home.latency_nano.total":         30,

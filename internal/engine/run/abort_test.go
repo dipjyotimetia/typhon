@@ -9,17 +9,17 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 )
 
 func TestAbortPlanKeepsOnlyAbortThresholds(t *testing.T) {
-	if abortPlan(&planv0.Plan{Thresholds: []*planv0.Threshold{{Statistic: "p99"}}}) != nil {
+	if abortPlan(&planv1.Plan{Thresholds: []*planv1.Threshold{{Statistic: planv1.Statistic_STATISTIC_P99}}}) != nil {
 		t.Fatal("a plan without abortOnFail thresholds needs no abort checks")
 	}
-	p := abortPlan(&planv0.Plan{Thresholds: []*planv0.Threshold{{Statistic: "p99"}, {Statistic: "p95", AbortOnFail: true}}})
-	if p == nil || len(p.Thresholds) != 1 || p.Thresholds[0].GetStatistic() != "p95" {
+	p := abortPlan(&planv1.Plan{Thresholds: []*planv1.Threshold{{Statistic: planv1.Statistic_STATISTIC_P99}, {Statistic: planv1.Statistic_STATISTIC_P95, AbortOnFail: true}}})
+	if p == nil || len(p.Thresholds) != 1 || p.Thresholds[0].GetStatistic() != planv1.Statistic_STATISTIC_P95 {
 		t.Fatalf("abortPlan = %v", p)
 	}
 }

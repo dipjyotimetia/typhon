@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/host"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 	"github.com/dipjyotimetia/typhon/internal/envvar"
@@ -21,7 +21,7 @@ import (
 
 // sidecarSet is the plan's declared adapters once they are running.
 type sidecarSet struct {
-	// byID routes ops by Step.adapter_id.
+	// byID routes ops by Step.capability_index.
 	byID map[uint32]port.AdapterPort
 	// ports are by adapter name, for Prepare.
 	ports map[string]port.AdapterPort
@@ -198,10 +198,10 @@ func warnf(w io.Writer, format string, args ...any) {
 
 // checkSidecarKinds refuses a plan whose ops (or declared kinds) on sc use
 // a kind its Describe did not offer: each such op would fail at run time.
-func checkSidecarKinds(plan *planv0.Plan, sc extadapter.Sidecar, offered []string) error {
+func checkSidecarKinds(plan *planv1.Plan, sc extadapter.Sidecar, offered []string) error {
 	want := append([]string(nil), sc.Kinds...)
 	for _, st := range plan.GetSteps() {
-		if st.GetOpcode() == planv0.Opcode_OP && st.GetAdapterId() == sc.ID && !slices.Contains(want, st.GetKind()) {
+		if st.GetOpcode() == planv1.Opcode_OPCODE_OP && st.GetCapabilityIndex() == sc.ID && !slices.Contains(want, st.GetKind()) {
 			want = append(want, st.GetKind())
 		}
 	}

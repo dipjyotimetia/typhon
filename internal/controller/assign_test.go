@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/proto"
@@ -151,10 +151,10 @@ func TestAssignSlotsErrors(t *testing.T) {
 	}
 }
 
-func vuPlan(models ...string) *planv0.Plan {
-	p := &planv0.Plan{Header: &planv0.Header{Name: "demo", HardEndUnixNano: int64(time.Minute)}}
+func vuPlan(models ...string) *planv1.Plan {
+	p := &planv1.Plan{Header: &planv1.Header{Name: "demo", HardEndOffsetNano: int64(time.Minute)}}
 	for _, m := range models {
-		p.Scenarios = append(p.Scenarios, &planv0.Scenario{WorkloadModel: m, InFlightCeiling: 4})
+		p.Scenarios = append(p.Scenarios, &planv1.Scenario{WorkloadModel: m, InFlightCeiling: 4})
 	}
 	return p
 }
@@ -164,7 +164,7 @@ func vuPlan(models ...string) *planv0.Plan {
 func TestRegisterBindsClosedLoopShare(t *testing.T) {
 	cases := []struct {
 		name    string
-		plan    *planv0.Plan
+		plan    *planv1.Plan
 		workers int
 		want    []*workerv0.RunBinding
 	}{

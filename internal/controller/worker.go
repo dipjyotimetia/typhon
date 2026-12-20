@@ -27,9 +27,9 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
 	"github.com/dipjyotimetia/typhon/contracts/worker/v0/workerv0connect"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/data"
 	"github.com/dipjyotimetia/typhon/internal/engine/export"
@@ -47,7 +47,7 @@ type WorkerConfig struct {
 	// Addr is the controller: host:port or an http(s) URL.
 	Addr string
 	// Plan is the compiled plan; its digest must match the controller's.
-	Plan *planv0.Plan
+	Plan *planv1.Plan
 	// Token is a worker token, or a join token with InstanceID.
 	Token string
 	// InstanceID, when set, is the id the worker registers as instead of
@@ -753,7 +753,7 @@ func (s *workerSession) waitWindow(ctx context.Context, start *workerv0.StartSce
 // after a quorum start re-sharded the plan.
 // preflightShare runs the engine's resource preflight (run.Preflight) on
 // the share binding gives this worker, with the operator's tuning.
-func preflightShare(plan *planv0.Plan, binding *workerv0.RunBinding, tune func(*run.Config)) error {
+func preflightShare(plan *planv1.Plan, binding *workerv0.RunBinding, tune func(*run.Config)) error {
 	rc := run.Config{
 		Plan:         plan,
 		ShardID:      binding.GetShardId(),

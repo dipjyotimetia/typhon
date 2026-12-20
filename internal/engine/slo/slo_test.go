@@ -1,7 +1,7 @@
 package slo
 
 import (
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"testing"
 	"time"
 
@@ -184,11 +184,11 @@ func TestLatencyCountsSlowFailuresOnce(t *testing.T) {
 // Failed journeys of a scenario with an SLO are left to its error budget;
 // those of a scenario without one still fail the run.
 func TestUncoveredFailures(t *testing.T) {
-	plan := &planv0.Plan{
-		Metrics: []*planv0.MetricDef{{Scenario: "shop", Step: "pay", Measure: "latency_nano"}, {Scenario: "admin", Step: "x", Measure: "latency_nano"}},
-		Thresholds: []*planv0.Threshold{
-			{MetricId: 0, Statistic: Spec{Name: "pay", SLI: Availability}.Statistic()},
-			{MetricId: 1, Statistic: "p99"},
+	plan := &planv1.Plan{
+		Metrics: []*planv1.MetricDef{{Scenario: "shop", Step: "pay", Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY}, {Scenario: "admin", Step: "x", Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY}},
+		Thresholds: []*planv1.Threshold{
+			{MetricIndex: 0, Slo: Spec{Name: "pay", SLI: Availability}.Statistic()},
+			{MetricIndex: 1, Statistic: planv1.Statistic_STATISTIC_P99},
 		},
 	}
 	c := map[string]uint64{"journeys.shop.failed": 3, "journeys.admin.failed": 2}

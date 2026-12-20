@@ -7,7 +7,7 @@ import (
 	"time"
 
 	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 )
 
@@ -25,7 +25,7 @@ type Session struct {
 	trace []StepTrace
 
 	pool    *Pool
-	plan    *planv0.Plan
+	plan    *planv1.Plan
 	clock   port.Clock
 	adapter port.AdapterPort
 	corr    Correlator

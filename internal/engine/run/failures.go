@@ -5,9 +5,10 @@ import (
 	"strings"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/interp"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 )
 
 // CheckMeasure is the MetricDef measure of a soft-check metric. A metric
@@ -75,7 +76,7 @@ func failureReason(detail string, err error) string {
 type counterAdder interface{ Add(name string, n uint64) }
 
 // recordFailure counts why a journey failed and at which step.
-func recordFailure(rec counterAdder, plan *planv0.Plan, res interp.Result, err error) {
+func recordFailure(rec counterAdder, plan *planv1.Plan, res interp.Result, err error) {
 	reason := failureReason(res.Reason, err)
 	rec.Add(FailureCounter(reason, ""), 1)
 	if label := StepLabel(plan, res.FailPC); label != "" && err == nil && res.Reason != "" {
@@ -110,26 +111,26 @@ func addCheck(rec counterAdder, series string, pass bool) {
 // StepLabel names a plan step for people: the step's name when the plan
 // carries it (a named assert or check, or a step a metric measures), with
 // its source location.
-func StepLabel(plan *planv0.Plan, pc uint32) string {
+func StepLabel(plan *planv1.Plan, pc uint32) string {
 	steps := plan.GetSteps()
 	if int(pc) >= len(steps) || steps[pc] == nil {
 		return ""
 	}
 	st := steps[pc]
 	name := ""
-	if st.GetOpcode() == planv0.Opcode_ASSERT {
+	if st.GetOpcode() == planv1.Opcode_OPCODE_ASSERT {
 		if n, ok := strings.CutPrefix(st.GetKind(), "assert:"); ok {
 			name = n
 		} else if n, ok := strings.CutPrefix(st.GetKind(), interp.CheckKindPrefix); ok {
 			name = n
 		}
 	}
-	if name == "" && st.GetMetricId() > 0 && int(st.GetMetricId()) <= len(plan.GetMetrics()) {
-		name = plan.GetMetrics()[st.GetMetricId()-1].GetStep()
+	if id := plantoken.StepMetricID(st); name == "" && id > 0 && int(id) <= len(plan.GetMetrics()) {
+		name = plan.GetMetrics()[id-1].GetStep()
 	}
 	loc := ""
 	for _, e := range plan.GetSourceMap() {
-		if e.GetStepId() == pc {
+		if e.GetStepIndex() == pc {
 			loc = fmt.Sprintf("%s:%d", e.GetFile(), e.GetLine())
 			break
 		}

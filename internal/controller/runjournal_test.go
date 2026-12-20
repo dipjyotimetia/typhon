@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
@@ -38,7 +38,7 @@ func resumableOpts(dir string, clk *fakeClock, n int, mod func(*Options)) Option
 }
 
 // openResumable opens a resumable legacy run (or resumes it).
-func openResumable(t *testing.T, plan *planv0.Plan, opts Options) (*fleet, error) {
+func openResumable(t *testing.T, plan *planv1.Plan, opts Options) (*fleet, error) {
 	t.Helper()
 	m := New(opts)
 	if err := m.Open(operator(), plan); err != nil {
@@ -53,7 +53,7 @@ func openResumable(t *testing.T, plan *planv0.Plan, opts Options) (*fleet, error
 
 // startResumable opens a resumable run of n workers w0..w(n-1), registers
 // them and starts it. It returns the fleet and each worker's fence.
-func startResumable(t *testing.T, plan *planv0.Plan, opts Options) (*fleet, map[string]uint64) {
+func startResumable(t *testing.T, plan *planv1.Plan, opts Options) (*fleet, map[string]uint64) {
 	t.Helper()
 	f, err := openResumable(t, plan, opts)
 	if err != nil {
@@ -241,7 +241,7 @@ func TestResumableRunRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		mod  func(*Options)
-		plan *planv0.Plan
+		plan *planv1.Plan
 		want string
 	}{
 		{"secret", func(o *Options) { o.Secret = strings.Repeat("x", 32) }, nil, "auth secret"},

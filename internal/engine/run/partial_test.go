@@ -20,7 +20,7 @@ import (
 // has written its bundle they are gone.
 func TestRunStreamsIntervalsWhileRunning(t *testing.T) {
 	plan := compileYAML(t, phasePlan)
-	plan.GetHeader().HardEndUnixNano = int64(3 * time.Second)
+	plan.GetHeader().HardEndOffsetNano = int64(3 * time.Second)
 	out := filepath.Join(t.TempDir(), "evidence")
 	var seen atomic.Int64
 	sum, err := Execute(context.Background(), Config{
@@ -86,7 +86,7 @@ func TestRunStreamsIntervalsWhileRunning(t *testing.T) {
 // memory and still writes them all.
 func TestPartialWriteFailureKeepsIntervalsInMemory(t *testing.T) {
 	plan := compileYAML(t, phasePlan)
-	plan.GetHeader().HardEndUnixNano = int64(2 * time.Second)
+	plan.GetHeader().HardEndOffsetNano = int64(2 * time.Second)
 	dir := t.TempDir()
 	out := filepath.Join(dir, "evidence")
 	// A file where the partial directory would go: every write fails.

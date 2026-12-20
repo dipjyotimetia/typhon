@@ -106,7 +106,7 @@ func checkProvisionArrivals(in *provisioner.RenderInput) error {
 	if in.MaxArrivals > run.SafetyCap && !in.AllowHighLoad {
 		return fmt.Errorf("provision: --max-arrivals %d exceeds %d; pass --allow-high-load", in.MaxArrivals, run.SafetyCap)
 	}
-	if in.Plan != nil && in.Plan.GetHeader().GetHardEndUnixNano() < absoluteHardEndFloor {
+	if in.Plan != nil && !run.PlanHasAbsoluteHardEnd(in.Plan) {
 		cuts, err := profileCutWarnings(in.Plan, false)
 		if err != nil {
 			return fmt.Errorf("provision: %w", err)
@@ -117,7 +117,7 @@ func checkProvisionArrivals(in *provisioner.RenderInput) error {
 		return nil
 	}
 	// An absolute hard end is only known when the run starts.
-	if raw := in.Plan.GetHeader().GetHardEndUnixNano(); raw >= absoluteHardEndFloor {
+	if run.PlanHasAbsoluteHardEnd(in.Plan) {
 		return nil
 	}
 	window := provisioner.HardEnd(in.Plan)
@@ -130,10 +130,6 @@ func checkProvisionArrivals(in *provisioner.RenderInput) error {
 	}
 	return nil
 }
-
-// absoluteHardEndFloor tells an absolute Unix-nanosecond hard end from a
-// duration, as the engine does.
-const absoluteHardEndFloor int64 = 1_000_000_000_000_000_000
 
 // reportManifest prints the manifest's warnings and cleanup command.
 func reportManifest(w io.Writer, m provisioner.Manifest) {

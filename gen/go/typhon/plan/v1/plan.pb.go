@@ -1863,7 +1863,7 @@ type Threshold struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Index into Plan.metrics.
 	MetricIndex uint32 `protobuf:"varint,1,opt,name=metric_index,json=metricIndex,proto3" json:"metric_index,omitempty"`
-	// The statistic of the metric to judge.
+	// The statistic of the metric to judge. UNSPECIFIED when slo is set.
 	Statistic Statistic `protobuf:"varint,2,opt,name=statistic,proto3,enum=typhon.plan.v1.Statistic" json:"statistic,omitempty"`
 	// How the statistic is compared with limit.
 	Comparison Comparison `protobuf:"varint,3,opt,name=comparison,proto3,enum=typhon.plan.v1.Comparison" json:"comparison,omitempty"`
@@ -1880,8 +1880,15 @@ type Threshold struct {
 	// With abort_on_fail: how long into the run before the threshold may
 	// abort it, so a cold start does not. Zero checks from the start.
 	AbortGraceNano int64 `protobuf:"varint,7,opt,name=abort_grace_nano,json=abortGraceNano,proto3" json:"abort_grace_nano,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// An SLO judged on the metric, in place of statistic: the compiler writes
+	// one for each slos: entry as slo:availability:NAME or
+	// slo:latency:THRESHOLD_NANO:NAME, with slo-report: in place of slo: when
+	// the SLO is report-only (package internal/engine/slo). The comparison is
+	// then GTE and limit the objective. Empty for a plain statistic; exactly
+	// one of statistic and slo is set.
+	Slo           string `protobuf:"bytes,8,opt,name=slo,proto3" json:"slo,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Threshold) Reset() {
@@ -1961,6 +1968,13 @@ func (x *Threshold) GetAbortGraceNano() int64 {
 		return x.AbortGraceNano
 	}
 	return 0
+}
+
+func (x *Threshold) GetSlo() string {
+	if x != nil {
+		return x.Slo
+	}
+	return ""
 }
 
 // SourceMapEntry maps a step to its YAML source.
@@ -2137,7 +2151,7 @@ const file_typhon_plan_v1_plan_proto_rawDesc = "" +
 	"\x0epartition_rule\x18\x04 \x01(\x0e2\x1d.typhon.plan.v1.PartitionRuleR\rpartitionRule\"Q\n" +
 	"\x04Hook\x12/\n" +
 	"\x05phase\x18\x01 \x01(\x0e2\x19.typhon.plan.v1.HookPhaseR\x05phase\x12\x18\n" +
-	"\acommand\x18\x02 \x01(\tR\acommand\"\x9f\x02\n" +
+	"\acommand\x18\x02 \x01(\tR\acommand\"\xb1\x02\n" +
 	"\tThreshold\x12!\n" +
 	"\fmetric_index\x18\x01 \x01(\rR\vmetricIndex\x127\n" +
 	"\tstatistic\x18\x02 \x01(\x0e2\x19.typhon.plan.v1.StatisticR\tstatistic\x12:\n" +
@@ -2147,7 +2161,8 @@ const file_typhon_plan_v1_plan_proto_rawDesc = "" +
 	"\x05limit\x18\x04 \x01(\x01R\x05limit\x12\x16\n" +
 	"\x06window\x18\x05 \x01(\tR\x06window\x12\"\n" +
 	"\rabort_on_fail\x18\x06 \x01(\bR\vabortOnFail\x12(\n" +
-	"\x10abort_grace_nano\x18\a \x01(\x03R\x0eabortGraceNano\"o\n" +
+	"\x10abort_grace_nano\x18\a \x01(\x03R\x0eabortGraceNano\x12\x10\n" +
+	"\x03slo\x18\b \x01(\tR\x03slo\"o\n" +
 	"\x0eSourceMapEntry\x12\x1d\n" +
 	"\n" +
 	"step_index\x18\x01 \x01(\rR\tstepIndex\x12\x12\n" +

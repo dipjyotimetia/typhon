@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/goccy/go-yaml"
 )
 
@@ -80,7 +80,7 @@ func get(t *testing.T, docs []gdoc, kind, name string) gdoc {
 func baseInput() RenderInput {
 	return RenderInput{
 		Image: "ghcr.io/x/typhon:1", RunID: "r", Namespace: "load", Workers: 4,
-		Plan:      &planv0.Plan{Header: &planv0.Header{HardEndUnixNano: int64(time.Minute)}, Scenarios: []*planv0.Scenario{{InFlightCeiling: 8}}},
+		Plan:      &planv1.Plan{Header: &planv1.Header{HardEndOffsetNano: int64(time.Minute)}, Scenarios: []*planv1.Scenario{{InFlightCeiling: 8}}},
 		Scenarios: []ScenarioFile{{Name: "s.yaml", Content: []byte("x: 1\n")}},
 	}
 }
@@ -206,9 +206,9 @@ func TestNetworkPolicies(t *testing.T) {
 // and a Job deadline that covers the upload queue and the merge; a small
 // run keeps the 10-minute slack.
 func TestControllerScalesWithFleet(t *testing.T) {
-	plan := &planv0.Plan{Header: &planv0.Header{Name: "big", HardEndUnixNano: int64(4 * time.Hour)}}
+	plan := &planv1.Plan{Header: &planv1.Header{Name: "big", HardEndOffsetNano: int64(4 * time.Hour)}}
 	for range 13 {
-		plan.Metrics = append(plan.Metrics, &planv0.MetricDef{})
+		plan.Metrics = append(plan.Metrics, &planv1.MetricDef{})
 	}
 	l := loadOf(plan)
 	small := controllerResources(4, l)

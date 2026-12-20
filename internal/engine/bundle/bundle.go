@@ -21,8 +21,8 @@ import (
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
 	"github.com/dipjyotimetia/typhon/contracts"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 	"github.com/klauspost/compress/zstd"
@@ -34,7 +34,7 @@ const mediaType = "application/octet-stream"
 // Files is the run output written into one evidence bundle.
 type Files struct {
 	RunID                      string
-	Plan                       *planv0.Plan
+	Plan                       *planv1.Plan
 	StartUnixNano, EndUnixNano int64
 	WorkerIDs                  []string
 	Counters                   map[string]uint64
@@ -225,7 +225,7 @@ func stage(parent string, f Files) (string, error) {
 
 func prepare(f Files) (Files, error) {
 	if f.Plan == nil {
-		f.Plan = &planv0.Plan{}
+		f.Plan = &planv1.Plan{}
 	}
 	if f.Counters == nil {
 		f.Counters = map[string]uint64{}
@@ -472,9 +472,9 @@ func (t *tree) writeManifest(f Files) error {
 	return writeDisk(t.root, "manifest.json", mb)
 }
 
-func planDigestHex(p *planv0.Plan) (string, error) {
+func planDigestHex(p *planv1.Plan) (string, error) {
 	if p == nil {
-		p = &planv0.Plan{}
+		p = &planv1.Plan{}
 	}
 	if h := p.GetHeader(); h != nil && len(h.GetContentDigest()) > 0 {
 		return hex.EncodeToString(h.GetContentDigest()), nil

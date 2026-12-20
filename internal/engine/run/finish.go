@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/bundle"
 	"github.com/dipjyotimetia/typhon/internal/engine/interp"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
@@ -146,7 +146,7 @@ func (r *runner) noLoadOffered(c map[string]uint64) bool {
 
 // intendsLoad reports whether the plan's selected scenarios design any
 // load: arrivals over the run's window, or closed-loop users.
-func intendsLoad(plan *planv0.Plan, only []uint32, planned uint64) bool {
+func intendsLoad(plan *planv1.Plan, only []uint32, planned uint64) bool {
 	if planned > 0 {
 		return true
 	}

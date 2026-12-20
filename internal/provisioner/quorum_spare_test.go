@@ -6,14 +6,14 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 // --min-workers reaches the controller and sizes the worker pods for the
 // quorum; --spare-workers adds pods, all with worker --spare. Neither is
 // allowed for a strict execution.
 func TestRenderQuorumAndSpares(t *testing.T) {
-	plan := &planv0.Plan{Header: &planv0.Header{HardEndUnixNano: int64(time.Minute)}, Scenarios: []*planv0.Scenario{{InFlightCeiling: 400, WorkloadModel: "constant:2000/s"}}}
+	plan := &planv1.Plan{Header: &planv1.Header{HardEndOffsetNano: int64(time.Minute)}, Scenarios: []*planv1.Scenario{{InFlightCeiling: 400, WorkloadModel: "constant:2000/s"}}}
 	files := []ScenarioFile{{Name: "s.yaml", Content: []byte("name: run-1\n")}}
 	in := RenderInput{Image: "img", RunID: "run-1", Workers: 4, Plan: plan, Scenarios: files, InsecurePlaintext: true}
 	base := findDoc(t, renderDocs(t, in), "Job", "typhon-run-1-worker")

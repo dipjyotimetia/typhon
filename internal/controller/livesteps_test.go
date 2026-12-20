@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 )
 
@@ -38,14 +38,14 @@ func TestWorkerSendsTopStepsAndCountsOmitted(t *testing.T) {
 	}
 }
 
-func stepPlan() *planv0.Plan {
-	return &planv0.Plan{
-		Header:    &planv0.Header{Name: "demo", HardEndUnixNano: int64(time.Minute)},
-		Scenarios: []*planv0.Scenario{{WorkloadModel: "constant:10/s", InFlightCeiling: 4}},
-		Metrics: []*planv0.MetricDef{
-			{Scenario: "shop", Step: "login", Measure: "latency_nano"},
-			{Scenario: "shop", Step: "browse", Measure: "latency_nano"},
-			{Scenario: "shop", Step: "pay", Measure: "latency_nano"},
+func stepPlan() *planv1.Plan {
+	return &planv1.Plan{
+		Header:    &planv1.Header{Name: "demo", HardEndOffsetNano: int64(time.Minute)},
+		Scenarios: []*planv1.Scenario{{WorkloadModel: "constant:10/s", InFlightCeiling: 4}},
+		Metrics: []*planv1.MetricDef{
+			{Scenario: "shop", Step: "login", Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY},
+			{Scenario: "shop", Step: "browse", Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY},
+			{Scenario: "shop", Step: "pay", Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY},
 		},
 	}
 }

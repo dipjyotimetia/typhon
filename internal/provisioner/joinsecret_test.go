@@ -5,15 +5,15 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 // S6: the join Secret is per run, and a minted join nonce reaches the
 // controller.
 func TestJoinSecretIsPerRunAndNonceReachesController(t *testing.T) {
-	plan := &planv0.Plan{
-		Header:    &planv0.Header{HardEndUnixNano: int64(time.Minute)},
-		Scenarios: []*planv0.Scenario{{InFlightCeiling: 2}},
+	plan := &planv1.Plan{
+		Header:    &planv1.Header{HardEndOffsetNano: int64(time.Minute)},
+		Scenarios: []*planv1.Scenario{{InFlightCeiling: 2}},
 	}
 	raw, err := Render(RenderInput{
 		Image:             "img",

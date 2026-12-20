@@ -19,7 +19,7 @@ type sdkPhaseHandler struct{}
 
 func (sdkPhaseHandler) Describe(context.Context) (*adapterv0.AdapterDescriptor, error) {
 	return &adapterv0.AdapterDescriptor{
-		Name: "phasey", ContractVersion: "0.1.0",
+		Name: "phasey", ContractVersion: "1.0.0",
 		Kinds: []*adapterv0.OperationKind{{Name: "echo", InteractionShape: "Call"}},
 	}, nil
 }

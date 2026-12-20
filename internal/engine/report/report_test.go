@@ -11,8 +11,8 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/bundle"
 	"github.com/dipjyotimetia/typhon/internal/engine/summary"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
@@ -78,7 +78,7 @@ func writeRun(t *testing.T) string {
 	}
 	err := bundle.Write(dir, bundle.Files{
 		RunID:         "run-test",
-		Plan:          &planv0.Plan{Header: &planv0.Header{Name: "shop"}, Metrics: []*planv0.MetricDef{{Scenario: "browse", Step: "list", Measure: "latency_nano"}}},
+		Plan:          &planv1.Plan{Header: &planv1.Header{Name: "shop"}, Metrics: []*planv1.MetricDef{{Scenario: "browse", Step: "list", Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY}}},
 		StartUnixNano: start.UnixNano(),
 		EndUnixNano:   start.Add(30 * time.Second).UnixNano(),
 		WorkerIDs:     []string{"local"},

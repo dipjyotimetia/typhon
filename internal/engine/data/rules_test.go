@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 func TestFilterRowsPartitionRules(t *testing.T) {
@@ -87,25 +87,25 @@ func TestLoadRejectsBadSources(t *testing.T) {
 	}
 	tests := []struct {
 		name string
-		ds   *planv0.DataSource
+		ds   *planv1.DataSource
 		want string
 	}{
 		{"nil source", nil, "nil source 0"},
-		{"unknown mode", &planv0.DataSource{Location: "a.csv", Format: "csv", SelectionMode: "shuffle"}, `unknown selection mode "shuffle"`},
-		{"unknown format", &planv0.DataSource{Location: "a.csv", Format: "xml"}, `unknown format "xml"`},
-		{"unknown partition", &planv0.DataSource{Location: "a.csv", Format: "csv", PartitionRule: "host"}, `unknown partition "host"`},
-		{"unique with none", &planv0.DataSource{Location: "a.csv", Format: "csv", SelectionMode: "unique", PartitionRule: "none"}, "selection unique cannot use partition"},
-		{"unique with shared", &planv0.DataSource{Location: "a.csv", Format: "csv", SelectionMode: "unique", PartitionRule: "shared"}, "selection unique cannot use partition"},
-		{"missing file", &planv0.DataSource{Location: "nope.csv", Format: "csv"}, "no such file"},
-		{"missing jsonl", &planv0.DataSource{Location: "nope.jsonl", Format: "jsonl"}, "no such file"},
-		{"bad generator", &planv0.DataSource{Location: "range:5", Format: "generator"}, "generator location"},
-		{"empty generator range", &planv0.DataSource{Location: "range:5-1", Format: "generator"}, "empty range 5-1"},
-		{"int64-wide generator range", &planv0.DataSource{Location: "range:-9223372036854775808-9223372036854775807", Format: "generator"}, "more values than an int64 counts"},
-		{"generator overflow", &planv0.DataSource{Location: "range:0-99999999999999999999", Format: "generator"}, "data: generator:"},
+		{"unknown mode", &planv1.DataSource{Location: "a.csv", Format: planv1.DataFormat_DATA_FORMAT_CSV, SelectionMode: planv1.SelectionMode(99)}, `unknown selection mode "99"`},
+		{"unknown format", &planv1.DataSource{Location: "a.csv", Format: planv1.DataFormat(99)}, `unknown format "99"`},
+		{"unknown partition", &planv1.DataSource{Location: "a.csv", Format: planv1.DataFormat_DATA_FORMAT_CSV, PartitionRule: planv1.PartitionRule(99)}, `unknown partition "99"`},
+		{"unique with none", &planv1.DataSource{Location: "a.csv", Format: planv1.DataFormat_DATA_FORMAT_CSV, SelectionMode: planv1.SelectionMode_SELECTION_MODE_UNIQUE, PartitionRule: planv1.PartitionRule_PARTITION_RULE_NONE}, "selection unique cannot use partition"},
+		{"unique with shared", &planv1.DataSource{Location: "a.csv", Format: planv1.DataFormat_DATA_FORMAT_CSV, SelectionMode: planv1.SelectionMode_SELECTION_MODE_UNIQUE, PartitionRule: planv1.PartitionRule_PARTITION_RULE_SHARED}, "selection unique cannot use partition"},
+		{"missing file", &planv1.DataSource{Location: "nope.csv", Format: planv1.DataFormat_DATA_FORMAT_CSV}, "no such file"},
+		{"missing jsonl", &planv1.DataSource{Location: "nope.jsonl", Format: planv1.DataFormat_DATA_FORMAT_JSONL}, "no such file"},
+		{"bad generator", &planv1.DataSource{Location: "range:5", Format: planv1.DataFormat_DATA_FORMAT_GENERATOR}, "generator location"},
+		{"empty generator range", &planv1.DataSource{Location: "range:5-1", Format: planv1.DataFormat_DATA_FORMAT_GENERATOR}, "empty range 5-1"},
+		{"int64-wide generator range", &planv1.DataSource{Location: "range:-9223372036854775808-9223372036854775807", Format: planv1.DataFormat_DATA_FORMAT_GENERATOR}, "more values than an int64 counts"},
+		{"generator overflow", &planv1.DataSource{Location: "range:0-99999999999999999999", Format: planv1.DataFormat_DATA_FORMAT_GENERATOR}, "data: generator:"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			plan := &planv0.Plan{DataSources: []*planv0.DataSource{tt.ds}}
+			plan := &planv1.Plan{DataSources: []*planv1.DataSource{tt.ds}}
 			_, err := Load(plan, dir, 0, 1, 1)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("got %v, want %q", err, tt.want)
@@ -118,7 +118,7 @@ func TestLoadRejectsBadSources(t *testing.T) {
 	if _, err := Load(nil, dir, 0, 1, 1); err == nil {
 		t.Fatal("nil plan accepted")
 	}
-	missing := &planv0.Plan{DataSources: []*planv0.DataSource{{Location: "nope.csv", Format: "csv"}}}
+	missing := &planv1.Plan{DataSources: []*planv1.DataSource{{Location: "nope.csv", Format: planv1.DataFormat_DATA_FORMAT_CSV}}}
 	if _, err := Load(missing, dir, 0, 1, 1); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing file error %v does not wrap os.ErrNotExist", err)
 	}
@@ -129,13 +129,16 @@ func TestLoadSkipsMetadataAndWarns(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "one.csv"), []byte("id,name\n1,x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	plan := &planv0.Plan{DataSources: []*planv0.DataSource{
-		{Location: "setup:echo", Format: "hook", SelectionMode: "setup"},
-		{Location: "example.test", Format: "allow"},
-		{Location: "one.csv", Format: "csv"},
-		{Location: "one.csv", Format: "csv", PartitionRule: "none"},
-		{Location: "range:1-1", Format: "generator"},
-	}}
+	// Hooks and allowed hosts are plan fields of their own; Load reads
+	// only DataSources.
+	plan := &planv1.Plan{
+		Hooks:        []*planv1.Hook{{Phase: planv1.HookPhase_HOOK_PHASE_SETUP, Command: "echo"}},
+		AllowedHosts: []string{"example.test"},
+		DataSources: []*planv1.DataSource{
+			{Location: "one.csv", Format: planv1.DataFormat_DATA_FORMAT_CSV},
+			{Location: "one.csv", Format: planv1.DataFormat_DATA_FORMAT_CSV, PartitionRule: planv1.PartitionRule_PARTITION_RULE_NONE},
+			{Location: "range:1-1", Format: planv1.DataFormat_DATA_FORMAT_GENERATOR},
+		}}
 	s, err := Load(plan, dir, 0, 4, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -153,7 +156,7 @@ func TestLoadSkipsMetadataAndWarns(t *testing.T) {
 		t.Fatal("out-of-range Columns should be nil")
 	}
 	w := s.Warnings()
-	if len(w) != 1 || !strings.Contains(w[0], "data source 2 (one.csv) has 1 rows for 4 shards") {
+	if len(w) != 1 || !strings.Contains(w[0], "data source 0 (one.csv) has 1 rows for 4 shards") {
 		t.Fatalf("warnings %q", w)
 	}
 	var nilSet *Set
@@ -169,7 +172,7 @@ func TestLoadSkipsMetadataAndWarns(t *testing.T) {
 }
 
 func TestSetClosedAndRange(t *testing.T) {
-	plan := &planv0.Plan{DataSources: []*planv0.DataSource{{Location: "range:1-2", Format: "generator", SelectionMode: "sequential"}}}
+	plan := &planv1.Plan{DataSources: []*planv1.DataSource{{Location: "range:1-2", Format: planv1.DataFormat_DATA_FORMAT_GENERATOR, SelectionMode: planv1.SelectionMode_SELECTION_MODE_SEQUENTIAL}}}
 	s, err := Load(plan, "", 0, 0, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -237,10 +240,10 @@ func TestDigest(t *testing.T) {
 	}
 	write("a.csv", "id\n1\n")
 	write("b.jsonl", `{"id":1}`)
-	plan := &planv0.Plan{DataSources: []*planv0.DataSource{
-		{Location: "a.csv", Format: "csv"},
-		{Location: "range:1-3", Format: "generator"},
-		{Location: "b.jsonl", Format: "jsonl"},
+	plan := &planv1.Plan{DataSources: []*planv1.DataSource{
+		{Location: "a.csv", Format: planv1.DataFormat_DATA_FORMAT_CSV},
+		{Location: "range:1-3", Format: planv1.DataFormat_DATA_FORMAT_GENERATOR},
+		{Location: "b.jsonl", Format: planv1.DataFormat_DATA_FORMAT_JSONL},
 	}}
 	d1, err := Digest(plan, dir)
 	if err != nil || len(d1) != 32 {
@@ -254,11 +257,11 @@ func TestDigest(t *testing.T) {
 	if d3, _ := Digest(plan, dir); string(d3) == string(d1) {
 		t.Fatal("digest ignored a content change")
 	}
-	gen := &planv0.Plan{DataSources: []*planv0.DataSource{{Location: "range:1-3", Format: "generator"}}}
+	gen := &planv1.Plan{DataSources: []*planv1.DataSource{{Location: "range:1-3", Format: planv1.DataFormat_DATA_FORMAT_GENERATOR}}}
 	if d, err := Digest(gen, dir); d != nil || err != nil {
 		t.Fatalf("no file sources: %x %v", d, err)
 	}
-	missing := &planv0.Plan{DataSources: []*planv0.DataSource{{Location: "gone.csv", Format: "csv"}}}
+	missing := &planv1.Plan{DataSources: []*planv1.DataSource{{Location: "gone.csv", Format: planv1.DataFormat_DATA_FORMAT_CSV}}}
 	if _, err := Digest(missing, dir); !errors.Is(err, os.ErrNotExist) || !strings.HasPrefix(err.Error(), "data: source 0: ") {
 		t.Fatalf("missing file: %v", err)
 	}

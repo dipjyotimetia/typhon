@@ -33,7 +33,7 @@ type gateBuiltin struct {
 }
 
 func (g *gateBuiltin) Descriptor() *adapterv0.AdapterDescriptor {
-	return &adapterv0.AdapterDescriptor{Name: "gate", ContractVersion: "0.1.0"}
+	return &adapterv0.AdapterDescriptor{Name: "gate", ContractVersion: "1.0.0"}
 }
 func (g *gateBuiltin) Prepare(context.Context, map[string]string, map[string]string) error {
 	return nil
@@ -68,7 +68,7 @@ func (g *gateBuiltin) Execute(ctx context.Context, _ string, op *adapterv0.Opera
 type noopBuiltin struct{}
 
 func (noopBuiltin) Descriptor() *adapterv0.AdapterDescriptor {
-	return &adapterv0.AdapterDescriptor{Name: "noop", ContractVersion: "0.1.0"}
+	return &adapterv0.AdapterDescriptor{Name: "noop", ContractVersion: "1.0.0"}
 }
 func (noopBuiltin) Prepare(context.Context, map[string]string, map[string]string) error {
 	return nil
@@ -86,7 +86,7 @@ type blockBuiltin struct {
 }
 
 func (b *blockBuiltin) Descriptor() *adapterv0.AdapterDescriptor {
-	return &adapterv0.AdapterDescriptor{Name: "block", ContractVersion: "0.1.0"}
+	return &adapterv0.AdapterDescriptor{Name: "block", ContractVersion: "1.0.0"}
 }
 func (b *blockBuiltin) Prepare(context.Context, map[string]string, map[string]string) error {
 	return nil
@@ -331,7 +331,7 @@ type stallServer struct {
 }
 
 func (stallServer) Describe(context.Context, *adapterv0.DescribeRequest) (*adapterv0.AdapterDescriptor, error) {
-	return &adapterv0.AdapterDescriptor{Name: "stall", ContractVersion: "0.1.0"}, nil
+	return &adapterv0.AdapterDescriptor{Name: "stall", ContractVersion: "1.0.0"}, nil
 }
 
 func (stallServer) Execute(stream grpc.BidiStreamingServer[adapterv0.ExecuteFrame, adapterv0.OutcomeFrame]) error {
@@ -632,7 +632,7 @@ type cancelServer struct {
 }
 
 func (cancelServer) Describe(context.Context, *adapterv0.DescribeRequest) (*adapterv0.AdapterDescriptor, error) {
-	return &adapterv0.AdapterDescriptor{Name: "slow", ContractVersion: "0.1.0"}, nil
+	return &adapterv0.AdapterDescriptor{Name: "slow", ContractVersion: "1.0.0"}, nil
 }
 
 func (c cancelServer) Execute(stream grpc.BidiStreamingServer[adapterv0.ExecuteFrame, adapterv0.OutcomeFrame]) error {

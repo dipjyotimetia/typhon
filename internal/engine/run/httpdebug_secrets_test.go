@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	httpadapter "github.com/dipjyotimetia/typhon/internal/adapters/http"
 )
 
@@ -42,10 +42,10 @@ func TestHTTPDebugRedactsEncodedURLSecrets(t *testing.T) {
 // The url.template span attribute keeps scheme, host and templated path but
 // not the user info, query or fragment, which may carry credentials.
 func TestURLTemplateSpanAttrDropsCredentials(t *testing.T) {
-	tmpl := &planv0.Template{Segments: []*planv0.TemplateSegment{
-		{Part: &planv0.TemplateSegment_Literal{Literal: []byte(`{"method":"GET","url":"https://svc:hunter2@api.example.com/v1/items?api_key=k-12345&id=`)}},
-		{Part: &planv0.TemplateSegment_Slot{}},
-		{Part: &planv0.TemplateSegment_Literal{Literal: []byte(`"}`)}},
+	tmpl := &planv1.Template{Segments: []*planv1.TemplateSegment{
+		{Part: &planv1.TemplateSegment_Literal{Literal: []byte(`{"method":"GET","url":"https://svc:hunter2@api.example.com/v1/items?api_key=k-12345&id=`)}},
+		{Part: &planv1.TemplateSegment_Slot{}},
+		{Part: &planv1.TemplateSegment_Literal{Literal: []byte(`"}`)}},
 	}}
 	_, urlTemplate := templateTarget(tmpl)
 	if urlTemplate == "" {

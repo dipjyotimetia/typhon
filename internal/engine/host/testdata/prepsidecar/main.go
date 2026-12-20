@@ -25,7 +25,7 @@ type server struct {
 }
 
 func (s *server) Describe(context.Context, *adapterv0.DescribeRequest) (*adapterv0.AdapterDescriptor, error) {
-	return &adapterv0.AdapterDescriptor{Name: "prep", ContractVersion: "0.1.0", Kinds: []*adapterv0.OperationKind{
+	return &adapterv0.AdapterDescriptor{Name: "prep", ContractVersion: "1.0.0", Kinds: []*adapterv0.OperationKind{
 		{Name: "state", InteractionShape: "Call"}, {Name: "crash", InteractionShape: "Call"},
 	}}, nil
 }

@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/data"
 	"google.golang.org/protobuf/proto"
@@ -126,7 +126,7 @@ func TestFleetUniqueDataRowsAreDisjoint(t *testing.T) {
 	plan := testPlan("demo", int64(time.Minute), 1, 1)
 	plan.Scenarios[0].WorkloadModel = "constant:10/s"
 	plan.Scenarios[1].WorkloadModel = "constant:10/s"
-	plan.DataSources = []*planv0.DataSource{{Location: "users.csv", Format: "csv", SelectionMode: "unique"}}
+	plan.DataSources = []*planv1.DataSource{{Location: "users.csv", Format: planv1.DataFormat_DATA_FORMAT_CSV, SelectionMode: planv1.SelectionMode_SELECTION_MODE_UNIQUE}}
 	if err := m.Open(op, plan); err != nil {
 		t.Fatal(err)
 	}

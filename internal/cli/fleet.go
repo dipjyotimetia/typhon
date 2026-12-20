@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/controller"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 )
@@ -21,7 +21,7 @@ import (
 // stages or user ramp last longer than the run. Fleet workers do not print
 // these (each sees only its shard), so the command that coordinates the
 // fleet does, once. byFlag says the run length came from --duration.
-func profileCutWarnings(plan *planv0.Plan, byFlag bool) ([]string, error) {
+func profileCutWarnings(plan *planv1.Plan, byFlag bool) ([]string, error) {
 	source := run.PlanRunLengthSource(plan)
 	if byFlag {
 		source = "--duration"
@@ -30,7 +30,7 @@ func profileCutWarnings(plan *planv0.Plan, byFlag bool) ([]string, error) {
 }
 
 // warnProfileCuts prints profileCutWarnings to w.
-func warnProfileCuts(w io.Writer, plan *planv0.Plan, byFlag bool) error {
+func warnProfileCuts(w io.Writer, plan *planv1.Plan, byFlag bool) error {
 	cuts, err := profileCutWarnings(plan, byFlag)
 	if err != nil {
 		return err
@@ -45,14 +45,15 @@ func warnProfileCuts(w io.Writer, plan *planv0.Plan, byFlag bool) error {
 // does. In a fleet every worker must apply the same override, since the
 // plan digest covers the hard end: `local` passes --duration on to its
 // workers and prints it in the remote command.
-func applyDuration(plan *planv0.Plan, d time.Duration) {
+func applyDuration(plan *planv1.Plan, d time.Duration) {
 	if d <= 0 || plan == nil {
 		return
 	}
 	if plan.Header == nil {
-		plan.Header = &planv0.Header{}
+		plan.Header = &planv1.Header{}
 	}
-	plan.Header.HardEndUnixNano = int64(d)
+	plan.Header.HardEndOffsetNano = int64(d)
+	plan.Header.HardEndUnixNano = 0
 	plan.Header.ContentDigest = nil
 }
 
@@ -77,7 +78,7 @@ func checkLeaseTTL(ttl time.Duration) error {
 // `run`, out must be empty or new, or with force hold an earlier run's
 // evidence, which the copy then replaces whole; callers check that with
 // checkFleetOutDir before the run starts, and it is checked again here.
-func fleetOutputs(errOut io.Writer, mgr *controller.Manager, plan *planv0.Plan, sum run.Summary, out string, force bool, htmlPath, histDir string, apdexT time.Duration) error {
+func fleetOutputs(errOut io.Writer, mgr *controller.Manager, plan *planv1.Plan, sum run.Summary, out string, force bool, htmlPath, histDir string, apdexT time.Duration) error {
 	merged := mgr.MergedDir()
 	if out != "" && merged != "" {
 		if err := checkFleetOutDir(out, force); err != nil {

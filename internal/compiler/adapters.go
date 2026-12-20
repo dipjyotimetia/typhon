@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 // adapterOptionKeys maps the YAML keys of an adapters.<name> block to the
@@ -167,7 +167,7 @@ func (b *builder) setAdapterOptions(name string, opts map[string]string) {
 	if len(opts) == 0 {
 		return
 	}
-	var capb *planv0.Capability
+	var capb *planv1.Capability
 	for _, c := range b.plan.Capabilities {
 		if c.GetAdapter() == name {
 			capb = c
@@ -178,13 +178,13 @@ func (b *builder) setAdapterOptions(name string, opts map[string]string) {
 		if len(b.plan.Capabilities) == 0 {
 			// With no capabilities, op: http resolves to adapter 0; keep
 			// that true once capabilities exist.
-			b.plan.Capabilities = append(b.plan.Capabilities, &planv0.Capability{Adapter: "http"})
+			b.plan.Capabilities = append(b.plan.Capabilities, &planv1.Capability{Adapter: "http"})
 			if name == "http" {
 				capb = b.plan.Capabilities[0]
 			}
 		}
 		if capb == nil {
-			capb = &planv0.Capability{Adapter: name}
+			capb = &planv1.Capability{Adapter: name}
 			b.plan.Capabilities = append(b.plan.Capabilities, capb)
 		}
 	}
@@ -349,7 +349,7 @@ var reservedPayloadKeys = map[string]bool{"url": true, "method": true, "headers"
 // its JSON request, for adapters that take more than url, headers and
 // body (kafka topic and value, websocket subprotocols, count and match).
 // String values are templates; numbers and booleans are kept as they are.
-func (b *builder) payloadSegments(n *yNode, slots uint32, field string) []*planv0.TemplateSegment {
+func (b *builder) payloadSegments(n *yNode, slots uint32, field string) []*planv1.TemplateSegment {
 	if n == nil || n.kind == yNull {
 		return nil
 	}
@@ -357,7 +357,7 @@ func (b *builder) payloadSegments(n *yNode, slots uint32, field string) []*planv
 		b.diagf(n, "PF009", field, "payload must be a mapping")
 		return nil
 	}
-	var segs []*planv0.TemplateSegment
+	var segs []*planv1.TemplateSegment
 	keys := append([]string(nil), n.keys...)
 	slices.Sort(keys)
 	for _, k := range keys {
@@ -371,36 +371,36 @@ func (b *builder) payloadSegments(n *yNode, slots uint32, field string) []*planv
 	return segs
 }
 
-func (b *builder) payloadValue(n *yNode, slots uint32, field string, depth int) []*planv0.TemplateSegment {
+func (b *builder) payloadValue(n *yNode, slots uint32, field string, depth int) []*planv1.TemplateSegment {
 	if depth > 8 {
 		b.diagf(n, "PF009", field, "payload nests too deep")
-		return []*planv0.TemplateSegment{literalSegment("null")}
+		return []*planv1.TemplateSegment{literalSegment("null")}
 	}
 	if n == nil {
-		return []*planv0.TemplateSegment{literalSegment("null")}
+		return []*planv1.TemplateSegment{literalSegment("null")}
 	}
 	switch n.kind {
 	case yNull:
-		return []*planv0.TemplateSegment{literalSegment("null")}
+		return []*planv1.TemplateSegment{literalSegment("null")}
 	case yBool:
-		return []*planv0.TemplateSegment{literalSegment(strconv.FormatBool(n.boolV))}
+		return []*planv1.TemplateSegment{literalSegment(strconv.FormatBool(n.boolV))}
 	case yInt:
 		if n.huge {
 			b.diagf(n, "PF009", field, "integer out of range")
-			return []*planv0.TemplateSegment{literalSegment("0")}
+			return []*planv1.TemplateSegment{literalSegment("0")}
 		}
 		if n.neg {
-			return []*planv0.TemplateSegment{literalSegment(strconv.FormatInt(n.intV, 10))}
+			return []*planv1.TemplateSegment{literalSegment(strconv.FormatInt(n.intV, 10))}
 		}
-		return []*planv0.TemplateSegment{literalSegment(strconv.FormatUint(n.uintV, 10))}
+		return []*planv1.TemplateSegment{literalSegment(strconv.FormatUint(n.uintV, 10))}
 	case yFloat:
-		return []*planv0.TemplateSegment{literalSegment(strconv.FormatFloat(n.float, 'g', -1, 64))}
+		return []*planv1.TemplateSegment{literalSegment(strconv.FormatFloat(n.float, 'g', -1, 64))}
 	case yString:
-		segs := []*planv0.TemplateSegment{literalSegment(`"`)}
+		segs := []*planv1.TemplateSegment{literalSegment(`"`)}
 		segs = append(segs, b.templateSegments(n.strV, slots, n, field, true)...)
 		return append(segs, literalSegment(`"`))
 	case ySeq:
-		segs := []*planv0.TemplateSegment{literalSegment("[")}
+		segs := []*planv1.TemplateSegment{literalSegment("[")}
 		for i, it := range n.items {
 			if i > 0 {
 				segs = append(segs, literalSegment(","))
@@ -409,7 +409,7 @@ func (b *builder) payloadValue(n *yNode, slots uint32, field string, depth int) 
 		}
 		return append(segs, literalSegment("]"))
 	case yMap:
-		segs := []*planv0.TemplateSegment{literalSegment("{")}
+		segs := []*planv1.TemplateSegment{literalSegment("{")}
 		keys := append([]string(nil), n.keys...)
 		slices.Sort(keys)
 		for i, k := range keys {
@@ -422,5 +422,5 @@ func (b *builder) payloadValue(n *yNode, slots uint32, field string, depth int) 
 		return append(segs, literalSegment("}"))
 	}
 	b.diagf(n, "PF009", field, "unsupported payload value")
-	return []*planv0.TemplateSegment{literalSegment("null")}
+	return []*planv1.TemplateSegment{literalSegment("null")}
 }

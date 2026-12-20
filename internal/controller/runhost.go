@@ -24,9 +24,9 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
 	"github.com/dipjyotimetia/typhon/contracts/worker/v0/workerv0connect"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 	"github.com/dipjyotimetia/typhon/internal/execid"
@@ -147,7 +147,7 @@ type HostOptions struct {
 	// Compile turns the plan files under dir into a plan, and for a
 	// strict run (strict set) the digest of the data files they read.
 	// Required; the CLI passes the compiler.
-	Compile func(dir string, scenarios []string, strict bool) (*planv0.Plan, []byte, error)
+	Compile func(dir string, scenarios []string, strict bool) (*planv1.Plan, []byte, error)
 	// ParseGates parses CreateRunRequest.gates (controller --gate). Nil
 	// refuses any gate override.
 	ParseGates func([]string) (map[string]verdict.Gate, error)
@@ -229,7 +229,7 @@ type hostedRun struct {
 	// Guarded by Host.mu.
 	state         hostRunState
 	listed        bool
-	plan          *planv0.Plan
+	plan          *planv1.Plan
 	queuedAt      time.Time
 	queueDeadline time.Time
 	admittedAt    time.Time

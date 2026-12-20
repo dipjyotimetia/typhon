@@ -8,47 +8,47 @@ import (
 	"testing/synctest"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 func TestApplyCapture(t *testing.T) {
 	envelope := []byte(`{"status":200,"headers":{"X-Token":"abc","Set-Count":3},"body":"{\"token\":\"t1\",\"items\":[{\"id\":7},{\"id\":8}],\"a/b\":\"slash\",\"m~n\":\"tilde\",\"ok\":true,\"none\":null}"}`)
 	tests := []struct {
 		name   string
-		c      *planv0.Capture
+		c      *planv1.Capture
 		raw    []byte
 		want   string
 		wantOK bool
 	}{
 		{"nil capture", nil, envelope, "", false},
-		{"unknown rule type", &planv0.Capture{RuleType: "xpath", Rule: "/a"}, envelope, "", false},
-		{"envelope status", &planv0.Capture{RuleType: "json_pointer", Rule: "/status"}, envelope, "200", true},
-		{"envelope header", &planv0.Capture{RuleType: "jsonpointer", Rule: "/headers/X-Token"}, envelope, "abc", true},
-		{"body field through envelope", &planv0.Capture{RuleType: "json_pointer", Rule: "/token"}, envelope, "t1", true},
-		{"explicit body prefix", &planv0.Capture{RuleType: "json_pointer", Rule: "/body/items/1/id"}, envelope, "8", true},
-		{"whole body", &planv0.Capture{RuleType: "json_pointer", Rule: "/body"}, envelope, `{"token":"t1","items":[{"id":7},{"id":8}],"a/b":"slash","m~n":"tilde","ok":true,"none":null}`, true},
-		{"escaped slash", &planv0.Capture{RuleType: "json_pointer", Rule: "/a~1b"}, envelope, "slash", true},
-		{"escaped tilde", &planv0.Capture{RuleType: "json_pointer", Rule: "/m~0n"}, envelope, "tilde", true},
-		{"bool value", &planv0.Capture{RuleType: "json_pointer", Rule: "/ok"}, envelope, "true", true},
-		{"null value", &planv0.Capture{RuleType: "json_pointer", Rule: "/none"}, envelope, "", true},
-		{"object value", &planv0.Capture{RuleType: "json_pointer", Rule: "/items/0"}, envelope, `{"id":7}`, true},
-		{"index out of range", &planv0.Capture{RuleType: "json_pointer", Rule: "/items/2"}, envelope, "", false},
-		{"leading zero index", &planv0.Capture{RuleType: "json_pointer", Rule: "/items/01"}, envelope, "", false},
-		{"negative index", &planv0.Capture{RuleType: "json_pointer", Rule: "/items/-1"}, envelope, "", false},
-		{"step into scalar", &planv0.Capture{RuleType: "json_pointer", Rule: "/token/x"}, envelope, "", false},
-		{"missing field", &planv0.Capture{RuleType: "json_pointer", Rule: "/nope"}, envelope, "", false},
-		{"pointer without slash", &planv0.Capture{RuleType: "json_pointer", Rule: "token"}, envelope, "", false},
-		{"header case-insensitive", &planv0.Capture{RuleType: "header", Rule: "x-token"}, envelope, "abc", true},
-		{"header number", &planv0.Capture{RuleType: "header", Rule: "set-count"}, envelope, "3", true},
-		{"header missing", &planv0.Capture{RuleType: "header", Rule: "x-other"}, envelope, "", false},
-		{"header from non-json", &planv0.Capture{RuleType: "header", Rule: "x"}, []byte("plain"), "", false},
-		{"body of non-json", &planv0.Capture{RuleType: "body"}, []byte("plain text"), "plain text", true},
-		{"body of envelope without body", &planv0.Capture{RuleType: "body"}, []byte(`{"status":204}`), `{"status":204}`, true},
-		{"raw json body", &planv0.Capture{RuleType: "body"}, []byte(`{"body":{"k":1}}`), `{"k":1}`, true},
-		{"regex group", &planv0.Capture{RuleType: "regex", Rule: `"token":"(\w+)"`}, envelope, "t1", true},
-		{"regex whole match", &planv0.Capture{RuleType: "regex", Rule: `t\d`}, envelope, "t1", true},
-		{"regex no match", &planv0.Capture{RuleType: "regex", Rule: `zzz`}, envelope, "", false},
-		{"regex invalid", &planv0.Capture{RuleType: "regex", Rule: `(`}, envelope, "", false},
+		{"unknown rule type", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_UNSPECIFIED, Rule: "/a"}, envelope, "", false},
+		{"envelope status", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER, Rule: "/status"}, envelope, "200", true},
+		{"envelope header", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER, Rule: "/headers/X-Token"}, envelope, "abc", true},
+		{"body field through envelope", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER, Rule: "/token"}, envelope, "t1", true},
+		{"explicit body prefix", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER, Rule: "/body/items/1/id"}, envelope, "8", true},
+		{"whole body", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER, Rule: "/body"}, envelope, `{"token":"t1","items":[{"id":7},{"id":8}],"a/b":"slash","m~n":"tilde","ok":true,"none":null}`, true},
+		{"escaped slash", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER, Rule: "/a~1b"}, envelope, "slash", true},
+		{"escaped tilde", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER, Rule: "/m~0n"}, envelope, "tilde", true},
+		{"bool value", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER, Rule: "/ok"}, envelope, "true", true},
+		{"null value", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER, Rule: "/none"}, envelope, "", true},
+		{"object value", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER, Rule: "/items/0"}, envelope, `{"id":7}`, true},
+		{"index out of range", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER, Rule: "/items/2"}, envelope, "", false},
+		{"leading zero index", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER, Rule: "/items/01"}, envelope, "", false},
+		{"negative index", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER, Rule: "/items/-1"}, envelope, "", false},
+		{"step into scalar", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER, Rule: "/token/x"}, envelope, "", false},
+		{"missing field", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER, Rule: "/nope"}, envelope, "", false},
+		{"pointer without slash", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER, Rule: "token"}, envelope, "", false},
+		{"header case-insensitive", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_HEADER, Rule: "x-token"}, envelope, "abc", true},
+		{"header number", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_HEADER, Rule: "set-count"}, envelope, "3", true},
+		{"header missing", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_HEADER, Rule: "x-other"}, envelope, "", false},
+		{"header from non-json", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_HEADER, Rule: "x"}, []byte("plain"), "", false},
+		{"body of non-json", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_BODY}, []byte("plain text"), "plain text", true},
+		{"body of envelope without body", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_BODY}, []byte(`{"status":204}`), `{"status":204}`, true},
+		{"raw json body", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_BODY}, []byte(`{"body":{"k":1}}`), `{"k":1}`, true},
+		{"regex group", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_REGEX, Rule: `"token":"(\w+)"`}, envelope, "t1", true},
+		{"regex whole match", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_REGEX, Rule: `t\d`}, envelope, "t1", true},
+		{"regex no match", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_REGEX, Rule: `zzz`}, envelope, "", false},
+		{"regex invalid", &planv1.Capture{Source: planv1.CaptureSource_CAPTURE_SOURCE_REGEX, Rule: `(`}, envelope, "", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -128,14 +128,14 @@ func TestFormatCELAndTruthy(t *testing.T) {
 }
 
 func TestSecretRefs(t *testing.T) {
-	seg := func(uri string) *planv0.TemplateSegment {
-		return &planv0.TemplateSegment{Part: &planv0.TemplateSegment_Secret{Secret: uri}}
+	seg := func(uri string) *planv1.TemplateSegment {
+		return &planv1.TemplateSegment{Part: &planv1.TemplateSegment_Secret{Secret: uri}}
 	}
-	lit := &planv0.TemplateSegment{Part: &planv0.TemplateSegment_Literal{Literal: []byte("x")}}
-	plan := &planv0.Plan{Templates: []*planv0.Template{
-		{Segments: []*planv0.TemplateSegment{lit, seg("secret://env/B"), seg("secret://env/A")}},
+	lit := &planv1.TemplateSegment{Part: &planv1.TemplateSegment_Literal{Literal: []byte("x")}}
+	plan := &planv1.Plan{Templates: []*planv1.Template{
+		{Segments: []*planv1.TemplateSegment{lit, seg("secret://env/B"), seg("secret://env/A")}},
 		nil,
-		{Segments: []*planv0.TemplateSegment{seg("secret://env/A"), seg("secret://file/c")}},
+		{Segments: []*planv1.TemplateSegment{seg("secret://env/A"), seg("secret://file/c")}},
 	}}
 	want := []string{"secret://env/B", "secret://env/A", "secret://file/c"}
 	if got := SecretRefs(plan); !slices.Equal(got, want) {
@@ -147,10 +147,10 @@ func TestSecretRefs(t *testing.T) {
 }
 
 func TestCaptureRules(t *testing.T) {
-	s := &Session{plan: &planv0.Plan{Captures: []*planv0.Capture{
-		{RuleType: "json_pointer", Rule: "/a"},
+	s := &Session{plan: &planv1.Plan{Captures: []*planv1.Capture{
+		{Source: planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER, Rule: "/a"},
 		nil,
-		{RuleType: "header", Rule: "X"},
+		{Source: planv1.CaptureSource_CAPTURE_SOURCE_HEADER, Rule: "X"},
 	}}}
 	got := s.captureRules([]uint32{0, 1, 2, 9})
 	if len(got) != 2 {
@@ -165,39 +165,39 @@ func TestCaptureRules(t *testing.T) {
 }
 
 func TestRenderTemplate(t *testing.T) {
-	lit := func(s string) *planv0.TemplateSegment {
-		return &planv0.TemplateSegment{Part: &planv0.TemplateSegment_Literal{Literal: []byte(s)}}
+	lit := func(s string) *planv1.TemplateSegment {
+		return &planv1.TemplateSegment{Part: &planv1.TemplateSegment_Literal{Literal: []byte(s)}}
 	}
-	slot := func(i uint32, esc bool) *planv0.TemplateSegment {
-		return &planv0.TemplateSegment{Part: &planv0.TemplateSegment_Slot{Slot: i}, JsonEscape: esc}
+	slot := func(i uint32, esc bool) *planv1.TemplateSegment {
+		return &planv1.TemplateSegment{Part: &planv1.TemplateSegment_Slot{Slot: i}, JsonEscape: esc}
 	}
-	secret := func(uri string, esc bool) *planv0.TemplateSegment {
-		return &planv0.TemplateSegment{Part: &planv0.TemplateSegment_Secret{Secret: uri}, JsonEscape: esc}
+	secret := func(uri string, esc bool) *planv1.TemplateSegment {
+		return &planv1.TemplateSegment{Part: &planv1.TemplateSegment_Secret{Secret: uri}, JsonEscape: esc}
 	}
 	tests := []struct {
 		name   string
-		segs   []*planv0.TemplateSegment
+		segs   []*planv1.TemplateSegment
 		id     uint32
 		limit  int
 		want   string
 		wantOK bool
 	}{
-		{"literal and slot", []*planv0.TemplateSegment{lit("a="), slot(0, false)}, 0, 64, `a=x"y`, true},
-		{"escaped slot", []*planv0.TemplateSegment{lit(`{"v":"`), slot(0, true), lit(`"}`)}, 0, 64, `{"v":"x\"y"}`, true},
-		{"secret", []*planv0.TemplateSegment{secret("secret://env/T", false)}, 0, 64, "tok\n", true},
-		{"escaped secret", []*planv0.TemplateSegment{secret("secret://env/T", true)}, 0, 64, `tok\n`, true},
-		{"unknown secret", []*planv0.TemplateSegment{secret("secret://env/NOPE", false)}, 0, 64, "", false},
-		{"slot out of range", []*planv0.TemplateSegment{slot(5, false)}, 0, 64, "", false},
-		{"nil segments skipped", []*planv0.TemplateSegment{nil, {}, lit("ok")}, 0, 64, "ok", true},
-		{"literal over limit", []*planv0.TemplateSegment{lit("abcdef")}, 0, 5, "", false},
-		{"slot over limit", []*planv0.TemplateSegment{lit("ab"), slot(0, false)}, 0, 4, "", false},
-		{"secret over limit", []*planv0.TemplateSegment{secret("secret://env/T", false)}, 0, 2, "", false},
+		{"literal and slot", []*planv1.TemplateSegment{lit("a="), slot(0, false)}, 0, 64, `a=x"y`, true},
+		{"escaped slot", []*planv1.TemplateSegment{lit(`{"v":"`), slot(0, true), lit(`"}`)}, 0, 64, `{"v":"x\"y"}`, true},
+		{"secret", []*planv1.TemplateSegment{secret("secret://env/T", false)}, 0, 64, "tok\n", true},
+		{"escaped secret", []*planv1.TemplateSegment{secret("secret://env/T", true)}, 0, 64, `tok\n`, true},
+		{"unknown secret", []*planv1.TemplateSegment{secret("secret://env/NOPE", false)}, 0, 64, "", false},
+		{"slot out of range", []*planv1.TemplateSegment{slot(5, false)}, 0, 64, "", false},
+		{"nil segments skipped", []*planv1.TemplateSegment{nil, {}, lit("ok")}, 0, 64, "ok", true},
+		{"literal over limit", []*planv1.TemplateSegment{lit("abcdef")}, 0, 5, "", false},
+		{"slot over limit", []*planv1.TemplateSegment{lit("ab"), slot(0, false)}, 0, 4, "", false},
+		{"secret over limit", []*planv1.TemplateSegment{secret("secret://env/T", false)}, 0, 2, "", false},
 		{"template past table", nil, 3, 64, "", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			s := &Session{
-				plan:    &planv0.Plan{Templates: []*planv0.Template{{Segments: tt.segs}}},
+				plan:    &planv1.Plan{Templates: []*planv1.Template{{Segments: tt.segs}}},
 				slots:   []string{`x"y`},
 				secrets: map[string]string{"secret://env/T": "tok\n"},
 				limit:   tt.limit,

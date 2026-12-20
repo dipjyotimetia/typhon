@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
-func compileSrc(t *testing.T, src string) (*planv0.Plan, []Diagnostic) {
+func compileSrc(t *testing.T, src string) (*planv1.Plan, []Diagnostic) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "s.yaml")
 	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
@@ -23,11 +23,11 @@ func compileSrc(t *testing.T, src string) (*planv0.Plan, []Diagnostic) {
 	return plan, diags
 }
 
-func literalTemplate(t *testing.T, plan *planv0.Plan, id uint32) string {
+func literalTemplate(t *testing.T, plan *planv1.Plan, id uint32) string {
 	t.Helper()
 	var sb strings.Builder
 	for _, sg := range plan.GetTemplates()[id].GetSegments() {
-		lit, ok := sg.GetPart().(*planv0.TemplateSegment_Literal)
+		lit, ok := sg.GetPart().(*planv1.TemplateSegment_Literal)
 		if !ok {
 			sb.WriteString("0")
 			continue
@@ -146,8 +146,8 @@ scenarios:
 	}
 	got := []string{}
 	for _, st := range plan.GetSteps() {
-		if st.GetOpcode() == planv0.Opcode_OP {
-			got = append(got, literalTemplate(t, plan, st.GetTemplateId()))
+		if st.GetOpcode() == planv1.Opcode_OPCODE_OP {
+			got = append(got, literalTemplate(t, plan, st.GetTemplateIndex()))
 		}
 	}
 	for i, s := range got {

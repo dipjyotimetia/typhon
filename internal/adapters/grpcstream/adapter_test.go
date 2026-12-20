@@ -96,7 +96,7 @@ func TestUnknownKindRejected(t *testing.T) {
 
 func TestDescriptorOmitsStep(t *testing.T) {
 	d := New().Descriptor()
-	if d.GetName() != "grpcstream" || d.GetContractVersion() != "0.1.0" {
+	if d.GetName() != "grpcstream" || d.GetContractVersion() != "1.0.0" {
 		t.Fatalf("descriptor %+v", d)
 	}
 	kinds := d.GetKinds()

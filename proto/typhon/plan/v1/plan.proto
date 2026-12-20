@@ -245,7 +245,7 @@ message Hook {
 message Threshold {
   // Index into Plan.metrics.
   uint32 metric_index = 1;
-  // The statistic of the metric to judge.
+  // The statistic of the metric to judge. UNSPECIFIED when slo is set.
   Statistic statistic = 2;
   // How the statistic is compared with limit.
   Comparison comparison = 3;
@@ -262,6 +262,13 @@ message Threshold {
   // With abort_on_fail: how long into the run before the threshold may
   // abort it, so a cold start does not. Zero checks from the start.
   int64 abort_grace_nano = 7;
+  // An SLO judged on the metric, in place of statistic: the compiler writes
+  // one for each slos: entry as slo:availability:NAME or
+  // slo:latency:THRESHOLD_NANO:NAME, with slo-report: in place of slo: when
+  // the SLO is report-only (package internal/engine/slo). The comparison is
+  // then GTE and limit the objective. Empty for a plain statistic; exactly
+  // one of statistic and slo is set.
+  string slo = 8;
 }
 
 // SourceMapEntry maps a step to its YAML source.

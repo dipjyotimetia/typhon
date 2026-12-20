@@ -2,7 +2,8 @@ package compiler
 
 import (
 	"fmt"
-	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 	"unicode"
 )
 
@@ -45,7 +46,7 @@ func (b *builder) checkSeriesNames(metricsNode *yNode) {
 	window := map[int]int{} // metric index -> longest "@window" suffix
 	for _, th := range b.plan.Thresholds {
 		if w := th.GetWindow(); w != "" {
-			id := int(th.GetMetricId())
+			id := int(th.GetMetricIndex())
 			window[id] = max(window[id], len("@")+len(w))
 		}
 	}
@@ -53,7 +54,7 @@ func (b *builder) checkSeriesNames(metricsNode *yNode) {
 	owner := map[string]pair{}
 	reported := map[pair]bool{}
 	for i, m := range b.plan.Metrics {
-		if m.GetMeasure() == checkMeasure || m.GetMeasure() == verdict.JourneyMeasure {
+		if m.GetMeasure() == planv1.Measure_MEASURE_CHECKS || m.GetMeasure() == planv1.Measure_MEASURE_JOURNEYS {
 			// Neither is a step series: checks are keyed by name, an SLO's
 			// journeys by scenario.
 			continue
@@ -72,7 +73,7 @@ func (b *builder) checkSeriesNames(metricsNode *yNode) {
 			// A generated name for an unnamed op step.
 			for j := range b.emitted {
 				e := b.emitted[j]
-				if e.step != nil && e.step.GetMetricId() == uint32(i+1) {
+				if e.step != nil && plantoken.StepMetricID(e.step) == uint32(i+1) {
 					at, field = e.posNode(), e.field
 					break
 				}

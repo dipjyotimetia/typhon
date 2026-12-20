@@ -23,11 +23,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	engine "github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 	"github.com/dipjyotimetia/typhon/internal/execid"
 	"github.com/dipjyotimetia/typhon/internal/extadapter"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 	"github.com/goccy/go-yaml"
 )
 
@@ -95,7 +96,7 @@ type RenderInput struct {
 	// PrepareTimeout, when non-zero, is passed to the controller as
 	// --prepare-timeout (a strict quorum's sealed workers' preparation).
 	PrepareTimeout time.Duration
-	Plan           *planv0.Plan
+	Plan           *planv1.Plan
 	// Scenarios are the files the plan was compiled from. They ship in a
 	// ConfigMap so the controller and every worker compile the same plan.
 	Scenarios []ScenarioFile
@@ -249,7 +250,7 @@ type planLoad struct {
 	series, intervals int64
 }
 
-func loadOf(plan *planv0.Plan) planLoad {
+func loadOf(plan *planv1.Plan) planLoad {
 	var l planLoad
 	hard := hardEnd(plan)
 	for _, sc := range plan.GetScenarios() {
@@ -289,7 +290,7 @@ func loadOf(plan *planv0.Plan) planLoad {
 //
 // clamped to 250m..8 CPUs and 128Mi..8Gi; --worker-resources overrides it.
 // A nil plan returns an error. workers below 1 is one replica.
-func Calibrate(plan *planv0.Plan, workers int) (Resources, error) {
+func Calibrate(plan *planv1.Plan, workers int) (Resources, error) {
 	if plan == nil {
 		return Resources{}, errors.New("provisioner: nil plan")
 	}
@@ -996,11 +997,17 @@ func encodeManifest(head []byte, docs []any) ([]byte, error) {
 
 // HardEnd is the run length the rendered Jobs are sized for: the plan's
 // hardEnd, read the way the controller reads it.
-func HardEnd(plan *planv0.Plan) time.Duration { return hardEnd(plan) }
+func HardEnd(plan *planv1.Plan) time.Duration { return hardEnd(plan) }
 
 // hardEnd reads the plan deadline the way the controller does.
-func hardEnd(plan *planv0.Plan) time.Duration {
-	n := plan.GetHeader().GetHardEndUnixNano()
+func hardEnd(plan *planv1.Plan) time.Duration {
+	// An absolute deadline is read as its raw nanosecond count, as the
+	// controller reads it.
+	offset, abs := plantoken.HardEnd(plan)
+	n := int64(offset)
+	if abs != 0 {
+		n = abs
+	}
 	if n >= int64(minHardEnd) {
 		return time.Duration(n)
 	}
@@ -1442,7 +1449,7 @@ func within(dir, path string) bool {
 // them) and the csv and jsonl data sources, which resolve next to the first
 // scenario as they do at run time. A data source with an absolute path is an
 // error, since the pod cannot see the machine that renders.
-func SupportFiles(scenarios, visited []string, plan *planv0.Plan) ([]ScenarioFile, error) {
+func SupportFiles(scenarios, visited []string, plan *planv1.Plan) ([]ScenarioFile, error) {
 	if len(scenarios) == 0 {
 		return nil, errors.New("provisioner: no scenarios")
 	}
@@ -1493,11 +1500,11 @@ func SupportFiles(scenarios, visited []string, plan *planv0.Plan) ([]ScenarioFil
 
 // dataFiles are the paths of the plan's csv and jsonl data sources,
 // resolved against base.
-func dataFiles(base string, plan *planv0.Plan) ([]string, error) {
+func dataFiles(base string, plan *planv1.Plan) ([]string, error) {
 	var out []string
 	for _, ds := range plan.GetDataSources() {
-		switch strings.TrimSpace(ds.GetFormat()) {
-		case "csv", "jsonl":
+		switch ds.GetFormat() {
+		case planv1.DataFormat_DATA_FORMAT_CSV, planv1.DataFormat_DATA_FORMAT_JSONL:
 		default:
 			continue
 		}

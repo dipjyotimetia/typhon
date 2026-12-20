@@ -7,7 +7,7 @@ import (
 	"time"
 
 	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 )
 
@@ -35,8 +35,8 @@ func TestDefaultOpTimeoutBoundsUntimedSteps(t *testing.T) {
 
 func testDefaultOpTimeoutBoundsUntimedSteps(t *testing.T) {
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_OP, Kind: "http", FailureClass: 1},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "http", FailureClass: 1},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
 	ad := hangAdapter{deadline: make(chan time.Duration, 1)}
 	done := make(chan Result, 1)
@@ -76,8 +76,8 @@ func testDefaultOpTimeoutBoundsUntimedSteps(t *testing.T) {
 func TestPauseRangeIsDeterministicAndInRange(t *testing.T) {
 	lo, hi := time.Second, 3*time.Second
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_PAUSE, TimeoutNano: int64(lo), Kind: PauseRangeKind(hi)},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_PAUSE, TimeoutNano: int64(lo), Kind: PauseRangeKind(hi)},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
 	pause := func(arrival int64) time.Duration {
 		clock := port.NewVirtual(0)
@@ -102,7 +102,7 @@ func TestPauseRangeIsDeterministicAndInRange(t *testing.T) {
 		t.Fatalf("only %d distinct pauses over 50 journeys", len(seen))
 	}
 	// A plain pause is unchanged.
-	plain := basePlan(&planv0.Step{Opcode: planv0.Opcode_PAUSE, TimeoutNano: int64(lo)}, &planv0.Step{Opcode: planv0.Opcode_END})
+	plain := basePlan(&planv1.Step{Opcode: planv1.Opcode_OPCODE_PAUSE, TimeoutNano: int64(lo)}, &planv1.Step{Opcode: planv1.Opcode_OPCODE_END})
 	clock := port.NewVirtual(0)
 	if _, err := Execute(context.Background(), Request{Plan: plain, Clock: clock}); err != nil || time.Duration(clock.Mono()) != lo {
 		t.Fatalf("plain pause %s err %v", time.Duration(clock.Mono()), err)

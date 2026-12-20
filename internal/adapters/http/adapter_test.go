@@ -19,7 +19,7 @@ import (
 
 func TestDescriptor(t *testing.T) {
 	d := New().Descriptor()
-	if d.GetName() != "http" || d.GetContractVersion() != "0.1.0" {
+	if d.GetName() != "http" || d.GetContractVersion() != "1.0.0" {
 		t.Fatalf("descriptor %+v", d)
 	}
 	want := []string{"get", "post", "put", "patch", "delete", "request"}

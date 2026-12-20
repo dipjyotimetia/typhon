@@ -13,8 +13,8 @@ import (
 	"time"
 
 	ce "github.com/dipjyotimetia/typhon/conformance/evidence"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
@@ -238,7 +238,7 @@ func contains(list []string, want string) bool {
 func TestExecutorQueueDropRecordsMiss(t *testing.T) {
 	var once sync.Once
 	sum, err := run.Execute(context.Background(), run.Config{
-		Plan:          endPlan("Drop"),
+		Plan:          endPlan(planv1.OverloadPolicy_OVERLOAD_POLICY_DROP),
 		Executors:     1,
 		QueueCap:      1,
 		MaxArrivals:   80,
@@ -264,7 +264,7 @@ func TestExecutorQueueDropRecordsMiss(t *testing.T) {
 
 func TestAbortInvalidatesRun(t *testing.T) {
 	sum, err := run.Execute(context.Background(), run.Config{
-		Plan:        endPlan("Abort"),
+		Plan:        endPlan(planv1.OverloadPolicy_OVERLOAD_POLICY_ABORT),
 		Executors:   1,
 		QueueCap:    1,
 		MaxArrivals: 40,
@@ -282,15 +282,15 @@ func TestAbortInvalidatesRun(t *testing.T) {
 	}
 }
 
-func endPlan(policy string) *planv0.Plan {
-	return &planv0.Plan{
-		Header: &planv0.Header{Name: "q", Seed: 1},
-		Scenarios: []*planv0.Scenario{{
+func endPlan(policy planv1.OverloadPolicy) *planv1.Plan {
+	return &planv1.Plan{
+		Header: &planv1.Header{Name: "q", Seed: 1},
+		Scenarios: []*planv1.Scenario{{
 			WorkloadModel:  "constant:5000/s",
 			OverloadPolicy: policy,
-			EntryStep:      0,
+			EntryStepIndex: 0,
 		}},
-		Steps: []*planv0.Step{{Opcode: planv0.Opcode_END}},
+		Steps: []*planv1.Step{{Opcode: planv1.Opcode_OPCODE_END}},
 	}
 }
 

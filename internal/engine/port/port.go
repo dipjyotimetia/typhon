@@ -4,7 +4,7 @@ import (
 	"context"
 
 	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 // ExecuteRequest is one adapter operation issued by the interpreter.
@@ -12,7 +12,7 @@ type ExecuteRequest struct {
 	SessionKey string
 	OpID       uint64
 	Kind       string
-	// AdapterID is the step's adapter_id: the index of its capability.
+	// AdapterID is the step's capability_index: the index of its capability.
 	// Ops on a plan-declared (sidecar) adapter are routed by it.
 	AdapterID    uint32
 	Payload      []byte
@@ -37,7 +37,7 @@ type AdapterPort interface {
 	OpenSession(ctx context.Context, key string, attrs map[string]string) error
 	CloseSession(ctx context.Context, key string) error
 	Execute(ctx context.Context, req ExecuteRequest) (*adapterv0.Outcome, error)
-	Stream(ctx context.Context, op planv0.Opcode, req ExecuteRequest) (*adapterv0.Outcome, error)
+	Stream(ctx context.Context, op planv1.Opcode, req ExecuteRequest) (*adapterv0.Outcome, error)
 	Teardown(ctx context.Context) error
 	// Credits reports the remaining execute window. Zero means the caller
 	// must wait for replenishment before sending more work.

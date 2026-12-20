@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 )
@@ -38,7 +38,7 @@ func stallServer(t *testing.T, stallAt, stall time.Duration) (*httptest.Server, 
 	return srv, &hits
 }
 
-func stallPlan(t *testing.T, url string, inFlight int) *planv0.Plan {
+func stallPlan(t *testing.T, url string, inFlight int) *planv1.Plan {
 	t.Helper()
 	src := "name: stall\nseed: 1\nhardEnd: 3s\nallowHosts: [127.0.0.1]\nscenarios:\n" +
 		"  - name: s\n    workload: constant:50/s\n    overload: Drop\n    slots: 1\n    inFlight: " + strconv.Itoa(inFlight) + "\n    steps:\n" +

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/controller"
 	"github.com/spf13/cobra"
 )
@@ -18,7 +18,7 @@ import (
 func TestInteractiveEOFAbortsRun(t *testing.T) {
 	mgr := controller.New(controller.Options{Secret: "interactive-test-secret-0123456789abcdef", Dir: t.TempDir(), ExpectedWorkers: 1})
 	op := controller.Identity{Role: controller.RoleOperator, Subject: "t"}
-	plan := &planv0.Plan{Header: &planv0.Header{Name: "demo", HardEndUnixNano: int64(time.Minute)}, Scenarios: []*planv0.Scenario{{InFlightCeiling: 1}}}
+	plan := &planv1.Plan{Header: &planv1.Header{Name: "demo", HardEndOffsetNano: int64(time.Minute)}, Scenarios: []*planv1.Scenario{{InFlightCeiling: 1}}}
 	if err := mgr.Open(op, plan); err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestInteractiveEOFAbortsRun(t *testing.T) {
 func TestInteractiveServerFailureAbortsRun(t *testing.T) {
 	mgr := controller.New(controller.Options{Secret: "interactive-test-secret-0123456789abcdef", Dir: t.TempDir(), ExpectedWorkers: 1})
 	op := controller.Identity{Role: controller.RoleOperator, Subject: "t"}
-	plan := &planv0.Plan{Header: &planv0.Header{Name: "demo", HardEndUnixNano: int64(time.Minute)}, Scenarios: []*planv0.Scenario{{InFlightCeiling: 1}}}
+	plan := &planv1.Plan{Header: &planv1.Header{Name: "demo", HardEndOffsetNano: int64(time.Minute)}, Scenarios: []*planv1.Scenario{{InFlightCeiling: 1}}}
 	if err := mgr.Open(op, plan); err != nil {
 		t.Fatal(err)
 	}

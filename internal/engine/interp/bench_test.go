@@ -4,11 +4,12 @@ import (
 	"context"
 	"testing"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
+	"google.golang.org/protobuf/proto"
 )
 
-func benchExecute(b *testing.B, plan *planv0.Plan) {
+func benchExecute(b *testing.B, plan *planv1.Plan) {
 	b.Helper()
 	req := Request{
 		Plan:         plan,
@@ -38,18 +39,18 @@ func BenchmarkExecuteLoop(b *testing.B) {
 // and an ASSERT.
 func BenchmarkExecuteJourney(b *testing.B) {
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_SET, HandleSlot: 0, ExprId: 1},
-		&planv0.Step{Opcode: planv0.Opcode_OP, Kind: "get", TemplateId: 0},
-		&planv0.Step{Opcode: planv0.Opcode_ASSERT, ExprId: 2},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_SET, HandleSlot: 0, ExpressionIndex: proto.Uint32(0)},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "get", TemplateIndex: 0},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_ASSERT, ExpressionIndex: proto.Uint32(1)},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
-	plan.Expressions = []*planv0.Expression{
+	plan.Expressions = []*planv1.Expression{
 		{Cel: `"user-" + string(arrival_index)`},
 		{Cel: `slots[0] != ""`},
 	}
-	plan.Templates = []*planv0.Template{{Segments: []*planv0.TemplateSegment{
-		{Part: &planv0.TemplateSegment_Literal{Literal: []byte("/users/")}},
-		{Part: &planv0.TemplateSegment_Slot{Slot: 0}},
+	plan.Templates = []*planv1.Template{{Segments: []*planv1.TemplateSegment{
+		{Part: &planv1.TemplateSegment_Literal{Literal: []byte("/users/")}},
+		{Part: &planv1.TemplateSegment_Slot{Slot: 0}},
 	}}}
 	benchExecute(b, plan)
 }

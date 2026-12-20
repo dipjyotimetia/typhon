@@ -223,7 +223,9 @@ func TestStrictCommittedRosterRejectsFreshGrant(t *testing.T) {
 
 func TestDistributedControllerRejectsAbsoluteHardEndBeforeAdmission(t *testing.T) {
 	m := New(Options{Secret: testSecret, Dir: t.TempDir(), ExpectedWorkers: 1, ExecutionID: "xabsolute"})
-	if err := m.Open(operator(), testPlan("deadline", time.Now().Add(time.Minute).UnixNano(), 1)); err == nil {
+	deadline := testPlan("deadline", 0, 1)
+	deadline.Header.HardEndUnixNano = time.Now().Add(time.Minute).UnixNano()
+	if err := m.Open(operator(), deadline); err == nil {
 		t.Fatal("accepted a wall deadline as a distributed duration")
 	}
 	if _, err := os.Stat(m.execDir()); !errors.Is(err, os.ErrNotExist) {

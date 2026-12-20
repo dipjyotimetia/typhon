@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 func TestValidateWorkload(t *testing.T) {
@@ -190,7 +190,7 @@ func TestShardUsersEdges(t *testing.T) {
 }
 
 func TestExpectedArrivals(t *testing.T) {
-	plan := &planv0.Plan{Scenarios: []*planv0.Scenario{
+	plan := &planv1.Plan{Scenarios: []*planv1.Scenario{
 		{WorkloadModel: "constant:10/s"},
 		{WorkloadModel: "closed:7"},
 		{WorkloadModel: "vus:5"},
@@ -219,7 +219,7 @@ func TestExpectedArrivals(t *testing.T) {
 	if total, _, err := ExpectedArrivals(nil, time.Second, nil); total != 0 || err != nil {
 		t.Fatalf("nil plan: %d %v", total, err)
 	}
-	bad := &planv0.Plan{Scenarios: []*planv0.Scenario{{WorkloadModel: "bogus"}}}
+	bad := &planv1.Plan{Scenarios: []*planv1.Scenario{{WorkloadModel: "bogus"}}}
 	if _, _, err := ExpectedArrivals(bad, time.Second, nil); err == nil {
 		t.Fatal("bad workload accepted")
 	}
@@ -252,12 +252,12 @@ func TestGapFromRate(t *testing.T) {
 func TestAccountRejectsBadConfig(t *testing.T) {
 	tests := []struct {
 		name string
-		plan *planv0.Plan
+		plan *planv1.Plan
 		cfg  Config
 		want string
 	}{
 		{"nil plan", nil, Config{}, "nil plan"},
-		{"nil scenario", &planv0.Plan{Scenarios: []*planv0.Scenario{nil}}, Config{}, "nil scenario 0"},
+		{"nil scenario", &planv1.Plan{Scenarios: []*planv1.Scenario{nil}}, Config{}, "nil scenario 0"},
 		{"negative think", planWith("constant:1/s", "Drop"), Config{Think: -1}, "negative think"},
 		{"unknown policy", planWith("constant:1/s", "drop"), Config{}, "unknown overload policy"},
 	}

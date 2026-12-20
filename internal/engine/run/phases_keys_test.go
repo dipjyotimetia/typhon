@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/interp"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/record"
@@ -25,7 +25,7 @@ func TestPhaseKeyNames(t *testing.T) {
 func TestOpKeyTable(t *testing.T) {
 	plan := compileYAML(t, phasePlan)
 	tbl := newOpKeyTable(plan, scenarioNames(plan))
-	var get *planv0.Step
+	var get *planv1.Step
 	for st, info := range stepInfos(plan) {
 		if info.name == "get" {
 			get = st

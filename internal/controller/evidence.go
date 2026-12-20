@@ -16,8 +16,8 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 	"github.com/dipjyotimetia/typhon/internal/engine/slo"
 	runsummary "github.com/dipjyotimetia/typhon/internal/engine/summary"
@@ -408,7 +408,7 @@ func summarize(h *hdr.Histogram) SeriesSummary {
 // finishInput is everything one Finish merges and writes, copied under
 // m.mu so that the merge and the disk writes run without it.
 type finishInput struct {
-	plan        *planv0.Plan
+	plan        *planv1.Plan
 	gates       map[string]verdict.Gate
 	allowPause  bool
 	wasPaused   bool
@@ -744,7 +744,7 @@ func workerHealthValidity(report *verdict.Report, gates map[string]verdict.Gate,
 // designs load (arrivals over the window, or closed-loop users) but the
 // fleet scheduled no arrival and started no iteration or journey. A
 // worker does not raise it itself, since its share can be empty.
-func noLoadValidity(report *verdict.Report, plan *planv0.Plan, hardEnd time.Duration, c map[string]uint64) {
+func noLoadValidity(report *verdict.Report, plan *planv1.Plan, hardEnd time.Duration, c map[string]uint64) {
 	if plan == nil || c["scheduled"]+c["vu_iterations"]+c["started"] > 0 {
 		return
 	}
@@ -759,7 +759,7 @@ func noLoadValidity(report *verdict.Report, plan *planv0.Plan, hardEnd time.Dura
 
 // planIntendsLoad reports whether the plan designs any load over a window
 // of hardEnd: an expected arrival, or a closed-loop scenario.
-func planIntendsLoad(plan *planv0.Plan, hardEnd time.Duration) bool {
+func planIntendsLoad(plan *planv1.Plan, hardEnd time.Duration) bool {
 	if hardEnd > 0 {
 		if total, _, err := scheduler.ExpectedArrivals(plan, hardEnd, nil); err == nil && total > 0 {
 			return true
@@ -902,7 +902,7 @@ func writeMergedHistograms(dir string, hists map[string]*hdr.Histogram) error {
 // validity signal (an overload abort, say), a slot with no upload, or a slot
 // whose first holder died, since that holder's share of the load hit the
 // target but was never measured.
-func fleetVerdict(plan *planv0.Plan, counters map[string]uint64, hists map[string]*hdr.Histogram, journeys *evidencev1.JourneyOutcomes, workerFailed map[string]int, missing, failovers int) verdict.Report {
+func fleetVerdict(plan *planv1.Plan, counters map[string]uint64, hists map[string]*hdr.Histogram, journeys *evidencev1.JourneyOutcomes, workerFailed map[string]int, missing, failovers int) verdict.Report {
 	return fleetVerdictGates(plan, nil, counters, hists, journeys, workerFailed, missing, failovers, fleetTolerance{})
 }
 
@@ -918,7 +918,7 @@ type fleetTolerance struct {
 	lateExcluded uint64
 }
 
-func fleetVerdictGates(plan *planv0.Plan, gates map[string]verdict.Gate, counters map[string]uint64, hists map[string]*hdr.Histogram, journeys *evidencev1.JourneyOutcomes, workerFailed map[string]int, missing, failovers int, tol fleetTolerance) verdict.Report {
+func fleetVerdictGates(plan *planv1.Plan, gates map[string]verdict.Gate, counters map[string]uint64, hists map[string]*hdr.Histogram, journeys *evidencev1.JourneyOutcomes, workerFailed map[string]int, missing, failovers int, tol fleetTolerance) verdict.Report {
 	if gates == nil {
 		gates = verdict.DefaultGates()
 	}

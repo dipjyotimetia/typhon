@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 )
 
@@ -502,7 +502,7 @@ func writeRequest(b *strings.Builder, r *Request) {
 
 // Build compiles the plan. Diagnostics come back as one error that lists
 // them all.
-func (p *Plan) Build() (*planv0.Plan, error) {
+func (p *Plan) Build() (*planv1.Plan, error) {
 	doc, err := p.YAML()
 	if err != nil {
 		return nil, err

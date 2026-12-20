@@ -22,7 +22,7 @@ type echoHandler struct{}
 func (echoHandler) Describe(context.Context) (*adapterv0.AdapterDescriptor, error) {
 	return &adapterv0.AdapterDescriptor{
 		Name:            "sdk-echo",
-		ContractVersion: "0.1.0",
+		ContractVersion: "1.0.0",
 		Kinds: []*adapterv0.OperationKind{{
 			Name:             "echo",
 			InteractionShape: "Call",

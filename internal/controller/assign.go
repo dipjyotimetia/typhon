@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 )
 
@@ -248,7 +248,7 @@ func primaryScenario(scenarios []uint32, closed []bool) uint32 {
 // planSlots is assignSlots for plan's scenarios, with open-loop scenarios
 // weighted by the arrivals they schedule over window. A plan with no
 // scenarios counts as one open-loop scenario.
-func planSlots(workers int, plan *planv0.Plan, window time.Duration) ([]slotBinding, error) {
+func planSlots(workers int, plan *planv1.Plan, window time.Duration) ([]slotBinding, error) {
 	closed := closedLoop(plan)
 	weights := scenarioWeights(plan, window)
 	if len(closed) == 0 {
@@ -259,7 +259,7 @@ func planSlots(workers int, plan *planv0.Plan, window time.Duration) ([]slotBind
 
 // closedLoop reports, per scenario, whether it is a closed-loop (vus)
 // workload.
-func closedLoop(plan *planv0.Plan) []bool {
+func closedLoop(plan *planv1.Plan) []bool {
 	scs := plan.GetScenarios()
 	out := make([]bool, len(scs))
 	for i, sc := range scs {
@@ -274,7 +274,7 @@ func closedLoop(plan *planv0.Plan) []bool {
 // scenario its users times the window in seconds, as if each user ran one
 // journey a second. It is a heuristic for sharing workers out; it does not
 // change what any scenario sends.
-func scenarioWeights(plan *planv0.Plan, window time.Duration) []float64 {
+func scenarioWeights(plan *planv1.Plan, window time.Duration) []float64 {
 	scs := plan.GetScenarios()
 	out := make([]float64, len(scs))
 	for i, sc := range scs {

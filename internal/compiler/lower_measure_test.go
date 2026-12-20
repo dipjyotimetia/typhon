@@ -3,7 +3,8 @@ package compiler
 import (
 	"testing"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 )
 
 func TestGeneratedStepName(t *testing.T) {
@@ -50,9 +51,9 @@ thresholds:
 	}
 	got := map[string]string{}
 	for _, m := range plan.GetMetrics() {
-		got[m.GetScenario()+"/"+m.GetStep()] += m.GetMeasure() + ";"
+		got[m.GetScenario()+"/"+m.GetStep()] += plantoken.MeasureToken(m.GetMeasure()) + ";"
 	}
-	if plan.GetMetrics()[0].GetMeasure() != "ttfb_nano" {
+	if plan.GetMetrics()[0].GetMeasure() != planv1.Measure_MEASURE_TIME_TO_FIRST_BYTE {
 		t.Fatalf("declared metric moved: %v", plan.GetMetrics())
 	}
 	if got["browse/home"] != "ttfb_nano;" {
@@ -62,7 +63,7 @@ thresholds:
 		t.Errorf("unnamed op not measured: %v", got)
 	}
 	for _, st := range plan.GetSteps() {
-		if st.GetOpcode() == planv0.Opcode_OP && st.GetMetricId() == 0 {
+		if st.GetOpcode() == planv1.Opcode_OPCODE_OP && plantoken.StepMetricID(st) == 0 {
 			t.Errorf("op step %v has no metric", st)
 		}
 	}

@@ -93,7 +93,7 @@ func TestEmptyTopicRejected(t *testing.T) {
 
 func TestDescriptorOmitsStep(t *testing.T) {
 	d := New().Descriptor()
-	if d.GetName() != "pubsub" || d.GetContractVersion() != "0.1.0" {
+	if d.GetName() != "pubsub" || d.GetContractVersion() != "1.0.0" {
 		t.Fatalf("descriptor %+v", d)
 	}
 	got := map[string]string{}

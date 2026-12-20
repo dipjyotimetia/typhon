@@ -14,8 +14,9 @@ import (
 	"time"
 
 	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestRequestErrors(t *testing.T) {
@@ -23,7 +24,7 @@ func TestRequestErrors(t *testing.T) {
 	if err == nil {
 		t.Fatal("nil plan returned a nil error")
 	}
-	plan := &planv0.Plan{Scenarios: []*planv0.Scenario{{}}}
+	plan := &planv1.Plan{Scenarios: []*planv1.Scenario{{}}}
 	res, err := Execute(context.Background(), Request{Plan: plan, Scenario: 1})
 	if err == nil {
 		t.Fatal("bad scenario returned a nil error")
@@ -65,16 +66,16 @@ func testOPOK(t *testing.T) {
 	clk := port.NewVirtual(1000)
 	fake := &fakeAdapter{}
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_SET, HandleSlot: 0, TemplateId: 0},
-		&planv0.Step{Opcode: planv0.Opcode_OP, Kind: "echo", TemplateId: 1, TimeoutNano: 50},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_SET, HandleSlot: 0, TemplateIndex: 0},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "echo", TemplateIndex: 1, TimeoutNano: 50},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
-	plan.Templates = []*planv0.Template{
+	plan.Templates = []*planv1.Template{
 		lit("7"),
 		{
-			Segments: []*planv0.TemplateSegment{
-				{Part: &planv0.TemplateSegment_Literal{Literal: []byte("id=")}},
-				{Part: &planv0.TemplateSegment_Slot{Slot: 0}},
+			Segments: []*planv1.TemplateSegment{
+				{Part: &planv1.TemplateSegment_Literal{Literal: []byte("id=")}},
+				{Part: &planv1.TemplateSegment_Slot{Slot: 0}},
 			},
 		},
 	}
@@ -98,8 +99,8 @@ func testOPOK(t *testing.T) {
 func testOPFailureClass(t *testing.T) {
 	fake := &fakeAdapter{status: adapterv0.Status_ERROR}
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_OP, Kind: "echo", FailureClass: 7},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "echo", FailureClass: 7},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
 	res := execOK(t, plan, Request{Adapter: fake})
 	if res.Status != StatusFailed || res.FailureClass != 7 {
@@ -113,8 +114,8 @@ func testOPFailureClass(t *testing.T) {
 func testOPFailureContinues(t *testing.T) {
 	fake := &fakeAdapter{status: adapterv0.Status_ERROR}
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_OP, Kind: "echo", FailureClass: 0},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "echo", FailureClass: 0},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
 	res := execOK(t, plan, Request{Adapter: fake})
 	if res.Status != StatusCompleted {
@@ -127,12 +128,12 @@ func testOPFailureContinues(t *testing.T) {
 
 func testSETLiteral(t *testing.T) {
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_SET, HandleSlot: 0, TemplateId: 0},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_SET, HandleSlot: 0, TemplateIndex: 0},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
-	plan.Templates = []*planv0.Template{lit("hello")}
+	plan.Templates = []*planv1.Template{lit("hello")}
 	// A broken expression at id 0 must not run when ExprId is unset.
-	plan.Expressions = []*planv0.Expression{{Cel: "not an expression (("}}
+	plan.Expressions = []*planv1.Expression{{Cel: "not an expression (("}}
 	res := execOK(t, plan, Request{Debug: true})
 	if res.Status != StatusCompleted {
 		t.Fatalf("status %s", res.Status)
@@ -144,12 +145,12 @@ func testSETLiteral(t *testing.T) {
 
 func testSETExprSlots(t *testing.T) {
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_SET, HandleSlot: 0, TemplateId: 0},
-		&planv0.Step{Opcode: planv0.Opcode_SET, HandleSlot: 1, ExprId: 1},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_SET, HandleSlot: 0, TemplateIndex: 0},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_SET, HandleSlot: 1, ExpressionIndex: proto.Uint32(0)},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
-	plan.Templates = []*planv0.Template{lit("abc")}
-	plan.Expressions = []*planv0.Expression{{Cel: "slots[0]"}}
+	plan.Templates = []*planv1.Template{lit("abc")}
+	plan.Expressions = []*planv1.Expression{{Cel: "slots[0]"}}
 	res := execOK(t, plan, Request{Debug: true, Seed: 3, Shard: 1, ArrivalIndex: 9})
 	if res.Status != StatusCompleted {
 		t.Fatalf("status %s detail %s", res.Status, traceDetail(res))
@@ -161,13 +162,13 @@ func testSETExprSlots(t *testing.T) {
 
 func testSETExprTypes(t *testing.T) {
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_SET, HandleSlot: 0, ExprId: 1},
-		&planv0.Step{Opcode: planv0.Opcode_SET, HandleSlot: 1, ExprId: 2},
-		&planv0.Step{Opcode: planv0.Opcode_SET, HandleSlot: 2, ExprId: 3},
-		&planv0.Step{Opcode: planv0.Opcode_SET, HandleSlot: 3, ExprId: 4},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_SET, HandleSlot: 0, ExpressionIndex: proto.Uint32(0)},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_SET, HandleSlot: 1, ExpressionIndex: proto.Uint32(1)},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_SET, HandleSlot: 2, ExpressionIndex: proto.Uint32(2)},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_SET, HandleSlot: 3, ExpressionIndex: proto.Uint32(3)},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
-	plan.Expressions = []*planv0.Expression{
+	plan.Expressions = []*planv1.Expression{
 		{Cel: "true"},
 		{Cel: "false"},
 		{Cel: "41 + 1"},
@@ -187,40 +188,40 @@ func testSETExprTypes(t *testing.T) {
 
 func testASSERT(t *testing.T) {
 	pass := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_ASSERT, ExprId: 1},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_ASSERT, ExpressionIndex: proto.Uint32(0)},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
-	pass.Expressions = []*planv0.Expression{{Cel: "true"}}
+	pass.Expressions = []*planv1.Expression{{Cel: "true"}}
 	res := execOK(t, pass, Request{})
 	if res.Status != StatusCompleted {
 		t.Fatalf("truthy status %s", res.Status)
 	}
 
 	failPlan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_ASSERT, ExprId: 1},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_ASSERT, ExpressionIndex: proto.Uint32(0)},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
-	failPlan.Expressions = []*planv0.Expression{{Cel: "false"}}
+	failPlan.Expressions = []*planv1.Expression{{Cel: "false"}}
 	res = execOK(t, failPlan, Request{})
 	if res.Status != StatusFailed || res.FailureClass != 1 {
 		t.Fatalf("falsy status %s class %d", res.Status, res.FailureClass)
 	}
 
 	classed := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_ASSERT, ExprId: 1, FailureClass: 9},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_ASSERT, ExpressionIndex: proto.Uint32(0), FailureClass: 9},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
-	classed.Expressions = []*planv0.Expression{{Cel: `""`}}
+	classed.Expressions = []*planv1.Expression{{Cel: `""`}}
 	res = execOK(t, classed, Request{})
 	if res.Status != StatusFailed || res.FailureClass != 9 {
 		t.Fatalf("empty string status %s class %d", res.Status, res.FailureClass)
 	}
 
 	zero := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_ASSERT, ExprId: 1, FailureClass: 4},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_ASSERT, ExpressionIndex: proto.Uint32(0), FailureClass: 4},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
-	zero.Expressions = []*planv0.Expression{{Cel: "0"}}
+	zero.Expressions = []*planv1.Expression{{Cel: "0"}}
 	res = execOK(t, zero, Request{})
 	if res.Status != StatusFailed || res.FailureClass != 4 {
 		t.Fatalf("zero status %s class %d", res.Status, res.FailureClass)
@@ -229,11 +230,11 @@ func testASSERT(t *testing.T) {
 
 func testJUMP(t *testing.T) {
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_JUMP, TargetStep: 2},
-		&planv0.Step{Opcode: planv0.Opcode_ASSERT, ExprId: 1},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_JUMP, TargetStepIndex: 2},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_ASSERT, ExpressionIndex: proto.Uint32(0)},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
-	plan.Expressions = []*planv0.Expression{{Cel: "false"}}
+	plan.Expressions = []*planv1.Expression{{Cel: "false"}}
 	res := execOK(t, plan, Request{})
 	if res.Status != StatusCompleted {
 		t.Fatalf("status %s", res.Status)
@@ -242,22 +243,22 @@ func testJUMP(t *testing.T) {
 
 func testJUMPIF(t *testing.T) {
 	truthy := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_JUMP_IF, ExprId: 1, TargetStep: 2},
-		&planv0.Step{Opcode: planv0.Opcode_ASSERT, ExprId: 2},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_JUMP_IF, ExpressionIndex: proto.Uint32(0), TargetStepIndex: 2},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_ASSERT, ExpressionIndex: proto.Uint32(1)},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
-	truthy.Expressions = []*planv0.Expression{{Cel: "true"}, {Cel: "false"}}
+	truthy.Expressions = []*planv1.Expression{{Cel: "true"}, {Cel: "false"}}
 	res := execOK(t, truthy, Request{})
 	if res.Status != StatusCompleted {
 		t.Fatalf("truthy status %s", res.Status)
 	}
 
 	falsy := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_JUMP_IF, ExprId: 1, TargetStep: 2},
-		&planv0.Step{Opcode: planv0.Opcode_END},
-		&planv0.Step{Opcode: planv0.Opcode_ASSERT, ExprId: 1},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_JUMP_IF, ExpressionIndex: proto.Uint32(0), TargetStepIndex: 2},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_ASSERT, ExpressionIndex: proto.Uint32(0)},
 	)
-	falsy.Expressions = []*planv0.Expression{{Cel: "false"}}
+	falsy.Expressions = []*planv1.Expression{{Cel: "false"}}
 	res = execOK(t, falsy, Request{})
 	if res.Status != StatusCompleted {
 		t.Fatalf("falsy status %s class %d", res.Status, res.FailureClass)
@@ -267,10 +268,10 @@ func testJUMPIF(t *testing.T) {
 func testLOOPVisits(t *testing.T) {
 	fake := &fakeAdapter{}
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_LOOP, LoopBound: 3, BodyStart: 1, BodyEnd: 2},
-		&planv0.Step{Opcode: planv0.Opcode_OP, Kind: "echo"},
-		&planv0.Step{Opcode: planv0.Opcode_JUMP, TargetStep: 0},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_LOOP, LoopBound: 3, BodyStartIndex: 1, BodyEndIndex: 2},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "echo"},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_JUMP, TargetStepIndex: 0},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
 	res := execOK(t, plan, Request{Adapter: fake})
 	if res.Status != StatusCompleted {
@@ -285,15 +286,15 @@ func testFORKJOINOK(t *testing.T) {
 	fake := &fakeAdapter{}
 	pool := NewPool(2, 4, 1024)
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_SET, HandleSlot: 0, TemplateId: 0},
-		&planv0.Step{Opcode: planv0.Opcode_FORK, TargetStep: 4, JoinPolicy: 0},
-		&planv0.Step{Opcode: planv0.Opcode_JOIN, JoinPolicy: 0},
-		&planv0.Step{Opcode: planv0.Opcode_END},
-		&planv0.Step{Opcode: planv0.Opcode_OP, Kind: "echo"},
-		&planv0.Step{Opcode: planv0.Opcode_SET, HandleSlot: 0, TemplateId: 1},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_SET, HandleSlot: 0, TemplateIndex: 0},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_FORK, TargetStepIndex: 4, FailOnBranchFailure: false},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_JOIN, FailOnBranchFailure: false},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "echo"},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_SET, HandleSlot: 0, TemplateIndex: 1},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
-	plan.Templates = []*planv0.Template{lit("parent"), lit("child")}
+	plan.Templates = []*planv1.Template{lit("parent"), lit("child")}
 	res := execOK(t, plan, Request{Adapter: fake, Pool: pool, Debug: true})
 	if res.Status != StatusCompleted {
 		t.Fatalf("status %s", res.Status)
@@ -312,13 +313,13 @@ func testFORKJOINOK(t *testing.T) {
 func testFORKJOINFail(t *testing.T) {
 	pool := NewPool(2, 4, 1024)
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_FORK, TargetStep: 3, JoinPolicy: 1},
-		&planv0.Step{Opcode: planv0.Opcode_JOIN, JoinPolicy: 1},
-		&planv0.Step{Opcode: planv0.Opcode_END},
-		&planv0.Step{Opcode: planv0.Opcode_ASSERT, ExprId: 1, FailureClass: 4},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_FORK, TargetStepIndex: 3, FailOnBranchFailure: true},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_JOIN, FailOnBranchFailure: true},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_ASSERT, ExpressionIndex: proto.Uint32(0), FailureClass: 4},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
-	plan.Expressions = []*planv0.Expression{{Cel: "false"}}
+	plan.Expressions = []*planv1.Expression{{Cel: "false"}}
 	res := execOK(t, plan, Request{Pool: pool})
 	if res.Status != StatusFailed || res.FailureClass != 4 {
 		t.Fatalf("status %s class %d", res.Status, res.FailureClass)
@@ -331,13 +332,13 @@ func testFORKJOINFail(t *testing.T) {
 func testFORKJOINIgnore(t *testing.T) {
 	pool := NewPool(2, 4, 1024)
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_FORK, TargetStep: 3, JoinPolicy: 0},
-		&planv0.Step{Opcode: planv0.Opcode_JOIN, JoinPolicy: 0},
-		&planv0.Step{Opcode: planv0.Opcode_END},
-		&planv0.Step{Opcode: planv0.Opcode_ASSERT, ExprId: 1, FailureClass: 4},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_FORK, TargetStepIndex: 3, FailOnBranchFailure: false},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_JOIN, FailOnBranchFailure: false},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_ASSERT, ExpressionIndex: proto.Uint32(0), FailureClass: 4},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
-	plan.Expressions = []*planv0.Expression{{Cel: "false"}}
+	plan.Expressions = []*planv1.Expression{{Cel: "false"}}
 	res := execOK(t, plan, Request{Pool: pool})
 	if res.Status != StatusCompleted {
 		t.Fatalf("status %s class %d", res.Status, res.FailureClass)
@@ -347,8 +348,8 @@ func testFORKJOINIgnore(t *testing.T) {
 func testPAUSE(t *testing.T) {
 	clk := port.NewVirtual(10)
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_PAUSE, TimeoutNano: 25},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_PAUSE, TimeoutNano: 25},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
 	res := execOK(t, plan, Request{Clock: clk})
 	if res.Status != StatusCompleted {
@@ -363,13 +364,13 @@ func testDeliverAwait(t *testing.T) {
 	corr := NewMemoryCorrelator()
 	corr.Deliver("order", []byte(`{"a":{"b":"ok"}}`))
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_AWAIT_REG, Kind: "order", HandleSlot: 0},
-		&planv0.Step{Opcode: planv0.Opcode_AWAIT, Kind: "order", TimeoutNano: int64(time.Second)},
-		&planv0.Step{Opcode: planv0.Opcode_BIND, CaptureIds: []uint32{0}},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_AWAIT_REG, Kind: "order", HandleSlot: 0},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_AWAIT, Kind: "order", TimeoutNano: int64(time.Second)},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_BIND, CaptureIndexes: []uint32{0}},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
-	plan.Captures = []*planv0.Capture{{
-		RuleType:   "json_pointer",
+	plan.Captures = []*planv1.Capture{{
+		Source:     planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER,
 		Rule:       "/a/b",
 		TargetSlot: 1,
 	}}
@@ -385,9 +386,9 @@ func testDeliverAwait(t *testing.T) {
 func testAwaitTimeout(t *testing.T) {
 	corr := NewMemoryCorrelator()
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_AWAIT_REG, Kind: "missing", HandleSlot: 0},
-		&planv0.Step{Opcode: planv0.Opcode_AWAIT, Kind: "missing", TimeoutNano: 0},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_AWAIT_REG, Kind: "missing", HandleSlot: 0},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_AWAIT, Kind: "missing", TimeoutNano: 0},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
 	res := execOK(t, plan, Request{Correlator: corr})
 	if res.Status != StatusFailed {
@@ -397,8 +398,8 @@ func testAwaitTimeout(t *testing.T) {
 
 func testNilCorrelator(t *testing.T) {
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_AWAIT, Kind: "missing", TimeoutNano: int64(time.Second)},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_AWAIT, Kind: "missing", TimeoutNano: int64(time.Second)},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
 	res := execOK(t, plan, Request{})
 	if res.Status != StatusFailed {
@@ -409,11 +410,11 @@ func testNilCorrelator(t *testing.T) {
 func testBINDPointer(t *testing.T) {
 	fake := &fakeAdapter{captures: []byte(`{"a":{"b":"v"}}`)}
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_OP, Kind: "echo"},
-		&planv0.Step{Opcode: planv0.Opcode_BIND, CaptureIds: []uint32{0}},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "echo"},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_BIND, CaptureIndexes: []uint32{0}},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
-	plan.Captures = []*planv0.Capture{{RuleType: "json_pointer", Rule: "/a/b", TargetSlot: 0}}
+	plan.Captures = []*planv1.Capture{{Source: planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER, Rule: "/a/b", TargetSlot: 0}}
 	res := execOK(t, plan, Request{Adapter: fake, Debug: true})
 	if res.Status != StatusCompleted || res.Slots[0] != "v" {
 		t.Fatalf("status %s slots %#v", res.Status, res.Slots)
@@ -421,11 +422,11 @@ func testBINDPointer(t *testing.T) {
 
 	fake = &fakeAdapter{captures: []byte(`["z","y"]`)}
 	plan = basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_OP, Kind: "echo"},
-		&planv0.Step{Opcode: planv0.Opcode_BIND, CaptureIds: []uint32{0}},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "echo"},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_BIND, CaptureIndexes: []uint32{0}},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
-	plan.Captures = []*planv0.Capture{{RuleType: "json_pointer", Rule: "/0", TargetSlot: 2}}
+	plan.Captures = []*planv1.Capture{{Source: planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER, Rule: "/0", TargetSlot: 2}}
 	res = execOK(t, plan, Request{Adapter: fake, Debug: true})
 	if res.Status != StatusCompleted || res.Slots[2] != "z" {
 		t.Fatalf("index status %s slots %#v", res.Status, res.Slots)
@@ -436,13 +437,13 @@ func testBINDHeaderBody(t *testing.T) {
 	raw := []byte(`{"headers":{"Content-Type":"application/json","X-Request-Id":"abc"},"body":"payload","status":204}`)
 	fake := &fakeAdapter{captures: raw}
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_OP, Kind: "echo"},
-		&planv0.Step{Opcode: planv0.Opcode_BIND, CaptureIds: []uint32{0, 1}},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "echo"},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_BIND, CaptureIndexes: []uint32{0, 1}},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
-	plan.Captures = []*planv0.Capture{
-		{RuleType: "header", Rule: "x-request-id", TargetSlot: 0},
-		{RuleType: "body", Rule: "", TargetSlot: 1},
+	plan.Captures = []*planv1.Capture{
+		{Source: planv1.CaptureSource_CAPTURE_SOURCE_HEADER, Rule: "x-request-id", TargetSlot: 0},
+		{Source: planv1.CaptureSource_CAPTURE_SOURCE_BODY, Rule: "", TargetSlot: 1},
 	}
 	res := execOK(t, plan, Request{Adapter: fake, Debug: true})
 	if res.Status != StatusCompleted {
@@ -456,21 +457,21 @@ func testBINDHeaderBody(t *testing.T) {
 func testSTREAMOpen(t *testing.T) {
 	fake := &fakeAdapter{}
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_STREAM_OPEN, Kind: "sub"},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_STREAM_OPEN, Kind: "sub"},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
 	res := execOK(t, plan, Request{Adapter: fake})
 	if res.Status != StatusCompleted {
 		t.Fatalf("status %s", res.Status)
 	}
-	if len(fake.streams) != 1 || fake.streams[0] != planv0.Opcode_STREAM_OPEN || fake.kinds[0] != "sub" {
+	if len(fake.streams) != 1 || fake.streams[0] != planv1.Opcode_OPCODE_STREAM_OPEN || fake.kinds[0] != "sub" {
 		t.Fatalf("streams %#v kinds %#v", fake.streams, fake.kinds)
 	}
 
 	fake = &fakeAdapter{status: adapterv0.Status_ERROR}
 	plan = basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_STREAM_OPEN, Kind: "sub", FailureClass: 3},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_STREAM_OPEN, Kind: "sub", FailureClass: 3},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
 	res = execOK(t, plan, Request{Adapter: fake})
 	if res.Status != StatusFailed || res.FailureClass != 3 {
@@ -480,8 +481,8 @@ func testSTREAMOpen(t *testing.T) {
 
 func testTXN(t *testing.T) {
 	mismatch := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_TXN_END},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_TXN_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
 	res := execOK(t, mismatch, Request{})
 	if res.Status != StatusFailed {
@@ -489,9 +490,9 @@ func testTXN(t *testing.T) {
 	}
 
 	ok := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_TXN_BEGIN},
-		&planv0.Step{Opcode: planv0.Opcode_TXN_END},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_TXN_BEGIN},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_TXN_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
 	res = execOK(t, ok, Request{})
 	if res.Status != StatusCompleted {
@@ -499,9 +500,9 @@ func testTXN(t *testing.T) {
 	}
 
 	extra := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_TXN_BEGIN},
-		&planv0.Step{Opcode: planv0.Opcode_TXN_END},
-		&planv0.Step{Opcode: planv0.Opcode_TXN_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_TXN_BEGIN},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_TXN_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_TXN_END},
 	)
 	res = execOK(t, extra, Request{})
 	if res.Status != StatusFailed {
@@ -512,7 +513,7 @@ func testTXN(t *testing.T) {
 func testCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	plan := basePlan(&planv0.Step{Opcode: planv0.Opcode_END})
+	plan := basePlan(&planv1.Step{Opcode: planv1.Opcode_OPCODE_END})
 	res, err := Execute(ctx, Request{Plan: plan, Pool: NewPool(1, 2, 128)})
 	if err != nil {
 		t.Fatal(err)
@@ -527,8 +528,8 @@ func testCancel(t *testing.T) {
 		cancel()
 	}()
 	plan = basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_PAUSE, TimeoutNano: int64(5 * time.Second)},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_PAUSE, TimeoutNano: int64(5 * time.Second)},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
 	start := time.Now()
 	res, err = Execute(ctx, Request{Plan: plan, Pool: NewPool(1, 2, 128)})
@@ -548,10 +549,10 @@ func testCancel(t *testing.T) {
 
 func testCaptureOverflow(t *testing.T) {
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_OP, TemplateId: 0, Kind: "echo"},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, TemplateIndex: 0, Kind: "echo"},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
-	plan.Templates = []*planv0.Template{lit("0123456789abcdef")}
+	plan.Templates = []*planv1.Template{lit("0123456789abcdef")}
 	res := execOK(t, plan, Request{CaptureLimit: 8, Adapter: &fakeAdapter{}})
 	if res.Status != StatusFailed {
 		t.Fatalf("status %s", res.Status)
@@ -560,12 +561,12 @@ func testCaptureOverflow(t *testing.T) {
 
 func testDebugTrace(t *testing.T) {
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_ASSERT, ExprId: 1, FailureClass: 2},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_ASSERT, ExpressionIndex: proto.Uint32(0), FailureClass: 2},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
-	plan.Expressions = []*planv0.Expression{{Cel: "false"}}
-	plan.SourceMap = []*planv0.SourceMapEntry{{
-		StepId: 0, File: "journey.yaml", Line: 10, Column: 2,
+	plan.Expressions = []*planv1.Expression{{Cel: "false"}}
+	plan.SourceMap = []*planv1.SourceMapEntry{{
+		StepIndex: 0, File: "journey.yaml", Line: 10, Column: 2,
 	}}
 	res := execOK(t, plan, Request{Debug: true})
 	if res.Status != StatusFailed || res.FailureClass != 2 {
@@ -575,7 +576,7 @@ func testDebugTrace(t *testing.T) {
 		t.Fatalf("trace %#v", res.Trace)
 	}
 	tr := res.Trace[0]
-	if tr.PC != 0 || tr.Opcode != planv0.Opcode_ASSERT || tr.File != "journey.yaml" || tr.Line != 10 || tr.Column != 2 || tr.Detail == "" {
+	if tr.PC != 0 || tr.Opcode != planv1.Opcode_OPCODE_ASSERT || tr.File != "journey.yaml" || tr.Line != 10 || tr.Column != 2 || tr.Detail == "" {
 		t.Fatalf("trace %+v", tr)
 	}
 	if res.Slots == nil {
@@ -597,10 +598,10 @@ func testCELBudget(t *testing.T) {
 	b = append(b, "].exists(x, x == 0)"...)
 	expr := string(b)
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_SET, HandleSlot: 0, ExprId: 1},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_SET, HandleSlot: 0, ExpressionIndex: proto.Uint32(0)},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
-	plan.Expressions = []*planv0.Expression{{Cel: expr}}
+	plan.Expressions = []*planv1.Expression{{Cel: expr}}
 	res := execOK(t, plan, Request{Debug: true})
 	if res.Status != StatusFailed {
 		t.Fatalf("status %s slots %#v", res.Status, res.Slots)
@@ -614,13 +615,13 @@ func TestAwaitCELKey(t *testing.T) {
 	corr := NewMemoryCorrelator()
 	corr.Deliver("corr", []byte(`{"a":"z"}`))
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_AWAIT_REG, KeyExprId: 1, HandleSlot: 0},
-		&planv0.Step{Opcode: planv0.Opcode_AWAIT, HandleSlot: 0, TimeoutNano: int64(time.Second)},
-		&planv0.Step{Opcode: planv0.Opcode_BIND, CaptureIds: []uint32{0}},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_AWAIT_REG, KeyExpressionIndex: proto.Uint32(0), HandleSlot: 0},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_AWAIT, HandleSlot: 0, TimeoutNano: int64(time.Second)},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_BIND, CaptureIndexes: []uint32{0}},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
-	plan.Expressions = []*planv0.Expression{{Cel: `"corr"`}}
-	plan.Captures = []*planv0.Capture{{RuleType: "json_pointer", Rule: "/a", TargetSlot: 1}}
+	plan.Expressions = []*planv1.Expression{{Cel: `"corr"`}}
+	plan.Captures = []*planv1.Capture{{Source: planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER, Rule: "/a", TargetSlot: 1}}
 	res := execOK(t, plan, Request{Correlator: corr, Debug: true})
 	if res.Status != StatusCompleted || res.Slots[0] != "corr" || res.Slots[1] != "z" {
 		t.Fatalf("status %s slots %#v detail %s", res.Status, res.Slots, traceDetail(res))
@@ -811,28 +812,28 @@ func TestHourSoak(t *testing.T) {
 	}
 }
 
-func hotPlan() *planv0.Plan {
+func hotPlan() *planv1.Plan {
 	return basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_LOOP, LoopBound: 10000, BodyStart: 1, BodyEnd: 1},
-		&planv0.Step{Opcode: planv0.Opcode_JUMP, TargetStep: 0},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_LOOP, LoopBound: 10000, BodyStartIndex: 1, BodyEndIndex: 1},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_JUMP, TargetStepIndex: 0},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
 }
 
-func basePlan(steps ...*planv0.Step) *planv0.Plan {
-	return &planv0.Plan{
-		Scenarios: []*planv0.Scenario{{EntryStep: 0, VariableSlotCount: 4}},
+func basePlan(steps ...*planv1.Step) *planv1.Plan {
+	return &planv1.Plan{
+		Scenarios: []*planv1.Scenario{{EntryStepIndex: 0, VariableSlotCount: 4}},
 		Steps:     steps,
 	}
 }
 
-func lit(s string) *planv0.Template {
-	return &planv0.Template{Segments: []*planv0.TemplateSegment{{
-		Part: &planv0.TemplateSegment_Literal{Literal: []byte(s)},
+func lit(s string) *planv1.Template {
+	return &planv1.Template{Segments: []*planv1.TemplateSegment{{
+		Part: &planv1.TemplateSegment_Literal{Literal: []byte(s)},
 	}}}
 }
 
-func execOK(t *testing.T, plan *planv0.Plan, req Request) Result {
+func execOK(t *testing.T, plan *planv1.Plan, req Request) Result {
 	t.Helper()
 	if req.Pool == nil {
 		req.Pool = NewPool(2, 4, 4096)
@@ -890,7 +891,7 @@ type fakeAdapter struct {
 	payloads  [][]byte
 	deadlines []int64
 	keys      []string
-	streams   []planv0.Opcode
+	streams   []planv1.Opcode
 }
 
 func (f *fakeAdapter) Prepare(context.Context, map[string]string, map[string]string) error {
@@ -919,7 +920,7 @@ func (f *fakeAdapter) Execute(_ context.Context, req port.ExecuteRequest) (*adap
 	}, nil
 }
 
-func (f *fakeAdapter) Stream(_ context.Context, op planv0.Opcode, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
+func (f *fakeAdapter) Stream(_ context.Context, op planv1.Opcode, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.streams = append(f.streams, op)
@@ -928,4 +929,18 @@ func (f *fakeAdapter) Stream(_ context.Context, op planv0.Opcode, req port.Execu
 		return nil, f.err
 	}
 	return &adapterv0.Outcome{Status: f.status, OpId: req.OpID}, nil
+}
+
+// A step without an opcode is a plan error, never an OP: in typhon.plan.v1
+// the zero opcode is OPCODE_UNSPECIFIED.
+func TestUnspecifiedOpcodeFails(t *testing.T) {
+	plan := basePlan(&planv1.Step{Kind: "get"}, &planv1.Step{Opcode: planv1.Opcode_OPCODE_END})
+	adapter := &fakeAdapter{}
+	res := execOK(t, plan, Request{Adapter: adapter})
+	if res.Status != StatusFailed {
+		t.Fatalf("status %s, want failed", res.Status)
+	}
+	if adapter.ops != 0 || len(res.Ops) != 0 {
+		t.Fatalf("ran %d ops for a step with no opcode", adapter.ops)
+	}
 }

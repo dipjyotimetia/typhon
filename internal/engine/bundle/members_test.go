@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 )
 
@@ -56,11 +56,11 @@ func TestWriteRejectsBadMembers(t *testing.T) {
 }
 
 func TestPlanDigestHex(t *testing.T) {
-	stamped := &planv0.Plan{Header: &planv0.Header{Name: "p", ContentDigest: []byte{0xab, 0xcd}}}
+	stamped := &planv1.Plan{Header: &planv1.Header{Name: "p", ContentDigest: []byte{0xab, 0xcd}}}
 	if got, err := planDigestHex(stamped); err != nil || got != "abcd" {
 		t.Fatalf("stamped: %q %v", got, err)
 	}
-	unstamped := &planv0.Plan{Header: &planv0.Header{Name: "p"}}
+	unstamped := &planv1.Plan{Header: &planv1.Header{Name: "p"}}
 	want, err := canonical.Digest(unstamped)
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +68,7 @@ func TestPlanDigestHex(t *testing.T) {
 	if got, err := planDigestHex(unstamped); err != nil || got != hex.EncodeToString(want[:]) {
 		t.Fatalf("unstamped: %q %v", got, err)
 	}
-	empty, _ := canonical.Digest(&planv0.Plan{})
+	empty, _ := canonical.Digest(&planv1.Plan{})
 	if got, err := planDigestHex(nil); err != nil || got != hex.EncodeToString(empty[:]) {
 		t.Fatalf("nil: %q %v", got, err)
 	}

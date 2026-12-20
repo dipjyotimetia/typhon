@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 )
 
@@ -27,8 +27,8 @@ func (a cancelAdapter) Execute(_ context.Context, req port.ExecuteRequest) (*ada
 // context ended is a measured request, not a cut-off one.
 func TestCompletedOutcomeAtTheCutIsRecorded(t *testing.T) {
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_OP, Kind: "http", FailureClass: 1},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "http", FailureClass: 1},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
 	for _, tc := range []struct {
 		name    string

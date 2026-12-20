@@ -12,7 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 // workloadRe matches constant:N/s, poisson:N/s, ramp:A-B/s, closed:N,
@@ -275,7 +275,7 @@ func (b *builder) compileExpr(src string, slots uint32, n *yNode, field string) 
 	}
 	// Ids are 1-based. Zero is unset so a SET can use a template instead of an expression.
 	id := uint32(len(b.plan.Expressions)) + 1
-	b.plan.Expressions = append(b.plan.Expressions, &planv0.Expression{Cel: rewritten, ResultType: rt})
+	b.plan.Expressions = append(b.plan.Expressions, &planv1.Expression{Cel: rewritten, ResultType: rt})
 	return id, true
 }
 
@@ -288,18 +288,18 @@ func firstLine(s string) string {
 
 func (b *builder) addLiteralTemplate(text string) uint32 {
 	id := uint32(len(b.plan.Templates))
-	b.plan.Templates = append(b.plan.Templates, &planv0.Template{
-		Segments: []*planv0.TemplateSegment{literalSegment(text)},
+	b.plan.Templates = append(b.plan.Templates, &planv1.Template{
+		Segments: []*planv1.TemplateSegment{literalSegment(text)},
 	})
 	return id
 }
 
-func literalSegment(text string) *planv0.TemplateSegment {
-	return &planv0.TemplateSegment{Part: &planv0.TemplateSegment_Literal{Literal: []byte(text)}}
+func literalSegment(text string) *planv1.TemplateSegment {
+	return &planv1.TemplateSegment{Part: &planv1.TemplateSegment_Literal{Literal: []byte(text)}}
 }
 
-func slotSegment(slot uint32) *planv0.TemplateSegment {
-	return &planv0.TemplateSegment{Part: &planv0.TemplateSegment_Slot{Slot: slot}}
+func slotSegment(slot uint32) *planv1.TemplateSegment {
+	return &planv1.TemplateSegment{Part: &planv1.TemplateSegment_Slot{Slot: slot}}
 }
 
 // splitTemplate splits url on {{N}} / {{slotN}} spans. Non-slot substitutions are diagnostics.
@@ -307,7 +307,7 @@ func slotSegment(slot uint32) *planv0.TemplateSegment {
 func (b *builder) splitTemplate(raw string, slots uint32, n *yNode, field string) uint32 {
 	segs := b.templateSegments(raw, slots, n, field, false)
 	id := uint32(len(b.plan.Templates))
-	b.plan.Templates = append(b.plan.Templates, &planv0.Template{Segments: segs})
+	b.plan.Templates = append(b.plan.Templates, &planv1.Template{Segments: segs})
 	return id
 }
 
@@ -315,9 +315,9 @@ func (b *builder) splitTemplate(raw string, slots uint32, n *yNode, field string
 // literal text, so {{"{{"}} writes a literal "{{". With jsonEscape,
 // literals are escaped for the inside of a JSON string and slot segments
 // are marked so the interpreter escapes their values too.
-func (b *builder) templateSegments(raw string, slots uint32, n *yNode, field string, jsonEscape bool) []*planv0.TemplateSegment {
-	var segs []*planv0.TemplateSegment
-	lit := func(s string) *planv0.TemplateSegment {
+func (b *builder) templateSegments(raw string, slots uint32, n *yNode, field string, jsonEscape bool) []*planv1.TemplateSegment {
+	var segs []*planv1.TemplateSegment
+	lit := func(s string) *planv1.TemplateSegment {
 		if jsonEscape {
 			s = jsonInner(s)
 		}
@@ -360,7 +360,7 @@ func (b *builder) templateSegments(raw string, slots uint32, n *yNode, field str
 	if jsonEscape {
 		for _, sg := range segs {
 			switch sg.GetPart().(type) {
-			case *planv0.TemplateSegment_Slot, *planv0.TemplateSegment_Secret:
+			case *planv1.TemplateSegment_Slot, *planv1.TemplateSegment_Secret:
 				sg.JsonEscape = true
 			}
 		}
@@ -374,7 +374,7 @@ func jsonInner(s string) string {
 	return string(raw[1 : len(raw)-1])
 }
 
-func (b *builder) appendTemplateSlot(inner string, slots uint32, n *yNode, field string, segs *[]*planv0.TemplateSegment) {
+func (b *builder) appendTemplateSlot(inner string, slots uint32, n *yNode, field string, segs *[]*planv1.TemplateSegment) {
 	if inner == "" {
 		b.diagf(n, "PF009", field, "empty template substitution")
 		return
@@ -385,7 +385,7 @@ func (b *builder) appendTemplateSlot(inner string, slots uint32, n *yNode, field
 			b.diagf(n, "PF011", field, "secret %q is not declared under secrets: (add secret://env/%s or secret://file/%s)", name, name, name)
 			return
 		}
-		*segs = append(*segs, &planv0.TemplateSegment{Part: &planv0.TemplateSegment_Secret{Secret: uri}})
+		*segs = append(*segs, &planv1.TemplateSegment{Part: &planv1.TemplateSegment_Secret{Secret: uri}})
 		return
 	}
 	if idx, ok := b.vars.lookup(inner); ok {

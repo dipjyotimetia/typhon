@@ -18,7 +18,7 @@ import grpc
 from gen.contracts.adapter.v0 import adapter_pb2 as pb
 from gen.contracts.adapter.v0 import adapter_pb2_grpc as pb_grpc
 
-CONTRACT_VERSION = "0.1.0"
+CONTRACT_VERSION = "1.0.0"
 _STATS_INTERVAL_SEC = 1.0
 _ORIGIN = time.perf_counter()
 

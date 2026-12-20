@@ -14,9 +14,9 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
 	"github.com/dipjyotimetia/typhon/contracts/worker/v0/workerv0connect"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 	"github.com/dipjyotimetia/typhon/internal/logging"
@@ -209,7 +209,7 @@ func (h *Host) precheck(team string, workers, mem, ev uint64, mayQueue bool) err
 
 // precheckPlan refuses what Manager.Open would refuse about plan alone,
 // so a queued run does not wait only to fail when it is opened.
-func precheckPlan(plan *planv0.Plan, workers int, limits Limits) error {
+func precheckPlan(plan *planv1.Plan, workers int, limits Limits) error {
 	if plan == nil {
 		return errors.New("controller: nil plan")
 	}

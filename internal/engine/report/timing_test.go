@@ -12,8 +12,8 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/report/phases"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 	"google.golang.org/protobuf/proto"
@@ -56,7 +56,7 @@ func phaseEvidence() *Evidence {
 	start := time.Unix(1_700_000_000, 0)
 	return &Evidence{
 		RunID: "phases", Start: start, End: start.Add(10 * time.Second),
-		Plan: &planv0.Plan{Metrics: []*planv0.MetricDef{{Scenario: "shop", Step: "pay", Measure: "latency_nano"}, {Scenario: "browse", Step: "home", Measure: "latency_nano"}}},
+		Plan: &planv1.Plan{Metrics: []*planv1.MetricDef{{Scenario: "shop", Step: "pay", Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY}, {Scenario: "browse", Step: "home", Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY}}},
 		Counters: map[string]uint64{"ops.total": 20, pay + ".total": 10, home + ".total": 10,
 			"bytes.sent": 3_000, "bytes.received": 120_000,
 			"bytes.shop.sent": 2_000, "bytes.shop.received": 100_000, "bytes.browse.sent": 1_000, "bytes.browse.received": 20_000},

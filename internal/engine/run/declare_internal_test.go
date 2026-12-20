@@ -3,14 +3,14 @@ package run
 import (
 	"testing"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/extadapter"
 )
 
 // A sidecar's get or delete op does not reach the HTTP adapter, so its
 // step is not declared with a phantom status="200" series.
 func TestSidecarIDs(t *testing.T) {
-	plan := &planv0.Plan{Capabilities: []*planv0.Capability{
+	plan := &planv1.Plan{Capabilities: []*planv1.Capability{
 		{Adapter: "http"},
 		{Adapter: "redis", Options: map[string]string{extadapter.KeySocket: "/tmp/x.sock"}},
 	}}
@@ -18,7 +18,7 @@ func TestSidecarIDs(t *testing.T) {
 	if !ids[1] || ids[0] {
 		t.Fatalf("sidecar ids %v, want only 1", ids)
 	}
-	if sidecarIDs(&planv0.Plan{}) != nil {
+	if sidecarIDs(&planv1.Plan{}) != nil {
 		t.Fatal("a plan without sidecars has none")
 	}
 }

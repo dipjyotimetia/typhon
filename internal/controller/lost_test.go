@@ -8,20 +8,20 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 )
 
-func lostPlan(workload string, hard time.Duration) *planv0.Plan {
+func lostPlan(workload string, hard time.Duration) *planv1.Plan {
 	p := testPlan("demo", int64(hard), 1)
 	p.Scenarios[0].WorkloadModel = workload
-	p.Scenarios[0].OverloadPolicy = "Drop"
+	p.Scenarios[0].OverloadPolicy = planv1.OverloadPolicy_OVERLOAD_POLICY_DROP
 	return p
 }
 
 // newLostFleet is a fleet of n workers w0..w(n-1), registered and
 // started on a fake clock, with a lost-share tolerance.
-func newLostFleet(t *testing.T, plan *planv0.Plan, n int, tolerance float64) (*fleet, *fakeClock, map[string]uint64) {
+func newLostFleet(t *testing.T, plan *planv1.Plan, n int, tolerance float64) (*fleet, *fakeClock, map[string]uint64) {
 	t.Helper()
 	clk := newFakeClock()
 	m := New(Options{Secret: testSecret, Dir: t.TempDir(), ExpectedWorkers: n, StartLead: -1, Now: clk.Now, MaxLostShare: tolerance})

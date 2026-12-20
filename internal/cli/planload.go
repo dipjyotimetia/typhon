@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 	"github.com/spf13/cobra"
 )
@@ -13,7 +13,7 @@ import (
 // loadPlanArgs loads the plan named on the command line: scenario YAML, or a
 // compiled plan.pb (see compiler.Load). Diagnostics are printed once, here;
 // the returned error only counts them, so they are not repeated.
-func loadPlanArgs(cmd *cobra.Command, args []string) (*planv0.Plan, error) {
+func loadPlanArgs(cmd *cobra.Command, args []string) (*planv1.Plan, error) {
 	plan, diags, err := compiler.Load(args, compiler.Options{})
 	for _, d := range diags {
 		fmt.Fprintln(cmd.ErrOrStderr(), d.Error())
@@ -39,7 +39,7 @@ func diagSummary(diags []compiler.Diagnostic, err error) error {
 
 // warnHooks says that a command which does not run hooks (the long-lived
 // controller, workers) ignores the plan's hooks: entries.
-func warnHooks(w io.Writer, plan *planv0.Plan, where string) {
+func warnHooks(w io.Writer, plan *planv1.Plan, where string) {
 	n := len(planHooks(plan, "setup")) + len(planHooks(plan, "teardown"))
 	if n > 0 {
 		fmt.Fprintf(w, "warning: the plan declares %d hook(s); %s does not run them (typhon run and typhon local do)\n", n, where)

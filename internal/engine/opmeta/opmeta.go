@@ -12,13 +12,13 @@ import (
 	"sync"
 	"sync/atomic"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 // Op is one adapter operation in flight.
 type Op struct {
 	// Step is the plan step being executed.
-	Step *planv0.Step
+	Step *planv1.Step
 
 	sent atomic.Int64
 	recv atomic.Int64
