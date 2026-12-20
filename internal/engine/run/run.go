@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -29,6 +30,7 @@ import (
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
+	"github.com/dipjyotimetia/typhon/internal/netguard"
 	"github.com/dipjyotimetia/typhon/internal/sysres"
 )
 
@@ -524,18 +526,25 @@ func rowSlots(set *data.Set) ([]string, error) {
 	return out, nil
 }
 
+// allowSet is the run's allow-list, keyed the way the adapters key theirs
+// (netguard.ParseAllowlist): space trimmed, a port dropped, then
+// netguard.Host, so the preflight and the adapters agree on what is listed.
 func allowSet(plan *planv1.Plan, extra []string) map[string]struct{} {
 	out := map[string]struct{}{}
-	for _, h := range plan.GetAllowedHosts() {
-		if h != "" {
-			out[strings.ToLower(h)] = struct{}{}
+	add := func(h string) {
+		h = strings.TrimSpace(h)
+		if host, _, err := net.SplitHostPort(h); err == nil {
+			h = host
 		}
-	}
-	for _, h := range extra {
-		h = strings.ToLower(strings.TrimSpace(h))
-		if h != "" {
+		if h = netguard.Host(h); h != "" {
 			out[h] = struct{}{}
 		}
+	}
+	for _, h := range plan.GetAllowedHosts() {
+		add(h)
+	}
+	for _, h := range extra {
+		add(h)
 	}
 	return out
 }
@@ -552,7 +561,8 @@ func allowList(set map[string]struct{}) []string {
 // unlisted returns the literal target hosts of the plan's URLs that are not
 // in allow, sorted. A URL is a template that is a bare URL (an op with only
 // url set) or the "url" member of a request template (an op that also sets
-// a method, headers, a body, query, form, json, multipart or payload).
+// a method, headers, a body, query, form, json, multipart, payload or
+// expectStatus).
 // A host that comes from a slot is only known at run time, so the adapter
 // checks it then.
 func unlisted(plan *planv1.Plan, allow map[string]struct{}) []string {
@@ -583,8 +593,8 @@ const slotMark = "\x7f"
 // requestPrefix starts every request template (compiler.requestTemplate).
 const requestPrefix = `{"url":"`
 
-// templateHost is the lower-cased literal host of tmpl's URL, or "" when
-// tmpl holds no URL or its host depends on a slot.
+// templateHost is the literal host of tmpl's URL in netguard.Host form, or
+// "" when tmpl holds no URL or its host depends on a slot.
 func templateHost(tmpl *planv1.Template) string {
 	var b strings.Builder
 	for _, seg := range tmpl.GetSegments() {
@@ -611,7 +621,7 @@ func templateHost(tmpl *planv1.Template) string {
 		if err != nil {
 			return ""
 		}
-		return strings.ToLower(u.Hostname())
+		return netguard.Host(u.Hostname())
 	}
 	h := host("1")
 	if h == "" || h != host("2") {

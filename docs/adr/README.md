@@ -2,8 +2,10 @@
 
 An architecture decision record (ADR) states the context of a decision, the
 decision itself, the alternatives that were rejected and the consequences.
-Every ADR has the same sections: Status, Date, Spec links, Context,
-Decision, Rejected alternatives and Consequences.
+ADRs use these sections: Status, Date, Spec links, Context, Decision,
+Rejected alternatives and Consequences. Some later ADRs (024 to 034) leave
+one out, name it differently ("Rejected", "Not done") or add one (an
+addendum, "Spares", "Deviations"); a new ADR uses all of them.
 
 ## When an ADR is needed
 
@@ -27,13 +29,13 @@ status shown as written in the ADR, including "Proposed" or
 | [001](ADR-001.md) | Standalone Apache-2.0 repository | Accepted | 2026-12-10 |  |
 | [002](ADR-002.md) | Plan-driven execution model | Accepted | 2026-12-10 |  |
 | [003](ADR-003.md) | Unix-domain gRPC as default adapter transport | Proposed (SPEC-07 smoke recorded; transport retained) | 2026-12-10 | Contract paths predate ADR-034 (v1) |
-| [004](ADR-004.md) | Protobuf contracts as interoperability boundary | Accepted | 2026-12-10 |  |
+| [004](ADR-004.md) | Protobuf contracts as interoperability boundary | Accepted | 2026-12-10 | Contract paths predate ADR-034 (v1) |
 | [005](ADR-005.md) | Canonical JSON and SHA-256 plan digest | Accepted | 2026-12-10 | Note 2026-12-20: the digest is over deterministic protobuf (plan spec) |
 | [006](ADR-006.md) | CEL subset for plan expressions | Accepted | 2026-12-10 |  |
-| [007](ADR-007.md) | Host monotonic clock for timing | Accepted | 2026-12-10 |  |
+| [007](ADR-007.md) | Host monotonic clock for timing | Accepted | 2026-12-10 | Note 2026-12-20: no clock-offset validity signal exists (ADR-035) |
 | [008](ADR-008.md) | Adapter kind taxonomy and reserved `step` kind | Accepted | 2026-12-10 |  |
 | [009](ADR-009.md) | Headline latency is intended→completed | Accepted | 2026-12-10 |  |
-| [010](ADR-010.md) | Objective thresholds over scheduled operations | Accepted | 2026-12-10 | Implemented accounting described in ADR-035 |
+| [010](ADR-010.md) | Objective thresholds over scheduled operations | Accepted | 2026-12-10 | Note 2026-12-20: implemented accounting described in ADR-035 |
 | [011](ADR-011.md) | Open-loop scheduling with explicit overload policies | Accepted | 2026-12-10 |  |
 | [012](ADR-012.md) | HDR Histogram V2 in evidence bundles | Accepted | 2026-12-10 |  |
 | [013](ADR-013.md) | Immutable evidence bundles with manifest digest | Accepted | 2026-12-10 |  |

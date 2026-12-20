@@ -1,5 +1,7 @@
 package opmeta
 
+import "slices"
+
 // Error classes: the Outcome.error_class values that the built-in adapters,
 // the adapter host and the engine report, and that the verdict, the
 // socket_errors counter and the pre-declared metric series read. They are
@@ -49,9 +51,11 @@ const (
 	ClassUnavailable = "unavailable"
 )
 
-// FailureClasses are the error classes a gate may name as
-// ops.failed.<class>.
-var FailureClasses = []string{
+// FailureClasses returns the error classes a gate may name as
+// ops.failed.<class>, in a new slice the caller may keep or change.
+func FailureClasses() []string { return slices.Clone(failureClasses) }
+
+var failureClasses = []string{
 	ClassAdapterFault, ClassCancelled, ClassClosed, ClassCutOff, ClassEmpty,
 	ClassNoConnection, ClassError, ClassGeneratorFault, ClassHTTPStatus,
 	ClassOther, ClassPanic, ClassRejected, ClassResourceExhausted, ClassSocket,

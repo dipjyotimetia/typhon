@@ -125,7 +125,7 @@ type RenderInput struct {
 	// evidence directory. Empty keeps evidence in an emptyDir, which is lost
 	// with the pod.
 	EvidenceClaim string
-	// Correlator also renders the standalone correlator Deployment.
+	// Correlator also renders the standalone correlator Service and Job.
 	Correlator bool
 	// TLSSecret is an existing Secret holding tls.crt, tls.key and ca.crt
 	// (the cert-manager layout). When set, the controller serves TLS with

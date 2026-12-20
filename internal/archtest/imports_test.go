@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -31,6 +34,9 @@ func loadPackages(t *testing.T) map[string]pkg {
 	}
 	cmd := exec.Command(goBin, "list", "-json", module+"/...")
 	out, err := cmd.Output()
+	if err == nil {
+		touchSources(t, cmd)
+	}
 	if err != nil {
 		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
 			t.Fatalf("go list: %v\n%s", err, ee.Stderr)
@@ -52,6 +58,51 @@ func loadPackages(t *testing.T) map[string]pkg {
 		t.Fatal("go list returned no packages")
 	}
 	return pkgs
+}
+
+// touchSources reads the module's directories and stats go.mod, go.sum and
+// every .go file, so the Go test cache counts the source tree as an input
+// of this test. The tree is otherwise read only by the go list child
+// process, which the cache does not see: after a forbidden import was
+// added, `go test ./...` reported a cached pass.
+func touchSources(t *testing.T, list *exec.Cmd) {
+	t.Helper()
+	modOut, err := exec.Command(list.Path, "env", "GOMOD").Output()
+	if err != nil {
+		t.Fatalf("go env GOMOD: %v", err)
+	}
+	root := filepath.Dir(strings.TrimSpace(string(modOut)))
+	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
+		t.Fatalf("stat go.mod: %v", err)
+	}
+	_, _ = os.Stat(filepath.Join(root, "go.sum"))
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if path == root {
+				return nil
+			}
+			name := d.Name()
+			// The directories go list skips, and nested modules.
+			if name == "testdata" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+				return filepath.SkipDir
+			}
+			if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(path, ".go") {
+			_, err := os.Stat(path)
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk module: %v", err)
+	}
 }
 
 // under reports whether path is prefix or a package below it.

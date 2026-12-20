@@ -59,7 +59,8 @@ ENTRYPOINT ["/usr/local/bin/typhon"]
 CMD ["--help"]
 
 # The core image, and the default target: it is the last stage, so a build
-# without --target (the release and CI builds) produces it.
+# without --target produces it. The release and CI builds also pass
+# --target core.
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS core
 LABEL org.opencontainers.image.source="https://github.com/dipjyotimetia/typhon" \
       org.opencontainers.image.description="Plan-driven load and journey engine" \

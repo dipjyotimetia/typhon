@@ -55,7 +55,9 @@ typhon init demo && cd demo
 typhon run scenario.yaml --html report.html
 ```
 
-The run takes 30 seconds and should exit 0. The mock server records every
+The run takes 30 seconds. On a quiet machine it exits 0; if it exits 2,
+read the validity reasons (a busy laptop can fail `p99_scheduler_lag`;
+`--gate ci` loosens the timing gates). The mock server records every
 request's service time (`/mock/stats`, `/metrics`), and
 `typhon mock-server verify` checks a run's `summary.json` against that
 record. [deploy/demo](../deploy/demo/README.md) runs it in Docker with a
@@ -132,10 +134,13 @@ Fields you rarely need:
   do, a built-in adapter such as `http` must come first. The run does not
   check `minContractVersion` or `imageDigest` yet.
 
-Only hosts in `allowHosts` (or `--allow`) are reachable. For HTTP and
-WebSocket that includes loopback: list `127.0.0.1` or `localhost` too (the
-`typhon init` starter does, in `.typhon/allow`). The gRPC adapters let
-localhost and loopback through unlisted. Every run stops
+Only hosts in `allowHosts` (or `--allow`) are reachable. Before a run
+starts, an HTTP or WebSocket URL whose host is written out (not filled
+from a slot) and not listed stops the run, loopback included: list
+`127.0.0.1` or `localhost` too (the `typhon init` starter does, in
+`.typhon/allow`). While the run goes, the HTTP adapter refuses an unlisted
+localhost or loopback host; the gRPC and WebSocket adapters let localhost
+and loopback through unlisted. Every run stops
 scheduling at `hardEnd`; see [Concurrency](#concurrency) for what happens to
 journeys still in flight.
 

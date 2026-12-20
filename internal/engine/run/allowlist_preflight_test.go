@@ -2,9 +2,12 @@ package run
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/dipjyotimetia/typhon/internal/netguard"
 )
 
 // allowStep is a scenario with one op step whose fields are extra (YAML
@@ -40,6 +43,40 @@ func TestUnlistedReadsEveryOpURL(t *testing.T) {
 			got := unlisted(plan, map[string]struct{}{"ok.test": {}})
 			if !slices.Equal(got, c.want) {
 				t.Fatalf("unlisted = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// The preflight keys hosts the way the adapters do (netguard.ParseAllowlist
+// and netguard.Host): a trailing dot, an allow entry's port, letter case and
+// the spelling of an IP address do not make a listed host unlisted. Keyed by
+// strings.ToLower alone, each case here was refused with exit 3 although the
+// adapter would have let it run.
+func TestUnlistedNormalisesLikeTheAdapters(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		url   string
+		allow string
+	}{
+		{"trailing dot in url", "http://localhost.:8080/x", "localhost"},
+		{"ipv4-mapped ipv6", "http://[::ffff:127.0.0.1]:8080/x", "127.0.0.1"},
+		{"allow entry with port", "http://127.0.0.1:8080/x", "127.0.0.1:8080"},
+		{"allow entry upper case with dot", "http://localhost:8080/x", "LOCALHOST."},
+		{"ipv6 spelling", "http://[2001:DB8:0::0001]:8080/x", "2001:db8::1"},
+		{"bracketed ipv6 allow entry with port", "http://[2001:db8::1]/x", "[2001:DB8::1]:443"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			plan := compileYAML(t, allowStep("        op: http\n        kind: get\n        url: "+c.url+"\n        headers: {Accept: '*/*'}\n"))
+			allow := allowSet(plan, []string{c.allow})
+			if got := unlisted(plan, allow); len(got) != 0 {
+				t.Fatalf("unlisted = %v with allow %q, want none", got, c.allow)
+			}
+			// The list sent to the adapters (allow_hosts) reads back as
+			// the same set.
+			sent := netguard.ParseAllowlist(strings.Join(allowList(allow), ","))
+			if !maps.Equal(map[string]struct{}(sent), allow) {
+				t.Fatalf("allow_hosts reads back as %v, want %v", sent, allow)
 			}
 		})
 	}

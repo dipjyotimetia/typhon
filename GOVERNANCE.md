@@ -20,8 +20,10 @@ and [contracts/TIMING.md](contracts/TIMING.md)) are recorded first as an
 [architecture decision record](docs/adr/), which states the context, the
 decision, the rejected alternatives and the consequences. The text of an
 accepted ADR is not rewritten. It changes only by a dated amendment note
-(*Amended YYYY-MM-DD:* or *Note YYYY-MM-DD:*) that adds to it, or by a new
-ADR that supersedes it. The [ADR index](docs/adr/README.md) lists every ADR
+that adds to it (*Amended YYYY-MM-DD:*, optionally with a reason in
+parentheses before the colon, or *Note YYYY-MM-DD:*), or by a new ADR that
+supersedes it. Amendments written before this rule in other forms, such as
+ADR-027's undated slice 6 addendum, stand as history. The [ADR index](docs/adr/README.md) lists every ADR
 with its status.
 
 What is stable and what may change is in [STABILITY.md](STABILITY.md).

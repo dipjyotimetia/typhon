@@ -262,12 +262,15 @@ All notable changes to Typhon are listed here. The format follows
   `typhon mock-server` (port 8080), which the `typhon init` starter
   targets; they started `demo-server`, so the first run failed. The site's
   `--smoke-quickstart` check now runs the unmodified starter and requires
-  exit 0.
+  exit 0, or exit 2 when `p99_scheduler_lag` is the only failed validity
+  signal (a busy shared runner), with every request answered 200.
 - Docs: `contracts/TIMING.md` lists the seven validity gates Typhon
   computes, with their `--gate ci` values, and separates scheduler lag from
   queue wait. The `generator_cpu_util`, `subscription_lag_p99`,
   `clock_offset_max` and `queue_saturation` signals, which were never
-  computed, are removed ([ADR-035](docs/adr/ADR-035.md)). No verdict
+  computed, are removed ([ADR-035](docs/adr/ADR-035.md)). It also says
+  what the Queue policy does (a live run waits for room, so the wait is
+  scheduler lag) and which samples are clamped or left out. No verdict
   changes.
 - Docs: new documentation index and glossary (`docs/README.md`), ADR index
   (`docs/adr/README.md`), a rewritten `docs/architecture.md` (overview
@@ -278,6 +281,12 @@ All notable changes to Typhon are listed here. The format follows
   `X-Typhon-Synthetic: 1` header and the fields and flags that were only in
   `--help`. `summary.json` phase, data and SLO fields moved from
   docs/reporting.md to docs/observability.md.
+- `typhon controller --evidence-id` with `--execution-id` now says
+  `--evidence-id is for a standard (non-strict) run`, the docs' term,
+  instead of "a legacy run".
+- `go test ./internal/archtest` now re-runs when a Go file of the module
+  changes, instead of reporting a cached pass after a forbidden import was
+  added.
 - The docs site no longer publishes contributor and agent notes
   (CLAUDE.md, REVIEW.md, `.claude/`, `.github/`, `prototypes/`); the
   original specs are listed under "Design history".
@@ -286,11 +295,15 @@ All notable changes to Typhon are listed here. The format follows
 
 - The allowlist check before a run read only steps whose request was a
   bare URL. A step that also set `headers`, `body`, `json`, `query`,
-  `form`, `multipart`, `method` or `payload` and named a host not on
-  `allowHosts` was not refused: the run started and every request failed
-  as `rejected` (exit 1). Such a run is now refused before it starts with
-  `targets not allowlisted: HOST` (exit 3), or the host is prompted for on
-  a terminal, as for a bare URL.
+  `form`, `multipart`, `method`, `payload` or `expectStatus` and named a
+  host not on `allowHosts` was not refused: the run started and every
+  request failed as `rejected` (exit 1). Such a run is now refused before
+  it starts with `targets not allowlisted: HOST` (exit 3), or the host is
+  prompted for on a terminal, as for a bare URL. The check now reads hosts
+  the way the adapters do, so a trailing dot (`localhost.`), a port on an
+  allow entry (`127.0.0.1:8080`), letter case and the spelling of an IP
+  address (`::ffff:127.0.0.1`, `2001:DB8:0::1`) no longer make a listed
+  host look unlisted.
 - The container image built without `--target` (as the release and CI
   builds do) is the core image. The demo stage was the last stage of the
   Dockerfile, so `docker build .` and the published image

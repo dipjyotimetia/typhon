@@ -218,7 +218,7 @@ run. ` + "`typhon local`" + ` and
 				return &ExitError{Code: 3, Err: err}
 			}
 			if evidenceID != "" && executionID != "" {
-				return &ExitError{Code: 3, Err: fmt.Errorf("controller: --evidence-id is for a legacy run; a strict execution's directory is its --execution-id")}
+				return &ExitError{Code: 3, Err: fmt.Errorf("controller: --evidence-id is for a standard (non-strict) run; a strict execution's directory is its --execution-id")}
 			}
 			if resume && executionID == "" && evidenceID == "" {
 				return &ExitError{Code: 3, Err: fmt.Errorf("controller: --resume without --execution-id needs --evidence-id, so a restarted controller finds the run's journal (see docs/adr/ADR-032.md)")}

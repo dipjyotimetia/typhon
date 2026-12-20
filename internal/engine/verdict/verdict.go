@@ -416,7 +416,7 @@ var gateCounters = []string{
 }
 
 // failureClasses are the error classes a gate may name as ops.failed.<class>.
-var failureClasses = opmeta.FailureClasses
+var failureClasses = opmeta.FailureClasses()
 
 // QueueWaitLimit is the default p99_queue_wait gate, in nanoseconds, and
 // CIQueueWaitLimit the CI profile's.

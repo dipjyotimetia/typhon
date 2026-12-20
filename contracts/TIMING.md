@@ -28,7 +28,7 @@ Every **scheduled operation** (one unit of adapter work issued by the scheduler 
 
 | Measure | Formula | Evidence series | Role |
 | --- | --- | --- | --- |
-| **Scheduler lag** | hand-over − `intended` | `scheduler_lag_nano` | The scheduler's own delay: from an arrival's intended time to when it hands the arrival to the executor queue. One sample per open-loop arrival; closed-loop users record none |
+| **Scheduler lag** | hand-over − `intended` | `scheduler_lag_nano` | The scheduler's own delay: from an arrival's intended time to when it hands the arrival to the executor queue. One sample per open-loop arrival that is handed over; missed arrivals (dropped, cancelled, past the end) record none, and closed-loop users record none |
 | **Queue wait** | executor pick-up − hand-over | `queue_wait_nano` | Time a handed-over arrival waited for a free executor (ADR-022) |
 | **Arrival latency** (headline) | `completed − intended` | the step's metric series | End-to-end from the operation's intended time to its outcome (ADR-009) |
 | Service latency | `completed − dispatched` | metric `measure: service_nano` | Adapter and in-host execution after dispatch |
@@ -41,7 +41,7 @@ Scheduler lag and queue wait are separate series, with separate gates (`p99_sche
 
 **Headline latency** for objectives and dashboards is **arrival latency** unless a `MetricDef.measure` explicitly names another column.
 
-**Clamping.** Every sample is recorded into an HDR histogram with a range of 1 µs to 1 h. A value below 1 µs, including a negative one, is recorded as 1 µs; a value above 1 h is recorded as 1 h. Typhon does not currently detect negative deltas or treat them as a clock fault. Service and first-byte samples are skipped when the adapter reported no dispatch time or a time before dispatch.
+**Clamping.** Samples are recorded into an HDR histogram with a range of 1 µs to 1 h; a value below 1 µs is recorded as 1 µs and one above 1 h as 1 h. Scheduler lag and queue wait are floored at 0 first. An operation whose `completed` is before its `intended` time (or that has no `intended`) gets no latency sample in any series (arrival, service or first-byte), but still counts in the step's totals. Typhon does not treat either case as a clock fault. Service and first-byte samples are also skipped when the adapter reported no dispatch time or a time before dispatch.
 
 Percentiles (p50, p95, p99, …) are taken over the samples in the series a threshold reads.
 
@@ -129,7 +129,7 @@ New operations at `intended` are **not dispatched**. Record `dropped` at `comple
 
 ### Queue (bounded)
 
-Operations wait in a FIFO bounded by plan/controller queue depth (default starting point **1024**). `dispatched` occurs when dequeued. If the queue is full at `intended`, behaviour matches **Drop** for that arrival and `dropped` increments. There is no separate queue-saturation signal: each dropped arrival also counts in `missed`, so sustained full queues fail the `missed_arrival_rate` gate, and long waits fail `p99_queue_wait`.
+The scheduler bounds the arrivals each executor lane holds, queued or running (64 a lane in a run, plus the lane's share of elastic executor growth), and a scenario's `inFlight` sets a ceiling. Under **Queue**, when an arrival's lane is full or its scenario is at the ceiling, the scheduler waits for room and then hands the arrival over late: the wait shows in `scheduler_lag_nano` and the `p99_scheduler_lag` gate, not as a drop. A wait at the `inFlight` ceiling also counts one `in_flight_ceiling_hit`. An arrival still waiting when the hard end comes is missed (`missed_arrival.queue_blocked`) and counts towards `missed_arrival_rate`. Once handed over, the time an arrival waits for a free executor is queue wait (`p99_queue_wait`). There is no separate queue-saturation signal.
 
 ### Abort
 
@@ -144,7 +144,7 @@ A run is **valid** only if every validity gate is within its limit. The gates ar
 | `missed_arrival_rate` | **0.1%** | 1% | `missed / scheduled`: arrivals due inside the run that never started (dropped, refused at an in-flight ceiling, still queued at the hard end, and so on). A late arrival is not missed; it counts in scheduler lag |
 | `p99_scheduler_lag` | **2 ms** | 10 ms | p99 of `scheduler_lag_nano` (intended time to hand-over) |
 | `p99_queue_wait` | **5 ms** | 20 ms | p99 of `queue_wait_nano` (hand-over to executor pick-up) |
-| `in_flight_ceiling_hit` | **0** | 0 | Count of arrivals refused because a scenario's `inFlight` ceiling was reached |
+| `in_flight_ceiling_hit` | **0** | 0 | Count of arrivals that met a scenario's `inFlight` ceiling: refused under Drop or Abort, or made to wait under Queue |
 | `adapter_backpressure_time_fraction` | **1%** | 1% | Time the generator waited for sidecar adapter credits, over the worker's run time (`credit_wait_nano / credit_window_nano`) |
 | `interrupted_journey_rate` | **5%** | 5% | The larger of interrupted over started journeys for the whole run and, with a graceful stop, journeys cut with a request left unanswered over those started in the final window |
 | `generator_resource_faults` | **0** | 0 | Count of operations that failed with error class `generator_fault` (the generator ran out of open files or local ports) |
@@ -159,9 +159,9 @@ Wall-clock dependence: **start barrier** and **hard end** use Unix time; all mea
 
 ## Worked examples (hand reproduction)
 
-These examples show the ADR-010 model. Two differences from the implementation matter when you reproduce them: every dropped arrival also counts as `missed` (so the missed rows include the drops), and objectives use the statistics described under "How Typhon implements this today".
+These examples show the ADR-010 model. Three differences from the implementation matter when you reproduce them: every dropped arrival also counts as `missed` (so the missed rows include the drops); objectives use the statistics described under "How Typhon implements this today"; and under Queue a live run waits for room instead of dropping at a full queue (see [Queue](#queue-bounded)), so example B's 50 drops would show as scheduler lag, or as `queue_blocked` misses at the hard end.
 
-Each example: 10 s steady window, target **1000 scheduled/s** → **10 000 scheduled** operations. Objective: `success_rate ≥ 99%` over **scheduled**. Validity: `missed_arrival_rate ≤ 0.1%`, `p99_scheduler_lag ≤ 2 ms`, no `in_flight_ceiling_hit`, `adapter_backpressure_time_fraction ≤ 1%`.
+Each example: 10 s steady window, target **1000 scheduled/s** → **10 000 scheduled** operations. Objective: `success_rate ≥ 99%` over **scheduled**. Validity: `missed_arrival_rate ≤ 0.1%`, `p99_scheduler_lag ≤ 2 ms`, `in_flight_ceiling_hit` = 0, `adapter_backpressure_time_fraction ≤ 1%`.
 
 ### Example A — Drop policy
 
@@ -184,7 +184,7 @@ Derived:
 - Missed arrival rate = `3004 / 10000` = **30.04%** → validity **FAIL** (> 0.1%).
 - Scheduler lag p99 = **0.8 ms** → validity **PASS** (≤ 2 ms).
 - Adapter backpressure fraction = **0.4%** → validity **PASS** (≤ 1%).
-- In-flight ceiling hit = **false** → validity **PASS**.
+- In-flight ceiling hit = **0** → validity **PASS**.
 
 **Verdict:** **invalid** (exit 2): the 3 000 drops fail `missed_arrival_rate`. The objective also fails on success rate, but a failed validity gate decides the exit code. Evidence cites `dropped=3000` and `missed=3004` against `scheduled=10000`.
 
@@ -209,7 +209,7 @@ Assume scheduler lag samples for dispatched ops: p99 **1.6 ms**; backpressure **
 - Missed = **0.56%** → validity **FAIL** (> 0.1%).
 - p99 scheduler lag **1.6 ms** → validity **PASS**.
 - Backpressure **0.7%** → validity **PASS**.
-- Ceiling hit **false** → validity **PASS**.
+- Ceiling hit **0** → validity **PASS**.
 
 **Verdict:** **invalid** (exit 2): the 50 drops at a full queue fail `missed_arrival_rate`, even though the objective alone would pass. Note `dispatched/scheduled = 99.5%`; ADR-010 still denominates by `scheduled`.
 
@@ -228,12 +228,12 @@ Assume scheduler lag samples for dispatched ops: p99 **1.6 ms**; backpressure **
 | timeout | 10 |
 | error | 10 |
 | missed | 2 (0.048% of scheduled) |
-| in_flight_ceiling_hit | **true** (at 5.0 s) |
+| in_flight_ceiling_hit | **≥ 1** (first at 5.0 s) |
 
 At abort: adapter backpressure fraction **2.1%** (wall); p99 scheduler lag **2.4 ms**.
 
 - Success rate = `3700 / 4200` = **88.10%** → objective **FAIL**.
-- Missed rate **0.048%** → within 0.1% alone, but **in_flight_ceiling_hit** → validity **FAIL**.
+- Missed rate **0.048%** → within 0.1% alone (under Abort the arrival that met the ceiling is one of the 2 missed), but **in_flight_ceiling_hit ≥ 1** → validity **FAIL** (limit 0).
 - p99 scheduler lag **2.4 ms** → validity **FAIL** (> 2 ms).
 - Backpressure **2.1%** → validity **FAIL** (> 1%).
 

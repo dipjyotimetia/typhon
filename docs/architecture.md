@@ -15,6 +15,9 @@ A scenario file is compiled into a plan. A worker runs the plan against the
 target, records what happened and writes an evidence bundle. The verdict is
 computed from that evidence.
 
+The two diagrams below are Mermaid: they render on GitHub, and the docs
+site shows their source.
+
 **Standalone run** (`typhon run`): one process does everything.
 
 ```mermaid
@@ -378,6 +381,7 @@ typhon/
     capacity/ history/ importer/ mcp/ mockserver/ refserver/
     canonical/ cel/ evidence/ logging/ netguard/ tlsconf/ (tlsconf/tlstest/)
     envvar/ execid/ pbtime/ plantoken/ syncmap/ sysres/
+    archtest/              # the dependency rules, as a test
   conformance/{plan,adapter,evidence}/   # contract conformance suites
   examples/scenarios/                    # example scenario files
   examples/echo-adapter/{go,python}/     # reference sidecar adapters

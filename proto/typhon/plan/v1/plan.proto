@@ -40,9 +40,11 @@ message Plan {
   repeated DataSource data_sources = 9;
   // Commands run around the run and its sessions, in YAML order.
   repeated Hook hooks = 10;
-  // Hosts the run may reach, in YAML order. Empty allows none: a run
-  // refuses an HTTP or WebSocket URL whose host is not listed, loopback
-  // included. The gRPC adapters let localhost and loopback through unlisted.
+  // Hosts the run may reach, in YAML order. Empty allows none. Before the
+  // run starts, an HTTP or WebSocket URL whose literal host is not listed
+  // is refused, loopback included. At run time only the HTTP adapter
+  // refuses an unlisted localhost or loopback host; the gRPC and WebSocket
+  // adapters let them through.
   repeated string allowed_hosts = 11;
   // Pass/fail objectives.
   repeated Threshold thresholds = 12;

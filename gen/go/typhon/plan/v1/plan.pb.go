@@ -770,9 +770,11 @@ type Plan struct {
 	DataSources []*DataSource `protobuf:"bytes,9,rep,name=data_sources,json=dataSources,proto3" json:"data_sources,omitempty"`
 	// Commands run around the run and its sessions, in YAML order.
 	Hooks []*Hook `protobuf:"bytes,10,rep,name=hooks,proto3" json:"hooks,omitempty"`
-	// Hosts the run may reach, in YAML order. Empty allows none: a run
-	// refuses an HTTP or WebSocket URL whose host is not listed, loopback
-	// included. The gRPC adapters let localhost and loopback through unlisted.
+	// Hosts the run may reach, in YAML order. Empty allows none. Before the
+	// run starts, an HTTP or WebSocket URL whose literal host is not listed
+	// is refused, loopback included. At run time only the HTTP adapter
+	// refuses an unlisted localhost or loopback host; the gRPC and WebSocket
+	// adapters let them through.
 	AllowedHosts []string `protobuf:"bytes,11,rep,name=allowed_hosts,json=allowedHosts,proto3" json:"allowed_hosts,omitempty"`
 	// Pass/fail objectives.
 	Thresholds []*Threshold `protobuf:"bytes,12,rep,name=thresholds,proto3" json:"thresholds,omitempty"`
