@@ -45,9 +45,27 @@ func TestWakeDelayGateIsOptIn(t *testing.T) {
 	if r := Evaluate(Input{Histograms: healthy, Gates: gates}); r.ExitCode != 0 {
 		t.Fatalf("wake delay 100 µs: exit %d %+v", r.ExitCode, r.Validity)
 	}
-	// Older bundles and other platforms have no series: it passes on nothing.
-	if r := Evaluate(Input{Gates: gates}); r.ExitCode != 0 {
-		t.Fatalf("no wake delay series: exit %d", r.ExitCode)
+	// Other platforms (or a probe that could not start) record no series:
+	// a gate that was asked for must not pass on nothing.
+	for _, hs := range []map[string]*hdr.Histogram{nil, {WakeDelaySeries: queueWaitHist(t, 0, 0)}} {
+		r := Evaluate(Input{Histograms: hs, Gates: gates})
+		if r.ExitCode != 2 || !r.Invalid {
+			t.Fatalf("no wake delay samples: exit %d, want 2", r.ExitCode)
+		}
+		for i := range r.Validity {
+			if v := &r.Validity[i]; v.Signal == "p99_wake_delay" && !NotMeasured(v) {
+				t.Fatalf("record %v not marked as not measured", v.String())
+			}
+		}
+	}
+	// While a run is still going (abortOnFail), an empty series is not yet
+	// a verdict.
+	if r := Evaluate(Input{Gates: gates, Partial: true}); r.ExitCode != 0 {
+		t.Fatalf("partial, no samples yet: exit %d", r.ExitCode)
+	}
+	// Without the gate, no series is no reason.
+	if r := Evaluate(Input{Gates: DefaultGates()}); r.ExitCode != 0 {
+		t.Fatalf("no gate, no series: exit %d", r.ExitCode)
 	}
 	if !HistogramSeries(nil, gates)(WakeDelaySeries) || HistogramSeries(nil, DefaultGates())(WakeDelaySeries) {
 		t.Fatal("the series is read only when the gate is set")

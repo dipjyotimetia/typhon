@@ -154,7 +154,7 @@ A run is **valid** only if every validity gate is within its limit. The gates ar
 | `interrupted_journey_rate` | **5%** | 5% | The larger of interrupted over started journeys for the whole run and, with a graceful stop, journeys cut with a request left unanswered over those started in the final window |
 | `generator_resource_faults` | **0** | 0 | Count of operations that failed with error class `generator_fault` (the generator ran out of open files or local ports) |
 
-One gate is opt-in (`--gate p99_wake_delay=lte:LIMIT`, ADR-036): `p99_wake_delay`, the p99 of `wake_delay_nano`, with 2 ms suggested. Without it a p99 over 2 ms is a warning in the verdict's reasons, not a validity failure.
+One gate is opt-in (`--gate p99_wake_delay=lte:LIMIT`, ADR-036): `p99_wake_delay`, the p99 of `wake_delay_nano`, with 2 ms suggested. Without it a p99 over 2 ms is a warning in the verdict's reasons, not a validity failure. Set, it fails when the run (or, in a fleet, a worker) recorded no `wake_delay_nano` samples, since there is nothing to judge: the reason says it was not measured.
 
 Small samples: with fewer than 100 samples the p99 gates pass when at most one sample is over the limit, and `interrupted_journey_rate` ignores a single interrupted journey. The reported value is always the true statistic.
 

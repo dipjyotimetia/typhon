@@ -722,7 +722,9 @@ func workerHealthValidity(report *verdict.Report, gates map[string]verdict.Gate,
 			if rec.Passed {
 				continue
 			}
-			if workerOutlierGates[rec.Signal] && !workerOutlier(rec.Signal, sub[rec.Signal], b.counters, hists, alpha) {
+			// A gate the worker could not measure fails it outright: there
+			// is no sample to test.
+			if !verdict.NotMeasured(rec) && workerOutlierGates[rec.Signal] && !workerOutlier(rec.Signal, sub[rec.Signal], b.counters, hists, alpha) {
 				continue
 			}
 			failed = append(failed, evidencev1.ValidityRecord{

@@ -221,4 +221,17 @@ func TestFleetJudgesEachWorkersWakeDelayWhenSet(t *testing.T) {
 	if run, err = mergeFleet(fleetInput(bs...)); err != nil || run.report.ExitCode != 0 {
 		t.Fatalf("default gates: exit %d err %v validity %v", run.report.ExitCode, err, run.report.Validity)
 	}
+	// A worker that measured no wake delay (no probe on its platform)
+	// fails the gate it was asked to meet, although the merged p99 of the
+	// others passes.
+	bs[49] = healthyWorker(t, 1000, 100*time.Microsecond)
+	in = fleetInput(bs...)
+	in.gates = verdict.DefaultGates()
+	in.gates["p99_wake_delay"] = verdict.Gate{Comparison: "lte", Limit: verdict.WakeDelayLimit}
+	if run, err = mergeFleet(in); err != nil {
+		t.Fatal(err)
+	}
+	if run.report.ExitCode != 2 || !hasFailed(run.report.Validity, "worker:w49:p99_wake_delay") {
+		t.Fatalf("exit %d, validity %v: want invalid naming unmeasured worker w49", run.report.ExitCode, run.report.Validity)
+	}
 }

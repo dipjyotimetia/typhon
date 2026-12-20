@@ -181,3 +181,18 @@ func TestWakeDelayWarning(t *testing.T) {
 		t.Fatalf("gate failed: %+v", rs)
 	}
 }
+
+// A p99_wake_delay gate that failed because nothing was measured says so,
+// instead of "was 0 ms, limit <= 2 ms".
+func TestWakeDelayNotMeasured(t *testing.T) {
+	v := []evidencev1.ValidityRecord{{Signal: "p99_wake_delay", Observed: 0, Limit: 2_000_000, Comparison: "lte", Passed: false}}
+	rs := Compute(Input{ExitCode: 2, Validity: v})
+	if len(rs) != 1 || rs[0].Severity != Invalid || rs[0].Observed != nil {
+		t.Fatalf("reasons %+v", rs)
+	}
+	for _, want := range []string{"not measured", "Linux", "--gate p99_wake_delay"} {
+		if !strings.Contains(rs[0].Message, want) {
+			t.Errorf("reason lacks %q: %s", want, rs[0].Message)
+		}
+	}
+}

@@ -42,7 +42,9 @@ func wakeProbeInterval() int64 {
 
 // startWakeProbe runs the wake-delay probe into its own recorder lane
 // until the returned func is called. Where the platform has no probe
-// (not Linux) nothing is recorded and the gate passes on no samples.
+// (not Linux) or it cannot start, nothing is recorded: the summary shows
+// no wake delay, and an opt-in p99_wake_delay gate fails as not measured
+// (verdict.NotMeasured) rather than passing on no samples.
 func (r *runner) startWakeProbe() (stop func()) {
 	p, err := newWakeProbe()
 	if err != nil || p == nil {

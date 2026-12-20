@@ -96,6 +96,16 @@ func Compute(in Input) []Reason {
 		}
 		u := humanize.SignalUnit(v.GetSignal())
 		obs, lim := v.GetObserved(), v.GetLimit()
+		if verdict.NotMeasured(v) {
+			out = append(out, Reason{
+				Kind: KindValidity, Severity: Invalid, Subject: v.GetSignal(),
+				Limit: &lim, Comparison: v.GetComparison(),
+				Message: fmt.Sprintf("%s was not measured, so its gate (%s %s) cannot pass: the wake-delay probe runs on Linux only and needs a kernel timer (timerfd). "+
+					"Run the generator on Linux, or drop --gate p99_wake_delay where it cannot be measured.",
+					humanize.SignalLabel(v.GetSignal()), humanize.CmpSymbol(v.GetComparison()), humanize.FormatUnit(u, lim)),
+			})
+			continue
+		}
 		out = append(out, Reason{
 			Kind: KindValidity, Severity: Invalid, Subject: v.GetSignal(),
 			Observed: &obs, Limit: &lim, Comparison: v.GetComparison(),

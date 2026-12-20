@@ -115,6 +115,11 @@ func Evaluate(in Input) Report {
 		observed := gateObserved(sig, in)
 		cmp := normalizeComparison(g.Comparison)
 		passed := compare(cmp, observed, g.Limit) || smallSampleAllowance(sig, cmp, g.Limit, in)
+		if !in.Partial && unmeasured(sig, in) {
+			// Asked for and not measured: an empty series reads as 0,
+			// which would pass on nothing.
+			passed = false
+		}
 		if !passed {
 			invalid = true
 		}
@@ -575,6 +580,28 @@ func journeysStarted(c map[string]uint64) uint64 {
 		failed = c["ops.errors"] // bundles before journey.failed
 	}
 	return c["completed"] + c["interrupted"] + failed
+}
+
+// unmeasured reports whether sig is a gate that needs a series the run
+// did not record: p99_wake_delay without wake_delay_nano samples (no
+// probe on this platform, or the probe could not start). Scheduler lag
+// and queue wait are not: a closed-loop run has neither by design.
+func unmeasured(sig string, in Input) bool {
+	if sig != "p99_wake_delay" {
+		return false
+	}
+	h := in.Histograms[WakeDelaySeries]
+	return h == nil || h.TotalCount() == 0
+}
+
+// NotMeasured reports whether a failed validity record failed because its
+// signal was not measured rather than over its limit: its observed value
+// meets the limit, yet it did not pass. A fleet's per-worker record
+// (worker:<id>:p99_wake_delay) counts too.
+func NotMeasured(rec *evidencev1.ValidityRecord) bool {
+	sig := rec.GetSignal()
+	return rec != nil && !rec.GetPassed() && (sig == "p99_wake_delay" || strings.HasSuffix(sig, ":p99_wake_delay")) &&
+		compare(normalizeComparison(rec.GetComparison()), rec.GetObserved(), rec.GetLimit())
 }
 
 func gateObserved(sig string, in Input) float64 {

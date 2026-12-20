@@ -876,7 +876,11 @@ take the CPU, where the other gates pass (in Typhon's own test suite run
 in parallel it made eight valid runs invalid). Add `--gate
 p99_wake_delay=lte:2000000` to make such a run invalid; in a fleet it is
 then judged per worker like scheduler lag. It is Linux only: elsewhere
-the series is absent and the gate passes.
+(or where the probe's kernel timer cannot be created) the series is
+absent, and a `p99_wake_delay` gate you set fails as not measured, which
+makes the run invalid with a reason that says so, rather than passing on
+no samples. In a fleet, a worker that measured nothing fails it the same
+way.
 
 A failed request whose cause is the generator (`EMFILE`, `ENFILE`,
 `EADDRNOTAVAIL` or `EADDRINUSE` from Typhon's own dial, socket or file

@@ -334,7 +334,8 @@ machine ran out of open files or local ports (generator_resource_faults),
 or no load offered at all. The generator's wake delay (how late its
 goroutines ran when due, the floor of the latency tail) is reported on
 every run and warned about over 2 ms; --gate p99_wake_delay=lte:2000000
-makes it a gate. The executor pool grows with the load unless
+makes it a gate (Linux only: where it was not measured, the gate fails).
+The executor pool grows with the load unless
 --executors fixes its size; when arrivals still queue for an executor, the
 pool reached the scenario's inFlight or the memory-derived limit, or the
 generator is short of CPU. --gate overrides one gate. A failed setup hook stops the run with 3. Every

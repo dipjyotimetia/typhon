@@ -204,7 +204,9 @@ All notable changes to Typhon are listed here. The format follows
   3.4-9.5 ms above the server's).
 - Opt-in validity gate `p99_wake_delay` (`--gate
   p99_wake_delay=lte:2000000`), judged per worker in a fleet like
-  scheduler lag. It is not a default: it also crosses 2 ms whenever other
+  scheduler lag. Where nothing was measured (not Linux, or the probe's
+  timer could not be created) the gate fails as not measured rather than
+  passing on no samples. It is not a default: it also crosses 2 ms whenever other
   processes take the CPU, and in Typhon's own test suite run in parallel it
   made eight valid runs invalid, the quick start among them.
 - The REQUEST PHASES table of the text summary has a p99 column.
