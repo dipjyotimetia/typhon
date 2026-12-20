@@ -430,7 +430,7 @@ func KnownSignal(sig string) bool {
 var gateCounters = []string{
 	"in_flight_ceiling_hit", "credit_starvation", "socket_errors", "missed", "missed_arrival",
 	"dropped", "paused", "interrupted", "started", "arrivals.truncated", "arrivals.beyond_end", "vu_iterations_not_run", "ops.failed", "ops.errors", "ops.ok", "journey.failed",
-	"scheduled", "dispatched", "completed", "ops.cut_off",
+	"scheduled", "dispatched", "completed", "ops.cut_off", "ops.completed_after_timeout",
 }
 
 // failureClasses are the error classes a gate may name as ops.failed.<class>.

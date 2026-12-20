@@ -255,6 +255,15 @@ expects. Report phases in
 as `ErrorClass`. Credentials come from `Prepare` (secrets) or the SDK's own
 default chain (a workload identity, an instance role).
 
+When the engine gives up on an operation (its timeout, or a cancel) it
+answers it itself and sends a `Cancel`. If your handler cannot stop the
+work any more and it completes anyway (a write the service already took),
+return `OUTCOME_STATUS_OK` for it: the run still counts the operation as
+timed out, and counts the late success in `ops.completed_after_timeout`
+(per adapter, `ops.completed_after_timeout.<name>`), so the work the target
+did is not lost from the report. A late failure or cancellation adds
+nothing.
+
 In another language, generate the server stubs from
 [`proto/typhon/adapter/v1/adapter.proto`](../proto/typhon/adapter/v1/adapter.proto)
 (it imports nothing) and serve `typhon.adapter.v1.AdapterService` on the

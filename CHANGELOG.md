@@ -481,6 +481,22 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Fixed
 
+- A Kafka produce that timed out but was written anyway was reported only
+  as a timeout: once a record is in a produce request (one the client holds
+  back while a broker throttles it for a quota), cancelling the op cannot
+  take it back, and the late acknowledgement was dropped. A run against a
+  256 KiB/s quota reported 3,780 records produced while the topic gained
+  17,074. The run now counts an adapter's late success for an op it already
+  answered in `ops.completed_after_timeout` (and
+  `ops.completed_after_timeout.<adapter>`; `ops.completed_after_cancel` for
+  cancelled ops), timed-out ops still unanswered when the evidence is
+  written in `ops.timeout_unanswered`, and broker throttles in
+  `kafka.throttle` and `kafka.throttle_nano`. The summary shows `done late`,
+  `unanswered` and `kafka quota` lines and a warning, so `ops.ok` plus
+  `ops.completed_after_timeout` is what the topic gained (17,074 = 3,780 +
+  13,294 in that run). The op itself still counts as a timeout. The Kafka
+  adapter answers such a produce OK (it answered TIMEOUT); any sidecar can
+  do the same ([adapters.md](docs/adapters.md)).
 - A sidecar adapter (built on `pkg/adaptersdk`, Kafka included) no longer
   walks every operation in flight for each Cancel the host sends when an
   operation times out: a single-op cancel is a map lookup (45 ns instead of

@@ -47,6 +47,7 @@ const (
 	KindFailover    = "failover"
 	KindWorker      = "missing_worker"
 	KindWakeDelay   = "wake_delay"
+	KindLateWork    = "completed_after_timeout"
 	KindUnexplained = "unexplained"
 )
 
@@ -204,6 +205,9 @@ func Compute(in Input) []Reason {
 	if w := wakeDelayWarning(in); w != nil {
 		out = append(out, *w)
 	}
+	if w := lateWorkWarning(in.Counters); w != nil {
+		out = append(out, *w)
+	}
 	if in.Failovers > 0 {
 		out = append(out, Reason{Kind: KindFailover, Severity: Warn, Count: uint64(in.Failovers),
 			Message: humanize.Plural(uint64(in.Failovers), "worker failed", "workers failed") + " over to a replacement during the run."})
@@ -250,6 +254,41 @@ func wakeDelayWarning(in Input) *Reason {
 		Message: fmt.Sprintf("%s was %s%s, over %s: %s ran its goroutines late, so latency percentiles, the tail most, include up to about that much of its own delay. "+
 			"Leave spare cores, run fewer processes beside the generator, or spread the load over more workers%s.",
 			humanize.SignalLabel("p99_wake_delay"), humanize.FormatUnit(humanize.UnitNanos, obs), on, humanize.FormatUnit(humanize.UnitNanos, lim), who, gate)}
+}
+
+// lateWorkWarning says when requests that timed out were done by the
+// target after all (ops.completed_after_timeout): the timeout count is
+// right about the requests, but not about the work, and for Kafka the
+// topic holds more records than ops.ok.
+func lateWorkWarning(c map[string]uint64) *Reason {
+	n, open := c["ops.completed_after_timeout"], c["ops.timeout_unanswered"]
+	if n+open == 0 {
+		return nil
+	}
+	var parts []string
+	if n > 0 {
+		msg := humanize.Plural(n, "request", "requests")
+		if timeouts := c["ops.failed.timeout"]; timeouts > 0 {
+			msg += " of the " + humanize.Group(int64(timeouts)) + " that timed out"
+		} else {
+			msg += " that timed out"
+		}
+		msg += " completed afterwards: the target did the work, it was only late"
+		if k := c["ops.completed_after_timeout.kafka"]; k > 0 {
+			msg += "; " + humanize.Plural(k, "Kafka record was", "Kafka records were") + " acknowledged after the timeout, so the topic holds them too"
+		}
+		parts = append(parts, msg)
+	}
+	if open > 0 {
+		parts = append(parts, humanize.Plural(open, "timed-out request was", "timed-out requests were")+
+			" still unanswered by the adapter when the run ended, so whether the target did that work is unknown (a Kafka record held back by a quota may still be written)")
+	}
+	msg := strings.Join(parts, ". ") + ". They still count as timeout errors"
+	if t := c["kafka.throttle"]; t > 0 {
+		msg += ". Brokers throttled the Kafka client " + humanize.Plural(t, "time", "times") + " (a quota), " +
+			humanize.FormatUnit(humanize.UnitSeconds, float64(c["kafka.throttle_nano"])/1e9) + " in all"
+	}
+	return &Reason{Kind: KindLateWork, Severity: Warn, Subject: "ops.completed_after_timeout", Count: n, Message: msg + "."}
 }
 
 // signalMeaning is what a failed validity signal says about the run.

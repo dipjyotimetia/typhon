@@ -54,7 +54,16 @@ type Options struct {
 	OnCreditResume func()
 	// OnCreditStarve is called when an execute must wait for a credit.
 	OnCreditStarve func()
-	Clock          port.Clock
+	// OnLateOutcome is called with the adapter's name and outcome when an
+	// adapter answers an operation the host already gave up on: its
+	// caller's context ended (timedOut: its deadline passed; otherwise it
+	// was cancelled) and the host returned TIMEOUT or CANCELLED. The
+	// operation's result stays what the host returned; this only reports
+	// what the adapter did after, such as a Kafka record acknowledged
+	// (written) after its timeout. It runs on the stream's receive
+	// goroutine (or the built-in's own) and must not block.
+	OnLateOutcome func(adapter string, out *adapterv1.Outcome, timedOut bool)
+	Clock         port.Clock
 	// AdapterLog receives a bounded copy of each sidecar's stderr, each
 	// line prefixed with the adapter name. Nil keeps only the tail, for
 	// errors.
@@ -236,6 +245,30 @@ func (h *Host) Kinds(name string) ([]string, bool) {
 	}
 	slices.Sort(out)
 	return out, true
+}
+
+// TimedOutUnanswered is the number of sidecar ops the host timed out
+// whose adapter has not answered yet (OnLateOutcome has not heard of
+// them): whether their work is done is not known, and may still happen
+// (a Kafka record held for a broker quota is written later).
+func (h *Host) TimedOutUnanswered() int {
+	h.mu.Lock()
+	ads := make([]*adapter, 0, len(h.adapters))
+	for _, a := range h.adapters {
+		ads = append(ads, a)
+	}
+	h.mu.Unlock()
+	n := 0
+	for _, a := range ads {
+		a.mu.Lock()
+		for _, timedOut := range a.abandoned {
+			if timedOut {
+				n++
+			}
+		}
+		a.mu.Unlock()
+	}
+	return n
 }
 
 // Healthy reports whether name is registered and currently usable.

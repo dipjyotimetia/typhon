@@ -6,9 +6,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/dipjyotimetia/typhon/contracts"
@@ -63,6 +65,14 @@ func New(b Broker) *Server {
 	return &Server{AdapterServiceServer: adaptersdk.NewServer(h), h: h}
 }
 
+// SetThrottleHook sets fn to hear every throttle (quota) a broker imposes
+// on the clients a later Prepare creates. Call it before Prepare.
+func (s *Server) SetThrottleHook(fn func(time.Duration)) {
+	s.h.mu.Lock()
+	s.h.onThrottle = fn
+	s.h.mu.Unlock()
+}
+
 // NewHandler returns the Kafka adapter as an adaptersdk handler (it also
 // serves Subscribe), for a sidecar that runs it with adaptersdk.Serve. A
 // nil broker selects memory.
@@ -77,6 +87,8 @@ type handler struct {
 	mode    string
 	secrets map[string]string
 	shut    bool
+	// onThrottle hears broker throttles (SetThrottleHook).
+	onThrottle func(time.Duration)
 }
 
 var (
@@ -158,6 +170,9 @@ func (s *handler) Prepare(_ context.Context, req *adapterv1.PrepareRequest) (*ad
 		if err != nil {
 			return nil, status.Error(codes.FailedPrecondition, err.Error())
 		}
+		s.mu.Lock()
+		fc.OnThrottle = s.onThrottle
+		s.mu.Unlock()
 		next, err := NewFranzConfig(fc)
 		if err != nil {
 			s.mu.Lock()
@@ -288,9 +303,21 @@ func (s *handler) Execute(ctx context.Context, op *adapterv1.Operation) (*adapte
 	sent := int64(len(payload.Key) + len(val))
 
 	completed := adaptersdk.MonoNano()
-	if adaptersdk.PastDeadline(op.GetDeadlineUnixNano()) {
+	// An acknowledged record was written, whenever the ack came. franz-go
+	// cannot take back a record once it is in a produce request (one the
+	// client may hold back for a broker's throttle), so cancelling the op
+	// does not stop the write.
+	//   - ctx ended: the host gave up on the op (it sent a Cancel, or the
+	//     deadline and its grace passed) and already answered it TIMEOUT
+	//     or CANCELLED. Answer OK: the host reports it as an op completed
+	//     after its timeout (ops.completed_after_timeout), so the records
+	//     written reconcile with ops.ok plus that count.
+	//   - past the deadline, host still waiting: a timeout, which says the
+	//     record was written.
+	if ctx.Err() == nil && adaptersdk.PastDeadline(op.GetDeadlineUnixNano()) {
 		return &adapterv1.Outcome{
 			OpId: op.GetOpId(), Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT,
+			ErrorMessage:          fmt.Sprintf("acknowledged after the deadline: the record was written (partition %d, offset %d)", rec.Partition, rec.Offset),
 			FirstByteTimeUnixNano: firstByte, CompleteTimeUnixNano: completed,
 			PhasesNano: phases, BytesSent: sent,
 		}, nil

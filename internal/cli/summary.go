@@ -63,6 +63,9 @@ func writeHuman(w io.Writer, s run.Summary) {
 	if lines := breakdown(c, "ops.failed."); len(lines) > 0 {
 		fmt.Fprintf(w, "op errors    %s\n", strings.Join(lines, ", "))
 	}
+	if n := c["ops.completed_after_timeout"]; n > 0 {
+		fmt.Fprintf(w, "done late    %d timed-out requests completed afterwards (the target did the work; still counted as timeouts)\n", n)
+	}
 	writeFailures(w, c)
 	writeChecks(w, c)
 	if lines := breakdown(c, "ops.status."); len(lines) > 0 {

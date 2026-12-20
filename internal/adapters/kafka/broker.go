@@ -216,6 +216,9 @@ type FranzConfig struct {
 	SASLMechanism string
 	SASLUser      string
 	SASLPassword  string
+	// OnThrottle, when set, hears every throttle a broker imposes on this
+	// client (a quota): the interval the broker asked the client to wait.
+	OnThrottle func(time.Duration)
 }
 
 // NewFranz returns a broker that produces with kgo.ProduceSync and consumes
@@ -243,6 +246,9 @@ func NewFranzConfig(c FranzConfig) (Broker, error) {
 		}
 		opts = append(opts, kgo.SASL(m))
 	}
+	if c.OnThrottle != nil {
+		opts = append(opts, kgo.WithHooks(throttleHook(c.OnThrottle)))
+	}
 	// Only the producer needs the hook that stamps when a record is
 	// accepted (see produceStamp).
 	cl, err := kgo.NewClient(append(append([]kgo.Opt(nil), opts...), kgo.WithHooks(acceptHook{}))...)
@@ -250,6 +256,21 @@ func NewFranzConfig(c FranzConfig) (Broker, error) {
 		return nil, err
 	}
 	return &franzBroker{base: opts, prod: &closableClient{cl: cl}}, nil
+}
+
+// throttleHook reports broker throttles (quotas). With Kafka 2.0 and
+// later the broker answers first and the client then holds its next
+// request to that broker for the interval, so records wait in the client's
+// buffer: that wait shows in a produce's blocked and waiting phases, and
+// the throttle count says why.
+type throttleHook func(time.Duration)
+
+var _ kgo.HookBrokerThrottle = throttleHook(nil)
+
+func (h throttleHook) OnBrokerThrottle(_ kgo.BrokerMetadata, interval time.Duration, _ bool) {
+	if interval > 0 {
+		h(interval)
+	}
 }
 
 // produceStamp records when the client accepted a produced record: it had
