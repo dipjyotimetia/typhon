@@ -481,6 +481,13 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Fixed
 
+- A sidecar adapter (built on `pkg/adaptersdk`, Kafka included) no longer
+  walks every operation in flight for each Cancel the host sends when an
+  operation times out: a single-op cancel is a map lookup (45 ns instead of
+  155 µs with 20,000 in flight). Under mass timeouts this was a quarter of
+  the generator's CPU; a 30 s Kafka run against a broker quota (2,000
+  produces/s, 20,000 in flight) went from 1.21 to 0.64 cores, scheduler
+  lag p99 7.9 to 2.3 ms and wake delay p99 7.0 to 1.0 ms.
 - The advice for a large `blocked` phase no longer says to lower the
   in-flight ceiling: the HTTP adapter caps its connections at the run's
   concurrency, so waiting at the cap means the run's journeys held every

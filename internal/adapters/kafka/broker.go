@@ -337,10 +337,11 @@ func (f *franzBroker) Produce(ctx context.Context, rec Record) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
+	// out is krec, whose key and value were copied above: no second copy.
 	return Record{
 		Topic:     out.Topic,
 		Key:       string(out.Key),
-		Value:     bytes.Clone(out.Value),
+		Value:     out.Value,
 		Partition: out.Partition,
 		Offset:    out.Offset,
 	}, nil
