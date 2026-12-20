@@ -92,26 +92,33 @@ func (s *Server) temporalRoutes() http.Handler {
 func (s *Server) temporalCall(w http.ResponseWriter, r *http.Request, entry time.Time, ep string, fn func(raw []byte) (int, any)) {
 	raw, _ := readBody(r)
 	start := time.Now()
-	failed, queued, err := s.work(r.Context(), ep)
+	o, err := s.work(r.Context(), ep)
 	if rejected(err) {
 		writeJSON(w, s.beh.overflowStatus(ep), map[string]any{"message": "over capacity"})
-		s.stats.Observe(ep, Observation{Service: time.Since(start) - queued, Queue: queued, Total: time.Since(entry), Rejected: true, In: len(raw)})
+		s.stats.Observe(ep, Observation{Service: time.Since(start) - o.queued, Queue: o.queued, Total: time.Since(entry), Rejected: true, Kind: "rejected", In: len(raw)})
 		return
 	}
 	if err != nil {
-		s.cancelled(ep, entry, start, queued, len(raw))
+		s.cancelled(ep, entry, start, o.queued, len(raw))
 		return
 	}
-	status, body := s.beh.errorStatus(ep), any(map[string]any{"message": "scripted failure"})
-	if !failed {
-		status, body = fn(raw)
+	var status int
+	var body any
+	kind := ""
+	if o.fail != nil {
+		status, body, kind = o.fail.status, map[string]any{"message": "scripted failure"}, o.fail.key
+		if o.fail.retryAfter != "" {
+			w.Header().Set("Retry-After", o.fail.retryAfter)
+		}
+	} else if status, body = fn(raw); status >= 400 {
+		kind = statusKey(status)
 	}
 	out, _ := json.Marshal(body)
-	service := time.Since(start) - queued
+	service := time.Since(start) - o.queued
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_, _ = w.Write(out)
-	s.stats.Observe(ep, Observation{Service: service, Queue: queued, Total: time.Since(entry), Failed: status >= 400, In: len(raw), Out: len(out)})
+	s.stats.Observe(ep, Observation{Service: service, Queue: o.queued, Total: time.Since(entry), Failed: status >= 400, Kind: kind, Stall: o.stall, In: len(raw), Out: len(out)})
 }
 
 func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {

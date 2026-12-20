@@ -323,6 +323,12 @@ type Endpoint struct {
 	// Capacity, when set, limits how many requests the endpoint serves at
 	// once (see Capacity). Off by default.
 	Capacity *Capacity `json:"capacity,omitempty" yaml:"capacity,omitempty"`
+	// Errors, when set, replaces ErrorRate and ErrorStatus with a mix of
+	// error kinds, each at its own rate (see ErrorSpec).
+	Errors []ErrorSpec `json:"errors,omitempty" yaml:"errors,omitempty"`
+	// Burst, when set, multiplies the error rates inside recurring
+	// windows, so errors come in bursts.
+	Burst *Burst `json:"burst,omitempty" yaml:"burst,omitempty"`
 }
 
 // Listen holds the listen address of each protocol. An empty address
@@ -349,17 +355,36 @@ type Config struct {
 	// QueueLimit bounds each Pub/Sub subscription's backlog; the oldest
 	// message is dropped past it (default 100000).
 	QueueLimit int `json:"queueLimit,omitempty" yaml:"queueLimit,omitempty"`
+
+	// The sections below make the mock behave more like a production
+	// service. Each is off when absent.
+
+	// Pauses stall the whole server now and then (see Pauses).
+	Pauses *Pauses `json:"pauses,omitempty" yaml:"pauses,omitempty"`
+	// Warmup slows every endpoint after start and reset (see Warmup).
+	Warmup *Warmup `json:"warmup,omitempty" yaml:"warmup,omitempty"`
+	// Payload sizes product descriptions (see Payload).
+	Payload *Payload `json:"payload,omitempty" yaml:"payload,omitempty"`
+	// HTTP is the shop listener's connection behaviour (see HTTPConn).
+	HTTP *HTTPConn `json:"http,omitempty" yaml:"http,omitempty"`
+	// GRPC is the gRPC server's transport limits (see GRPCConn).
+	GRPC *GRPCConn `json:"grpc,omitempty" yaml:"grpc,omitempty"`
+	// WS is the WebSocket chat's session behaviour (see WSConn).
+	WS *WSConn `json:"ws,omitempty" yaml:"ws,omitempty"`
 }
 
 // Endpoint names. Stats, /metrics and the config file use these.
 const (
-	EPLogin          = "http.login"
-	EPProducts       = "http.products"
-	EPProduct        = "http.product"
-	EPCart           = "http.cart"
-	EPCheckout       = "http.checkout"
-	EPWSConnect      = "ws.connect"
-	EPWSMessage      = "ws.message"
+	EPLogin     = "http.login"
+	EPProducts  = "http.products"
+	EPProduct   = "http.product"
+	EPCart      = "http.cart"
+	EPCheckout  = "http.checkout"
+	EPWSConnect = "ws.connect"
+	EPWSMessage = "ws.message"
+	// EPWSPush counts the messages the server pushed unasked (ws.push in
+	// the config); it has no latency, errors or capacity.
+	EPWSPush         = "ws.push"
 	EPGRPCEcho       = "grpc.echo"
 	EPGRPCTalk       = "grpc.talk"
 	EPPubSubPublish  = "pubsub.publish"
@@ -372,7 +397,7 @@ const (
 // EndpointNames lists every endpoint the server mocks.
 var EndpointNames = []string{
 	EPLogin, EPProducts, EPProduct, EPCart, EPCheckout,
-	EPWSConnect, EPWSMessage,
+	EPWSConnect, EPWSMessage, EPWSPush,
 	EPGRPCEcho, EPGRPCTalk,
 	EPPubSubPublish, EPPubSubPull,
 	EPTemporalStart, EPTemporalSignal, EPTemporalQuery,
@@ -446,6 +471,26 @@ func LoadConfig(path string) (Config, error) {
 	if file.QueueLimit != 0 {
 		cfg.QueueLimit = file.QueueLimit
 	}
+	// The realism sections have no defaults: the file's, when present,
+	// is used whole.
+	if file.Pauses != nil {
+		cfg.Pauses = file.Pauses
+	}
+	if file.Warmup != nil {
+		cfg.Warmup = file.Warmup
+	}
+	if file.Payload != nil {
+		cfg.Payload = file.Payload
+	}
+	if file.HTTP != nil {
+		cfg.HTTP = file.HTTP
+	}
+	if file.GRPC != nil {
+		cfg.GRPC = file.GRPC
+	}
+	if file.WS != nil {
+		cfg.WS = file.WS
+	}
 	return cfg, cfg.Validate()
 }
 
@@ -473,9 +518,29 @@ func (c Config) Validate() error {
 		if err := e.Capacity.validate(); err != nil {
 			return fmt.Errorf("endpoint %s capacity: %w", k, err)
 		}
+		if len(e.Errors) > 0 && (e.ErrorRate != 0 || e.ErrorStatus != 0) {
+			return fmt.Errorf("endpoint %s: errors replaces errorRate and errorStatus; set one or the other", k)
+		}
+		if err := validateErrors(k, e.Errors); err != nil {
+			return fmt.Errorf("endpoint %s %w", k, err)
+		}
+		if err := e.Burst.validate(); err != nil {
+			return fmt.Errorf("endpoint %s burst: %w", k, err)
+		}
+		if k == EPWSPush && (e.ErrorRate != 0 || e.Capacity != nil || e.Burst != nil) {
+			return fmt.Errorf("endpoint %s only counts pushed messages: it takes no errors, capacity or burst", k)
+		}
 	}
 	if c.QueueLimit < 0 {
 		return fmt.Errorf("queueLimit must not be negative")
+	}
+	for name, err := range map[string]error{
+		"pauses": c.Pauses.validate(), "warmup": c.Warmup.validate(), "payload": c.Payload.validate(),
+		"http": c.HTTP.validate(), "grpc": c.GRPC.validate(), "ws": c.WS.validate(),
+	} {
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
 	}
 	return nil
 }
@@ -494,6 +559,11 @@ type behaviour struct {
 	eps     map[string]Endpoint
 	streams map[string]*stream
 	limits  map[string]*admission.Limiter
+	// seed is the resolved seed (the clock's when the config's is 0).
+	seed uint64
+	// legacy is each endpoint's errorRate failure; mixes its errors list.
+	legacy map[string]*failure
+	mixes  map[string]*errorMix
 }
 
 // stream is one endpoint's random source.
@@ -518,11 +588,22 @@ func newBehaviour(c Config) *behaviour {
 		eps:     c.Endpoints,
 		streams: make(map[string]*stream, len(c.Endpoints)),
 		limits:  make(map[string]*admission.Limiter),
+		seed:    seed,
+		legacy:  make(map[string]*failure, len(c.Endpoints)),
+		mixes:   make(map[string]*errorMix),
 	}
 	for name, e := range c.Endpoints {
 		b.streams[name] = &stream{rng: rand.New(rand.NewPCG(streamSeed(seed, name)))}
 		if e.Capacity != nil {
 			b.limits[name] = admission.New(e.Capacity.Workers, e.Capacity.Queue, e.Capacity.QueueTimeout.d())
+		}
+		b.legacy[name] = newFailure(name, ErrorSpec{Kind: "status", Status: e.ErrorStatus, Rate: e.ErrorRate})
+		if len(e.Errors) > 0 {
+			m := &errorMix{rng: rand.New(rand.NewPCG(streamSeed(seed, name+"#errors")))}
+			for _, spec := range e.Errors {
+				m.list = append(m.list, newFailure(name, spec))
+			}
+			b.mixes[name] = m
 		}
 	}
 	return b
@@ -543,11 +624,26 @@ func (b *behaviour) draw(ep string) (time.Duration, bool) {
 	return d, e.ErrorRate > 0 && f < e.ErrorRate
 }
 
-func (b *behaviour) errorStatus(ep string) int {
-	if s := b.eps[ep].ErrorStatus; s != 0 {
-		return s
+// drawFailure draws ep's service time and its scripted error, if any,
+// with error rates multiplied by factor (a burst). The latency stream
+// draws exactly as draw does; an errors list draws from its own stream.
+func (b *behaviour) drawFailure(ep string, factor float64) (time.Duration, *failure) {
+	st := b.streams[ep]
+	if st == nil {
+		return 0, nil
 	}
-	return 503
+	e := b.eps[ep]
+	st.mu.Lock()
+	d := e.Latency.draw(st.rng)
+	f := st.rng.Float64()
+	st.mu.Unlock()
+	if m := b.mixes[ep]; m != nil {
+		return d, m.pick(factor)
+	}
+	if e.ErrorRate > 0 && f < e.ErrorRate*factor {
+		return d, b.legacy[ep]
+	}
+	return d, nil
 }
 
 // overflowStatus is the HTTP status of a request ep's capacity rejected.
