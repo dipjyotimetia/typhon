@@ -1,108 +1,144 @@
 # Contracts
 
-Typhon's public interfaces are protobuf packages, all at **v0**
-(`contracts/VERSION` = 0.1.0), in the `typhon.` package namespace. The
-package name is on the wire (RPC paths, `Any` type URLs).
+Typhon's public interfaces are protobuf packages at **v1**
+(`contracts/VERSION` = 1.0.0), in the `typhon.` package namespace. The
+package name is on the wire (RPC paths, type URLs). The schemas live in one
+Buf module at [`proto/`](../proto); the generated Go code is checked in under
+[`gen/go/`](../gen/go). ADR-034 records the design and why v0 was replaced.
 
-| Package | File | Between | Transport |
-|---|---|---|---|
-| `typhon.worker.v0` | [worker/v0/worker.proto](worker/v0/worker.proto) | controller ↔ workers, operators (`Watch`, `RunAdmin`) | Connect, gRPC and gRPC-Web on one port |
-| `typhon.adapter.v0` | [adapter/v0/adapter.proto](adapter/v0/adapter.proto) | engine host ↔ sidecar adapters | gRPC over a Unix socket |
-| `typhon.plan.v0` | [plan/v0/plan.proto](plan/v0/plan.proto) | compiler → engine, controller → workers (by digest) | binary file, digest-checked |
-| `typhon.evidence.v0` | [evidence/v0/evidence.proto](evidence/v0/evidence.proto) | engine → evidence bundle → report, controller | files in a bundle |
-| `typhon.refserver.v0` | [../refserver/gen/v0/echo.proto](../refserver/gen/v0/echo.proto) | test target only | gRPC |
+| Package | Files | Go package | Between | Transport |
+|---|---|---|---|---|
+| `typhon.worker.v1` | [worker_control.proto](../proto/typhon/worker/v1/worker_control.proto), [run_admin.proto](../proto/typhon/worker/v1/run_admin.proto), [run_status.proto](../proto/typhon/worker/v1/run_status.proto) | `gen/go/typhon/worker/v1` (`workerv1`, `workerv1connect`) | controller and workers (`WorkerControlService`), operators (`RunAdminService`, `WatchRun`) | Connect, gRPC and gRPC-Web on one port |
+| `typhon.adapter.v1` | [adapter.proto](../proto/typhon/adapter/v1/adapter.proto) | `gen/go/typhon/adapter/v1` (`adapterv1`) | engine host and sidecar adapters (`AdapterService`) | gRPC over a Unix socket |
+| `typhon.plan.v1` | [plan.proto](../proto/typhon/plan/v1/plan.proto) | `gen/go/typhon/plan/v1` (`planv1`) | compiler to engine, controller to workers (by digest) | binary file, digest-checked |
+| `typhon.evidence.v1` | [evidence.proto](../proto/typhon/evidence/v1/evidence.proto) | `gen/go/typhon/evidence/v1` (`evidencev1`) | engine to evidence bundle to report and controller | files in a bundle |
+| `typhon.refserver.v1` | [echo.proto](../proto/typhon/refserver/v1/echo.proto) | `gen/go/typhon/refserver/v1` (`refserverv1`) | test target only (`EchoService`) | gRPC |
 
 Every service, RPC, message, field, enum value and oneof is documented in the
-`.proto` files; the generated Go code carries the same comments. Normative
-behaviour that does not fit in a comment lives next to each file:
-[adapter/v0/spec.md](adapter/v0/spec.md), [plan/v0/spec.md](plan/v0/spec.md),
-[evidence/v0/spec.md](evidence/v0/spec.md) and [TIMING.md](TIMING.md).
+`.proto` files; the generated code carries the same comments. Normative
+behaviour that does not fit in a comment lives next to the schema it
+governs: [adapter spec](../proto/typhon/adapter/v1/spec.md) (with
+[paper designs](../proto/typhon/adapter/v1/paper-designs.md)),
+[plan spec](../proto/typhon/plan/v1/spec.md),
+[evidence spec](../proto/typhon/evidence/v1/spec.md), and, across all of
+them, [TIMING.md](TIMING.md). This directory keeps the contract version
+(`VERSION`, `version.go`) and the scenario JSON schema (`schemas/`).
 
-## Compatibility rules
+## Compatibility policy
 
-What is promised differs by package (see [STABILITY.md](../STABILITY.md)):
+What is promised differs by package (see [STABILITY.md](../STABILITY.md)).
 
-- **`typhon.adapter.v0`** is the extension point: sidecars in any language
-  are built against older copies of `adapter.proto`, so it is frozen on the
-  wire.
-- **`typhon.plan.v0`** is frozen on the wire too: the plan digest names a
-  test across machines and releases.
-- **`typhon.worker.v0`** and **`typhon.evidence.v0`** are internal between
-  Typhon processes of one release. A fleet runs one engine version: Register
-  refuses a worker whose engine version differs from the fleet's. They still
-  follow the rules below so that a careless change is caught, but they may
-  change in a 0.x minor release with a note in the changelog.
-
-The rules for the frozen packages:
-
-- **Never** renumber, rename, retype or remove a field, enum value, message,
-  service or RPC, and never move a type to another file.
-- **Add** a field with a new number. Its zero value must mean "the old
-  behaviour", because an older peer sends zero (see `RunBinding.vu_shard_count`
-  or `HeartbeatAck.state_version` for the pattern). Say what zero means in the
-  field's comment.
+- **Until Typhon 1.0 the contracts are beta.** A breaking change is allowed
+  in a 0.x minor release when it is declared: the pull request carries the
+  label `buf skip breaking`, CHANGELOG.md has an upgrade note under
+  Unreleased, and a change to the plan or adapter contract has an ADR in
+  [docs/adr](../docs/adr).
+- **From Typhon 1.0 the contracts are additive only**: never renumber,
+  rename, retype or remove a field, enum value, message, service or RPC,
+  and never move a type to another file.
+- **`typhon.worker.v1`** and **`typhon.evidence.v1`** are between Typhon
+  processes of one release. A fleet runs one engine version:
+  `RegisterWorker` refuses a worker whose engine version differs from the
+  fleet's. There are no switches for older peers.
 - **Plan** fields are covered by `Header.content_digest`, a SHA-256 of the
-  binary encoding. Each worker compiles the plan itself, and Register refuses a
-  worker whose digest (or engine version) differs from the fleet's, so a new
-  plan field cannot silently mix builds. Never make the digest skip a field.
-- Fields marked *Reserved* or *Informational in v0* are on the wire but no
-  current build reads (or writes) them. Do not give them a new meaning in v0;
-  a v1 package can drop them.
+  deterministic binary encoding. Each worker compiles the plan itself, and
+  `RegisterWorker` refuses a worker whose digest (or engine version) differs
+  from the fleet's, so a new plan field cannot silently mix builds. Never
+  make the digest skip a field.
+- **Readers check the major version.** The plan loader, adapter host,
+  `pkg/adapterkit`, the adapter conformance host and every evidence reader
+  require contract major 1 and refuse anything else with a message that
+  says what to do.
 
 ## How this is enforced
 
 | Check | Where | What |
 |---|---|---|
-| `buf lint` | CI `buf` job, `make proto-lint` | STANDARD and COMMENTS categories; inline `buf:lint:ignore` comments are refused, so every exception is in [buf.yaml](../buf.yaml) |
+| `buf lint` | CI `buf` job, `make proto-lint` | STANDARD and COMMENTS, with no `except` and no `ignore`; inline `buf:lint:ignore` comments are refused |
 | `buf format` | CI `buf` job, `make proto-lint` | canonical formatting |
-| `buf breaking` | CI `buf` job (against the PR's base), `make proto-lint` (against `main`) | FILE category: wire, JSON and generated-code compatibility |
-| generated code freshness | CI `proto` job, `make proto-check` | regenerates and fails on any diff |
-| conformance | CI `conformance` job | adapter, plan and evidence fixtures |
+| `buf breaking` | `buf` job in .github/workflows/buf.yml (against the PR's base), `make proto-lint` (against `main`) | FILE category: wire, JSON and generated-code compatibility. A declared break uses the `buf skip breaking` label |
+| generated code freshness | CI `proto` job, `make proto-check`, `scripts/check.sh` | regenerates and fails on any diff |
+| conformance | CI `conformance` job, `make conformance` | adapter, plan and evidence fixtures; strict protojson of the evidence JSON members |
 
 Code generation ([buf.gen.yaml](../buf.gen.yaml),
-[buf.gen.connect.yaml](../buf.gen.connect.yaml)) uses local plugins pinned as Go
-tool dependencies in `go.mod`, so it is reproducible offline. The Python stubs
-for the echo sidecar ([buf.gen.python.yaml](../buf.gen.python.yaml)) use pinned
-BSR remote plugins.
+[buf.gen.connect.yaml](../buf.gen.connect.yaml)) uses Buf managed mode
+(`go_package_prefix` = `github.com/dipjyotimetia/typhon/gen/go`) and local
+plugins pinned as Go tool dependencies in `go.mod`, so it is reproducible.
+The first run fetches the protovalidate module (`buf.lock`) from buf.build.
+The Python stubs for the echo sidecar
+([buf.gen.python.yaml](../buf.gen.python.yaml)) use pinned BSR remote plugins
+and need network access (`make proto-python`).
 
-## Deliberate departures from Buf's defaults
+Adapter authors in other languages generate from
+`proto/typhon/adapter/v1/adapter.proto`, which imports nothing. The `.proto`
+files carry no `go_package`; with `protoc` pass
+`--go_opt=Mtyphon/adapter/v1/adapter.proto=<your import path>`, or import
+the generated package (`gen/go/typhon/adapter/v1`) or `pkg/adaptersdk`.
 
-The lint `except` list in [buf.yaml](../buf.yaml) keeps eight STANDARD rules
-off. Each one, if fixed in place, would change something a deployed peer
-depends on:
+## Conventions
 
-| Rule | Hits | Why it stays off in v0 |
+- **Units.** `*_nano` is a duration in nanoseconds; `*_unix_nano` an
+  instant in Unix nanoseconds; `*_time_unix_nano` an instant of an event.
+  The suffix is `_nano`, not AIP-142's `_nanos`, because `_nano` is already
+  in user-visible series names and JSON keys.
+- **Well-known types.** `google.protobuf.Timestamp` and `Duration` appear
+  only in `typhon.worker.v1`, for wall-clock instants (`*_time`) and
+  configured durations; unset means zero, "not set" or "the default", as
+  each field says. Measured quantities everywhere, and all times in
+  adapter, plan and evidence, stay `int64` nanoseconds.
+- **Indexes.** `*_index` and `*_indexes` are 0-based positions in a list;
+  `*_id` is an identifier. An index that may be absent is proto3
+  `optional`, never a sentinel.
+- **Counts** are `*_count`.
+- **Enums** are top level, prefixed, with `<ENUM>_UNSPECIFIED = 0` and
+  declared at the bottom of the file. UNSPECIFIED is never success:
+  `OUTCOME_STATUS_UNSPECIFIED` is an adapter fault and `OPCODE_UNSPECIFIED`
+  a plan error. Every value maps to one lowercase token in
+  `internal/plantoken` (`OUTCOME_STATUS_OK` is `ok`, `RUN_PHASE_RUNNING` is
+  `running`, `COMPARISON_LTE` is `lte`); series names, failure counters,
+  CLI output and evidence JSON use the tokens. Open sets
+  (`queue_reason`, `error_class`, validity `signal`, phase names) stay
+  strings and say so.
+- **Requests and responses.** Services end in `Service`; every RPC has its
+  own `XxxRequest` and `XxxResponse`, streams included. Failures are
+  canonical gRPC/Connect status codes.
+- **Validation.** `typhon.worker.v1` carries protovalidate rules that
+  mirror a refusal the controller makes anyway, with the same code; a
+  Connect interceptor answers `InvalidArgument`. A request the controller
+  accepts or answers in-band (an evidence receipt) never breaks a rule.
+  Adapter, plan and evidence carry none; the plan loader checks enums
+  itself (`plantoken.CheckPlan`).
+- **Pagination** follows AIP-158: `page_size` 0 is the default, above the
+  maximum is coerced, and `page_token` is an opaque keyset cursor over a
+  stable order.
+
+## Deliberate deviations from Buf and Google AIPs
+
+| Guidance | Deviation | Why |
 |---|---|---|
-| `PACKAGE_VERSION_SUFFIX` | 5 | Buf does not accept `v0` as a version suffix. Renaming the packages changes every gRPC path and every `Any`/registry name. |
-| `PACKAGE_DIRECTORY_MATCH` | 5 | Files live under `contracts/<name>/v0/`, not `typhon/<name>/v0/`. Moving them changes descriptor file names, which Go's protobuf registry and FILE breaking checks key on. |
-| `SERVICE_SUFFIX` | 3 | `WorkerControl` → `WorkerControlService` changes the RPC path `/typhon.worker.v0.WorkerControl/...`. |
-| `RPC_REQUEST_STANDARD_NAME`, `RPC_RESPONSE_STANDARD_NAME`, `RPC_REQUEST_RESPONSE_UNIQUE` | 3, 6, 1 | `Describe` returns `AdapterDescriptor`, `Session` and the streaming RPCs reuse frame types, `Watch` streams `RunStatus`. Binary-compatible to rename, but it breaks generated code for every adapter author. |
-| `ENUM_VALUE_PREFIX`, `ENUM_ZERO_VALUE_SUFFIX` | 26, 2 | `Status.OK` and `Opcode.OP` are the zero values and are meaningful. Renaming them changes their JSON names, and adding an `UNSPECIFIED` zero would change what an unset field means. |
+| AIP-142 Timestamp/Duration | adapter, plan and evidence use `int64` nanoseconds | adapter frames are on the hot path (Timestamp costs 2.2x codec time and 6 more allocations per operation); plan and evidence need one encoding per value for digests |
+| AIP-142 `_nanos` suffix | `_nano` | already in user-visible series names and JSON keys |
+| AIP-136 verb + noun | `AdapterService` RPCs are single verbs (`Describe`, `Prepare`, `Execute`, ...) | the service is the noun; these are SPI handler names |
+| Buf: avoid streaming | bidi, client and server streams stay | credits, heartbeats and chunked uploads are flow-controlled sessions |
+| AIP-121/122/131-135 resources | plain `run_id`, `worker_id`; no `google.api` annotations | not a REST resource API, no transcoding, no googleapis dependency; required/output-only is in comments |
+| AIP-131 return the resource | `GetRunResponse` wraps `RunSummary` | Buf's unique-response rule is enforced |
+| AIP-193 errors in status | `EvidenceReceipt.accepted` / `rejection_reason` in the response | a refused upload is a final, fenced protocol outcome on the strict path |
+| AIP-151 long-running operations | none | `GetRun`, `WatchRun` and `CancelRun` give the same capabilities |
+| Structured fields | `Scenario.workload_model`, `Step.kind`, `Threshold.window`, the generator spec in `DataSource.location` stay strings | parsing them is on the measurement path; a follow-up ADR |
+| Opaque Go API / editions | proto3 and the Open Struct API | no wire benefit for a rewrite of every struct literal |
 
-Two other Buf recommendations are not used, on purpose:
+## Adding a field
 
-- **Managed mode** for `go_package`. Buf's managed mode derives the Go package
-  name from the last path element (`v0`), while the code imports
-  `workerv0`, `adapterv0` and so on. The files keep explicit `go_package`
-  options, which also serve sidecar authors who generate with `protoc`.
-- **protovalidate** annotations. The controller already validates every
-  Register and UploadEvidence request against run state (run id, plan and data
-  digests, lease and fencing token), which static field rules cannot express.
-  Annotations would add a `buf.build/bufbuild/protovalidate` import to the
-  descriptors, so every adapter author in every language would need the
-  dependency, and they would change behaviour for requests that are accepted
-  today (for example a negative `WatchRequest.interval_nano` is defaulted, not
-  refused).
+1. Add it with the next free number at the end of the message. Write a
+   comment that says what it means, its unit, and what zero or unset means.
+2. Use a name and type that follow the conventions above.
+3. For a plan field, remember the digest covers it: a plan that sets it
+   gets a new digest.
+4. Run `make proto` and commit the `.proto` and the generated code
+   together; `make proto-lint` and `make proto-check` must pass. Run
+   `make proto-python` too when `adapter.proto` changed.
+5. Update the spec next to the schema when behaviour is not obvious from
+   the comment, and CHANGELOG.md under Unreleased.
 
-## A v1, when it comes
-
-All of the above is cheap to fix in a new package and expensive to fix in place.
-A `typhon.<name>.v1` set would: put files under `proto/typhon/<name>/v1/`,
-use `...Service` names and per-RPC `XxxRequest`/`XxxResponse` messages, give every
-enum an `..._UNSPECIFIED = 0` value, turn today's string enums (`RunStatus.phase`,
-`WorkerStatus.lease`, `OperationKind.interaction_shape`, `Scenario.overload_policy`)
-into proto enums, rename the misnamed `*_mono_nano` fields that carry Unix time,
-drop the reserved fields, and add protovalidate rules where a field has a static
-shape. The controller would serve v0 and v1 side by side for at least one
-release so mixed fleets keep working. That needs an ADR first
-([GOVERNANCE.md](../GOVERNANCE.md)).
+Removing, renaming or renumbering anything is a breaking change: follow the
+compatibility policy above.

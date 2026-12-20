@@ -9,7 +9,8 @@ import (
 	"strings"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 )
 
 type policy uint8
@@ -83,7 +84,7 @@ type generator struct {
 	firstDone bool
 }
 
-func compile(plan *planv0.Plan, cfg Config) ([]*generator, error) {
+func compile(plan *planv1.Plan, cfg Config) ([]*generator, error) {
 	if plan == nil {
 		return nil, fmt.Errorf("scheduler: nil plan")
 	}
@@ -99,7 +100,7 @@ func compile(plan *planv0.Plan, cfg Config) ([]*generator, error) {
 		if err != nil {
 			return nil, err
 		}
-		pol, err := parsePolicy(sc.GetOverloadPolicy())
+		pol, err := parsePolicy(plantoken.OverloadPolicyToken(sc.GetOverloadPolicy()))
 		if err != nil {
 			return nil, err
 		}
@@ -267,7 +268,7 @@ func rampOverWindow(m model, window int64) model {
 // needs so that no scenario is cut short. Closed-loop (vus) scenarios
 // schedule no arrivals. Poisson gets six standard deviations of headroom.
 // only, when non-empty, limits the count to those scenario indexes.
-func ExpectedArrivals(plan *planv0.Plan, window time.Duration, only []uint32) (total, maxPerScenario uint64, err error) {
+func ExpectedArrivals(plan *planv1.Plan, window time.Duration, only []uint32) (total, maxPerScenario uint64, err error) {
 	if plan == nil || window <= 0 {
 		return 0, 0, nil
 	}

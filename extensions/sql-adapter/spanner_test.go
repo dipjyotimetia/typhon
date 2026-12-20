@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/pkg/sqladapter"
 )
 
@@ -23,15 +23,14 @@ func TestSpannerEmulator(t *testing.T) {
 	defer cancel()
 	a := sqladapter.New(sqladapter.Options{Drivers: drivers, Classify: classify})
 	dsn := "projects/pf/instances/load/databases/orders" + time.Now().Format("150405") + "?autoConfigEmulator=true"
-	resp, err := a.Prepare(ctx, &adapterv0.PrepareRequest{Config: map[string]string{"driver": "spanner"}, Secrets: map[string]string{"dsn": dsn}})
-	if err != nil || !resp.GetReady() {
-		t.Fatalf("prepare: %v %s", err, resp.GetErrorMessage())
+	if _, err := a.Prepare(ctx, &adapterv1.PrepareRequest{Config: map[string]string{"driver": "spanner"}, Secrets: map[string]string{"dsn": dsn}}); err != nil {
+		t.Fatalf("prepare: %v", err)
 	}
 	defer a.Shutdown(context.Background(), nil)
 	run := func(kind, payload string) map[string]any {
 		t.Helper()
-		out, err := a.Execute(ctx, &adapterv0.Operation{OpId: 1, Kind: kind, Payload: []byte(payload)})
-		if err != nil || out.GetStatus() != adapterv0.Status_OK {
+		out, err := a.Execute(ctx, &adapterv1.Operation{OpId: 1, Kind: kind, Payload: []byte(payload)})
+		if err != nil || out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 			t.Fatalf("%s %s: %v %v %s", kind, payload, err, out.GetStatus(), out.GetErrorMessage())
 		}
 		var c map[string]any
@@ -50,8 +49,8 @@ func TestSpannerEmulator(t *testing.T) {
 		t.Fatalf("query %v", c)
 	}
 	// A duplicate key is a Spanner error with a class of its own.
-	out, _ := a.Execute(ctx, &adapterv0.Operation{OpId: 2, Kind: "exec", Payload: []byte(`{"sql":"INSERT INTO Orders (Id, Sku) VALUES (1, 'x')"}`)})
-	if out.GetStatus() != adapterv0.Status_ERROR || out.GetErrorClass() != "already_exists" {
+	out, _ := a.Execute(ctx, &adapterv1.Operation{OpId: 2, Kind: "exec", Payload: []byte(`{"sql":"INSERT INTO Orders (Id, Sku) VALUES (1, 'x')"}`)})
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR || out.GetErrorClass() != "already_exists" {
 		t.Fatalf("duplicate: %v %q %s", out.GetStatus(), out.GetErrorClass(), out.GetErrorMessage())
 	}
 }

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"testing"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 )
 
 // Streams of different sessions spread over conns_per_target connections
@@ -23,8 +23,8 @@ func TestConnsPerTarget(t *testing.T) {
 		}
 		raw, _ := json.Marshal(map[string]any{"target": addr, "method": "/slow.Echo/Talk", "messages": []string{"a"}})
 		for i := range 32 {
-			out, err := a.Execute(t.Context(), fmt.Sprintf("s-%d", i), &adapterv0.Operation{OpId: 1, Kind: "bidi", Payload: raw})
-			if err != nil || out.GetStatus() != adapterv0.Status_OK {
+			out, err := a.Execute(t.Context(), fmt.Sprintf("s-%d", i), &adapterv1.Operation{OpId: 1, Kind: "bidi", Payload: raw})
+			if err != nil || out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 				t.Fatalf("out %v err %v", out, err)
 			}
 		}

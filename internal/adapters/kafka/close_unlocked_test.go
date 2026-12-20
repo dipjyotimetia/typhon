@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 )
 
 // slowCloseBroker's Close blocks until release is closed, as franz-go's
@@ -30,9 +30,9 @@ func TestBrokerClosedOutsideLock(t *testing.T) {
 		name  string
 		close func(*handler)
 	}{
-		{name: "shutdown", close: func(h *handler) { _, _ = h.Shutdown(context.Background(), &adapterv0.ShutdownRequest{}) }},
+		{name: "shutdown", close: func(h *handler) { _, _ = h.Shutdown(context.Background(), &adapterv1.ShutdownRequest{}) }},
 		{name: "prepare", close: func(h *handler) {
-			_, _ = h.Prepare(context.Background(), &adapterv0.PrepareRequest{Config: map[string]string{"broker": "memory"}})
+			_, _ = h.Prepare(context.Background(), &adapterv1.PrepareRequest{Config: map[string]string{"broker": "memory"}})
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

@@ -37,8 +37,8 @@ import (
 	"strings"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	runsummary "github.com/dipjyotimetia/typhon/internal/engine/summary"
 	"github.com/dipjyotimetia/typhon/internal/execid"
@@ -204,7 +204,7 @@ func (m *Manager) execDir() string {
 // record. Any failure leaves the run unopened; a directory it created
 // stays claimed, so the execution can only be collected (as a setup
 // failure), never run again.
-func (m *Manager) admit(plan *planv0.Plan, sum [32]byte, hard time.Duration) error {
+func (m *Manager) admit(plan *planv1.Plan, sum [32]byte, hard time.Duration) error {
 	if err := execid.Check(m.execID); err != nil {
 		return fmt.Errorf("controller: %w", err)
 	}
@@ -299,7 +299,7 @@ func (m *Manager) writeStartIntent(runID string) ([]startSlot, time.Time, error)
 
 // checkStrictIdentityLocked holds a strict fleet to the controller's own
 // build and the submitted data, not only to the first worker's.
-func (m *Manager) checkStrictIdentityLocked(req *workerv0.RegisterRequest) error {
+func (m *Manager) checkStrictIdentityLocked(req *workerv1.RegisterWorkerRequest) error {
 	if m.engineVersion != "" && req.GetEngineVersion() != m.engineVersion {
 		return status.Error(codes.FailedPrecondition, fmt.Sprintf("engine version %q is not the controller's %q (a strict execution runs one pinned image)", req.GetEngineVersion(), m.engineVersion))
 	}
@@ -313,20 +313,20 @@ func (m *Manager) checkStrictIdentityLocked(req *workerv0.RegisterRequest) error
 // of a slot is committed with a receipt and never replaced. An identical
 // retry from the same worker gets the stored receipt back, in any phase,
 // without writing or counting again.
-func (m *Manager) uploadStrict(req *workerv0.UploadEvidenceRequest) (*workerv0.UploadEvidenceResponse, error) {
-	body := req.GetBundleBytes()
+func (m *Manager) uploadStrict(req *bundleUpload) (*workerv1.EvidenceReceipt, error) {
+	body := req.body
 	sum := sha256.Sum256(body)
 	digest := hex.EncodeToString(sum[:])
-	accepted := &workerv0.UploadEvidenceResponse{Accepted: true, StoredManifestDigest: sum[:]}
+	accepted := &workerv1.EvidenceReceipt{Accepted: true, StoredBundleSha256: sum[:]}
 	m.mu.Lock()
 	if m.runID == "" || (req.GetRunId() != "" && req.GetRunId() != m.runID) {
 		m.unlock()
-		return rejected("unknown run")
+		return rejected("unknown run"), nil
 	}
 	w := m.workers[req.GetWorkerId()]
 	if w == nil || w.slot < 0 || w.slot >= len(m.slots) {
 		m.unlock()
-		return rejected("unknown worker")
+		return rejected("unknown worker"), nil
 	}
 	slot := w.slot
 	if rec := m.receipts[slot]; rec != nil {
@@ -338,16 +338,10 @@ func (m *Manager) uploadStrict(req *workerv0.UploadEvidenceRequest) (*workerv0.U
 	reason := m.uploadRejectionLocked(req)
 	m.unlock()
 	if reason != "" {
-		return rejected(reason)
+		return rejected(reason), nil
 	}
 	if n := len(body); n > maxUp {
 		return nil, status.Errorf(codes.ResourceExhausted, "controller: evidence bundle is %d bytes, over the %d byte upload limit", n, maxUp)
-	}
-	if _, ok := req.GetPayload().(*workerv0.UploadEvidenceRequest_BundleBytes); !ok {
-		if _, uri := req.GetPayload().(*workerv0.UploadEvidenceRequest_BundleUri); uri {
-			return rejected("uri payload rejected")
-		}
-		return rejected("missing bundle bytes")
 	}
 	ev, err := inspectBundleLimits(body, m.bundleLimits)
 	if err != nil {
@@ -368,11 +362,11 @@ func (m *Manager) uploadStrict(req *workerv0.UploadEvidenceRequest) (*workerv0.U
 	}
 	if reason := m.uploadRejectionLocked(req); reason != "" {
 		m.unlock()
-		return rejected(reason)
+		return rejected(reason), nil
 	}
 	if w.slot != slot || m.slots[slot].holder != w.id {
 		m.unlock()
-		return rejected("worker no longer holds its slot")
+		return rejected("worker no longer holds its slot"), nil
 	}
 	rec := &uploadReceipt{
 		Schema:            receiptSchema,
@@ -391,7 +385,7 @@ func (m *Manager) uploadStrict(req *workerv0.UploadEvidenceRequest) (*workerv0.U
 		m.slots[slot].committing = false
 		m.unlock()
 		if errors.Is(err, errSlotConflict) {
-			return rejected(err.Error())
+			return rejected(err.Error()), nil
 		}
 		return nil, status.Errorf(codes.Internal, "controller: store evidence: %v", err)
 	}
@@ -411,11 +405,11 @@ func (m *Manager) uploadStrict(req *workerv0.UploadEvidenceRequest) (*workerv0.U
 }
 
 // retryAnswer answers an upload for a slot that already has a receipt.
-func retryAnswer(rec *uploadReceipt, worker, digest string, accepted *workerv0.UploadEvidenceResponse) (*workerv0.UploadEvidenceResponse, error) {
+func retryAnswer(rec *uploadReceipt, worker, digest string, accepted *workerv1.EvidenceReceipt) (*workerv1.EvidenceReceipt, error) {
 	if rec.WorkerID == worker && rec.SHA256 == digest {
 		return accepted, nil
 	}
-	return rejected(errSlotConflict.Error())
+	return rejected(errSlotConflict.Error()), nil
 }
 
 // commitBundle publishes a slot's bundle and then its receipt, each
@@ -474,7 +468,7 @@ func checkStrictBundle(body, planDigest []byte, execID string) error {
 			if err != nil {
 				return err
 			}
-			var p planv0.Plan
+			var p planv1.Plan
 			if err := proto.Unmarshal(buf, &p); err != nil {
 				return fmt.Errorf("plan.pb: %w", err)
 			}

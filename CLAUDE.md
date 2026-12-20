@@ -19,10 +19,11 @@ instrumented packages compete for the CPU.
 
 ## Rules that are not visible in the code
 
-- The protobuf contracts under `contracts/` are frozen at v0 on the wire,
-  because external sidecar adapters in other languages are built against
-  them. Add fields, never renumber or remove them, comment every element, run
-  `make proto` and commit the generated code. Read contracts/README.md first.
+- The protobuf contracts under `proto/typhon/*/v1` are v1 and beta until
+  Typhon 1.0: a breaking change needs the `buf skip breaking` label, a
+  CHANGELOG upgrade note and, for plan or adapter, an ADR. Comment every
+  element, run `make proto`, commit generated code (`gen/go`). Read
+  contracts/README.md first.
 - The GitHub repository is still named pulseforge, but the project, binary
   and Go module are Typhon (github.com/dipjyotimetia/typhon). Use Typhon in
   new code and docs.

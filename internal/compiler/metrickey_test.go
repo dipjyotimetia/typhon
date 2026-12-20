@@ -1,6 +1,9 @@
 package compiler
 
-import "testing"
+import (
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
+	"testing"
+)
 
 // Two different steps must not share an evidence series. The engine keys
 // every step's measurements as "<scenario>.<step>.<measure>"
@@ -47,7 +50,7 @@ scenarios:
 	}
 	owner := map[string]string{}
 	for _, m := range plan.GetMetrics() {
-		key := m.GetScenario() + "." + m.GetStep() + "." + m.GetMeasure()
+		key := m.GetScenario() + "." + m.GetStep() + "." + plantoken.MeasureToken(m.GetMeasure())
 		who := m.GetScenario() + " / " + m.GetStep()
 		if prev, ok := owner[key]; ok && prev != who {
 			t.Errorf("steps %q and %q share the evidence series %q: their counts, errors and latency are merged in summary.json, the report and thresholds", prev, who, key)

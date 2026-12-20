@@ -10,8 +10,9 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
+	"github.com/dipjyotimetia/typhon/internal/pbtime"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -78,11 +79,11 @@ func TestResumeRefusesUnreadableOutageRecord(t *testing.T) {
 func TestHostRefusesFinishedStrictExecutionAgain(t *testing.T) {
 	th := newTestHost(t, nil)
 	ctx, admin := th.admin(t)
-	req := &workerv0.CreateRunRequest{
-		Files:               []*workerv0.PlanFile{{Path: "plans/alpha.yaml", Content: []byte("alpha")}},
-		Workers:             1,
-		ExecutionId:         "xagain",
-		RegisterTimeoutNano: int64(100 * time.Millisecond),
+	req := &workerv1.CreateRunRequest{
+		Files:           []*workerv1.PlanFile{{Path: "plans/alpha.yaml", Content: []byte("alpha")}},
+		WorkerCount:     1,
+		ExecutionId:     "xagain",
+		RegisterTimeout: pbtime.Duration(100 * time.Millisecond),
 	}
 	if _, err := admin.CreateRun(ctx, req); err != nil {
 		t.Fatal(err)
@@ -96,8 +97,9 @@ func TestHostRefusesFinishedStrictExecutionAgain(t *testing.T) {
 	if connect.CodeOf(err) != connect.CodeAlreadyExists || !strings.Contains(err.Error(), "never runs twice") {
 		t.Fatalf("second submit: %v, want AlreadyExists", err)
 	}
-	got, err := admin.GetRun(ctx, &workerv0.GetRunRequest{RunId: "xagain"})
-	if err != nil || got.GetFinishedUnixNano() == 0 {
+	gotRes, err := admin.GetRun(ctx, &workerv1.GetRunRequest{RunId: "xagain"})
+	got := gotRes.GetRun()
+	if err != nil || got.GetFinishTime() == nil {
 		t.Fatalf("the finished execution is no longer listed: %v %v", got, err)
 	}
 }
@@ -131,7 +133,7 @@ func TestHostCancelRunningUsesHostClock(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	// The worker never uploads; skip the Host clock past the cancel grace.
-	if _, err := admin.CancelRun(ctx, &workerv0.CancelRunRequest{RunId: "alpha"}); err != nil {
+	if _, err := admin.CancelRun(ctx, &workerv1.CancelRunRequest{RunId: "alpha"}); err != nil {
 		t.Fatal(err)
 	}
 	mu <- struct{}{}
@@ -143,8 +145,9 @@ func TestHostCancelRunningUsesHostClock(t *testing.T) {
 	cancel()
 	for range errs {
 	}
-	got, err := admin.GetRun(ctx, &workerv0.GetRunRequest{RunId: "alpha"})
-	if err != nil || !strings.HasPrefix(got.GetError(), "cancelled") {
+	gotRes, err := admin.GetRun(ctx, &workerv1.GetRunRequest{RunId: "alpha"})
+	got := gotRes.GetRun()
+	if err != nil || !strings.HasPrefix(got.GetErrorMessage(), "cancelled") {
 		t.Fatalf("cancelled run: %v %v", got, err)
 	}
 }
@@ -155,14 +158,14 @@ func TestHostCancelRunningUsesHostClock(t *testing.T) {
 func TestHostStrictQuorum(t *testing.T) {
 	th := newTestHost(t, nil)
 	ctx, admin := th.admin(t)
-	res, err := admin.CreateRun(ctx, &workerv0.CreateRunRequest{
-		Files:               []*workerv0.PlanFile{{Path: "plans/alpha.yaml", Content: []byte("alpha")}},
-		Workers:             3,
-		MinWorkers:          2,
-		ExecutionId:         "xhostquorum",
-		RegisterTimeoutNano: int64(2 * time.Second),
-		PrepareTimeoutNano:  int64(20 * time.Second),
-		FinishGraceNano:     int64(20 * time.Second),
+	res, err := admin.CreateRun(ctx, &workerv1.CreateRunRequest{
+		Files:           []*workerv1.PlanFile{{Path: "plans/alpha.yaml", Content: []byte("alpha")}},
+		WorkerCount:     3,
+		MinWorkerCount:  2,
+		ExecutionId:     "xhostquorum",
+		RegisterTimeout: pbtime.Duration(2 * time.Second),
+		PrepareTimeout:  pbtime.Duration(20 * time.Second),
+		FinishGrace:     pbtime.Duration(20 * time.Second),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -184,8 +187,9 @@ func TestHostStrictQuorum(t *testing.T) {
 	if err := th.h.Wait(wctx, "xhostquorum"); err != nil {
 		t.Fatal(err)
 	}
-	got, err := admin.GetRun(ctx, &workerv0.GetRunRequest{RunId: "xhostquorum"})
-	if err != nil || !got.GetVerdictReady() || got.GetError() != "" {
+	gotRes, err := admin.GetRun(ctx, &workerv1.GetRunRequest{RunId: "xhostquorum"})
+	got := gotRes.GetRun()
+	if err != nil || got.ExitCode == nil || got.GetErrorMessage() != "" {
 		t.Fatalf("hosted strict quorum: %v %v", got, err)
 	}
 	vr, err := VerifyExecution(filepath.Join(th.dir, "xhostquorum"))

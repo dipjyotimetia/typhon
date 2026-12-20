@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"google.golang.org/grpc/test/bufconn"
@@ -270,7 +270,7 @@ func TestAutonomousWorkerUploadsAfterLateExecReturn(t *testing.T) {
 			cut.Add(1)
 		}
 		out := t.TempDir()
-		counters, _ := proto.Marshal(&evidencev0.Counters{Values: map[string]uint64{"ops.completed": 1, "scheduled": 1, "started": 1}})
+		counters, _ := proto.Marshal(&evidencev1.Counters{Values: map[string]uint64{"ops.completed": 1, "scheduled": 1, "started": 1}})
 		pb, _ := proto.Marshal(cfg.Plan)
 		for name, b := range map[string][]byte{"counters.pb": counters, "plan.pb": pb} {
 			if err := os.WriteFile(filepath.Join(out, name), b, 0o644); err != nil {

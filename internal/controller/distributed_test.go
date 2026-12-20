@@ -9,14 +9,17 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	"github.com/dipjyotimetia/typhon/contracts"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
+	"github.com/dipjyotimetia/typhon/internal/pbtime"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -84,30 +87,30 @@ func TestWorkerCannotActAsAnotherWorker(t *testing.T) {
 	}
 	sum, _ := canonical.Digest(plan)
 	victim := IssueToken(testSecret, RoleWorker, "b")
-	reg, err := m.Register(incomingAuth(victim), &workerv0.RegisterRequest{
+	reg, err := m.RegisterWorker(incomingAuth(victim), &workerv1.RegisterWorkerRequest{
 		RunId: "demo", WorkerInstanceId: "b", PlanContentDigest: sum[:],
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	attacker := incomingAuth(IssueToken(testSecret, RoleWorker, "a"))
-	_, err = m.Register(attacker, &workerv0.RegisterRequest{
+	_, err = m.RegisterWorker(attacker, &workerv1.RegisterWorkerRequest{
 		RunId: "demo", WorkerInstanceId: "b", PlanContentDigest: sum[:],
 	})
 	if status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("hijack register: %v", err)
 	}
-	_, err = m.UploadEvidence(attacker, &workerv0.UploadEvidenceRequest{
+	_, err = uploadBundle(attacker, m, &testUpload{
 		RunId: "demo", WorkerId: "b", FencingToken: reg.GetFencingToken(),
-		Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: []byte("x")},
+		Bundle: []byte("x"),
 	})
 	if status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("hijack upload: %v", err)
 	}
 	// The victim's lease survived the attempts.
-	up, err := m.UploadEvidence(incomingAuth(victim), &workerv0.UploadEvidenceRequest{
+	up, err := uploadBundle(incomingAuth(victim), m, &testUpload{
 		RunId: "demo", WorkerId: "b", FencingToken: reg.GetFencingToken(),
-		Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: minimalBundle(t)},
+		Bundle: minimalBundle(t),
 	})
 	if err != nil || !up.GetAccepted() {
 		t.Fatalf("victim upload %+v %v", up, err)
@@ -117,7 +120,7 @@ func TestWorkerCannotActAsAnotherWorker(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	sess := metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+IssueToken(testSecret, RoleWorker, "a"), "worker-id", "b")
-	stream, err := client.Session(sess)
+	stream, err := client.OpenSession(sess)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +140,7 @@ func TestWorkerIDMustBeSafePathElement(t *testing.T) {
 	sum, _ := canonical.Digest(plan)
 	for _, id := range []string{"../../escape", "a/b", "..", "a b"} {
 		tok := IssueToken(testSecret, RoleWorker, id)
-		_, err := m.Register(incomingAuth(tok), &workerv0.RegisterRequest{
+		_, err := m.RegisterWorker(incomingAuth(tok), &workerv1.RegisterWorkerRequest{
 			RunId: "demo", WorkerInstanceId: id, PlanContentDigest: sum[:],
 		})
 		if status.Code(err) != codes.InvalidArgument {
@@ -164,12 +167,12 @@ func TestLateWorkerGetsStart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	auth := metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+IssueToken(testSecret, RoleWorker, "late"), "worker-id", "late")
-	if _, err := client.Register(auth, &workerv0.RegisterRequest{
+	if _, err := client.RegisterWorker(auth, &workerv1.RegisterWorkerRequest{
 		RunId: "demo", WorkerInstanceId: "late", PlanContentDigest: sum[:],
 	}); err != nil {
 		t.Fatal(err)
 	}
-	stream, err := client.Session(auth)
+	stream, err := client.OpenSession(auth)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +184,7 @@ func TestLateWorkerGetsStart(t *testing.T) {
 	if start == nil {
 		t.Fatalf("frame %+v", frame)
 	}
-	at := time.Unix(0, start.GetScheduledStartUnixNano())
+	at := time.Unix(0, pbtime.UnixNano(start.GetScheduledStartTime()))
 	if at.Before(before.Add(3 * time.Second)) {
 		t.Fatalf("scheduled start %s is not after the lead", at)
 	}
@@ -235,7 +238,7 @@ func TestFinishMergesHistograms(t *testing.T) {
 	lat := map[string]int64{"a": int64(time.Millisecond), "b": int64(100 * time.Millisecond)}
 	for _, sub := range []string{"a", "b"} {
 		tok := IssueToken(testSecret, RoleWorker, sub)
-		resp, err := m.Register(incomingAuth(tok), &workerv0.RegisterRequest{
+		resp, err := m.RegisterWorker(incomingAuth(tok), &workerv1.RegisterWorkerRequest{
 			RunId: "demo", WorkerInstanceId: sub, PlanContentDigest: sum[:],
 		})
 		if err != nil {
@@ -248,9 +251,9 @@ func TestFinishMergesHistograms(t *testing.T) {
 			}
 		}
 		body := zipWithHistogram(t, "op.latency", h)
-		up, err := m.UploadEvidence(incomingAuth(tok), &workerv0.UploadEvidenceRequest{
+		up, err := uploadBundle(incomingAuth(tok), m, &testUpload{
 			RunId: "demo", WorkerId: sub, FencingToken: resp.GetFencingToken(),
-			Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: body},
+			Bundle: body,
 		})
 		if err != nil || !up.GetAccepted() {
 			t.Fatalf("upload %s %+v %v", sub, up, err)
@@ -309,7 +312,7 @@ func zipWithHistogram(t *testing.T, series string, h *hdr.Histogram) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	counters, err := proto.Marshal(&evidencev0.Counters{Values: map[string]uint64{"ops": 1}})
+	counters, err := proto.Marshal(&evidencev1.Counters{Values: map[string]uint64{"ops": 1}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +342,7 @@ func zipWithHistogram(t *testing.T, series string, h *hdr.Histogram) []byte {
 
 func TestStartFrameCarriesArrivalBudget(t *testing.T) {
 	m := New(Options{MaxArrivals: 50_000})
-	f := startFrame(0, time.Unix(100, 0), time.Minute, m.budget)
+	f := startFrame(time.Unix(100, 0), time.Minute, m.budget)
 	if got := f.GetScenarioCommand().GetStart().GetMaxArrivals(); got != 50_000 {
 		t.Fatalf("max arrivals %d", got)
 	}
@@ -393,7 +396,7 @@ func TestNewSessionSupersedesOld(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	auth := metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+IssueToken(testSecret, RoleWorker, "w"), "worker-id", "w")
-	if _, err := client.Register(auth, &workerv0.RegisterRequest{
+	if _, err := client.RegisterWorker(auth, &workerv1.RegisterWorkerRequest{
 		RunId: "demo", WorkerInstanceId: "w", PlanContentDigest: sum[:],
 	}); err != nil {
 		t.Fatal(err)
@@ -411,12 +414,12 @@ func TestNewSessionSupersedesOld(t *testing.T) {
 		}
 		t.Fatalf("session %d never attached", want)
 	}
-	old, err := client.Session(auth)
+	old, err := client.OpenSession(auth)
 	if err != nil {
 		t.Fatal(err)
 	}
 	waitGen(1)
-	fresh, err := client.Session(auth)
+	fresh, err := client.OpenSession(auth)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -433,5 +436,29 @@ func TestNewSessionSupersedesOld(t *testing.T) {
 	}
 	if frame.GetScenarioCommand().GetStart() == nil {
 		t.Fatalf("new session frame %+v", frame)
+	}
+}
+
+// A worker bundle whose manifest names another contract major version is
+// refused before any member is read; one under this binary's contract is
+// accepted.
+func TestUploadRefusesOtherContractMajor(t *testing.T) {
+	counters, err := proto.Marshal(&evidencev1.Counters{Values: map[string]uint64{"ops.total": 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for v, wantOK := range map[string]bool{
+		contracts.Version: true,
+		"99.0.0":          false,
+		"":                false,
+	} {
+		manifest := []byte(`{"contract_version":"` + v + `"}`)
+		_, err := inspectBundle(zipFiles(t, map[string][]byte{"counters.pb": counters, "manifest.json": manifest}))
+		if wantOK && err != nil {
+			t.Errorf("contract %q refused: %v", v, err)
+		}
+		if !wantOK && (err == nil || !strings.Contains(err.Error(), "read it with the Typhon release that wrote it")) {
+			t.Errorf("contract %q: err %v", v, err)
+		}
 	}
 }

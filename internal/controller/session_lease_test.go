@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -25,10 +25,10 @@ func TestSessionEndsWhenLeaseLapses(t *testing.T) {
 	defer cancel()
 	auth := metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+IssueToken(testSecret, RoleWorker, "w"))
 	sum := digestOf(t, plan)
-	if _, err := client.Register(auth, &workerv0.RegisterRequest{RunId: "demo", WorkerInstanceId: "w", PlanContentDigest: sum[:]}); err != nil {
+	if _, err := client.RegisterWorker(auth, &workerv1.RegisterWorkerRequest{RunId: "demo", WorkerInstanceId: "w", PlanContentDigest: sum[:]}); err != nil {
 		t.Fatal(err)
 	}
-	stream, err := client.Session(auth)
+	stream, err := client.OpenSession(auth)
 	if err != nil {
 		t.Fatal(err)
 	}

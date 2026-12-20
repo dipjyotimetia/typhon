@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -24,7 +24,7 @@ func TestRefusedRegisterDoesNotPinFleetIdentity(t *testing.T) {
 	sum, _ := canonical.Digest(plan)
 
 	stale := incomingAuth(IssueJoinToken(testSecret, "demo", "nonce-old-0123456", time.Now().Add(time.Hour)))
-	_, err := m.Register(stale, &workerv0.RegisterRequest{
+	_, err := m.RegisterWorker(stale, &workerv1.RegisterWorkerRequest{
 		RunId: "demo", WorkerInstanceId: "old-pod", PlanContentDigest: sum[:],
 		EngineVersion: "v0.9-old", DataDigest: []byte("old-data"),
 	})
@@ -33,7 +33,7 @@ func TestRefusedRegisterDoesNotPinFleetIdentity(t *testing.T) {
 	}
 
 	good := incomingAuth(IssueJoinToken(testSecret, "demo", "nonce-good-0123456", time.Now().Add(time.Hour)))
-	_, err = m.Register(good, &workerv0.RegisterRequest{
+	_, err = m.RegisterWorker(good, &workerv1.RegisterWorkerRequest{
 		RunId: "demo", WorkerInstanceId: "pod-a", PlanContentDigest: sum[:],
 		EngineVersion: "v1.0", DataDigest: []byte("data"),
 	})

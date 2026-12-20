@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/tlsconf/tlstest"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
@@ -44,20 +44,20 @@ func startHealth(t *testing.T, withReflection bool, opts ...grpc.ServerOption) s
 	return lis.Addr().String()
 }
 
-func jsonOp(target string, extra map[string]any) *adapterv0.Operation {
+func jsonOp(target string, extra map[string]any) *adapterv1.Operation {
 	p := map[string]any{"target": target, "method": "/grpc.health.v1.Health/Check", "json": map[string]any{"service": "orders"}}
 	maps.Copy(p, extra)
 	raw, _ := json.Marshal(p)
-	return &adapterv0.Operation{Kind: "unary", Payload: raw}
+	return &adapterv1.Operation{Kind: "unary", Payload: raw}
 }
 
-func execOK(t *testing.T, a *Adapter, op *adapterv0.Operation) captured {
+func execOK(t *testing.T, a *Adapter, op *adapterv1.Operation) captured {
 	t.Helper()
 	out, err := a.Execute(context.Background(), "s", op)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("status %s %s", out.GetStatus(), out.GetErrorMessage())
 	}
 	return decodeCap(t, out)
@@ -108,7 +108,7 @@ func TestJSONByProtoset(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, _ := a.Execute(context.Background(), "s", jsonOp(addr, nil))
-	if out.GetStatus() != adapterv0.Status_REJECTED {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 		t.Fatalf("json without schema: %s", out.GetStatus())
 	}
 	if err := a.Prepare(context.Background(), nil, map[string]string{"protoset": path}); err != nil {
@@ -139,7 +139,7 @@ func TestTLSAndMutualTLS(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if out, _ := a.Execute(ctx, "s", jsonOp(addr, nil)); out.GetStatus() == adapterv0.Status_OK {
+	if out, _ := a.Execute(ctx, "s", jsonOp(addr, nil)); out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatal("mTLS server accepted a client without a certificate")
 	}
 	if err := a.Prepare(context.Background(), nil, map[string]string{
@@ -161,14 +161,14 @@ func TestDefaultTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload, _ := json.Marshal(map[string]any{"target": addr, "method": "/echo.Echo/Echo", "body": "block"})
-	done := make(chan *adapterv0.Outcome, 1)
+	done := make(chan *adapterv1.Outcome, 1)
 	go func() {
-		out, _ := a.Execute(context.Background(), "s", &adapterv0.Operation{Kind: "unary", Payload: payload})
+		out, _ := a.Execute(context.Background(), "s", &adapterv1.Operation{Kind: "unary", Payload: payload})
 		done <- out
 	}()
 	select {
 	case out := <-done:
-		if out.GetStatus() != adapterv0.Status_TIMEOUT {
+		if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT {
 			t.Fatalf("status %s", out.GetStatus())
 		}
 	case <-time.After(10 * time.Second):

@@ -23,7 +23,8 @@ import (
 	"sync"
 	"sync/atomic"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 )
 
 // ErrClosed is returned by Next and Reload after Close.
@@ -142,7 +143,7 @@ func (src *source) appendRow(dst []string, k int64) []string {
 
 // Load reads every data source and keeps the rows that belong to this shard.
 // shardCount 0 is treated as 1. seed makes random selection deterministic.
-func Load(plan *planv0.Plan, baseDir string, shardID, shardCount uint32, seed uint64) (*Set, error) {
+func Load(plan *planv1.Plan, baseDir string, shardID, shardCount uint32, seed uint64) (*Set, error) {
 	if plan == nil {
 		return nil, fmt.Errorf("data: nil plan")
 	}
@@ -153,11 +154,6 @@ func Load(plan *planv0.Plan, baseDir string, shardID, shardCount uint32, seed ui
 	for i, ds := range plan.GetDataSources() {
 		if ds == nil {
 			return nil, fmt.Errorf("data: nil source %d", i)
-		}
-		switch strings.TrimSpace(ds.GetFormat()) {
-		case "hook", "allow":
-			// Compiler metadata stored beside tables. Not a row source.
-			continue
 		}
 		src, err := newSource(ds, baseDir, shardID, shardCount, seed, i)
 		if err != nil {
@@ -176,8 +172,8 @@ func Load(plan *planv0.Plan, baseDir string, shardID, shardCount uint32, seed ui
 	return s, nil
 }
 
-func newSource(ds *planv0.DataSource, baseDir string, shardID, shardCount uint32, seed uint64, index int) (source, error) {
-	mode := strings.TrimSpace(ds.GetSelectionMode())
+func newSource(ds *planv1.DataSource, baseDir string, shardID, shardCount uint32, seed uint64, index int) (source, error) {
+	mode := plantoken.SelectionModeToken(ds.GetSelectionMode())
 	switch mode {
 	case "", "cycle":
 		// The default recycles rows, as JMeter's CSV Data Set does, so a
@@ -187,13 +183,13 @@ func newSource(ds *planv0.DataSource, baseDir string, shardID, shardCount uint32
 	default:
 		return source{}, fmt.Errorf("data: unknown selection mode %q", mode)
 	}
-	format := strings.TrimSpace(ds.GetFormat())
+	format := plantoken.DataFormatToken(ds.GetFormat())
 	switch format {
 	case "csv", "jsonl", "generator":
 	default:
 		return source{}, fmt.Errorf("data: unknown format %q", format)
 	}
-	switch rule := strings.TrimSpace(ds.GetPartitionRule()); rule {
+	switch rule := plantoken.PartitionRuleToken(ds.GetPartitionRule()); rule {
 	case "", "shard", "unique":
 	case "none", "shared":
 		if mode == "unique" {
@@ -205,7 +201,7 @@ func newSource(ds *planv0.DataSource, baseDir string, shardID, shardCount uint32
 	src := source{
 		format:    format,
 		mode:      mode,
-		partition: strings.TrimSpace(ds.GetPartitionRule()),
+		partition: plantoken.PartitionRuleToken(ds.GetPartitionRule()),
 		location:  ds.GetLocation(),
 		rng:       rand.New(rand.NewPCG(seed, uint64(index)+1)),
 	}
@@ -772,7 +768,7 @@ func parseRange(location string) (int64, int64, error) {
 // order, as they read from baseDir. Workers of one run compare it so a
 // fleet never merges results drawn from different inputs. A plan with no
 // file sources has a nil digest. Every source must be a regular file.
-func Digest(plan *planv0.Plan, baseDir string) ([]byte, error) {
+func Digest(plan *planv1.Plan, baseDir string) ([]byte, error) {
 	return digest(plan, func(loc string) (*os.File, error) {
 		if !filepath.IsAbs(loc) {
 			loc = filepath.Join(baseDir, loc)
@@ -785,15 +781,15 @@ func Digest(plan *planv0.Plan, baseDir string) ([]byte, error) {
 // location is read relative to base (a directory inside root, as a
 // path relative to it), and os.Root refuses one that is absolute or
 // leaves root, through ".." or a symlink.
-func DigestIn(plan *planv0.Plan, root *os.Root, base string) ([]byte, error) {
+func DigestIn(plan *planv1.Plan, root *os.Root, base string) ([]byte, error) {
 	return digest(plan, func(loc string) (*os.File, error) { return openIn(root, base, loc) })
 }
 
-func digest(plan *planv0.Plan, open func(string) (*os.File, error)) ([]byte, error) {
+func digest(plan *planv1.Plan, open func(string) (*os.File, error)) ([]byte, error) {
 	h := sha256.New()
 	found := false
 	for i, ds := range plan.GetDataSources() {
-		switch strings.TrimSpace(ds.GetFormat()) {
+		switch plantoken.DataFormatToken(ds.GetFormat()) {
 		case "csv", "jsonl":
 		default:
 			continue
@@ -849,7 +845,7 @@ func openRegular(open func(string) (*os.File, error), loc string) (*os.File, err
 // header, or the JSONL keys in first-seen order. The compiler uses it to
 // let scenarios refer to data columns by name. A file that cannot be read,
 // or is not a regular file, yields nil.
-func ColumnNames(ds *planv0.DataSource, baseDir string) []string {
+func ColumnNames(ds *planv1.DataSource, baseDir string) []string {
 	return columnNames(ds, func(loc string) (*os.File, error) {
 		if !filepath.IsAbs(loc) {
 			loc = filepath.Join(baseDir, loc)
@@ -860,12 +856,12 @@ func ColumnNames(ds *planv0.DataSource, baseDir string) []string {
 
 // ColumnNamesIn is ColumnNames for a source that must lie inside root,
 // its location relative to base (see DigestIn).
-func ColumnNamesIn(ds *planv0.DataSource, root *os.Root, base string) []string {
+func ColumnNamesIn(ds *planv1.DataSource, root *os.Root, base string) []string {
 	return columnNames(ds, func(loc string) (*os.File, error) { return openIn(root, base, loc) })
 }
 
-func columnNames(ds *planv0.DataSource, open func(string) (*os.File, error)) []string {
-	switch strings.TrimSpace(ds.GetFormat()) {
+func columnNames(ds *planv1.DataSource, open func(string) (*os.File, error)) []string {
+	switch plantoken.DataFormatToken(ds.GetFormat()) {
 	case "generator":
 		return []string{"n"}
 	case "csv", "jsonl":
@@ -877,7 +873,7 @@ func columnNames(ds *planv0.DataSource, open func(string) (*os.File, error)) []s
 		return nil
 	}
 	defer f.Close()
-	if strings.TrimSpace(ds.GetFormat()) == "csv" {
+	if plantoken.DataFormatToken(ds.GetFormat()) == "csv" {
 		// A header is one line. One that does not end within the first
 		// MiB is not read (nil, so names are unresolved) rather than read
 		// cut short or without bound (a file of no newlines).

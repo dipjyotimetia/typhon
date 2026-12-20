@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 )
 
 // fakePubSub implements the REST calls the backend makes, with one queue per
@@ -67,29 +67,29 @@ func TestGCPBackendThroughAdapter(t *testing.T) {
 	a := New()
 	a.SetBackend(b)
 	ctx := context.Background()
-	exec := func(kind, payload string) *adapterv0.Outcome {
+	exec := func(kind, payload string) *adapterv1.Outcome {
 		t.Helper()
-		out, err := a.Execute(ctx, "s", &adapterv0.Operation{Kind: kind, Payload: []byte(payload)})
+		out, err := a.Execute(ctx, "s", &adapterv1.Operation{Kind: kind, Payload: []byte(payload)})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return out
 	}
-	if out := exec("publish", `{"topic":"orders","body":"hello"}`); out.GetStatus() != adapterv0.Status_OK {
+	if out := exec("publish", `{"topic":"orders","body":"hello"}`); out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("publish %+v", out)
 	}
 	out := exec("pull", `{"topic":"orders","group":"orders-sub"}`)
-	if out.GetStatus() != adapterv0.Status_OK || !strings.Contains(string(out.GetCapturesJson()), `"hello"`) {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK || !strings.Contains(string(out.GetCapturesJson()), `"hello"`) {
 		t.Fatalf("pull %+v", out)
 	}
 	// An empty pull is not a consumed message.
-	if out := exec("pull", `{"topic":"orders","group":"orders-sub"}`); out.GetStatus() != adapterv0.Status_ERROR || out.GetErrorClass() != "empty" {
+	if out := exec("pull", `{"topic":"orders","group":"orders-sub"}`); out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR || out.GetErrorClass() != "empty" {
 		t.Fatalf("empty pull %+v", out)
 	}
-	if out := exec("publish", `{"topic":"nope","body":"x"}`); out.GetStatus() == adapterv0.Status_OK {
+	if out := exec("publish", `{"topic":"nope","body":"x"}`); out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("publish to a missing topic succeeded: %+v", out)
 	}
-	if out := exec("pull", `{"topic":"orders"}`); out.GetStatus() == adapterv0.Status_OK {
+	if out := exec("pull", `{"topic":"orders"}`); out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatal("pull without a subscription succeeded")
 	}
 }

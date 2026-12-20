@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -41,7 +41,7 @@ func TestPlanDigests(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var plan planv0.Plan
+			var plan planv1.Plan
 			if strings.HasSuffix(e.File, ".bin") || looksLikeBinary(body) {
 				if err := proto.Unmarshal(body, &plan); err != nil {
 					t.Fatalf("proto unmarshal: %v", err)

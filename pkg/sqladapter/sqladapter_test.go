@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // fakeDB is a database/sql driver for tests. Statements:
@@ -137,9 +139,8 @@ func newPrepared(t *testing.T, config map[string]string) (*Adapter, *fakeDB) {
 	}})
 	cfg := map[string]string{"driver": "fake"}
 	maps.Copy(cfg, config)
-	resp, err := a.Prepare(t.Context(), &adapterv0.PrepareRequest{Config: cfg, Secrets: map[string]string{"dsn": "user:pw@fake"}})
-	if err != nil || !resp.GetReady() {
-		t.Fatalf("prepare: %v %s", err, resp.GetErrorMessage())
+	if _, err := a.Prepare(t.Context(), &adapterv1.PrepareRequest{Config: cfg, Secrets: map[string]string{"dsn": "user:pw@fake"}}); err != nil {
+		t.Fatalf("prepare: %v", err)
 	}
 	t.Cleanup(func() { _, _ = a.Shutdown(context.Background(), nil) })
 	return a, db
@@ -150,12 +151,12 @@ type connector struct{ db *fakeDB }
 func (c connector) Connect(context.Context) (driver.Conn, error) { return c.db.Open("") }
 func (c connector) Driver() driver.Driver                        { return c.db }
 
-func exec(t *testing.T, a *Adapter, kind, payload string) (*adapterv0.Outcome, error) {
+func exec(t *testing.T, a *Adapter, kind, payload string) (*adapterv1.Outcome, error) {
 	t.Helper()
-	return a.Execute(t.Context(), &adapterv0.Operation{OpId: 7, Kind: kind, Payload: []byte(payload)})
+	return a.Execute(t.Context(), &adapterv1.Operation{OpId: 7, Kind: kind, Payload: []byte(payload)})
 }
 
-func captures(t *testing.T, out *adapterv0.Outcome) map[string]any {
+func captures(t *testing.T, out *adapterv1.Outcome) map[string]any {
 	t.Helper()
 	var m map[string]any
 	if err := json.Unmarshal(out.GetCapturesJson(), &m); err != nil {
@@ -167,7 +168,7 @@ func captures(t *testing.T, out *adapterv0.Outcome) map[string]any {
 func TestQueryReadsEveryRowAndCapsCaptures(t *testing.T) {
 	a, _ := newPrepared(t, map[string]string{"max_rows": "2"})
 	out, err := exec(t, a, KindQuery, `{"url":"","sql":"SELECT ROWS 5"}`)
-	if err != nil || out.GetStatus() != adapterv0.Status_OK {
+	if err != nil || out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("query: %v %v %s", err, out.GetStatus(), out.GetErrorMessage())
 	}
 	c := captures(t, out)
@@ -185,8 +186,8 @@ func TestQueryReadsEveryRowAndCapsCaptures(t *testing.T) {
 			t.Fatalf("phase %s missing: %v", p, out.GetPhasesNano())
 		}
 	}
-	if out.GetFirstByteMonoNano() == 0 || out.GetBytesReceived() == 0 {
-		t.Fatalf("first byte %d, bytes %d", out.GetFirstByteMonoNano(), out.GetBytesReceived())
+	if out.GetFirstByteTimeUnixNano() == 0 || out.GetBytesReceived() == 0 {
+		t.Fatalf("first byte %d, bytes %d", out.GetFirstByteTimeUnixNano(), out.GetBytesReceived())
 	}
 	// maxRows on the op wins over the adapter's.
 	out, _ = exec(t, a, KindQuery, `{"sql":"SELECT ROWS 5","maxRows":0}`)
@@ -198,7 +199,7 @@ func TestQueryReadsEveryRowAndCapsCaptures(t *testing.T) {
 func TestArgsPositionalNamedAndTyped(t *testing.T) {
 	a, _ := newPrepared(t, nil)
 	out, _ := exec(t, a, KindQuery, `{"sql":"SELECT ARGS","args":["x", 42, 1.5, true, null, {"int":"7"}, {"float":"2.5"}, {"bool":"false"}]}`)
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatal(out.GetErrorMessage())
 	}
 	row := captures(t, out)["row"].(map[string]any)
@@ -214,7 +215,7 @@ func TestArgsPositionalNamedAndTyped(t *testing.T) {
 		t.Fatalf("named args: %v", row)
 	}
 	out, _ = exec(t, a, KindQuery, `{"sql":"SELECT ARGS","args":[{"int":"nope"}]}`)
-	if out.GetStatus() != adapterv0.Status_ERROR {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR {
 		t.Fatalf("bad typed arg: %v", out.GetStatus())
 	}
 }
@@ -226,7 +227,7 @@ func TestExecAndErrors(t *testing.T) {
 		t.Fatalf("exec: %v", c)
 	}
 	out, _ = exec(t, a, KindExec, `{"sql":"FAIL"}`)
-	if out.GetStatus() != adapterv0.Status_ERROR || out.GetErrorClass() != ClassDB {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR || out.GetErrorClass() != ClassDB {
 		t.Fatalf("failed exec: %v %q", out.GetStatus(), out.GetErrorClass())
 	}
 	out, _ = exec(t, a, KindQuery, `{"args":[]}`)
@@ -234,7 +235,7 @@ func TestExecAndErrors(t *testing.T) {
 		t.Fatalf("no sql: %q", out.GetErrorClass())
 	}
 	out, _ = exec(t, a, "drop", `{}`)
-	if out.GetStatus() != adapterv0.Status_REJECTED {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 		t.Fatalf("unknown kind: %v", out.GetStatus())
 	}
 }
@@ -245,7 +246,7 @@ func TestClassifierRefinesErrors(t *testing.T) {
 		Open:     func(string, string) (*sql.DB, error) { return sql.OpenDB(connector{db}), nil },
 		Classify: func(err error) string { return "aborted" },
 	})
-	if _, err := a.Prepare(t.Context(), &adapterv0.PrepareRequest{Config: map[string]string{"driver": "fake", "dsn": "x"}}); err != nil {
+	if _, err := a.Prepare(t.Context(), &adapterv1.PrepareRequest{Config: map[string]string{"driver": "fake", "dsn": "x"}}); err != nil {
 		t.Fatal(err)
 	}
 	out, _ := exec(t, a, KindExec, `{"sql":"FAIL"}`)
@@ -258,7 +259,7 @@ func TestDeadlineEndsStatementAsContextError(t *testing.T) {
 	a, _ := newPrepared(t, nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
-	_, err := a.Execute(ctx, &adapterv0.Operation{OpId: 1, Kind: KindQuery, Payload: []byte(`{"sql":"SLEEP"}`)})
+	_, err := a.Execute(ctx, &adapterv1.Operation{OpId: 1, Kind: KindQuery, Payload: []byte(`{"sql":"SLEEP"}`)})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want the deadline (the SDK reports TIMEOUT)", err)
 	}
@@ -267,7 +268,7 @@ func TestDeadlineEndsStatementAsContextError(t *testing.T) {
 func TestTxCommitsAndRollsBack(t *testing.T) {
 	a, db := newPrepared(t, nil)
 	out, _ := exec(t, a, KindTx, `{"readOnly":true,"statements":[{"sql":"INSERT a"},{"sql":"SELECT ROWS 3","query":true}]}`)
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatal(out.GetErrorMessage())
 	}
 	c := captures(t, out)
@@ -279,29 +280,29 @@ func TestTxCommitsAndRollsBack(t *testing.T) {
 		t.Fatalf("commit phase %v, commits %d, readOnly %v", out.GetPhasesNano(), db.commits, db.readOnly)
 	}
 	out, _ = exec(t, a, KindTx, `{"statements":[{"sql":"INSERT a"},{"sql":"FAIL"}]}`)
-	if out.GetStatus() != adapterv0.Status_ERROR || db.rollbacks != 1 || db.commits != 1 {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR || db.rollbacks != 1 || db.commits != 1 {
 		t.Fatalf("failed tx: %v rollbacks %d commits %d", out.GetStatus(), db.rollbacks, db.commits)
 	}
 }
 
 func TestPrepareChecksConfigAndNeverEchoesTheDSN(t *testing.T) {
 	a := New(Options{Drivers: []string{"pgx"}})
-	resp, _ := a.Prepare(t.Context(), &adapterv0.PrepareRequest{Config: map[string]string{"driver": "pgx"}})
-	if resp.GetReady() {
-		t.Fatal("prepared without a dsn")
+	_, err := a.Prepare(t.Context(), &adapterv1.PrepareRequest{Config: map[string]string{"driver": "pgx"}})
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("prepared without a dsn: %v", err)
 	}
-	resp, _ = a.Prepare(t.Context(), &adapterv0.PrepareRequest{Config: map[string]string{"driver": "mysql", "dsn": "x"}})
-	if resp.GetReady() || !strings.Contains(resp.GetErrorMessage(), "not built into") {
-		t.Fatalf("driver not built in: %q", resp.GetErrorMessage())
+	_, err = a.Prepare(t.Context(), &adapterv1.PrepareRequest{Config: map[string]string{"driver": "mysql", "dsn": "x"}})
+	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), "not built into") {
+		t.Fatalf("driver not built in: %v", err)
 	}
 	const dsn = "postgres://admin:hunter2@db/x"
 	b := New(Options{Open: func(string, string) (*sql.DB, error) { return nil, errors.New("bad dsn " + dsn) }})
-	resp, _ = b.Prepare(t.Context(), &adapterv0.PrepareRequest{Config: map[string]string{"driver": "pgx"}, Secrets: map[string]string{"dsn": dsn}})
-	if resp.GetReady() || strings.Contains(resp.GetErrorMessage(), "hunter2") {
-		t.Fatalf("error leaks the dsn: %q", resp.GetErrorMessage())
+	_, err = b.Prepare(t.Context(), &adapterv1.PrepareRequest{Config: map[string]string{"driver": "pgx"}, Secrets: map[string]string{"dsn": dsn}})
+	if err == nil || strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("error leaks the dsn: %v", err)
 	}
-	resp, _ = b.Prepare(t.Context(), &adapterv0.PrepareRequest{Config: map[string]string{"driver": "pgx", "dsn": "x", "max_open_conns": "-1"}})
-	if resp.GetReady() {
+	_, err = b.Prepare(t.Context(), &adapterv1.PrepareRequest{Config: map[string]string{"driver": "pgx", "dsn": "x", "max_open_conns": "-1"}})
+	if err == nil {
 		t.Fatal("negative pool size accepted")
 	}
 }
@@ -309,7 +310,7 @@ func TestPrepareChecksConfigAndNeverEchoesTheDSN(t *testing.T) {
 func TestNotPreparedFailsCleanly(t *testing.T) {
 	a := New(Options{})
 	out, err := exec(t, a, KindQuery, `{"sql":"SELECT 1"}`)
-	if err != nil || out.GetStatus() != adapterv0.Status_ERROR || out.GetErrorClass() != ClassConn {
+	if err != nil || out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR || out.GetErrorClass() != ClassConn {
 		t.Fatalf("%v %v %q", err, out.GetStatus(), out.GetErrorClass())
 	}
 }

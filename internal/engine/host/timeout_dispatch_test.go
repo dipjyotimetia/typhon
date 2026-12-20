@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/host"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 )
@@ -13,7 +13,7 @@ import (
 // errBuiltin returns the context's error when it ends, like an HTTP client.
 type errBuiltin struct{ noopBuiltin }
 
-func (errBuiltin) Execute(ctx context.Context, _ string, _ *adapterv0.Operation) (*adapterv0.Outcome, error) {
+func (errBuiltin) Execute(ctx context.Context, _ string, _ *adapterv1.Operation) (*adapterv1.Outcome, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
@@ -44,13 +44,13 @@ func TestTimeoutKeepsDispatchTime(t *testing.T) {
 			if bb, ok := b.(*blockBuiltin); ok {
 				close(bb.release)
 			}
-			if out.GetStatus() != adapterv0.Status_TIMEOUT {
+			if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT {
 				t.Fatalf("status = %s, want TIMEOUT", out.GetStatus())
 			}
-			if d := out.GetDispatchedMonoNano(); d < before || d-before > int64(timeout/2) {
+			if d := out.GetDispatchTimeUnixNano(); d < before || d-before > int64(timeout/2) {
 				t.Fatalf("dispatched %dns after the call, want about 0", d-before)
 			}
-			if svc := out.GetCompletedMonoNano() - out.GetDispatchedMonoNano(); svc < int64(timeout*9/10) {
+			if svc := out.GetCompleteTimeUnixNano() - out.GetDispatchTimeUnixNano(); svc < int64(timeout*9/10) {
 				t.Fatalf("service time %s, want about the %s timeout", time.Duration(svc), timeout)
 			}
 		})

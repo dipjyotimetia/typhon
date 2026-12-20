@@ -14,7 +14,7 @@ import (
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
 	"google.golang.org/protobuf/proto"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 
 	"github.com/goccy/go-yaml"
@@ -92,7 +92,7 @@ func (s *ClientSummary) LoadHistograms(evidenceDir string, maps []Mapping) error
 			if err != nil {
 				return err
 			}
-			var msg evidencev0.Histogram
+			var msg evidencev1.Histogram
 			if err := proto.Unmarshal(raw, &msg); err != nil {
 				return fmt.Errorf("%s: %w", key, err)
 			}

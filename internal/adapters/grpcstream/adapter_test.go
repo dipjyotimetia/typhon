@@ -6,7 +6,7 @@ import (
 	"net"
 	"testing"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/encoding"
 )
@@ -28,11 +28,11 @@ func TestBidiEcho(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := a.Execute(ctx, "s", &adapterv0.Operation{OpId: 3, Kind: "bidi", Payload: payload})
+	out, err := a.Execute(ctx, "s", &adapterv1.Operation{OpId: 3, Kind: "bidi", Payload: payload})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("status %s (%s)", out.GetStatus(), out.GetErrorMessage())
 	}
 	if out.GetOpId() != 3 {
@@ -70,11 +70,11 @@ func TestNonLoopbackAndLinkLocalRejected(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := a.Execute(ctx, "s", &adapterv0.Operation{Kind: "bidi", Payload: payload})
+		out, err := a.Execute(ctx, "s", &adapterv1.Operation{Kind: "bidi", Payload: payload})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out.GetStatus() != adapterv0.Status_REJECTED {
+		if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 			t.Fatalf("%s status %s (%s)", tc.target, out.GetStatus(), out.GetErrorMessage())
 		}
 	}
@@ -85,22 +85,22 @@ func TestUnknownKindRejected(t *testing.T) {
 	if err := a.Prepare(context.Background(), nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	out, err := a.Execute(context.Background(), "s", &adapterv0.Operation{Kind: "step", Payload: []byte(`{}`)})
+	out, err := a.Execute(context.Background(), "s", &adapterv1.Operation{Kind: "step", Payload: []byte(`{}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_REJECTED {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 		t.Fatalf("status %s", out.GetStatus())
 	}
 }
 
 func TestDescriptorOmitsStep(t *testing.T) {
 	d := New().Descriptor()
-	if d.GetName() != "grpcstream" || d.GetContractVersion() != "0.1.0" {
+	if d.GetName() != "grpcstream" || d.GetContractVersion() != "1.0.0" {
 		t.Fatalf("descriptor %+v", d)
 	}
 	kinds := d.GetKinds()
-	if len(kinds) != 1 || kinds[0].GetName() != "bidi" || kinds[0].GetInteractionShape() != "Stream" {
+	if len(kinds) != 1 || kinds[0].GetName() != "bidi" || kinds[0].GetInteractionShape() != adapterv1.InteractionShape_INTERACTION_SHAPE_STREAM {
 		t.Fatalf("kinds %+v", kinds)
 	}
 	if kinds[0].GetName() == "step" {
@@ -124,7 +124,7 @@ func startEcho(t *testing.T) string {
 	return lis.Addr().String()
 }
 
-func decodeFrames(t *testing.T, out *adapterv0.Outcome) []string {
+func decodeFrames(t *testing.T, out *adapterv1.Outcome) []string {
 	t.Helper()
 	raw := out.GetCapturesJson()
 	if len(raw) == 0 || raw[0] != '{' {

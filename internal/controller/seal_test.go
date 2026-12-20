@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"google.golang.org/grpc/codes"
@@ -29,7 +29,7 @@ type sealRun struct {
 	m     *Manager
 	dir   string
 	id    string
-	plan  *planv0.Plan
+	plan  *planv1.Plan
 	sum   []byte
 	fence map[string]uint64
 }
@@ -52,13 +52,13 @@ func newSealRun(t *testing.T, dir, id string, workers, minWorkers int, mod ...fu
 	return &sealRun{t: t, m: m, dir: dir, id: id, plan: plan, sum: sum[:], fence: map[string]uint64{}}
 }
 
-func (r *sealRun) registerReq(sub string) (*workerv0.RegisterResponse, error) {
-	return r.m.Register(incomingAuth(IssueToken(testSecret, RoleWorker, sub)), &workerv0.RegisterRequest{
-		RunId: r.id, WorkerInstanceId: sub, PlanContentDigest: r.sum, AcceptsStartBinding: true, AcceptsSealedPrepare: true,
+func (r *sealRun) registerReq(sub string) (*workerv1.RegisterWorkerResponse, error) {
+	return r.m.RegisterWorker(incomingAuth(IssueToken(testSecret, RoleWorker, sub)), &workerv1.RegisterWorkerRequest{
+		RunId: r.id, WorkerInstanceId: sub, PlanContentDigest: r.sum,
 	})
 }
 
-func (r *sealRun) register(sub string) *workerv0.RegisterResponse {
+func (r *sealRun) register(sub string) *workerv1.RegisterWorkerResponse {
 	r.t.Helper()
 	res, err := r.registerReq(sub)
 	if err != nil {
@@ -76,7 +76,7 @@ func (r *sealRun) ack(sub string, fence uint64) {
 	r.m.mu.Lock()
 	defer r.m.mu.Unlock()
 	w := r.m.workers[sub]
-	r.m.notePreparedLocked(w, w.sessGen, w.token, &workerv0.WorkerHeartbeat{ClockMeasured: true, PreparedFencingToken: fence})
+	r.m.notePreparedLocked(w, w.sessGen, w.token, &workerv1.WorkerHeartbeat{ClockMeasured: true, PreparedFencingToken: fence})
 }
 
 // sealed takes each roster worker's sealed fence from its queued prepare
@@ -95,7 +95,7 @@ func (r *sealRun) sealed() *fleetSeal {
 		r.m.mu.Lock()
 		w := r.m.workers[s.WorkerID]
 		r.m.mu.Unlock()
-		var prep *workerv0.PrepareScenario
+		var prep *workerv1.PrepareScenario
 		for {
 			f, ok := w.inbox.pop()
 			if !ok {
@@ -113,16 +113,16 @@ func (r *sealRun) sealed() *fleetSeal {
 	return &rec
 }
 
-func (r *sealRun) upload(sub string) (*workerv0.UploadEvidenceResponse, error) {
+func (r *sealRun) upload(sub string) (*workerv1.EvidenceReceipt, error) {
 	body := strictBundle(r.t, r.plan, r.id, map[string]uint64{"ops.completed": 5, "scheduled": 5, "started": 5})
-	return r.m.UploadEvidence(incomingAuth(IssueToken(testSecret, RoleWorker, sub)), &workerv0.UploadEvidenceRequest{
+	return uploadBundle(incomingAuth(IssueToken(testSecret, RoleWorker, sub)), r.m, &testUpload{
 		RunId: r.id, WorkerId: sub, FencingToken: r.fence[sub],
-		Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: body},
+		Bundle: body,
 	})
 }
 
 // Seal re-shards the plan over the registered workers, gives each a fence
-// above every earlier one, closes Register, and only a sealed fence counts
+// above every earlier one, closes RegisterWorker, and only a sealed fence counts
 // as prepared; Start needs the seal and the sealed roster.
 func TestSealReshardsAndBumpsFences(t *testing.T) {
 	r := newSealRun(t, t.TempDir(), "xseal", 3, 2)
@@ -159,7 +159,7 @@ func TestSealReshardsAndBumpsFences(t *testing.T) {
 	if p := m.Progress(time.Now()); !p.Sealed || p.NeedsSeal || p.Slots != 2 || p.Planned != 3 || p.Prepared != 0 {
 		t.Fatalf("after the seal: %+v", p)
 	}
-	// Register is closed: a spare keeps waiting (ResourceExhausted).
+	// RegisterWorker is closed: a spare keeps waiting (ResourceExhausted).
 	if _, err := r.registerReq("late"); status.Code(err) != codes.ResourceExhausted {
 		t.Fatalf("register after the seal: %v", err)
 	}
@@ -170,7 +170,7 @@ func TestSealReshardsAndBumpsFences(t *testing.T) {
 	}
 	// Each ack repeats the prepare command for the sealed roster.
 	m.mu.Lock()
-	ack := &workerv0.HeartbeatAck{}
+	ack := &workerv1.HeartbeatAck{}
 	m.desiredStateLocked(m.workers["a"], ack)
 	m.mu.Unlock()
 	if ack.GetPrepare().GetFencingToken() != r.fence["a"] || ack.GetPrepare().GetBinding().GetShardCount() != 2 {
@@ -378,7 +378,7 @@ func TestSealRefusalsLeaveNothingVisible(t *testing.T) {
 	if p := r.m.Progress(time.Now()); !p.NeedsSeal || p.Sealed {
 		t.Fatalf("progress after a failed seal: %+v", p)
 	}
-	// Register is open again and the seal can be retried.
+	// RegisterWorker is open again and the seal can be retried.
 	r.register("c")
 	if err := r.m.Seal(operator(), r.id); err != nil {
 		t.Fatal(err)
@@ -529,7 +529,7 @@ func TestStrictQuorumEndToEnd(t *testing.T) {
 	const id = "xsealwire"
 	dir := t.TempDir()
 	plan := vuPlan("constant:10/s", "vus:8")
-	plan.Header.HardEndUnixNano = int64(1500 * time.Millisecond)
+	plan.Header.HardEndOffsetNano = int64(1500 * time.Millisecond)
 	m := New(Options{Secret: testSecret, Dir: dir, ExpectedWorkers: 3, MinWorkers: 2, ExecutionID: id})
 	if err := m.Open(op, plan); err != nil {
 		t.Fatal(err)
@@ -623,7 +623,7 @@ func TestStrictQuorumEndToEnd(t *testing.T) {
 
 // A strict spare takes a slot only before the start: a fenced holder's
 // slot is handed on (no failover, nothing was sent), and after the start
-// Register answers "run is started", which a spare takes as the end.
+// RegisterWorker answers "run is started", which a spare takes as the end.
 func TestStrictSpareTakesPreStartSlot(t *testing.T) {
 	r := newStrictRun(t, t.TempDir(), "xsparepre", 1)
 	r.register("a")
@@ -638,7 +638,7 @@ func TestStrictSpareTakesPreStartSlot(t *testing.T) {
 	if p := r.m.Progress(time.Now()); p.Failovers != 0 {
 		t.Fatalf("pre-start takeover counted as a failover: %+v", p)
 	}
-	_, err := r.m.Register(incomingAuth(IssueToken(testSecret, RoleWorker, "late")), &workerv0.RegisterRequest{
+	_, err := r.m.RegisterWorker(incomingAuth(IssueToken(testSecret, RoleWorker, "late")), &workerv1.RegisterWorkerRequest{
 		RunId: r.id, WorkerInstanceId: "late", PlanContentDigest: r.sum,
 	})
 	if status.Code(err) != codes.FailedPrecondition {

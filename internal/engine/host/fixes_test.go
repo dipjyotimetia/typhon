@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/adapters/kafka"
 	"github.com/dipjyotimetia/typhon/internal/engine/host"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
@@ -34,7 +34,7 @@ func TestCreditHeldUntilBuiltinReturns(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	out, err := p.Execute(ctx, port.ExecuteRequest{OpID: 1, Kind: "block"})
 	cancel()
-	if err != nil || out.GetStatus() != adapterv0.Status_TIMEOUT {
+	if err != nil || out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT {
 		t.Fatalf("status %s err %v", out.GetStatus(), err)
 	}
 	orphans := p.(interface{ Orphans() int64 })
@@ -45,7 +45,7 @@ func TestCreditHeldUntilBuiltinReturns(t *testing.T) {
 	ctx, cancel = context.WithTimeout(context.Background(), 100*time.Millisecond)
 	out, _ = p.Execute(ctx, port.ExecuteRequest{OpID: 2, Kind: "block"})
 	cancel()
-	if out.GetStatus() != adapterv0.Status_TIMEOUT || blocker.calls.Load() != 1 {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT || blocker.calls.Load() != 1 {
 		t.Fatalf("second call: status %s calls %d", out.GetStatus(), blocker.calls.Load())
 	}
 	close(blocker.release)
@@ -108,7 +108,7 @@ func TestRestartReplaysPrepareAndSessions(t *testing.T) {
 		octx, ocancel := context.WithTimeout(ctx, time.Second)
 		defer ocancel()
 		out, err := p.Execute(octx, port.ExecuteRequest{OpID: 1, Kind: "state"})
-		if err != nil || out.GetStatus() != adapterv0.Status_OK {
+		if err != nil || out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 			return "", 0, false
 		}
 		var c struct {
@@ -153,7 +153,7 @@ func TestSubscribeKindUsesSubscribeRPC(t *testing.T) {
 		t.Fatal(err)
 	}
 	gs := grpc.NewServer()
-	adapterv0.RegisterAdapterServer(gs, kafka.New(kafka.NewMemory()))
+	adapterv1.RegisterAdapterServiceServer(gs, kafka.New(kafka.NewMemory()))
 	go func() { _ = gs.Serve(lis) }()
 	defer gs.Stop()
 	h := host.New(host.Options{})
@@ -169,12 +169,12 @@ func TestSubscribeKindUsesSubscribeRPC(t *testing.T) {
 	}
 	for _, v := range []string{"one", "two"} {
 		out, err := p.Execute(ctx, port.ExecuteRequest{OpID: 1, Kind: "produce", Payload: []byte(`{"topic":"orders","value":"` + v + `"}`)})
-		if err != nil || out.GetStatus() != adapterv0.Status_OK {
+		if err != nil || out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 			t.Fatalf("produce: %s %v", out.GetStatus(), err)
 		}
 	}
 	out, err := p.Execute(ctx, port.ExecuteRequest{OpID: 2, Kind: "consume", Payload: []byte(`{"topic":"orders","group":"g","count":2}`)})
-	if err != nil || out.GetStatus() != adapterv0.Status_OK {
+	if err != nil || out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("consume: %s %s %v", out.GetStatus(), out.GetErrorMessage(), err)
 	}
 	var c struct {
@@ -188,7 +188,7 @@ func TestSubscribeKindUsesSubscribeRPC(t *testing.T) {
 	tctx, tcancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	defer tcancel()
 	out, _ = p.Execute(tctx, port.ExecuteRequest{OpID: 3, Kind: "consume", Payload: []byte(`{"topic":"orders","group":"g"}`)})
-	if out.GetStatus() != adapterv0.Status_TIMEOUT {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT {
 		t.Fatalf("empty consume: %s", out.GetStatus())
 	}
 }

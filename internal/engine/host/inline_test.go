@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/host"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
@@ -47,7 +47,7 @@ func TestInlineBuiltinIgnoresCreditWindow(t *testing.T) {
 
 type panicBuiltin struct{ noopBuiltin }
 
-func (panicBuiltin) Execute(context.Context, string, *adapterv0.Operation) (*adapterv0.Outcome, error) {
+func (panicBuiltin) Execute(context.Context, string, *adapterv1.Operation) (*adapterv1.Outcome, error) {
 	panic("boom")
 }
 
@@ -60,7 +60,7 @@ func TestInlineBuiltinPanicIsError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_ERROR || out.GetErrorClass() != "panic" || out.GetOpId() != 7 {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR || out.GetErrorClass() != "panic" || out.GetOpId() != 7 {
 		t.Fatalf("outcome %v, want an ERROR of class panic for op 7", out)
 	}
 }
@@ -70,9 +70,9 @@ type keyBuiltin struct {
 	got chan string
 }
 
-func (k keyBuiltin) Execute(ctx context.Context, _ string, op *adapterv0.Operation) (*adapterv0.Outcome, error) {
+func (k keyBuiltin) Execute(ctx context.Context, _ string, op *adapterv1.Operation) (*adapterv1.Outcome, error) {
 	k.got <- opmeta.IdempotencyKey(ctx)
-	return &adapterv0.Outcome{OpId: op.GetOpId(), Status: adapterv0.Status_OK}, nil
+	return &adapterv1.Outcome{OpId: op.GetOpId(), Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK}, nil
 }
 
 // The request's idempotency key reaches a built-in through its context,

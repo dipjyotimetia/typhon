@@ -6,16 +6,17 @@ import (
 	"strings"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 )
 
 var (
 	defaultClock   port.Clock       = port.NewSystem()
 	defaultAdapter port.AdapterPort = nopAdapter{}
-	okOutcome                       = &adapterv0.Outcome{Status: adapterv0.Status_OK}
+	okOutcome                       = &adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK}
 )
 
 type nopAdapter struct{}
@@ -23,11 +24,11 @@ type nopAdapter struct{}
 func (nopAdapter) Prepare(context.Context, map[string]string, map[string]string) error { return nil }
 func (nopAdapter) OpenSession(context.Context, string, map[string]string) error        { return nil }
 func (nopAdapter) CloseSession(context.Context, string) error                          { return nil }
-func (nopAdapter) Execute(_ context.Context, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
-	return &adapterv0.Outcome{Status: adapterv0.Status_OK, OpId: req.OpID}, nil
+func (nopAdapter) Execute(_ context.Context, req port.ExecuteRequest) (*adapterv1.Outcome, error) {
+	return &adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, OpId: req.OpID}, nil
 }
-func (nopAdapter) Stream(_ context.Context, _ planv0.Opcode, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
-	return &adapterv0.Outcome{Status: adapterv0.Status_OK, OpId: req.OpID}, nil
+func (nopAdapter) Stream(_ context.Context, _ planv1.Opcode, req port.ExecuteRequest) (*adapterv1.Outcome, error) {
+	return &adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, OpId: req.OpID}, nil
 }
 func (nopAdapter) Teardown(context.Context) error { return nil }
 func (nopAdapter) Credits() int                   { return 1 }
@@ -63,7 +64,7 @@ func Execute(ctx context.Context, req Request) (Result, error) {
 	}
 	sess := pool.Get()
 	sess.bind(ctx, req, clock, adapter, pool, limit)
-	res, err := sess.dispatch(req.Plan.Scenarios[req.Scenario].EntryStep)
+	res, err := sess.dispatch(req.Plan.Scenarios[req.Scenario].EntryStepIndex)
 	pool.Put(sess)
 	return res, err
 }
@@ -130,25 +131,25 @@ func (s *Session) dispatch(pc uint32) (Result, error) {
 			s.pushTrace(pc, step)
 		}
 		switch step.Opcode {
-		case planv0.Opcode_END:
+		case planv1.Opcode_OPCODE_END:
 			return s.finish(StatusCompleted, 0)
-		case planv0.Opcode_OP:
+		case planv1.Opcode_OPCODE_OP:
 			res, err, stop := s.invoke(step, false)
 			if stop {
 				return res, err
 			}
 			pc++
-		case planv0.Opcode_STREAM_OPEN, planv0.Opcode_STREAM_SEND, planv0.Opcode_STREAM_RECV, planv0.Opcode_STREAM_CLOSE:
+		case planv1.Opcode_OPCODE_STREAM_OPEN, planv1.Opcode_OPCODE_STREAM_SEND, planv1.Opcode_OPCODE_STREAM_RECV, planv1.Opcode_OPCODE_STREAM_CLOSE:
 			res, err, stop := s.invoke(step, true)
 			if stop {
 				return res, err
 			}
 			pc++
-		case planv0.Opcode_SET:
+		case planv1.Opcode_OPCODE_SET:
 			if int(step.HandleSlot) >= len(s.slots) {
 				return s.fail(0, detailRange)
 			}
-			if idx, ok := exprIndex(step.ExprId, s.plan); ok {
+			if idx, ok := exprIndex(plantoken.StepExprID(step), s.plan); ok {
 				val, budget, err := s.eval(idx)
 				if err != nil {
 					if budget {
@@ -162,13 +163,13 @@ func (s *Session) dispatch(pc uint32) (Result, error) {
 				}
 				s.slots[step.HandleSlot] = str
 			} else {
-				if !s.render(step.TemplateId) {
+				if !s.render(step.TemplateIndex) {
 					return s.fail(0, detailCapture)
 				}
 				s.slots[step.HandleSlot] = string(s.capture)
 			}
 			pc++
-		case planv0.Opcode_ASSERT:
+		case planv1.Opcode_OPCODE_ASSERT:
 			if name, soft := strings.CutPrefix(step.Kind, CheckKindPrefix); soft {
 				s.check(name, step)
 				pc++
@@ -178,7 +179,7 @@ func (s *Session) dispatch(pc uint32) (Result, error) {
 			if class == 0 {
 				class = 1
 			}
-			idx, ok := exprIndex(step.ExprId, s.plan)
+			idx, ok := exprIndex(plantoken.StepExprID(step), s.plan)
 			if !ok {
 				return s.fail(class, detailAssert)
 			}
@@ -193,10 +194,10 @@ func (s *Session) dispatch(pc uint32) (Result, error) {
 				return s.fail(class, detailAssert)
 			}
 			pc++
-		case planv0.Opcode_JUMP:
-			pc = step.TargetStep
-		case planv0.Opcode_JUMP_IF:
-			idx, ok := exprIndex(step.ExprId, s.plan)
+		case planv1.Opcode_OPCODE_JUMP:
+			pc = step.TargetStepIndex
+		case planv1.Opcode_OPCODE_JUMP_IF:
+			idx, ok := exprIndex(plantoken.StepExprID(step), s.plan)
 			if !ok {
 				return s.fail(0, detailCEL)
 			}
@@ -208,19 +209,19 @@ func (s *Session) dispatch(pc uint32) (Result, error) {
 				return s.fail(0, detailCEL)
 			}
 			if truthy(val) {
-				pc = step.TargetStep
+				pc = step.TargetStepIndex
 			} else {
 				pc++
 			}
-		case planv0.Opcode_LOOP:
+		case planv1.Opcode_OPCODE_LOOP:
 			pc = s.loopAt(pc, step, from)
-		case planv0.Opcode_FORK:
+		case planv1.Opcode_OPCODE_FORK:
 			if !s.spawn(step) {
 				return s.fail(0, detailFork)
 			}
 			pc++
-		case planv0.Opcode_JOIN:
-			status, class, err, stop := s.join(step.JoinPolicy)
+		case planv1.Opcode_OPCODE_JOIN:
+			status, class, err, stop := s.join(joinPolicy(step))
 			if err != nil {
 				s.noteDetail(detailFork)
 				return s.finish(StatusFailed, class)
@@ -232,7 +233,7 @@ func (s *Session) dispatch(pc uint32) (Result, error) {
 				return s.fail(class, detailFork)
 			}
 			pc++
-		case planv0.Opcode_PAUSE:
+		case planv1.Opcode_OPCODE_PAUSE:
 			d := time.Duration(0)
 			if step.TimeoutNano > 0 {
 				d = time.Duration(step.TimeoutNano)
@@ -250,7 +251,7 @@ func (s *Session) dispatch(pc uint32) (Result, error) {
 				return s.abort()
 			}
 			pc++
-		case planv0.Opcode_AWAIT_REG:
+		case planv1.Opcode_OPCODE_AWAIT_REG:
 			key, budget, ok := s.correlationKey(step)
 			if !ok {
 				if budget {
@@ -266,7 +267,7 @@ func (s *Session) dispatch(pc uint32) (Result, error) {
 				s.corr.Register(key)
 			}
 			pc++
-		case planv0.Opcode_AWAIT:
+		case planv1.Opcode_OPCODE_AWAIT:
 			key, budget, ok := s.correlationKey(step)
 			if !ok {
 				if budget {
@@ -288,14 +289,14 @@ func (s *Session) dispatch(pc uint32) (Result, error) {
 				}
 				return s.fail(0, detailAwait)
 			}
-			s.outcome = &adapterv0.Outcome{Status: adapterv0.Status_OK, CapturesJson: payload}
+			s.outcome = &adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, CapturesJson: payload}
 			pc++
-		case planv0.Opcode_BIND:
-			if s.outcome == nil || len(step.CaptureIds) == 0 || s.plan == nil {
+		case planv1.Opcode_OPCODE_BIND:
+			if s.outcome == nil || len(step.CaptureIndexes) == 0 || s.plan == nil {
 				return s.fail(0, detailBind)
 			}
 			raw := s.outcome.CapturesJson
-			for _, id := range step.CaptureIds {
+			for _, id := range step.CaptureIndexes {
 				if int(id) >= len(s.plan.Captures) || s.plan.Captures[id] == nil {
 					return s.fail(0, detailBind)
 				}
@@ -313,10 +314,10 @@ func (s *Session) dispatch(pc uint32) (Result, error) {
 				s.slots[c.TargetSlot] = val
 			}
 			pc++
-		case planv0.Opcode_TXN_BEGIN:
+		case planv1.Opcode_OPCODE_TXN_BEGIN:
 			s.txn++
 			pc++
-		case planv0.Opcode_TXN_END:
+		case planv1.Opcode_OPCODE_TXN_END:
 			if s.txn == 0 {
 				return s.fail(0, detailTxn)
 			}
@@ -329,21 +330,21 @@ func (s *Session) dispatch(pc uint32) (Result, error) {
 }
 
 // loopAt applies the LOOP header. The body does not implicit-jump; a JUMP
-// at BodyEnd is what returns here. When the remaining count is already 0,
-// the counter is cleared and pc moves to the instruction after BodyEnd,
+// at BodyEndIndex is what returns here. When the remaining count is already 0,
+// the counter is cleared and pc moves to the instruction after BodyEndIndex,
 // which is the instruction after that back-edge.
 //
 // from is the pc dispatched just before this header. Arriving from inside
-// the body [BodyStart, BodyEnd] (the back-edge, or a jump within the body
+// the body [BodyStartIndex, BodyEndIndex] (the back-edge, or a jump within the body
 // back to the header) continues the current run of the loop. Arriving from
 // anywhere else is a fresh entry and restarts the count, so a jumpIf that
 // left the body early (a "break") cannot leave a stale counter behind.
-func (s *Session) loopAt(pc uint32, step *planv0.Step, from int64) uint32 {
+func (s *Session) loopAt(pc uint32, step *planv1.Step, from int64) uint32 {
 	idx := int(pc)
 	if idx >= len(s.loopRem) {
 		s.ensureLoop(idx + 1)
 	}
-	if from < int64(step.BodyStart) || from > int64(step.BodyEnd) {
+	if from < int64(step.BodyStartIndex) || from > int64(step.BodyEndIndex) {
 		s.loopRem[idx] = -1
 	}
 	if s.loopRem[idx] < 0 {
@@ -351,14 +352,14 @@ func (s *Session) loopAt(pc uint32, step *planv0.Step, from int64) uint32 {
 	}
 	if s.loopRem[idx] == 0 {
 		s.loopRem[idx] = -1
-		return step.BodyEnd + 1
+		return step.BodyEndIndex + 1
 	}
 	s.loopRem[idx]--
-	return step.BodyStart
+	return step.BodyStartIndex
 }
 
-func (s *Session) invoke(step *planv0.Step, stream bool) (Result, error, bool) {
-	if !s.render(step.TemplateId) {
+func (s *Session) invoke(step *planv1.Step, stream bool) (Result, error, bool) {
+	if !s.render(step.TemplateIndex) {
 		res, err := s.fail(0, detailCapture)
 		return res, err, true
 	}
@@ -371,7 +372,7 @@ func (s *Session) invoke(step *planv0.Step, stream bool) (Result, error, bool) {
 		// The adapter's defaultTimeout, when the plan sets one, else the
 		// session default. The adapters only apply their own default when
 		// the op has no deadline, which this one always has.
-		if id := int(step.GetAdapterId()); id < len(s.adapterTimeouts) && s.adapterTimeouts[id] > 0 {
+		if id := int(step.GetCapabilityIndex()); id < len(s.adapterTimeouts) && s.adapterTimeouts[id] > 0 {
 			timeout = int64(s.adapterTimeouts[id])
 		} else if s.opTimeout > 0 {
 			timeout = int64(s.opTimeout)
@@ -396,15 +397,15 @@ func (s *Session) invoke(step *planv0.Step, stream bool) (Result, error, bool) {
 		SessionKey:   s.sessionKey,
 		OpID:         s.opID,
 		Kind:         step.Kind,
-		AdapterID:    step.GetAdapterId(),
+		AdapterID:    step.GetCapabilityIndex(),
 		Payload:      s.capture,
 		DeadlineMono: deadline,
-		Captures:     s.captureRules(step.CaptureIds),
+		Captures:     s.captureRules(step.CaptureIndexes),
 		Clock:        s.clock,
 		IntendedMono: opIntended,
 	}
 	var (
-		out *adapterv0.Outcome
+		out *adapterv1.Outcome
 		err error
 	)
 	if s.adapter == nil {
@@ -466,14 +467,14 @@ func (s *Session) invoke(step *planv0.Step, stream bool) (Result, error, bool) {
 	sample := OpSample{
 		Intended:       opIntended,
 		FirstOfJourney: s.firstSample(),
-		Dispatched:     out.DispatchedMonoNano,
-		FirstByte:      out.FirstByteMonoNano,
-		Completed:      out.CompletedMonoNano,
-		OK:             out.Status == adapterv0.Status_OK,
-		Tolerated:      out.Status != adapterv0.Status_OK && step.FailureClass == 0,
+		Dispatched:     out.DispatchTimeUnixNano,
+		FirstByte:      out.FirstByteTimeUnixNano,
+		Completed:      out.CompleteTimeUnixNano,
+		OK:             out.Status == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK,
+		Tolerated:      out.Status != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK && step.FailureClass == 0,
 		ErrorClass:     errorClass(out),
 		NativeCode:     out.NativeCode,
-		MetricID:       step.MetricId,
+		MetricID:       plantoken.StepMetricID(step),
 		PlanStep:       step,
 	}
 	sample.BytesSent, sample.BytesRecv = opBytes(meta, out)
@@ -481,14 +482,14 @@ func (s *Session) invoke(step *planv0.Step, stream bool) (Result, error, bool) {
 		sample.Phases = opmeta.PhasesFrom(out.PhasesNano)
 	}
 	s.emit(sample)
-	if out.Status != adapterv0.Status_OK && step.FailureClass != 0 {
+	if out.Status != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK && step.FailureClass != 0 {
 		res, ferr := s.fail(step.FailureClass, detailAdapter)
 		return res, ferr, true
 	}
 	// An op step's captures fill their slots from this outcome, the same
 	// way a bind step does, so a login step can capture its token.
-	if out.Status == adapterv0.Status_OK && len(step.CaptureIds) > 0 && s.plan != nil {
-		for _, id := range step.CaptureIds {
+	if out.Status == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK && len(step.CaptureIndexes) > 0 && s.plan != nil {
+		for _, id := range step.CaptureIndexes {
 			if int(id) >= len(s.plan.Captures) || s.plan.Captures[id] == nil {
 				res, ferr := s.fail(0, detailBind)
 				return res, ferr, true
@@ -513,15 +514,15 @@ func (s *Session) invoke(step *planv0.Step, stream bool) (Result, error, bool) {
 	return Result{}, nil, false
 }
 
-func (s *Session) correlationKey(step *planv0.Step) (string, bool, bool) {
+func (s *Session) correlationKey(step *planv1.Step) (string, bool, bool) {
 	if step.Kind != "" {
 		return step.Kind, false, true
 	}
-	if idx, ok := exprIndex(step.KeyExprId, s.plan); ok {
+	if idx, ok := exprIndex(plantoken.StepKeyExprID(step), s.plan); ok {
 		str, budget, ok := s.evalString(idx)
 		return str, budget, ok
 	}
-	if idx, ok := exprIndex(step.ExprId, s.plan); ok {
+	if idx, ok := exprIndex(plantoken.StepExprID(step), s.plan); ok {
 		str, budget, ok := s.evalString(idx)
 		return str, budget, ok
 	}
@@ -531,11 +532,12 @@ func (s *Session) correlationKey(step *planv0.Step) (string, bool, bool) {
 	return "", false, false
 }
 
-// spawn starts a child at TargetStep. JoinPolicy is saved on the frame.
+// spawn starts a child at TargetStepIndex. Its join policy is saved on the
+// frame.
 // Slots are copied once. The child borrows a pooled session.
 //
 //go:noinline
-func (s *Session) spawn(step *planv0.Step) bool {
+func (s *Session) spawn(step *planv1.Step) bool {
 	pool := s.pool
 	if pool == nil {
 		return false
@@ -544,7 +546,7 @@ func (s *Session) spawn(step *planv0.Step) bool {
 		s.group = newForkGroup(s.ctx)
 	}
 	group := s.group
-	if step.JoinPolicy == 1 {
+	if step.GetFailOnBranchFailure() {
 		group.abortOnFailure()
 	}
 	child := pool.Get()
@@ -577,10 +579,10 @@ func (s *Session) spawn(step *planv0.Step) bool {
 		sess:   child,
 		group:  group,
 		done:   make(chan struct{}),
-		policy: step.JoinPolicy,
+		policy: joinPolicy(step),
 	}
 	s.forks = append(s.forks, frame)
-	go child.runChild(frame, step.TargetStep)
+	go child.runChild(frame, step.TargetStepIndex)
 	return true
 }
 
@@ -594,6 +596,16 @@ func (s *Session) runChild(frame *forkFrame, pc uint32) {
 		frame.group.branchFailed()
 	}
 	close(frame.done)
+}
+
+// joinPolicy is a FORK's or JOIN's policy as the fork frames keep it: 1
+// fails the journey when a branch failed (fail_on_branch_failure), 0 waits
+// for every branch and ignores failed ones.
+func joinPolicy(step *planv1.Step) uint32 {
+	if step.GetFailOnBranchFailure() {
+		return 1
+	}
+	return 0
 }
 
 func (s *Session) join(joinPolicy uint32) (Status, uint32, error, bool) {
@@ -691,12 +703,12 @@ func (s *Session) emit(op OpSample) {
 	s.samples = append(s.samples, op)
 }
 
-func (s *Session) pushTrace(pc uint32, step *planv0.Step) {
+func (s *Session) pushTrace(pc uint32, step *planv1.Step) {
 	var file string
 	var line, col uint32
 	if s.plan != nil {
 		for _, e := range s.plan.SourceMap {
-			if e != nil && e.StepId == pc {
+			if e != nil && e.StepIndex == pc {
 				file = e.File
 				line = e.Line
 				col = e.Column
@@ -722,9 +734,9 @@ func (s *Session) noteDetail(detail string) {
 
 // check evaluates a soft check: a false result, or an expression that
 // cannot be evaluated, is recorded as a failed check and the journey goes on.
-func (s *Session) check(name string, step *planv0.Step) {
+func (s *Session) check(name string, step *planv1.Step) {
 	pass := false
-	if idx, ok := exprIndex(step.ExprId, s.plan); ok {
+	if idx, ok := exprIndex(plantoken.StepExprID(step), s.plan); ok {
 		if val, _, err := s.eval(idx); err == nil {
 			pass = truthy(val)
 		}
@@ -786,22 +798,22 @@ func (s *Session) build(status Status, class uint32) Result {
 // completedOK reports whether the adapter returned a complete successful
 // outcome: the target answered, whatever happened to the run's context
 // meanwhile.
-func completedOK(out *adapterv0.Outcome, err error) bool {
-	return err == nil && out != nil && out.GetStatus() == adapterv0.Status_OK && out.GetCompletedMonoNano() > 0
+func completedOK(out *adapterv1.Outcome, err error) bool {
+	return err == nil && out != nil && out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK && out.GetCompleteTimeUnixNano() > 0
 }
 
 // okSample is the sample of a successful op whose context ended as it
 // completed.
-func (s *Session) okSample(intended int64, out *adapterv0.Outcome, meta *opmeta.Op, step *planv0.Step) OpSample {
+func (s *Session) okSample(intended int64, out *adapterv1.Outcome, meta *opmeta.Op, step *planv1.Step) OpSample {
 	op := OpSample{
 		Intended:       intended,
 		FirstOfJourney: s.firstSample(),
-		Dispatched:     out.DispatchedMonoNano,
-		FirstByte:      out.FirstByteMonoNano,
-		Completed:      out.CompletedMonoNano,
+		Dispatched:     out.DispatchTimeUnixNano,
+		FirstByte:      out.FirstByteTimeUnixNano,
+		Completed:      out.CompleteTimeUnixNano,
 		OK:             true,
 		NativeCode:     out.NativeCode,
-		MetricID:       step.MetricId,
+		MetricID:       plantoken.StepMetricID(step),
 		PlanStep:       step,
 	}
 	op.BytesSent, op.BytesRecv = opBytes(meta, out)
@@ -815,41 +827,47 @@ func (s *Session) okSample(intended int64, out *adapterv0.Outcome, meta *opmeta.
 // sent at sentAt: failed, class CutOffClass, completed when the cut reached
 // it. A partial outcome's send time and bytes are kept when the adapter
 // returned one.
-func cutOffSample(intended, sentAt, now int64, first bool, out *adapterv0.Outcome, step *planv0.Step) OpSample {
+func cutOffSample(intended, sentAt, now int64, first bool, out *adapterv1.Outcome, step *planv1.Step) OpSample {
 	op := OpSample{
 		Intended:       intended,
 		FirstOfJourney: first,
 		Dispatched:     sentAt,
 		Completed:      max(now, sentAt),
 		ErrorClass:     CutOffClass,
-		MetricID:       step.MetricId,
+		MetricID:       plantoken.StepMetricID(step),
 		PlanStep:       step,
 	}
 	if out != nil {
-		if d := out.GetDispatchedMonoNano(); d > 0 && d <= op.Completed {
+		if d := out.GetDispatchTimeUnixNano(); d > 0 && d <= op.Completed {
 			op.Dispatched = d
 		}
-		op.FirstByte = out.GetFirstByteMonoNano()
+		op.FirstByte = out.GetFirstByteTimeUnixNano()
 		op.BytesSent, op.BytesRecv = out.GetBytesSent(), out.GetBytesReceived()
 	}
 	return op
 }
 
-// errorClass names why an op failed: the adapter's class, or its status.
-func errorClass(out *adapterv0.Outcome) string {
-	if out.Status == adapterv0.Status_OK {
+// errorClass names why an op failed: the adapter's class, or its status
+// token. An outcome with no status is a fault of the adapter that sent it
+// and is classed status_unspecified whatever class the adapter set, as
+// the host classes it.
+func errorClass(out *adapterv1.Outcome) string {
+	switch out.Status {
+	case adapterv1.OutcomeStatus_OUTCOME_STATUS_OK:
 		return ""
+	case adapterv1.OutcomeStatus_OUTCOME_STATUS_UNSPECIFIED:
+		return port.StatusUnspecifiedClass
 	}
 	if c := out.GetErrorClass(); c != "" {
 		return c
 	}
-	return strings.ToLower(out.Status.String())
+	return plantoken.OutcomeStatusToken(out.Status)
 }
 
 // opBytes is an op's bytes: what the adapter reported through
 // opmeta.AddBytes, or, for a direction it reported nothing there, the
 // Outcome's own fields (out-of-process adapters cannot reach opmeta).
-func opBytes(meta *opmeta.Op, out *adapterv0.Outcome) (sent, recv int64) {
+func opBytes(meta *opmeta.Op, out *adapterv1.Outcome) (sent, recv int64) {
 	sent, recv = meta.Bytes()
 	if sent == 0 {
 		sent = max(out.GetBytesSent(), 0)

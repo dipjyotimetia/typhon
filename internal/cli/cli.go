@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 	"github.com/dipjyotimetia/typhon/internal/engine/report"
@@ -476,7 +476,7 @@ func hostPrompt(in io.Reader, w io.Writer) func(string) (bool, error) {
 // report prints the run's trace (debug), JSON verdict and readable
 // summary, writes the HTML report and history, and maps the verdict to the
 // exit status.
-func (f *runFlags) report(cmd *cobra.Command, plan *planv0.Plan, summary run.Summary, debug bool) error {
+func (f *runFlags) report(cmd *cobra.Command, plan *planv1.Plan, summary run.Summary, debug bool) error {
 	if debug {
 		for _, step := range summary.Trace {
 			fmt.Fprintf(cmd.OutOrStdout(), "%s:%d:%d: %s\n", step.File, step.Line, step.Column, step.Detail)

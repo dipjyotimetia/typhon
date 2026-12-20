@@ -7,7 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 )
 
 func TestMemClientStartSignalQuery(t *testing.T) {
@@ -61,7 +62,7 @@ func TestAdapterQueryReturnsSignalInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if start.GetStatus() != adapterv0.Status_OK {
+	if start.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("start %s %s", start.GetStatus(), start.GetErrorMessage())
 	}
 	startCap := decode(t, start)
@@ -78,7 +79,7 @@ func TestAdapterQueryReturnsSignalInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sig.GetStatus() != adapterv0.Status_OK {
+	if sig.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("signal %s %s", sig.GetStatus(), sig.GetErrorMessage())
 	}
 
@@ -90,7 +91,7 @@ func TestAdapterQueryReturnsSignalInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if q.GetStatus() != adapterv0.Status_OK {
+	if q.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("query %s %s", q.GetStatus(), q.GetErrorMessage())
 	}
 	if got := decode(t, q).Output; got != "from-signal" {
@@ -114,11 +115,11 @@ func TestUnknownKindRejected(t *testing.T) {
 	if err := a.Prepare(ctx, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	out, err := a.Execute(ctx, "s", &adapterv0.Operation{Kind: "step", Payload: []byte(`{}`)})
+	out, err := a.Execute(ctx, "s", &adapterv1.Operation{Kind: "step", Payload: []byte(`{}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_REJECTED {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 		t.Fatalf("status %s", out.GetStatus())
 	}
 }
@@ -144,15 +145,15 @@ func TestMissingFieldsRejected(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out.GetStatus() != adapterv0.Status_REJECTED {
+		if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 			t.Fatalf("%s status %s", tc.kind, out.GetStatus())
 		}
 	}
-	out, err := a.Execute(ctx, "s", &adapterv0.Operation{Kind: "query", Payload: []byte(`{`)})
+	out, err := a.Execute(ctx, "s", &adapterv1.Operation{Kind: "query", Payload: []byte(`{`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_REJECTED {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 		t.Fatalf("invalid payload %s", out.GetStatus())
 	}
 }
@@ -168,7 +169,7 @@ func TestClientErrorOmitsSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_ERROR {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR {
 		t.Fatalf("status %s", out.GetStatus())
 	}
 	if strings.Contains(out.GetErrorMessage(), secret) {
@@ -189,7 +190,7 @@ func TestPrepareNonEmptyAddress(t *testing.T) {
 
 func TestDescriptorOmitsStep(t *testing.T) {
 	d := New(nil).Descriptor()
-	if d.GetName() != "temporal" || d.GetContractVersion() != "0.1.0" {
+	if d.GetName() != "temporal" || d.GetContractVersion() != "1.0.0" {
 		t.Fatalf("descriptor %+v", d)
 	}
 	got := map[string]string{}
@@ -197,7 +198,7 @@ func TestDescriptorOmitsStep(t *testing.T) {
 		if k.GetName() == "step" {
 			t.Fatal("descriptor lists kind step")
 		}
-		got[k.GetName()] = k.GetInteractionShape()
+		got[k.GetName()] = plantoken.InteractionShapeToken(k.GetInteractionShape())
 	}
 	for _, name := range []string{"start_workflow", "signal", "query"} {
 		if got[name] != "Call" {
@@ -219,7 +220,7 @@ func TestPrepareInstallsMemClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_OK || decode(t, out).RunID == "" {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK || decode(t, out).RunID == "" {
 		t.Fatalf("status %s cap %s", out.GetStatus(), out.GetCapturesJson())
 	}
 }
@@ -234,15 +235,15 @@ func (e errClient) Query(context.Context, string, string, string) (string, error
 	return "", e.err
 }
 
-func op(kind string, id uint64, body map[string]string) *adapterv0.Operation {
+func op(kind string, id uint64, body map[string]string) *adapterv1.Operation {
 	raw, err := json.Marshal(body)
 	if err != nil {
 		panic(err)
 	}
-	return &adapterv0.Operation{OpId: id, Kind: kind, Payload: raw}
+	return &adapterv1.Operation{OpId: id, Kind: kind, Payload: raw}
 }
 
-func decode(t *testing.T, out *adapterv0.Outcome) captured {
+func decode(t *testing.T, out *adapterv1.Outcome) captured {
 	t.Helper()
 	if len(out.GetCapturesJson()) == 0 || out.GetCapturesJson()[0] != '{' {
 		t.Fatalf("captures %s", out.GetCapturesJson())

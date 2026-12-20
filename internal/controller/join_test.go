@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"google.golang.org/grpc/codes"
@@ -26,15 +26,15 @@ func TestJoinTokenRegistersAndMintsWorkerToken(t *testing.T) {
 	sum, _ := canonical.Digest(plan)
 	join := incomingAuth(IssueJoinToken(testSecret, "demo", "nonce-0", time.Now().Add(time.Hour)))
 
-	if _, err := m.Register(join, &workerv0.RegisterRequest{RunId: "demo", PlanContentDigest: sum[:]}); status.Code(err) != codes.InvalidArgument {
+	if _, err := m.RegisterWorker(join, &workerv1.RegisterWorkerRequest{RunId: "demo", PlanContentDigest: sum[:]}); status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("join without instance id: %v", err)
 	}
 	other := incomingAuth(IssueJoinToken(testSecret, "other-run", "nonce-0", time.Now().Add(time.Hour)))
-	if _, err := m.Register(other, &workerv0.RegisterRequest{RunId: "demo", WorkerInstanceId: "pod-a", PlanContentDigest: sum[:]}); status.Code(err) != codes.PermissionDenied {
+	if _, err := m.RegisterWorker(other, &workerv1.RegisterWorkerRequest{RunId: "demo", WorkerInstanceId: "pod-a", PlanContentDigest: sum[:]}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("join token for another run: %v", err)
 	}
 
-	reg, err := m.Register(join, &workerv0.RegisterRequest{RunId: "demo", WorkerInstanceId: "pod-a", PlanContentDigest: sum[:]})
+	reg, err := m.RegisterWorker(join, &workerv1.RegisterWorkerRequest{RunId: "demo", WorkerInstanceId: "pod-a", PlanContentDigest: sum[:]})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,21 +47,21 @@ func TestJoinTokenRegistersAndMintsWorkerToken(t *testing.T) {
 	}
 	// While pod-a's lease is live, the shared join token cannot take its
 	// id over.
-	if _, err := m.Register(join, &workerv0.RegisterRequest{RunId: "demo", WorkerInstanceId: "pod-a", PlanContentDigest: sum[:]}); status.Code(err) != codes.AlreadyExists {
+	if _, err := m.RegisterWorker(join, &workerv1.RegisterWorkerRequest{RunId: "demo", WorkerInstanceId: "pod-a", PlanContentDigest: sum[:]}); status.Code(err) != codes.AlreadyExists {
 		t.Fatalf("hijack of a live worker id: %v", err)
 	}
 	// The join token itself may not upload, and the minted token is bound
 	// to its own instance.
-	_, err = m.UploadEvidence(join, &workerv0.UploadEvidenceRequest{
+	_, err = uploadBundle(join, m, &testUpload{
 		RunId: "demo", WorkerId: "pod-a", FencingToken: reg.GetFencingToken(),
-		Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: minimalBundle(t)},
+		Bundle: minimalBundle(t),
 	})
 	if status.Code(err) != codes.PermissionDenied && status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("join upload: %v", err)
 	}
-	up, err := m.UploadEvidence(incomingAuth(reg.GetSessionToken()), &workerv0.UploadEvidenceRequest{
+	up, err := uploadBundle(incomingAuth(reg.GetSessionToken()), m, &testUpload{
 		RunId: "demo", WorkerId: "pod-a", FencingToken: reg.GetFencingToken(),
-		Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: minimalBundle(t)},
+		Bundle: minimalBundle(t),
 	})
 	if err != nil || !up.GetAccepted() {
 		t.Fatalf("minted token upload %+v %v", up, err)
@@ -70,9 +70,9 @@ func TestJoinTokenRegistersAndMintsWorkerToken(t *testing.T) {
 	// A minted token is scoped to its run: one from another run, or one
 	// past its expiry, is refused.
 	foreign := IssueScopedToken(testSecret, RoleWorker, "pod-a", "other-run", time.Now().Add(time.Hour))
-	if _, err := m.UploadEvidence(incomingAuth(foreign), &workerv0.UploadEvidenceRequest{
+	if _, err := uploadBundle(incomingAuth(foreign), m, &testUpload{
 		RunId: "demo", WorkerId: "pod-a", FencingToken: reg.GetFencingToken(),
-		Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: minimalBundle(t)},
+		Bundle: minimalBundle(t),
 	}); err == nil {
 		t.Fatal("a token minted for another run was accepted")
 	}
@@ -81,7 +81,7 @@ func TestJoinTokenRegistersAndMintsWorkerToken(t *testing.T) {
 	}
 
 	// A worker token (not a join token) registering gets no session token.
-	reg2, err := m.Register(incomingAuth(IssueToken(testSecret, RoleWorker, "pod-b")), &workerv0.RegisterRequest{RunId: "demo", WorkerInstanceId: "pod-b", PlanContentDigest: sum[:]})
+	reg2, err := m.RegisterWorker(incomingAuth(IssueToken(testSecret, RoleWorker, "pod-b")), &workerv1.RegisterWorkerRequest{RunId: "demo", WorkerInstanceId: "pod-b", PlanContentDigest: sum[:]})
 	if err != nil {
 		t.Fatal(err)
 	}

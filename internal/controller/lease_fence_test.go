@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dipjyotimetia/typhon/internal/pbtime"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -36,7 +37,7 @@ func TestSlotIsNotReassignedAtTheExpiryInstant(t *testing.T) {
 		t.Fatalf("b upload %+v", up)
 	}
 	// a goes silent. At its expiry instant it may still be sending load.
-	clk.Advance(time.Unix(0, a.GetLeaseExpiryUnixNano()).Sub(clk.Now()))
+	clk.Advance(time.Unix(0, pbtime.UnixNano(a.GetLeaseExpireTime())).Sub(clk.Now()))
 	if _, err := f.register("c"); status.Code(err) != codes.ResourceExhausted {
 		t.Fatalf("c at a's expiry instant: %v, want ResourceExhausted", err)
 	}

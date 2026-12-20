@@ -6,8 +6,8 @@ import (
 	"slices"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 )
@@ -121,7 +121,7 @@ func slotShare(b slotBinding, sc uint32, closed bool, users int, whole bool) flo
 
 // lostShares is each scenario's lost share of its designed load and the
 // largest of them.
-func lostShares(plan *planv0.Plan, hardEnd time.Duration, in *lossInput) (worst float64, per []float64) {
+func lostShares(plan *planv1.Plan, hardEnd time.Duration, in *lossInput) (worst float64, per []float64) {
 	scs := plan.GetScenarios()
 	per = make([]float64, len(scs))
 	if len(in.windows) == 0 {
@@ -164,7 +164,7 @@ func lostShares(plan *planv0.Plan, hardEnd time.Duration, in *lossInput) (worst 
 // the share (the run is already invalid for worker_failover or
 // missing_worker_evidence). With one, those two are not gates of their
 // own: lost_load_share must stay within the tolerance instead.
-func lossValidity(report *verdict.Report, plan *planv0.Plan, hardEnd time.Duration, in *lossInput) *lossReport {
+func lossValidity(report *verdict.Report, plan *planv1.Plan, hardEnd time.Duration, in *lossInput) *lossReport {
 	if in == nil || (len(in.windows) == 0 && in.maxShare <= 0) {
 		return nil
 	}
@@ -177,7 +177,7 @@ func lossValidity(report *verdict.Report, plan *planv0.Plan, hardEnd time.Durati
 	if in.maxShare <= 0 && len(in.windows) > 0 {
 		passed = false
 	}
-	report.Validity = append(report.Validity, evidencev0.ValidityRecord{Signal: LostLoadShare, Observed: observed, Limit: limit, Comparison: "lte", Passed: passed})
+	report.Validity = append(report.Validity, evidencev1.ValidityRecord{Signal: LostLoadShare, Observed: observed, Limit: limit, Comparison: "lte", Passed: passed})
 	if !passed {
 		markInvalid(report)
 	}

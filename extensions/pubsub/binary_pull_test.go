@@ -9,7 +9,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 )
 
 // A pulled message whose data is not UTF-8 (published by another producer)
@@ -30,8 +30,8 @@ func TestPullBinaryDataCaptured(t *testing.T) {
 	t.Cleanup(srv.Close)
 	a := New()
 	a.SetBackend(&GCPBackend{Project: "p1", Endpoint: srv.URL, Token: func(context.Context) (string, error) { return "tok", nil }})
-	out, err := a.Execute(context.Background(), "s", &adapterv0.Operation{Kind: "pull", Payload: []byte(`{"topic":"t","group":"bin-sub"}`)})
-	if err != nil || out.GetStatus() != adapterv0.Status_OK {
+	out, err := a.Execute(context.Background(), "s", &adapterv1.Operation{Kind: "pull", Payload: []byte(`{"topic":"t","group":"bin-sub"}`)})
+	if err != nil || out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("pull %v %+v", err, out)
 	}
 	var c struct {
@@ -56,8 +56,8 @@ func TestPullTextDataUnchanged(t *testing.T) {
 	b := NewBroker()
 	b.Append("t", "héllo")
 	a.SetBroker(b)
-	out, err := a.Execute(context.Background(), "s", &adapterv0.Operation{Kind: "pull", Payload: []byte(`{"topic":"t","group":"g"}`)})
-	if err != nil || out.GetStatus() != adapterv0.Status_OK {
+	out, err := a.Execute(context.Background(), "s", &adapterv1.Operation{Kind: "pull", Payload: []byte(`{"topic":"t","group":"g"}`)})
+	if err != nil || out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("pull %v %+v", err, out)
 	}
 	if got := string(out.GetCapturesJson()); got != `{"body":"héllo"}` {

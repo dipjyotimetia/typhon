@@ -27,6 +27,7 @@ import (
 	"github.com/dipjyotimetia/typhon/internal/engine/report"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/logging"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 )
 
 // workerExecutable is the binary `local` starts for each worker process.
@@ -253,7 +254,15 @@ printed at the start.`,
 					scheme = "https"
 				}
 			}
-			hard := time.Duration(plan.GetHeader().GetHardEndUnixNano())
+			// The controller refuses a plan with an absolute deadline when
+			// it opens the run (distributed plans need a relative hard
+			// end); until then such a deadline is read here as its raw
+			// nanosecond count, which only makes the viewer token long-lived.
+			offset, abs := plantoken.HardEnd(plan)
+			hard := offset
+			if abs != 0 {
+				hard = time.Duration(abs)
+			}
 			if hard < time.Second {
 				hard = 30 * time.Second
 			}

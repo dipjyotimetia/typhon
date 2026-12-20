@@ -59,7 +59,7 @@ Slow response body:
 
 | Method | Path | gRPC |
 | --- | --- | --- |
-| GET/POST | `/http/echo` | `Echo` (`refserver/gen/v0/echo.proto`) |
+| GET/POST | `/http/echo` | `/typhon.refserver.v1.EchoService/Echo` (`proto/typhon/refserver/v1/echo.proto`) |
 
 Errors: HTTP 500 / gRPC `Internal` at `error_rate`. `reset_connection: true` closes the HTTP connection via hijack.
 

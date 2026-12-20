@@ -10,7 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 	"google.golang.org/protobuf/proto"
@@ -27,7 +27,7 @@ var accumulators = sync.Pool{New: func() any { return iev.NewAccumulator() }}
 // one reused counts array (iev.Accumulator): the work is the populated
 // buckets, never a dense 24,576-slot histogram decoded per input, and the
 // bytes are the ones a dense decode, merge and encode give.
-func mergeSeries(hists map[string][][]byte) ([]*evidencev0.Histogram, error) {
+func mergeSeries(hists map[string][][]byte) ([]*evidencev1.Histogram, error) {
 	keys := make([]string, 0, len(hists))
 	for k := range hists {
 		keys = append(keys, k)
@@ -35,7 +35,7 @@ func mergeSeries(hists map[string][][]byte) ([]*evidencev0.Histogram, error) {
 	slices.Sort(keys)
 	acc := accumulators.Get().(*iev.Accumulator)
 	defer accumulators.Put(acc)
-	out := make([]*evidencev0.Histogram, 0, len(keys))
+	out := make([]*evidencev1.Histogram, 0, len(keys))
 	for _, k := range keys {
 		acc.Reset()
 		for _, raw := range hists[k] {
@@ -118,7 +118,7 @@ func writeMergedBundle(dir string, in *finishInput, counters map[string]uint64, 
 	}
 	// Each bucket is written as it is merged: the merged series is never
 	// held whole, nor are the workers' series it is merged from.
-	n, err := mergeIntervalStream(parts, in.window[0], func(idx int, snap *evidencev0.IntervalSnapshot, pw map[string][2]uint64) error {
+	n, err := mergeIntervalStream(parts, in.window[0], func(idx int, snap *evidencev1.IntervalSnapshot, pw map[string][2]uint64) error {
 		wiv.StartUnixNano = append(wiv.StartUnixNano, snap.GetStartUnixNano())
 		for _, id := range in.ids {
 			for j, k := range perWorkerCounters {
@@ -146,7 +146,7 @@ func writeMergedBundle(dir string, in *finishInput, counters map[string]uint64, 
 			return err
 		}
 	}
-	b, err := opts.Marshal(&evidencev0.Counters{Values: counters})
+	b, err := opts.Marshal(&evidencev1.Counters{Values: counters})
 	if err != nil {
 		return err
 	}
@@ -155,10 +155,10 @@ func writeMergedBundle(dir string, in *finishInput, counters map[string]uint64, 
 	}
 	validity, objectives := report.Validity, report.Objectives
 	if validity == nil {
-		validity = []evidencev0.ValidityRecord{}
+		validity = []evidencev1.ValidityRecord{}
 	}
 	if objectives == nil {
-		objectives = []evidencev0.ObjectiveRecord{}
+		objectives = []evidencev1.ObjectiveRecord{}
 	}
 	for name, v := range map[string]any{"validity.json": validity, "objectives.json": objectives} {
 		raw, err := json.MarshalIndent(v, "", "  ")

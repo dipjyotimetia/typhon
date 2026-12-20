@@ -11,8 +11,9 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
+	"github.com/dipjyotimetia/typhon/internal/pbtime"
 )
 
 // hostClock is a Host clock tests move forward.
@@ -29,17 +30,17 @@ func (c *hostClock) set(o *HostOptions)      { o.Now = c.now }
 
 // queueReq is a run of plan name for team, waiting long for its workers
 // (so it stays in progress until cancelled).
-func queueReq(name, team string, workers uint32) *workerv0.CreateRunRequest {
-	return &workerv0.CreateRunRequest{
-		Files:               []*workerv0.PlanFile{{Path: "plans/" + name + ".yaml", Content: []byte(name)}},
-		Workers:             workers,
-		Team:                team,
-		RegisterTimeoutNano: int64(time.Hour),
-		FinishGraceNano:     int64(20 * time.Second),
+func queueReq(name, team string, workers uint32) *workerv1.CreateRunRequest {
+	return &workerv1.CreateRunRequest{
+		Files:           []*workerv1.PlanFile{{Path: "plans/" + name + ".yaml", Content: []byte(name)}},
+		WorkerCount:     workers,
+		Team:            team,
+		RegisterTimeout: pbtime.Duration(time.Hour),
+		FinishGrace:     pbtime.Duration(20 * time.Second),
 	}
 }
 
-func mustCreate(t *testing.T, h *Host, req *workerv0.CreateRunRequest) *workerv0.CreateRunResponse {
+func mustCreate(t *testing.T, h *Host, req *workerv1.CreateRunRequest) *workerv1.CreateRunResponse {
 	t.Helper()
 	res, err := h.CreateRun(req)
 	if err != nil {
@@ -48,7 +49,7 @@ func mustCreate(t *testing.T, h *Host, req *workerv0.CreateRunRequest) *workerv0
 	return res
 }
 
-func runSummary(t *testing.T, h *Host, id string) *workerv0.RunSummary {
+func runSummary(t *testing.T, h *Host, id string) *workerv1.RunSummary {
 	t.Helper()
 	r := h.lookup(id)
 	if r == nil {
@@ -75,12 +76,12 @@ func cancelAndWait(t *testing.T, h *Host, id string) {
 }
 
 // waitAdmitted waits until the run named id has left the queue.
-func waitAdmitted(t *testing.T, h *Host, id string) *workerv0.RunSummary {
+func waitAdmitted(t *testing.T, h *Host, id string) *workerv1.RunSummary {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
 	for {
 		s := runSummary(t, h, id)
-		if s.GetPhase() != string(PhaseQueued) {
+		if s.GetPhase() != PhaseQueued.proto() {
 			return s
 		}
 		if time.Now().After(deadline) {
@@ -128,12 +129,12 @@ func TestHostQueuedRunAdmittedWhenAnotherFinishes(t *testing.T) {
 	th := newTestHost(t, func(o *HostOptions) { o.MaxRuns = 1; o.MaxQueued = 2 })
 	a := submit(t, th, "alpha", 1)
 	b := submit(t, th, "beta", 1)
-	if b.GetRun().GetPhase() != string(PhaseQueued) || b.GetRun().GetQueuePosition() != 1 || b.GetRun().GetQueueReason() != reasonRuns ||
-		b.GetRun().GetQueueDeadlineUnixNano() == 0 || b.GetRun().GetAdmittedUnixNano() != 0 || b.GetRun().GetMemoryReservedBytes() != 0 {
+	if b.GetRun().GetPhase() != PhaseQueued.proto() || b.GetRun().GetQueuePosition() != 1 || b.GetRun().GetQueueReason() != reasonRuns ||
+		pbtime.UnixNano(b.GetRun().GetQueueExpireTime()) == 0 || pbtime.UnixNano(b.GetRun().GetAdmitTime()) != 0 || b.GetRun().GetMemoryReservedBytes() != 0 {
 		t.Fatalf("queued run summary %+v", b.GetRun())
 	}
-	if a.GetRun().GetAdmittedUnixNano() != a.GetRun().GetCreatedUnixNano() {
-		t.Fatalf("a run that never queued: admitted %d created %d", a.GetRun().GetAdmittedUnixNano(), a.GetRun().GetCreatedUnixNano())
+	if pbtime.UnixNano(a.GetRun().GetAdmitTime()) != pbtime.UnixNano(a.GetRun().GetCreateTime()) {
+		t.Fatalf("a run that never queued: admitted %d created %d", pbtime.UnixNano(a.GetRun().GetAdmitTime()), pbtime.UnixNano(a.GetRun().GetCreateTime()))
 	}
 	if b.GetEvidenceId() == "" || !strings.HasPrefix(b.GetEvidenceId(), "beta-") {
 		t.Fatalf("queued run's evidence id %q", b.GetEvidenceId())
@@ -143,7 +144,7 @@ func TestHostQueuedRunAdmittedWhenAnotherFinishes(t *testing.T) {
 	}
 	// /api/runs lists the queued run, in progress.
 	ctx, admin := th.admin(t)
-	list, err := admin.ListRuns(ctx, &workerv0.ListRunsRequest{})
+	list, err := admin.ListRuns(ctx, &workerv1.ListRunsRequest{})
 	if err != nil || len(list.GetRuns()) != 2 {
 		t.Fatalf("list %v %v", list, err)
 	}
@@ -153,7 +154,7 @@ func TestHostQueuedRunAdmittedWhenAnotherFinishes(t *testing.T) {
 	// beta's worker first: it is told the run is queued, and keeps trying.
 	errsB := startWorkers(t, wctx, th.addr, "beta", b.GetJoinToken(), 1, countingExec(t, 5))
 	time.Sleep(300 * time.Millisecond)
-	if s := runSummary(t, th.h, "beta"); s.GetPhase() != string(PhaseQueued) {
+	if s := runSummary(t, th.h, "beta"); s.GetPhase() != PhaseQueued.proto() {
 		t.Fatalf("beta left the queue while alpha runs: %+v", s)
 	}
 	for err := range startWorkers(t, wctx, th.addr, "alpha", a.GetJoinToken(), 1, countingExec(t, 3)) {
@@ -170,7 +171,7 @@ func TestHostQueuedRunAdmittedWhenAnotherFinishes(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := runSummary(t, th.h, "beta")
-	if !s.GetVerdictReady() || s.GetPhase() != string(PhaseCompleted) || s.GetAdmittedUnixNano() < s.GetCreatedUnixNano() || s.GetAdmittedUnixNano() == 0 {
+	if s.ExitCode == nil || s.GetPhase() != PhaseCompleted.proto() || pbtime.UnixNano(s.GetAdmitTime()) < pbtime.UnixNano(s.GetCreateTime()) || pbtime.UnixNano(s.GetAdmitTime()) == 0 {
 		t.Fatalf("beta %+v", s)
 	}
 	if got := th.h.Manager("beta").MergedCounters()["completed"]; got != 5 {
@@ -205,13 +206,13 @@ func TestHostQueueFIFOInTeamFairAcrossTeams(t *testing.T) {
 	// first although a3 was submitted before it.
 	cancelAndWait(t, h, "a1")
 	waitAdmitted(t, h, "b1")
-	if s := runSummary(t, h, "a3"); s.GetPhase() != string(PhaseQueued) {
+	if s := runSummary(t, h, "a3"); s.GetPhase() != PhaseQueued.proto() {
 		t.Fatalf("a3 overtook b1: %+v", s)
 	}
 	// a2 ends: a has none, b one; a3 before a4.
 	cancelAndWait(t, h, "a2")
 	waitAdmitted(t, h, "a3")
-	if s := runSummary(t, h, "a4"); s.GetPhase() != string(PhaseQueued) || s.GetQueuePosition() != 1 {
+	if s := runSummary(t, h, "a4"); s.GetPhase() != PhaseQueued.proto() || s.GetQueuePosition() != 1 {
 		t.Fatalf("a4 %+v", s)
 	}
 }
@@ -232,7 +233,7 @@ func TestHostQueueNoBypassOfGloballyBlockedHead(t *testing.T) {
 	mustCreate(t, h, queueReq("s1", "a", 1))
 	mustCreate(t, h, queueReq("big", "b", 200))
 	res := mustCreate(t, h, queueReq("s2", "c", 1))
-	if res.GetRun().GetPhase() != string(PhaseQueued) || res.GetRun().GetQueueReason() != reasonMemory {
+	if res.GetRun().GetPhase() != PhaseQueued.proto() || res.GetRun().GetQueueReason() != reasonMemory {
 		t.Fatalf("s2 bypassed the blocked run: %+v", res.GetRun())
 	}
 	if s := runSummary(t, h, "big"); s.GetQueueReason() != reasonMemory || s.GetQueuePosition() != 1 {
@@ -240,7 +241,7 @@ func TestHostQueueNoBypassOfGloballyBlockedHead(t *testing.T) {
 	}
 	cancelAndWait(t, h, "s1")
 	waitAdmitted(t, h, "big")
-	if s := runSummary(t, h, "s2"); s.GetPhase() != string(PhaseQueued) {
+	if s := runSummary(t, h, "s2"); s.GetPhase() != PhaseQueued.proto() {
 		t.Fatalf("s2 %+v", s)
 	}
 }
@@ -256,11 +257,11 @@ func TestHostQueueTeamQuotaBlocksOnlyItsTeam(t *testing.T) {
 	h := th.h
 	mustCreate(t, h, queueReq("a1", "a", 1))
 	a2 := mustCreate(t, h, queueReq("a2", "a", 1))
-	if a2.GetRun().GetPhase() != string(PhaseQueued) || a2.GetRun().GetQueueReason() != reasonTeamQuota {
+	if a2.GetRun().GetPhase() != PhaseQueued.proto() || a2.GetRun().GetQueueReason() != reasonTeamQuota {
 		t.Fatalf("a2 %+v", a2.GetRun())
 	}
 	b1 := mustCreate(t, h, queueReq("b1", "b", 1))
-	if b1.GetRun().GetPhase() == string(PhaseQueued) {
+	if b1.GetRun().GetPhase() == PhaseQueued.proto() {
 		t.Fatalf("b1 held up by team a's quota: %+v", b1.GetRun())
 	}
 	// With no queueing a team-quota refusal names the quota.
@@ -340,17 +341,17 @@ func TestHostQueueTimeoutAndTokenTTL(t *testing.T) {
 	h := th.h
 	a := mustCreate(t, h, queueReq("alpha", "a", 1))
 	req := queueReq("beta", "a", 1)
-	req.QueueTimeoutNano = int64(time.Minute)
+	req.QueueTimeout = pbtime.Duration(time.Minute)
 	b := mustCreate(t, h, req)
 	c := mustCreate(t, h, queueReq("gamma", "a", 1))
 	base := hardEndDuration(hostPlan("x")) + time.Hour + 24*time.Hour
-	exp := func(res *workerv0.CreateRunResponse) time.Duration {
-		return time.Unix(0, res.GetTokensExpiryUnixNano()).Sub(time.Unix(0, res.GetRun().GetCreatedUnixNano()))
+	exp := func(res *workerv1.CreateRunResponse) time.Duration {
+		return time.Unix(0, pbtime.UnixNano(res.GetTokensExpireTime())).Sub(time.Unix(0, pbtime.UnixNano(res.GetRun().GetCreateTime())))
 	}
 	if exp(a) != base || exp(b) != base+time.Minute || exp(c) != base+10*time.Minute {
 		t.Fatalf("token lifetimes %s %s %s, want %s plus the queue timeout", exp(a), exp(b), exp(c), base)
 	}
-	if got := time.Unix(0, b.GetRun().GetQueueDeadlineUnixNano()).Sub(clk.now()); got != time.Minute {
+	if got := time.Unix(0, pbtime.UnixNano(b.GetRun().GetQueueExpireTime())).Sub(clk.now()); got != time.Minute {
 		t.Fatalf("beta's queue deadline in %s", got)
 	}
 	clk.advance(2 * time.Minute)
@@ -361,10 +362,10 @@ func TestHostQueueTimeoutAndTokenTTL(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := runSummary(t, h, "beta")
-	if s.GetPhase() != string(PhaseAborted) || s.GetError() != "queue timeout: waited 2m0s for runs" || s.GetVerdictReady() || s.GetFinishedUnixNano() == 0 {
+	if s.GetPhase() != PhaseAborted.proto() || s.GetErrorMessage() != "queue timeout: waited 2m0s for runs" || s.ExitCode != nil || s.GetFinishTime() == nil {
 		t.Fatalf("expired run %+v", s)
 	}
-	if s := runSummary(t, h, "gamma"); s.GetPhase() != string(PhaseQueued) || s.GetQueuePosition() != 1 {
+	if s := runSummary(t, h, "gamma"); s.GetPhase() != PhaseQueued.proto() || s.GetQueuePosition() != 1 {
 		t.Fatalf("gamma %+v", s)
 	}
 	h.mu.Lock()
@@ -378,8 +379,8 @@ func TestHostQueueTimeoutAndTokenTTL(t *testing.T) {
 	sum, _ := canonical.Digest(hostPlan("beta"))
 	wc, closeIdle := newWorkerClient(th.addr, nil, nil)
 	defer closeIdle()
-	_, err := wc.Register(withHeader(t.Context(), http.Header{"Authorization": {"Bearer " + b.GetJoinToken()}}), &workerv0.RegisterRequest{
-		RunId: "beta", WorkerInstanceId: "w", PlanContentDigest: sum[:], AcceptsStartBinding: true, AcceptsSealedPrepare: true,
+	_, err := wc.RegisterWorker(withHeader(t.Context(), http.Header{"Authorization": {"Bearer " + b.GetJoinToken()}}), &workerv1.RegisterWorkerRequest{
+		RunId: "beta", WorkerInstanceId: "w", PlanContentDigest: sum[:],
 	})
 	if !runEnded(err) || !strings.Contains(err.Error(), "queue timeout") {
 		t.Fatalf("register on an expired run: %v", err)
@@ -395,20 +396,20 @@ func TestHostCancelQueuedAndShutdown(t *testing.T) {
 	submit(t, th, "gamma", 1)
 	submit(t, th, "delta", 1)
 	ctx, admin := th.admin(t)
-	if _, err := admin.CancelRun(WithBearer(t.Context(), b.GetOperatorToken()), &workerv0.CancelRunRequest{RunId: "beta"}); err != nil {
+	if _, err := admin.CancelRun(WithBearer(t.Context(), b.GetOperatorToken()), &workerv1.CancelRunRequest{RunId: "beta"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := admin.CancelRun(ctx, &workerv0.CancelRunRequest{RunId: "gamma"}); err != nil {
+	if _, err := admin.CancelRun(ctx, &workerv1.CancelRunRequest{RunId: "gamma"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"beta", "gamma"} {
 		s := runSummary(t, th.h, id)
-		if s.GetPhase() != string(PhaseAborted) || s.GetError() != "cancelled while queued" {
+		if s.GetPhase() != PhaseAborted.proto() || s.GetErrorMessage() != "cancelled while queued" {
 			t.Fatalf("%s %+v", id, s)
 		}
 	}
 	// A viewer of the other run cannot cancel it.
-	if _, err := admin.CancelRun(WithBearer(t.Context(), b.GetViewerToken()), &workerv0.CancelRunRequest{RunId: "delta"}); connect.CodeOf(err) != connect.CodeUnauthenticated {
+	if _, err := admin.CancelRun(WithBearer(t.Context(), b.GetViewerToken()), &workerv1.CancelRunRequest{RunId: "delta"}); connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Fatalf("beta's viewer cancelled delta: %v", err)
 	}
 	sctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
@@ -417,7 +418,7 @@ func TestHostCancelQueuedAndShutdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := runSummary(t, th.h, "delta")
-	if s.GetPhase() != string(PhaseAborted) || !strings.Contains(s.GetError(), "shutting down") {
+	if s.GetPhase() != PhaseAborted.proto() || !strings.Contains(s.GetErrorMessage(), "shutting down") {
 		t.Fatalf("delta after shutdown %+v", s)
 	}
 	th.h.mu.Lock()
@@ -439,8 +440,8 @@ func TestHostQueuedRunWorkerAnswers(t *testing.T) {
 	wc, closeIdle := newWorkerClient(th.addr, nil, nil)
 	defer closeIdle()
 	reg := func(tok string, digest []byte) error {
-		_, err := wc.Register(withHeader(t.Context(), http.Header{"Authorization": {"Bearer " + tok}}), &workerv0.RegisterRequest{
-			RunId: "beta", WorkerInstanceId: "w1", PlanContentDigest: digest, AcceptsStartBinding: true, AcceptsSealedPrepare: true,
+		_, err := wc.RegisterWorker(withHeader(t.Context(), http.Header{"Authorization": {"Bearer " + tok}}), &workerv1.RegisterWorkerRequest{
+			RunId: "beta", WorkerInstanceId: "w1", PlanContentDigest: digest,
 		})
 		return err
 	}
@@ -479,7 +480,7 @@ func TestHostQueuedRunWorkerAnswers(t *testing.T) {
 	if code := getStatus(t, th.addr+"/api/runs/beta", b.GetViewerToken()); code != http.StatusOK {
 		t.Fatalf("beta's viewer read its summary: %d", code)
 	}
-	watch, err := wc.Watch(withHeader(t.Context(), http.Header{"Authorization": {"Bearer " + b.GetViewerToken()}}), &workerv0.WatchRequest{RunId: "beta"})
+	watch, err := wc.WatchRun(withHeader(t.Context(), http.Header{"Authorization": {"Bearer " + b.GetViewerToken()}}), &workerv1.WatchRunRequest{RunId: "beta"})
 	if err == nil {
 		_, err = watch.Receive()
 	}
@@ -514,7 +515,7 @@ func TestHostQueueActivationFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := runSummary(t, h, "xcollide")
-	if s.GetPhase() != string(PhaseFailed) || !strings.HasPrefix(s.GetError(), "open: ") || !strings.Contains(s.GetError(), "already admitted") || s.GetVerdictReady() {
+	if s.GetPhase() != PhaseFailed.proto() || !strings.HasPrefix(s.GetErrorMessage(), "open: ") || !strings.Contains(s.GetErrorMessage(), "already admitted") || s.ExitCode != nil {
 		t.Fatalf("collided execution %+v", s)
 	}
 	g := waitAdmitted(t, h, "gamma")
@@ -542,16 +543,16 @@ func TestHostQueuedStrictQuorum(t *testing.T) {
 	th := newTestHost(t, func(o *HostOptions) { o.MaxRuns = 1; o.MaxQueued = 1 })
 	mustCreate(t, th.h, queueReq("blocker", "a", 1))
 	ctx, admin := th.admin(t)
-	res, err := admin.CreateRun(ctx, &workerv0.CreateRunRequest{
-		Files:               []*workerv0.PlanFile{{Path: "plans/alpha.yaml", Content: []byte("alpha")}},
-		Workers:             3,
-		MinWorkers:          2,
-		ExecutionId:         "xqueuedquorum",
-		RegisterTimeoutNano: int64(4 * time.Second),
-		PrepareTimeoutNano:  int64(20 * time.Second),
-		FinishGraceNano:     int64(20 * time.Second),
+	res, err := admin.CreateRun(ctx, &workerv1.CreateRunRequest{
+		Files:           []*workerv1.PlanFile{{Path: "plans/alpha.yaml", Content: []byte("alpha")}},
+		WorkerCount:     3,
+		MinWorkerCount:  2,
+		ExecutionId:     "xqueuedquorum",
+		RegisterTimeout: pbtime.Duration(4 * time.Second),
+		PrepareTimeout:  pbtime.Duration(20 * time.Second),
+		FinishGrace:     pbtime.Duration(20 * time.Second),
 	})
-	if err != nil || res.GetRun().GetPhase() != string(PhaseQueued) {
+	if err != nil || res.GetRun().GetPhase() != PhaseQueued.proto() {
 		t.Fatalf("strict quorum not queued: %v %v", res.GetRun(), err)
 	}
 	wctx, cancel := context.WithTimeout(ctx, 60*time.Second)
@@ -575,8 +576,9 @@ func TestHostQueuedStrictQuorum(t *testing.T) {
 	if err := th.h.Wait(wctx, "xqueuedquorum"); err != nil {
 		t.Fatal(err)
 	}
-	got, err := admin.GetRun(ctx, &workerv0.GetRunRequest{RunId: "xqueuedquorum"})
-	if err != nil || !got.GetVerdictReady() || got.GetError() != "" {
+	gotRes, err := admin.GetRun(ctx, &workerv1.GetRunRequest{RunId: "xqueuedquorum"})
+	got := gotRes.GetRun()
+	if err != nil || got.ExitCode == nil || got.GetErrorMessage() != "" {
 		t.Fatalf("queued strict quorum: %v %v", got, err)
 	}
 	vr, err := VerifyExecution(filepath.Join(th.dir, "xqueuedquorum"))

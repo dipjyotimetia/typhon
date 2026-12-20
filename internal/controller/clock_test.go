@@ -13,10 +13,12 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
+	"github.com/dipjyotimetia/typhon/internal/pbtime"
 	"google.golang.org/grpc/test/bufconn"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestClockEstimator(t *testing.T) {
@@ -132,7 +134,7 @@ func TestFleetClockSkewGate(t *testing.T) {
 			}
 			for _, sub := range []string{"a", "b"} {
 				tok := IssueToken(testSecret, RoleWorker, sub)
-				resp, err := m.Register(incomingAuth(tok), &workerv0.RegisterRequest{RunId: "demo", WorkerInstanceId: sub, PlanContentDigest: sum[:]})
+				resp, err := m.RegisterWorker(incomingAuth(tok), &workerv1.RegisterWorkerRequest{RunId: "demo", WorkerInstanceId: sub, PlanContentDigest: sum[:]})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -145,9 +147,9 @@ func TestFleetClockSkewGate(t *testing.T) {
 					w.clockRTT = tc.rttB
 				}
 				m.mu.Unlock()
-				up, err := m.UploadEvidence(incomingAuth(tok), &workerv0.UploadEvidenceRequest{
+				up, err := uploadBundle(incomingAuth(tok), m, &testUpload{
 					RunId: "demo", WorkerId: sub, FencingToken: resp.GetFencingToken(),
-					Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: minimalBundle(t)},
+					Bundle: minimalBundle(t),
 				})
 				if err != nil || !up.GetAccepted() {
 					t.Fatalf("upload %s %+v %v", sub, up, err)
@@ -305,20 +307,20 @@ func TestWorkerReconnectsSession(t *testing.T) {
 
 func TestRunControlOrdersFramesAndAcks(t *testing.T) {
 	c := newRunControl()
-	start := &workerv0.StartScenario{ScenarioIndex: 1}
-	cmd := func(v uint64, sc *workerv0.ScenarioCommand) *workerv0.SessionFrame {
+	start := &workerv1.StartScenario{MaxArrivals: 1}
+	cmd := func(v uint64, sc *workerv1.ScenarioCommand) *workerv1.OpenSessionResponse {
 		sc.StateVersion = v
 		return scenarioFrame(sc)
 	}
 	// An ack from before the run started carries no start and changes nothing.
-	c.applyAck(&workerv0.HeartbeatAck{StateVersion: 1})
+	c.applyAck(&workerv1.HeartbeatAck{StateVersion: 1})
 	select {
 	case <-c.started:
 		t.Fatal("started without a start")
 	default:
 	}
 	// A lost Start frame is made up for by the next ack.
-	c.applyAck(&workerv0.HeartbeatAck{StateVersion: 2, Start: start})
+	c.applyAck(&workerv1.HeartbeatAck{StateVersion: 2, Start: start})
 	select {
 	case <-c.started:
 	default:
@@ -329,27 +331,27 @@ func TestRunControlOrdersFramesAndAcks(t *testing.T) {
 	}
 	// Pause at v3, then an ack still at v2 (sent before the pause) arrives:
 	// it must not resume the worker.
-	c.applyFrame(cmd(3, &workerv0.ScenarioCommand{Command: &workerv0.ScenarioCommand_Pause{Pause: &workerv0.PauseScenario{}}}))
-	c.applyAck(&workerv0.HeartbeatAck{StateVersion: 2, Start: start, Paused: false})
+	c.applyFrame(cmd(3, &workerv1.ScenarioCommand{Command: &workerv1.ScenarioCommand_Pause{Pause: &workerv1.PauseScenario{}}}))
+	c.applyAck(&workerv1.HeartbeatAck{StateVersion: 2, Start: start, Paused: false})
 	if !c.paused.Load() {
 		t.Fatal("stale ack undid a pause")
 	}
 	// A lost Resume (v4) is carried out by the v4 ack.
-	c.applyAck(&workerv0.HeartbeatAck{StateVersion: 4, Start: start, Paused: false})
+	c.applyAck(&workerv1.HeartbeatAck{StateVersion: 4, Start: start, Paused: false})
 	if c.paused.Load() {
 		t.Fatal("ack did not resume")
 	}
 	// A late Pause frame at v3 is older than the applied v4.
-	c.applyFrame(cmd(3, &workerv0.ScenarioCommand{Command: &workerv0.ScenarioCommand_Pause{Pause: &workerv0.PauseScenario{}}}))
+	c.applyFrame(cmd(3, &workerv1.ScenarioCommand{Command: &workerv1.ScenarioCommand_Pause{Pause: &workerv1.PauseScenario{}}}))
 	if c.paused.Load() {
 		t.Fatal("stale pause frame applied")
 	}
 	// Frames from controllers without versions always apply.
-	c.applyFrame(cmd(0, &workerv0.ScenarioCommand{Command: &workerv0.ScenarioCommand_Pause{Pause: &workerv0.PauseScenario{}}}))
+	c.applyFrame(cmd(0, &workerv1.ScenarioCommand{Command: &workerv1.ScenarioCommand_Pause{Pause: &workerv1.PauseScenario{}}}))
 	if !c.paused.Load() {
 		t.Fatal("unversioned pause ignored")
 	}
-	c.applyAck(&workerv0.HeartbeatAck{StateVersion: 5, Stop: true})
+	c.applyAck(&workerv1.HeartbeatAck{StateVersion: 5, Stop: true})
 	c.applyFrame(stopFrame("again")) // closing twice must not panic
 	select {
 	case <-c.stopped:
@@ -373,7 +375,7 @@ func TestStartRacesRegister(t *testing.T) {
 		for _, sub := range subs {
 			wg.Go(func() {
 				tok := IssueToken(testSecret, RoleWorker, sub)
-				if _, err := m.Register(incomingAuth(tok), &workerv0.RegisterRequest{RunId: "demo", WorkerInstanceId: sub, PlanContentDigest: sum[:]}); err != nil {
+				if _, err := m.RegisterWorker(incomingAuth(tok), &workerv1.RegisterWorkerRequest{RunId: "demo", WorkerInstanceId: sub, PlanContentDigest: sum[:]}); err != nil {
 					t.Error(err)
 				}
 			})
@@ -417,7 +419,7 @@ func TestFrameQueue(t *testing.T) {
 		t.Fatal("not FIFO")
 	}
 	q.pushFront(a, c) // put back past the bound, in order, ahead of b
-	for _, want := range []*workerv0.SessionFrame{a, c, b} {
+	for _, want := range []*workerv1.OpenSessionResponse{a, c, b} {
 		if got, ok := q.pop(); !ok || got != want {
 			t.Fatalf("got %v want %v", got.GetStop().GetReason(), want.GetStop().GetReason())
 		}
@@ -429,5 +431,45 @@ func TestFrameQueue(t *testing.T) {
 	case <-q.ready:
 	default:
 		t.Fatal("push did not signal")
+	}
+}
+
+// The heartbeat's clock fields cross the wire as Timestamps: the worker's
+// send time is echoed back and the controller's receive time sent, and
+// the offset the worker computes from the ack must equal the offset from
+// the same instants as int64 nanoseconds, to the nanosecond, over the
+// whole range of wall-clock instants a run can see.
+func TestHeartbeatClockRoundTripsThroughTimestamps(t *testing.T) {
+	for _, sent := range []int64{
+		1,
+		999_999_999,
+		1_000_000_001,
+		1_766_188_800_123_456_789,
+		time.Date(2262, 4, 11, 0, 0, 0, 0, time.UTC).UnixNano() - 1_000_000_007,
+	} {
+		ctrl := sent + 5_000_000_003 // controller ahead by ~5s
+		recv := sent + 2_000_000_001 // 2s round trip on the worker clock
+		hb := &workerv1.WorkerHeartbeat{SendTime: pbtime.Timestamp(sent)}
+		// What the controller echoes is what it read off the heartbeat.
+		ack := ackFrame(hb.GetSendTime(), ctrl+int64(time.Minute), ctrl).GetHeartbeatAck()
+		wire, err := proto.Marshal(ack)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got workerv1.HeartbeatAck
+		if err := proto.Unmarshal(wire, &got); err != nil {
+			t.Fatal(err)
+		}
+		if pbtime.UnixNano(got.GetWorkerSendTime()) != sent || pbtime.UnixNano(got.GetControllerReceiveTime()) != ctrl {
+			t.Fatalf("sent %d: ack carries %d and %d", sent, pbtime.UnixNano(got.GetWorkerSendTime()), pbtime.UnixNano(got.GetControllerReceiveTime()))
+		}
+		var viaWire, direct clockEstimator
+		viaWire.observe(pbtime.UnixNano(got.GetWorkerSendTime()), pbtime.UnixNano(got.GetControllerReceiveTime()), recv)
+		direct.observe(sent, ctrl, recv)
+		wo, wr, _ := viaWire.best()
+		do, dr, _ := direct.best()
+		if wo != do || wr != dr {
+			t.Fatalf("sent %d: offset %d rtt %d through Timestamps, %d %d as int64", sent, wo, wr, do, dr)
+		}
 	}
 }

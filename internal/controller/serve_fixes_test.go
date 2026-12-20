@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/logging"
 )
@@ -31,13 +31,13 @@ func TestHostQueueNoBypassWhenBlockedTeamHasRunInProgress(t *testing.T) {
 	h := th.h
 	mustCreate(t, h, queueReq("b0", "b", 1))
 	mustCreate(t, h, queueReq("s1", "a", 1))
-	if res := mustCreate(t, h, queueReq("big", "b", 200)); res.GetRun().GetPhase() != string(PhaseQueued) {
+	if res := mustCreate(t, h, queueReq("big", "b", 200)); res.GetRun().GetPhase() != PhaseQueued.proto() {
 		t.Fatalf("big %+v", res.GetRun())
 	}
 	// Team c has no run in progress and s2 fits the free memory, but it
 	// was submitted after big.
 	res := mustCreate(t, h, queueReq("s2", "c", 1))
-	if res.GetRun().GetPhase() != string(PhaseQueued) {
+	if res.GetRun().GetPhase() != PhaseQueued.proto() {
 		t.Fatalf("s2 overtook big, which waits for global capacity: %+v", res.GetRun())
 	}
 	if s := runSummary(t, h, "big"); s.GetQueueReason() != reasonMemory {
@@ -53,7 +53,7 @@ func TestHostQueueNoBypassWhenBlockedTeamHasRunInProgress(t *testing.T) {
 	}
 	cancelAndWait(t, h, "s1")
 	waitAdmitted(t, h, "big")
-	if s := runSummary(t, h, "s2"); s.GetPhase() != string(PhaseQueued) {
+	if s := runSummary(t, h, "s2"); s.GetPhase() != PhaseQueued.proto() {
 		t.Fatalf("s2 %+v", s)
 	}
 }
@@ -108,7 +108,7 @@ func TestHostEvidenceIDDoesNotRaceActivation(t *testing.T) {
 	h := th.h
 	mustCreate(t, h, queueReq("r0", "a", 1))
 	type answer struct {
-		res *workerv0.CreateRunResponse
+		res *workerv1.CreateRunResponse
 		err error
 	}
 	got := make(chan answer, 1)
@@ -137,12 +137,12 @@ func TestHostStrictCancelledInQueueMayBeResubmitted(t *testing.T) {
 	th := newTestHost(t, func(o *HostOptions) { o.MaxRuns = 1; o.MaxQueued = 2 })
 	h := th.h
 	mustCreate(t, h, queueReq("blocker", "a", 1))
-	strict := func() *workerv0.CreateRunRequest {
+	strict := func() *workerv1.CreateRunRequest {
 		r := queueReq("alpha", "a", 1)
 		r.ExecutionId = "xqueuedonce"
 		return r
 	}
-	if res := mustCreate(t, h, strict()); res.GetRun().GetPhase() != string(PhaseQueued) {
+	if res := mustCreate(t, h, strict()); res.GetRun().GetPhase() != PhaseQueued.proto() {
 		t.Fatalf("not queued: %+v", res.GetRun())
 	}
 	cancelAndWait(t, h, "xqueuedonce")
@@ -150,7 +150,7 @@ func TestHostStrictCancelledInQueueMayBeResubmitted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resubmitting an execution that ended in the queue: %v", err)
 	}
-	if res.GetRun().GetPhase() != string(PhaseQueued) {
+	if res.GetRun().GetPhase() != PhaseQueued.proto() {
 		t.Fatalf("resubmitted %+v", res.GetRun())
 	}
 	// Admitted this time: it claims the execution, which then never runs
@@ -173,8 +173,8 @@ func TestHostForgedTokenAnswerDoesNotRevealActiveRuns(t *testing.T) {
 	wc, closeIdle := newWorkerClient(th.addr, nil, nil)
 	defer closeIdle()
 	reg := func(tok, run string) error {
-		_, err := wc.Register(withHeader(t.Context(), http.Header{"Authorization": {"Bearer " + tok}}), &workerv0.RegisterRequest{
-			RunId: run, WorkerInstanceId: "w1", PlanContentDigest: sum[:], AcceptsStartBinding: true,
+		_, err := wc.RegisterWorker(withHeader(t.Context(), http.Header{"Authorization": {"Bearer " + tok}}), &workerv1.RegisterWorkerRequest{
+			RunId: run, WorkerInstanceId: "w1", PlanContentDigest: sum[:],
 		})
 		return err
 	}

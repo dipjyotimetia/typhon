@@ -4,7 +4,7 @@ import (
 	"encoding/base64"
 	"testing"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 )
 
 // A record produced with value_b64 (binary) comes back intact from a
@@ -16,7 +16,7 @@ func TestConsumeBinaryValue(t *testing.T) {
 	out := produce(t, c, "produce", map[string]string{
 		"topic": "bin", "key": "k", "value_b64": base64.StdEncoding.EncodeToString(raw),
 	})
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("produce %s", out.GetStatus())
 	}
 	ev := subscribeOne(t, c, "bin", "g")
@@ -33,7 +33,7 @@ func TestConsumeBinaryValue(t *testing.T) {
 func TestConsumeTextValueUnchanged(t *testing.T) {
 	c := startServer(t)
 	out := produce(t, c, "produce", map[string]string{"topic": "txt", "key": "k", "value": "héllo"})
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("produce %s", out.GetStatus())
 	}
 	ev := subscribeOne(t, c, "txt", "g")

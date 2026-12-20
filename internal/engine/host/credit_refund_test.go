@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/host"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 	sdk "github.com/dipjyotimetia/typhon/pkg/adaptersdk"
@@ -23,20 +23,20 @@ type stuckHandler struct {
 	in, max atomic.Int32
 }
 
-func (h *stuckHandler) Describe(context.Context) (*adapterv0.AdapterDescriptor, error) {
-	return &adapterv0.AdapterDescriptor{Name: "stuck", ContractVersion: "0.1.0",
-		Kinds: []*adapterv0.OperationKind{{Name: "slow", InteractionShape: "Call"}, {Name: "fast", InteractionShape: "Call"}}}, nil
+func (h *stuckHandler) Describe(context.Context) (*adapterv1.AdapterDescriptor, error) {
+	return &adapterv1.AdapterDescriptor{Name: "stuck", ContractVersion: "1.0.0",
+		Kinds: []*adapterv1.OperationKind{{Name: "slow", InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_CALL}, {Name: "fast", InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_CALL}}}, nil
 }
-func (h *stuckHandler) Validate(context.Context, *adapterv0.ValidateRequest) (*adapterv0.ValidateResponse, error) {
-	return &adapterv0.ValidateResponse{Ok: true}, nil
+func (h *stuckHandler) Validate(context.Context, *adapterv1.ValidateRequest) (*adapterv1.ValidateResponse, error) {
+	return &adapterv1.ValidateResponse{}, nil
 }
-func (h *stuckHandler) Prepare(context.Context, *adapterv0.PrepareRequest) (*adapterv0.PrepareResponse, error) {
-	return &adapterv0.PrepareResponse{Ready: true}, nil
+func (h *stuckHandler) Prepare(context.Context, *adapterv1.PrepareRequest) (*adapterv1.PrepareResponse, error) {
+	return &adapterv1.PrepareResponse{}, nil
 }
-func (h *stuckHandler) Shutdown(context.Context, *adapterv0.ShutdownRequest) (*adapterv0.ShutdownResponse, error) {
-	return &adapterv0.ShutdownResponse{}, nil
+func (h *stuckHandler) Shutdown(context.Context, *adapterv1.ShutdownRequest) (*adapterv1.ShutdownResponse, error) {
+	return &adapterv1.ShutdownResponse{}, nil
 }
-func (h *stuckHandler) Execute(_ context.Context, op *adapterv0.Operation) (*adapterv0.Outcome, error) {
+func (h *stuckHandler) Execute(_ context.Context, op *adapterv1.Operation) (*adapterv1.Outcome, error) {
 	n := h.in.Add(1)
 	defer h.in.Add(-1)
 	for {
@@ -49,7 +49,7 @@ func (h *stuckHandler) Execute(_ context.Context, op *adapterv0.Operation) (*ada
 		h.started <- struct{}{}
 		<-h.release
 	}
-	return &adapterv0.Outcome{Status: adapterv0.Status_OK}, nil
+	return &adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK}, nil
 }
 
 // The host returns one credit for every outcome it receives, but an
@@ -108,7 +108,7 @@ func TestCancelledQueuedOpDoesNotInflateSidecarWindow(t *testing.T) {
 	bctx, bcancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	out, _ := p.Execute(bctx, port.ExecuteRequest{OpID: 2, Kind: "fast"})
 	bcancel()
-	if out.GetStatus() == adapterv0.Status_OK {
+	if out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("B ran although the window was full")
 	}
 

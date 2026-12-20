@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/coder/websocket"
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 )
 
 // A server that closes with a reason naming a resource limit is the target
@@ -34,12 +34,12 @@ func TestCloseReasonAboutResourcesIsTargetError(t *testing.T) {
 			t.Fatal(err)
 		}
 		payload, _ := json.Marshal(map[string]string{"url": srv.URL, "message": "ping"})
-		out, err := a.Execute(context.Background(), "s", &adapterv0.Operation{OpId: 1, Kind: "websocket", Payload: payload})
+		out, err := a.Execute(context.Background(), "s", &adapterv1.Operation{OpId: 1, Kind: "websocket", Payload: payload})
 		srv.Close()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out.GetStatus() == adapterv0.Status_OK || out.GetStatus() == adapterv0.Status_GENERATOR_FAULT {
+		if out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK || out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT {
 			t.Fatalf("%q: status %s (%s), want a target error", reason, out.GetStatus(), out.GetErrorMessage())
 		}
 	}
@@ -48,11 +48,11 @@ func TestCloseReasonAboutResourcesIsTargetError(t *testing.T) {
 func TestClassifyGeneratorFaultNeedsErrno(t *testing.T) {
 	ctx := context.Background()
 	closeErr := websocket.CloseError{Code: websocket.StatusInternalError, Reason: "too many open files"}
-	if st, _, _ := classify(ctx, closeErr); st == adapterv0.Status_GENERATOR_FAULT {
+	if st, _, _ := classify(ctx, closeErr); st == adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT {
 		t.Fatal("close reason classified as generator fault")
 	}
 	local := &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("socket", syscall.EMFILE)}
-	if st, _, _ := classify(ctx, local); st != adapterv0.Status_GENERATOR_FAULT {
+	if st, _, _ := classify(ctx, local); st != adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT {
 		t.Fatalf("local errno: %s", st)
 	}
 }

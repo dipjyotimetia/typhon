@@ -10,7 +10,7 @@ import (
 	"io"
 	"math"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 )
 
 // HDR V2 cookies (HdrHistogram's wire format): the outer compressed cookie
@@ -272,13 +272,13 @@ func (a *Accumulator) Encode() ([]byte, error) {
 	return out, nil
 }
 
-// Proto encodes the merged histogram as evidence.v0.Histogram.
-func (a *Accumulator) Proto(seriesKey string) (*evidencev0.Histogram, error) {
+// Proto encodes the merged histogram as evidence.v1.Histogram.
+func (a *Accumulator) Proto(seriesKey string) (*evidencev1.Histogram, error) {
 	b, err := a.Encode()
 	if err != nil {
 		return nil, err
 	}
-	return &evidencev0.Histogram{Config: DefaultConfig(), HdrCompressed: b, SeriesKey: seriesKey}, nil
+	return &evidencev1.Histogram{Config: DefaultConfig(), HdrCompressed: b, SeriesKey: seriesKey}, nil
 }
 
 // zigZagDecode reads one zig-zag LEB128 value of at most nine bytes, the

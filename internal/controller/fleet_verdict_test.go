@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 )
@@ -117,7 +117,7 @@ func TestFleetGeneratorResourceFaults(t *testing.T) {
 // an objective failure, as a standalone run reports them.
 func TestFleetJourneyFailIsNotObjectiveFail(t *testing.T) {
 	b := healthyWorker(t, 10, time.Microsecond)
-	b.journeys = &evidencev0.JourneyOutcomes{JourneysStarted: 10, JourneysFailed: 1}
+	b.journeys = &evidencev1.JourneyOutcomes{JourneysStarted: 10, JourneysFailed: 1}
 	run, err := mergeFleet(fleetInput(b))
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +129,7 @@ func TestFleetJourneyFailIsNotObjectiveFail(t *testing.T) {
 
 // A fleet whose plan intends load but that offered none is invalid.
 func TestFleetNoLoadOffered(t *testing.T) {
-	plan := &planv0.Plan{Header: &planv0.Header{Name: "demo"}, Scenarios: []*planv0.Scenario{{WorkloadModel: "constant:10/s"}}}
+	plan := &planv1.Plan{Header: &planv1.Header{Name: "demo"}, Scenarios: []*planv1.Scenario{{WorkloadModel: "constant:10/s"}}}
 	empty := storedEvidence{counters: map[string]uint64{}}
 	in := fleetInput(empty, empty)
 	in.plan = plan
@@ -152,7 +152,7 @@ func TestFleetNoLoadOffered(t *testing.T) {
 	}
 }
 
-func hasPassed(recs []evidencev0.ValidityRecord, sig string) bool {
+func hasPassed(recs []evidencev1.ValidityRecord, sig string) bool {
 	for i := range recs {
 		if r := &recs[i]; r.Signal == sig && r.Passed {
 			return true

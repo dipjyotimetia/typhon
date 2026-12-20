@@ -91,7 +91,7 @@ type pendingEvent struct {
 
 // eventLocked queues a lifecycle event while mu is held; unlock logs it
 // once mu is released. A log sink may block (a full pipe, a slow
-// collector), and heartbeats, Register and status all wait on mu.
+// collector), and heartbeats, RegisterWorker and status all wait on mu.
 func (m *Manager) eventLocked(level slog.Level, event, msg string, attrs ...slog.Attr) {
 	m.pending = append(m.pending, pendingEvent{level: level, event: event, msg: msg, attrs: attrs})
 }

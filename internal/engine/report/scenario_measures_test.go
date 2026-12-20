@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 // One step measured twice (latency_nano, which the compiler gives every op
@@ -13,9 +13,9 @@ import (
 // show the step's 100 requests and 4 errors, not 200 and 8.
 func TestScenarioRequestsDoubleCountedWithSecondMeasure(t *testing.T) {
 	ev := &Evidence{
-		Plan: &planv0.Plan{Metrics: []*planv0.MetricDef{
-			{Scenario: "browse", Step: "home", Measure: "latency_nano"},
-			{Scenario: "browse", Step: "home", Measure: "ttfb_nano"},
+		Plan: &planv1.Plan{Metrics: []*planv1.MetricDef{
+			{Scenario: "browse", Step: "home", Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY},
+			{Scenario: "browse", Step: "home", Measure: planv1.Measure_MEASURE_TIME_TO_FIRST_BYTE},
 		}},
 		Counters: map[string]uint64{
 			"ops.total": 100, "ops.failed": 4,

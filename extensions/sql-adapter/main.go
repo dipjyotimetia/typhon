@@ -2,7 +2,7 @@
 // Spanner (GoogleSQL and PostgreSQL dialects), PostgreSQL and everything that
 // speaks its protocol (Cloud SQL, AlloyDB, Aurora, Azure Database,
 // CockroachDB, YugabyteDB), and MySQL (Cloud SQL, Aurora, Azure, PlanetScale,
-// TiDB). It serves pkg/sqladapter over the adapter.v0 contract.
+// TiDB). It serves pkg/sqladapter over the typhon.adapter.v1 contract.
 //
 // It is a module of its own so the drivers' dependencies stay out of
 // typhon. To add a database, import its database/sql driver below and

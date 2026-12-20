@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 )
 
 func TestDescriptor(t *testing.T) {
 	d := New().Descriptor()
-	if d.GetName() != "http" || d.GetContractVersion() != "0.1.0" {
+	if d.GetName() != "http" || d.GetContractVersion() != "1.0.0" {
 		t.Fatalf("descriptor %+v", d)
 	}
 	want := []string{"get", "post", "put", "patch", "delete", "request"}
@@ -27,7 +27,7 @@ func TestDescriptor(t *testing.T) {
 		t.Fatalf("kinds = %d", len(d.GetKinds()))
 	}
 	for i, k := range d.GetKinds() {
-		if k.GetName() != want[i] || k.GetInteractionShape() != "Call" || !strings.Contains(k.GetJsonSchema(), `"url"`) {
+		if k.GetName() != want[i] || k.GetInteractionShape() != adapterv1.InteractionShape_INTERACTION_SHAPE_CALL || !strings.Contains(k.GetJsonSchema(), `"url"`) {
 			t.Fatalf("kind %+v", k)
 		}
 	}
@@ -71,7 +71,7 @@ func TestKindsPhasesAndSynthetic(t *testing.T) {
 			payload["method"] = tc.payloadMethod
 		}
 		out := mustExec(t, a, "", tc.kind, payload)
-		if out.GetStatus() != adapterv0.Status_OK {
+		if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 			t.Fatalf("%s status %s (%s)", tc.kind, out.GetStatus(), out.GetErrorMessage())
 		}
 		cap := decode(t, out)
@@ -98,7 +98,7 @@ func TestKindsPhasesAndSynthetic(t *testing.T) {
 
 	// A 4xx/5xx is an error by default, with the status kept for captures.
 	out := mustExec(t, a, "", "get", map[string]any{"url": srv.URL + "/missing"})
-	if out.GetStatus() != adapterv0.Status_ERROR || out.GetErrorClass() != "http_status" || out.GetNativeCode() != 404 {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR || out.GetErrorClass() != "http_status" || out.GetNativeCode() != 404 {
 		t.Fatalf("404: status %s class %q code %d", out.GetStatus(), out.GetErrorClass(), out.GetNativeCode())
 	}
 	if decode(t, out).Status != 404 {
@@ -107,12 +107,12 @@ func TestKindsPhasesAndSynthetic(t *testing.T) {
 	// expect_status makes a listed code or class a success.
 	for _, exp := range [][]string{{"404"}, {"2xx", "4xx"}} {
 		out = mustExec(t, a, "", "get", map[string]any{"url": srv.URL + "/missing", "expect_status": exp})
-		if out.GetStatus() != adapterv0.Status_OK {
+		if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 			t.Fatalf("expect %v: status %s", exp, out.GetStatus())
 		}
 	}
 	out = mustExec(t, a, "", "get", map[string]any{"url": srv.URL + "/", "expect_status": []string{"201"}})
-	if out.GetStatus() != adapterv0.Status_ERROR {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR {
 		t.Fatalf("200 with expect 201: status %s", out.GetStatus())
 	}
 }
@@ -132,7 +132,7 @@ func TestSyntheticDisabled(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := mustExec(t, a, "", "get", map[string]any{"url": srv.URL})
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatal(out.GetStatus())
 	}
 	if got != "" {
@@ -166,7 +166,7 @@ func TestCookieIsolation(t *testing.T) {
 	if err := a.OpenSession(ctx, "s2", nil); err != nil {
 		t.Fatal(err)
 	}
-	if out := mustExec(t, a, "s1", "get", map[string]any{"url": srv.URL + "/set"}); out.GetStatus() != adapterv0.Status_OK {
+	if out := mustExec(t, a, "s1", "get", map[string]any{"url": srv.URL + "/set"}); out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatal(out.GetStatus())
 	}
 	if body := decode(t, mustExec(t, a, "s1", "get", map[string]any{"url": srv.URL + "/echo"})).Body; body != "abc" {
@@ -196,7 +196,7 @@ func TestRedirects(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := mustExec(t, a, "", "get", map[string]any{"url": okSrv.URL + "/start"})
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("allowlisted redirect status %s (%s)", out.GetStatus(), out.GetErrorMessage())
 	}
 	if decode(t, out).Body != "landed" {
@@ -204,7 +204,7 @@ func TestRedirects(t *testing.T) {
 	}
 
 	out = mustExec(t, a, "", "get", map[string]any{"url": badSrv.URL})
-	if out.GetStatus() != adapterv0.Status_REJECTED {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 		t.Fatalf("blocked redirect status %s (%s)", out.GetStatus(), out.GetErrorMessage())
 	}
 }
@@ -215,7 +215,7 @@ func TestFileURLRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := mustExec(t, a, "", "get", map[string]any{"url": "file:///etc/passwd"})
-	if out.GetStatus() != adapterv0.Status_REJECTED {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 		t.Fatalf("status %s (%s)", out.GetStatus(), out.GetErrorMessage())
 	}
 }
@@ -227,7 +227,7 @@ func TestMetadataIP(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := mustExec(t, a, "", "get", map[string]any{"url": meta})
-	if out.GetStatus() != adapterv0.Status_REJECTED {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 		t.Fatalf("listed metadata without lab: %s (%s)", out.GetStatus(), out.GetErrorMessage())
 	}
 
@@ -238,14 +238,14 @@ func TestMetadataIP(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	raw, _ := json.Marshal(map[string]any{"url": meta})
-	done := make(chan *adapterv0.Outcome, 1)
+	done := make(chan *adapterv1.Outcome, 1)
 	go func() {
-		out, _ := lab.Execute(ctx, "", &adapterv0.Operation{OpId: 1, Kind: "get", Payload: raw})
+		out, _ := lab.Execute(ctx, "", &adapterv1.Operation{OpId: 1, Kind: "get", Payload: raw})
 		done <- out
 	}()
 	select {
 	case out := <-done:
-		if out.GetStatus() == adapterv0.Status_REJECTED {
+		if out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 			t.Fatalf("lab allowlist rejected metadata: %s", out.GetErrorMessage())
 		}
 	case <-time.After(3 * time.Second):
@@ -267,7 +267,7 @@ func TestBodyLimit(t *testing.T) {
 	}
 	// A body over max_body is a capture limit, not a failure (H10).
 	out := mustExec(t, a, "", "get", map[string]any{"url": srv.URL})
-	if out.GetStatus() != adapterv0.Status_OK || out.GetNativeCode() != 200 {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK || out.GetNativeCode() != 200 {
 		t.Fatalf("status %s class %s code %d", out.GetStatus(), out.GetErrorClass(), out.GetNativeCode())
 	}
 }
@@ -275,18 +275,18 @@ func TestBodyLimit(t *testing.T) {
 func TestGeneratorFaultClass(t *testing.T) {
 	emfile := &url.Error{Op: "Get", URL: "http://x", Err: &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("socket", syscall.EMFILE)}}
 	st, class, _ := classify(context.Background(), emfile)
-	if st != adapterv0.Status_GENERATOR_FAULT || class != "generator_fault" {
+	if st != adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT || class != "generator_fault" {
 		t.Fatalf("%s %s", st, class)
 	}
 	noaddr := &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.EADDRNOTAVAIL)}
 	st, class, _ = classify(context.Background(), noaddr)
-	if st != adapterv0.Status_GENERATOR_FAULT || class != "generator_fault" {
+	if st != adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT || class != "generator_fault" {
 		t.Fatalf("%s %s", st, class)
 	}
 	// Text without an errno of ours (a proxy's message, say) is the
 	// target's failure.
 	st, _, _ = classify(context.Background(), errors.New("dial tcp: socket: too many open files"))
-	if st == adapterv0.Status_GENERATOR_FAULT {
+	if st == adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT {
 		t.Fatal("text alone classified as generator fault")
 	}
 }
@@ -303,13 +303,13 @@ func TestRawURLPayload(t *testing.T) {
 	if err := a.Prepare(context.Background(), nil, map[string]string{"allow_hosts": "127.0.0.1"}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := a.Execute(context.Background(), "s", &adapterv0.Operation{
+	out, err := a.Execute(context.Background(), "s", &adapterv1.Operation{
 		OpId: 1, Kind: "get", Payload: []byte(srv.URL + "/raw"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("status %s %s", out.GetStatus(), out.GetErrorMessage())
 	}
 	body := decode(t, out)
@@ -334,20 +334,20 @@ type capBody struct {
 	Body    string            `json:"body"`
 }
 
-func mustExec(t *testing.T, a *Adapter, session, kind string, payload map[string]any) *adapterv0.Outcome {
+func mustExec(t *testing.T, a *Adapter, session, kind string, payload map[string]any) *adapterv1.Outcome {
 	t.Helper()
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := a.Execute(context.Background(), session, &adapterv0.Operation{OpId: 1, Kind: kind, Payload: raw})
+	out, err := a.Execute(context.Background(), session, &adapterv1.Operation{OpId: 1, Kind: kind, Payload: raw})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return out
 }
 
-func decode(t *testing.T, out *adapterv0.Outcome) capBody {
+func decode(t *testing.T, out *adapterv1.Outcome) capBody {
 	t.Helper()
 	var c capBody
 	if err := json.Unmarshal(out.GetCapturesJson(), &c); err != nil {

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -37,15 +37,35 @@ func uploadFleet(t *testing.T, shared string) (*Manager, uint64) {
 	return m, reg.GetFencingToken()
 }
 
-func chunksOf(body []byte, size int, fence uint64) []*workerv0.UploadEvidenceChunk {
-	var out []*workerv0.UploadEvidenceChunk
+func chunksOf(body []byte, size int, fence uint64) []*workerv1.UploadEvidenceRequest {
+	return chunkUpload(&testUpload{RunId: "demo", WorkerId: "w", FencingToken: fence, Bundle: body}, size)
+}
+
+// testUpload is a whole bundle a test uploads, and the run, worker and
+// fencing token it is sent under.
+type testUpload struct {
+	RunId        string
+	WorkerId     string
+	FencingToken uint64
+	Bundle       []byte
+}
+
+// chunkUpload splits u into UploadEvidence messages of at most size bytes
+// of data, as the worker sends them. An empty bundle is one message that
+// declares size 0.
+func chunkUpload(u *testUpload, size int) []*workerv1.UploadEvidenceRequest {
+	body := u.Bundle
 	whole := sha256.Sum256(body)
+	if len(body) == 0 {
+		return []*workerv1.UploadEvidenceRequest{{RunId: u.RunId, WorkerId: u.WorkerId, FencingToken: u.FencingToken, BundleSha256: whole[:]}}
+	}
+	var out []*workerv1.UploadEvidenceRequest
 	for off := 0; off < len(body); off += size {
 		end := min(off+size, len(body))
 		sum := sha256.Sum256(body[off:end])
-		c := &workerv0.UploadEvidenceChunk{Offset: uint64(off), Data: body[off:end], DataSha256: sum[:]}
+		c := &workerv1.UploadEvidenceRequest{Offset: uint64(off), Data: body[off:end], DataSha256: sum[:]}
 		if off == 0 {
-			c.RunId, c.WorkerId, c.FencingToken, c.TotalSize = "demo", "w", fence, uint64(len(body))
+			c.RunId, c.WorkerId, c.FencingToken, c.TotalSize = u.RunId, u.WorkerId, u.FencingToken, uint64(len(body))
 		}
 		if end == len(body) {
 			c.BundleSha256 = whole[:]
@@ -55,9 +75,32 @@ func chunksOf(body []byte, size int, fence uint64) []*workerv0.UploadEvidenceChu
 	return out
 }
 
-func feed(chunks []*workerv0.UploadEvidenceChunk) func() (*workerv0.UploadEvidenceChunk, error) {
+// uploadBundle uploads u to m in chunks through UploadEvidence and
+// returns the receipt.
+func uploadBundle(ctx context.Context, m *Manager, u *testUpload) (*workerv1.EvidenceReceipt, error) {
+	res, err := m.uploadEvidence(ctx, feed(chunkUpload(u, uploadChunkBytes)))
+	return res.GetReceipt(), err
+}
+
+// uploadBundleClient uploads u in chunks through a WorkerControlService
+// gRPC client and returns the receipt.
+func uploadBundleClient(ctx context.Context, client workerv1.WorkerControlServiceClient, u *testUpload) (*workerv1.EvidenceReceipt, error) {
+	st, err := client.UploadEvidence(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range chunkUpload(u, uploadChunkBytes) {
+		if err := st.Send(c); err != nil {
+			break
+		}
+	}
+	res, err := st.CloseAndRecv()
+	return res.GetReceipt(), err
+}
+
+func feed(chunks []*workerv1.UploadEvidenceRequest) func() (*workerv1.UploadEvidenceRequest, error) {
 	i := 0
-	return func() (*workerv0.UploadEvidenceChunk, error) {
+	return func() (*workerv1.UploadEvidenceRequest, error) {
 		if i >= len(chunks) {
 			return nil, io.EOF
 		}
@@ -67,32 +110,32 @@ func feed(chunks []*workerv0.UploadEvidenceChunk) func() (*workerv0.UploadEviden
 }
 
 // A chunked upload is checked chunk by chunk and as a whole, then stored
-// exactly like a unary one.
+// for the worker's slot.
 func TestUploadStreamChecksChunks(t *testing.T) {
 	ctx := incomingAuth(IssueToken(testSecret, RoleWorker, "w"))
 	body := minimalBundle(t)
-	for name, mutate := range map[string]func([]*workerv0.UploadEvidenceChunk) []*workerv0.UploadEvidenceChunk{
-		"bad chunk sum": func(c []*workerv0.UploadEvidenceChunk) []*workerv0.UploadEvidenceChunk {
+	for name, mutate := range map[string]func([]*workerv1.UploadEvidenceRequest) []*workerv1.UploadEvidenceRequest{
+		"bad chunk sum": func(c []*workerv1.UploadEvidenceRequest) []*workerv1.UploadEvidenceRequest {
 			c[1].DataSha256 = make([]byte, 32)
 			return c
 		},
-		"bad bundle sum": func(c []*workerv0.UploadEvidenceChunk) []*workerv0.UploadEvidenceChunk {
+		"bad bundle sum": func(c []*workerv1.UploadEvidenceRequest) []*workerv1.UploadEvidenceRequest {
 			c[len(c)-1].BundleSha256 = make([]byte, 32)
 			return c
 		},
-		"out of order": func(c []*workerv0.UploadEvidenceChunk) []*workerv0.UploadEvidenceChunk {
+		"out of order": func(c []*workerv1.UploadEvidenceRequest) []*workerv1.UploadEvidenceRequest {
 			c[1], c[2] = c[2], c[1]
 			return c
 		},
-		"truncated": func(c []*workerv0.UploadEvidenceChunk) []*workerv0.UploadEvidenceChunk { return c[:len(c)-1] },
-		"too large": func(c []*workerv0.UploadEvidenceChunk) []*workerv0.UploadEvidenceChunk {
+		"truncated": func(c []*workerv1.UploadEvidenceRequest) []*workerv1.UploadEvidenceRequest { return c[:len(c)-1] },
+		"too large": func(c []*workerv1.UploadEvidenceRequest) []*workerv1.UploadEvidenceRequest {
 			c[0].TotalSize = 1 << 40
 			return c
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, fence := uploadFleet(t, "")
-			if _, err := m.uploadEvidenceStream(ctx, feed(mutate(chunksOf(body, 100, fence)))); err == nil {
+			if _, err := m.uploadEvidence(ctx, feed(mutate(chunksOf(body, 100, fence)))); err == nil {
 				t.Fatal("accepted")
 			}
 			if m.Progress(time.Now()).Uploaded != 0 {
@@ -101,16 +144,16 @@ func TestUploadStreamChecksChunks(t *testing.T) {
 		})
 	}
 	m, fence := uploadFleet(t, "")
-	res, err := m.uploadEvidenceStream(ctx, feed(chunksOf(body, 100, fence)))
-	if err != nil || !res.GetAccepted() {
+	res, err := m.uploadEvidence(ctx, feed(chunksOf(body, 100, fence)))
+	if err != nil || !res.GetReceipt().GetAccepted() {
 		t.Fatalf("good stream: %+v %v", res, err)
 	}
-	if sum := sha256.Sum256(body); !bytes.Equal(res.GetStoredManifestDigest(), sum[:]) || m.Progress(time.Now()).Uploaded != 1 {
-		t.Fatalf("stored %x", res.GetStoredManifestDigest())
+	if sum := sha256.Sum256(body); !bytes.Equal(res.GetReceipt().GetStoredBundleSha256(), sum[:]) || m.Progress(time.Now()).Uploaded != 1 {
+		t.Fatalf("stored %x", res.GetReceipt().GetStoredBundleSha256())
 	}
 }
 
-// file:// uploads: only inside the shared directory, regular files, with a
+// ImportEvidence: only inside the shared directory, regular files, with a
 // matching digest.
 func TestUploadBundleURI(t *testing.T) {
 	ctx := incomingAuth(IssueToken(testSecret, RoleWorker, "w"))
@@ -129,9 +172,8 @@ func TestUploadBundleURI(t *testing.T) {
 		t.Fatal(err)
 	}
 	uri := func(p string) string { return (&url.URL{Scheme: "file", Path: p}).String() }
-	req := func(u string, digest []byte, fence uint64) *workerv0.UploadEvidenceRequest {
-		return &workerv0.UploadEvidenceRequest{RunId: "demo", WorkerId: "w", FencingToken: fence, BundleSha256: digest,
-			Payload: &workerv0.UploadEvidenceRequest_BundleUri{BundleUri: u}}
+	req := func(u string, digest []byte, fence uint64) *workerv1.ImportEvidenceRequest {
+		return &workerv1.ImportEvidenceRequest{RunId: "demo", WorkerId: "w", FencingToken: fence, BundleSha256: digest, BundleUri: u}
 	}
 	for name, c := range map[string]struct {
 		uri    string
@@ -147,19 +189,19 @@ func TestUploadBundleURI(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, fence := uploadFleet(t, shared)
-			if _, err := m.UploadEvidence(ctx, req(c.uri, c.digest, fence)); status.Code(err) != c.code {
+			if _, err := m.ImportEvidence(ctx, req(c.uri, c.digest, fence)); status.Code(err) != c.code {
 				t.Fatalf("code %v, want %v", status.Code(err), c.code)
 			}
 		})
 	}
 	m, fence := uploadFleet(t, shared)
-	res, err := m.UploadEvidence(ctx, req(uri(inside), sum[:], fence))
-	if err != nil || !res.GetAccepted() || m.Progress(time.Now()).Uploaded != 1 {
+	res, err := m.ImportEvidence(ctx, req(uri(inside), sum[:], fence))
+	if err != nil || !res.GetReceipt().GetAccepted() || m.Progress(time.Now()).Uploaded != 1 {
 		t.Fatalf("good uri: %+v %v", res, err)
 	}
 	// Without a shared directory URI uploads are refused as before.
 	m, fence = uploadFleet(t, "")
-	if res, err := m.UploadEvidence(ctx, req(uri(inside), sum[:], fence)); err != nil || res.GetAccepted() {
+	if res, err := m.ImportEvidence(ctx, req(uri(inside), sum[:], fence)); err != nil || res.GetReceipt().GetAccepted() {
 		t.Fatalf("uri without a shared dir: %+v %v", res, err)
 	}
 }
@@ -222,16 +264,16 @@ func TestUploadStreamGoesToDisk(t *testing.T) {
 	m, fence := uploadFleet(t, "")
 	bad := chunksOf(body, 100, fence)
 	bad[2].DataSha256 = make([]byte, 32)
-	if _, err := m.uploadEvidenceStream(ctx, feed(bad)); err == nil {
+	if _, err := m.uploadEvidence(ctx, feed(bad)); err == nil {
 		t.Fatal("bad chunk accepted")
 	}
 	leftovers(t, m)
-	if res, err := m.uploadEvidenceStream(ctx, feed(chunksOf(body, 100, fence+99))); err == nil && res.GetAccepted() {
+	if res, err := m.uploadEvidence(ctx, feed(chunksOf(body, 100, fence+99))); err == nil && res.GetReceipt().GetAccepted() {
 		t.Fatal("stale fence accepted")
 	}
 	leftovers(t, m)
-	res, err := m.uploadEvidenceStream(ctx, feed(chunksOf(body, 100, fence)))
-	if err != nil || !res.GetAccepted() {
+	res, err := m.uploadEvidence(ctx, feed(chunksOf(body, 100, fence)))
+	if err != nil || !res.GetReceipt().GetAccepted() {
 		t.Fatalf("good stream: %+v %v", res, err)
 	}
 	stored, err := os.ReadFile(m.bundlePath(m.evidenceID, "w"))
@@ -262,9 +304,9 @@ func TestStrictUploadStreamChecksLeaseFirst(t *testing.T) {
 			chunks[0].RunId, chunks[0].WorkerId = "xstream", c.worker
 			calls := 0
 			next := feed(chunks)
-			recv := func() (*workerv0.UploadEvidenceChunk, error) { calls++; return next() }
-			res, err := r.m.uploadEvidenceStream(incomingAuth(IssueToken(testSecret, RoleWorker, c.worker)), recv)
-			if err == nil && res.GetAccepted() {
+			recv := func() (*workerv1.UploadEvidenceRequest, error) { calls++; return next() }
+			res, err := r.m.uploadEvidence(incomingAuth(IssueToken(testSecret, RoleWorker, c.worker)), recv)
+			if err == nil && res.GetReceipt().GetAccepted() {
 				t.Fatal("accepted")
 			}
 			if calls != 1 {

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 )
 
@@ -22,10 +22,10 @@ func benchParts(tb testing.TB, workers, intervals, series int) []IntervalPart {
 	for w := range parts {
 		parts[w].Worker = fmt.Sprintf("w%03d", w)
 		for i := range intervals {
-			s := &evidencev0.IntervalSnapshot{
+			s := &evidencev1.IntervalSnapshot{
 				StartUnixNano: int64(i) * int64(time.Second),
 				EndUnixNano:   int64(i+1) * int64(time.Second),
-				Counters:      &evidencev0.Counters{Values: map[string]uint64{"ops.total": 500, "in_flight": 3}},
+				Counters:      &evidencev1.Counters{Values: map[string]uint64{"ops.total": 500, "in_flight": 3}},
 			}
 			for k := range series {
 				h := iev.NewLatencyHistogram()

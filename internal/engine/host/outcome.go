@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 )
 
@@ -14,12 +14,12 @@ import (
 // left to the caller's context.
 const unixDeadlineFloor int64 = 1_000_000_000_000_000_000
 
-func operationFrom(req port.ExecuteRequest) *adapterv0.Operation {
-	return &adapterv0.Operation{
+func operationFrom(req port.ExecuteRequest) *adapterv1.Operation {
+	return &adapterv1.Operation{
 		OpId:             req.OpID,
 		Kind:             req.Kind,
 		Payload:          req.Payload,
-		DeadlineMonoNano: req.DeadlineMono,
+		DeadlineUnixNano: req.DeadlineMono,
 		Captures:         req.Captures,
 		TraceContext:     req.Trace,
 	}
@@ -51,7 +51,7 @@ func applyDeadline(ctx context.Context, deadlineMono int64, grace time.Duration,
 	return context.WithTimeout(ctx, remain)
 }
 
-func outcomeFromCtx(ctx context.Context, req port.ExecuteRequest, clock port.Clock) *adapterv0.Outcome {
+func outcomeFromCtx(ctx context.Context, req port.ExecuteRequest, clock port.Clock) *adapterv1.Outcome {
 	return outcomeFromCtxAt(ctx, req, clock, 0)
 }
 
@@ -60,11 +60,11 @@ func outcomeFromCtx(ctx context.Context, req port.ExecuteRequest, clock port.Clo
 // never was (it ended while waiting for a credit or a stream), and the end
 // time is used. Keeping the real dispatch time makes a timeout show up as
 // service time, not as scheduler lag with a service time of zero.
-func outcomeFromCtxAt(ctx context.Context, req port.ExecuteRequest, clock port.Clock, dispatched int64) *adapterv0.Outcome {
-	st := adapterv0.Status_CANCELLED
+func outcomeFromCtxAt(ctx context.Context, req port.ExecuteRequest, clock port.Clock, dispatched int64) *adapterv1.Outcome {
+	st := adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED
 	class := "cancelled"
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		st = adapterv0.Status_TIMEOUT
+		st = adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT
 		class = "timeout"
 	}
 	msg := "context done"
@@ -75,34 +75,34 @@ func outcomeFromCtxAt(ctx context.Context, req port.ExecuteRequest, clock port.C
 	if dispatched <= 0 || dispatched > now {
 		dispatched = now
 	}
-	return &adapterv0.Outcome{
-		OpId:               req.OpID,
-		Status:             st,
-		ErrorClass:         class,
-		ErrorMessage:       msg,
-		DispatchedMonoNano: dispatched,
-		CompletedMonoNano:  now,
+	return &adapterv1.Outcome{
+		OpId:                 req.OpID,
+		Status:               st,
+		ErrorClass:           class,
+		ErrorMessage:         msg,
+		DispatchTimeUnixNano: dispatched,
+		CompleteTimeUnixNano: now,
 	}
 }
 
-func faultOutcome(req port.ExecuteRequest, msg string, clock port.Clock) *adapterv0.Outcome {
+func faultOutcome(req port.ExecuteRequest, msg string, clock port.Clock) *adapterv1.Outcome {
 	return faultOutcomeAt(req, msg, clock, 0)
 }
 
 // faultOutcomeAt is an adapter fault for an op dispatched at dispatched
 // (zero: never dispatched, use the fault time).
-func faultOutcomeAt(req port.ExecuteRequest, msg string, clock port.Clock, dispatched int64) *adapterv0.Outcome {
+func faultOutcomeAt(req port.ExecuteRequest, msg string, clock port.Clock, dispatched int64) *adapterv1.Outcome {
 	now := monoNow(clock)
 	if dispatched <= 0 || dispatched > now {
 		dispatched = now
 	}
-	return &adapterv0.Outcome{
-		OpId:               req.OpID,
-		Status:             adapterv0.Status_ADAPTER_FAULT,
-		ErrorClass:         "adapter_fault",
-		ErrorMessage:       msg,
-		DispatchedMonoNano: dispatched,
-		CompletedMonoNano:  now,
+	return &adapterv1.Outcome{
+		OpId:                 req.OpID,
+		Status:               adapterv1.OutcomeStatus_OUTCOME_STATUS_ADAPTER_FAULT,
+		ErrorClass:           "adapter_fault",
+		ErrorMessage:         msg,
+		DispatchTimeUnixNano: dispatched,
+		CompleteTimeUnixNano: now,
 	}
 }
 
@@ -120,11 +120,11 @@ func monoNow(clock port.Clock) int64 {
 // adapters that share the host clock (and their pool or queue waits) are left
 // alone. Otherwise every stamp is shifted by one delta that puts completion at
 // after, which keeps the adapter's measured durations intact.
-func rebase(out *adapterv0.Outcome, before, after int64) {
+func rebase(out *adapterv1.Outcome, before, after int64) {
 	if out == nil || before <= 0 || after < before {
 		return
 	}
-	d, c := out.GetDispatchedMonoNano(), out.GetCompletedMonoNano()
+	d, c := out.GetDispatchTimeUnixNano(), out.GetCompleteTimeUnixNano()
 	if d == 0 && c == 0 {
 		return
 	}
@@ -151,30 +151,39 @@ func rebase(out *adapterv0.Outcome, before, after int64) {
 		}
 		return v
 	}
-	out.DispatchedMonoNano = shift(out.GetDispatchedMonoNano())
-	out.FirstByteMonoNano = shift(out.GetFirstByteMonoNano())
-	out.CompletedMonoNano = shift(out.GetCompletedMonoNano())
+	out.DispatchTimeUnixNano = shift(out.GetDispatchTimeUnixNano())
+	out.FirstByteTimeUnixNano = shift(out.GetFirstByteTimeUnixNano())
+	out.CompleteTimeUnixNano = shift(out.GetCompleteTimeUnixNano())
 }
 
 // stamp fills a missing dispatch/complete bracket from clock and keeps
 // completed >= dispatched. Adapters that already set the fields are left
-// alone aside from that ordering clamp.
-func stamp(out *adapterv0.Outcome, opID uint64, clock port.Clock) *adapterv0.Outcome {
+// alone aside from that ordering clamp. An outcome with no status
+// (OUTCOME_STATUS_UNSPECIFIED) becomes an ADAPTER_FAULT of class
+// status_unspecified: a missing status must never count as a success.
+func stamp(out *adapterv1.Outcome, opID uint64, clock port.Clock) *adapterv1.Outcome {
 	if out == nil {
-		out = &adapterv0.Outcome{OpId: opID, Status: adapterv0.Status_OK}
+		out = &adapterv1.Outcome{OpId: opID, Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK}
 	}
 	if out.OpId == 0 {
 		out.OpId = opID
 	}
+	if out.Status == adapterv1.OutcomeStatus_OUTCOME_STATUS_UNSPECIFIED {
+		out.Status = adapterv1.OutcomeStatus_OUTCOME_STATUS_ADAPTER_FAULT
+		out.ErrorClass = port.StatusUnspecifiedClass
+		if out.ErrorMessage == "" {
+			out.ErrorMessage = "adapter returned an outcome with no status"
+		}
+	}
 	now := monoNow(clock)
-	if out.DispatchedMonoNano == 0 {
-		out.DispatchedMonoNano = now
+	if out.DispatchTimeUnixNano == 0 {
+		out.DispatchTimeUnixNano = now
 	}
-	if out.CompletedMonoNano == 0 {
-		out.CompletedMonoNano = monoNow(clock)
+	if out.CompleteTimeUnixNano == 0 {
+		out.CompleteTimeUnixNano = monoNow(clock)
 	}
-	if out.CompletedMonoNano < out.DispatchedMonoNano {
-		out.CompletedMonoNano = out.DispatchedMonoNano
+	if out.CompleteTimeUnixNano < out.DispatchTimeUnixNano {
+		out.CompleteTimeUnixNano = out.DispatchTimeUnixNano
 	}
 	return out
 }

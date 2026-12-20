@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/report"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
@@ -126,7 +126,7 @@ func historySeries(k string) bool {
 // appendHistory records a run in DIR/history.jsonl for `history list`:
 // each plan metric's p50/p95/p99, count, errors and rate, the plan name,
 // the verdict and when the run started.
-func appendHistory(dir string, plan *planv0.Plan, s run.Summary) error {
+func appendHistory(dir string, plan *planv1.Plan, s run.Summary) error {
 	digest, err := canonical.DigestHex(plan)
 	if err != nil {
 		digest = ""

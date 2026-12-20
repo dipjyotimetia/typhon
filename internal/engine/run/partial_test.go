@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
@@ -20,7 +20,7 @@ import (
 // has written its bundle they are gone.
 func TestRunStreamsIntervalsWhileRunning(t *testing.T) {
 	plan := compileYAML(t, phasePlan)
-	plan.GetHeader().HardEndUnixNano = int64(3 * time.Second)
+	plan.GetHeader().HardEndOffsetNano = int64(3 * time.Second)
 	out := filepath.Join(t.TempDir(), "evidence")
 	var seen atomic.Int64
 	sum, err := Execute(context.Background(), Config{
@@ -41,7 +41,7 @@ func TestRunStreamsIntervalsWhileRunning(t *testing.T) {
 				if err != nil {
 					continue
 				}
-				var snap evidencev0.IntervalSnapshot
+				var snap evidencev1.IntervalSnapshot
 				if proto.Unmarshal(b, &snap) == nil && snap.GetEndUnixNano() > snap.GetStartUnixNano() {
 					seen.Add(1)
 				}
@@ -86,7 +86,7 @@ func TestRunStreamsIntervalsWhileRunning(t *testing.T) {
 // memory and still writes them all.
 func TestPartialWriteFailureKeepsIntervalsInMemory(t *testing.T) {
 	plan := compileYAML(t, phasePlan)
-	plan.GetHeader().HardEndUnixNano = int64(2 * time.Second)
+	plan.GetHeader().HardEndOffsetNano = int64(2 * time.Second)
 	dir := t.TempDir()
 	out := filepath.Join(dir, "evidence")
 	// A file where the partial directory would go: every write fails.
@@ -128,7 +128,7 @@ func TestPartialWriterKeepsEarlierUnfinishedRun(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(PartialDir(out)+".prev", "intervals", "000.pb")); err != nil {
 		t.Fatalf("earlier partial not kept: %v", err)
 	}
-	p.add(&evidencev0.IntervalSnapshot{StartUnixNano: 1, EndUnixNano: 2})
+	p.add(&evidencev1.IntervalSnapshot{StartUnixNano: 1, EndUnixNano: 2})
 	if _, err := os.Stat(filepath.Join(PartialDir(out), "intervals", "000.pb")); err != nil {
 		t.Fatal(err)
 	}

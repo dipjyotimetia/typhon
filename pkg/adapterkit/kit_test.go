@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
 	"github.com/dipjyotimetia/typhon/examples/echo-adapter/go/echo"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/pkg/adapterkit"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -44,8 +44,8 @@ func TestEchoServer(t *testing.T) {
 	err = adapterkit.Run(ctx, conn, []adapterkit.Case{{
 		Kind:    "echo",
 		Payload: []byte("hi"),
-		Check: func(o *adapterv0.Outcome) error {
-			if o.GetStatus() != adapterv0.Status_OK {
+		Check: func(o *adapterv1.Outcome) error {
+			if o.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 				return errors.New("status " + o.GetStatus().String())
 			}
 			if len(o.GetCapturesJson()) == 0 {

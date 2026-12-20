@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 )
 
@@ -139,11 +139,11 @@ func TestFormatFindings(t *testing.T) {
 }
 
 func TestDigestHexPrefersHeaderDigest(t *testing.T) {
-	plan := &planv0.Plan{Header: &planv0.Header{ContentDigest: []byte{0xab, 0xcd}}}
+	plan := &planv1.Plan{Header: &planv1.Header{ContentDigest: []byte{0xab, 0xcd}}}
 	if got := digestHex(plan); got != "abcd" {
 		t.Fatalf("digestHex() = %q, want abcd", got)
 	}
-	empty := digestHex(&planv0.Plan{Header: &planv0.Header{}})
+	empty := digestHex(&planv1.Plan{Header: &planv1.Header{}})
 	if len(empty) != 64 {
 		t.Fatalf("digestHex() of a headerless digest = %q, want a sha256 hex", empty)
 	}

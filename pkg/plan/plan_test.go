@@ -4,15 +4,15 @@ import (
 	"bytes"
 	"testing"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 )
 
 func sample() *Builder {
 	return New("demo").
 		Scenario("constant:1/s", "Drop", 4).
-		Step(planv0.Opcode_OP, "get").
-		Step(planv0.Opcode_END, "").
+		Step(planv1.Opcode_OPCODE_OP, "get").
+		Step(planv1.Opcode_OPCODE_END, "").
 		Expr("1 < 2", "bool")
 }
 
@@ -21,13 +21,13 @@ func TestBuildDigest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Header.ContractVersion != "0.1.0" || p.Header.Name != "demo" || p.Header.Seed != 1 {
+	if p.Header.ContractVersion != "1.0.0" || p.Header.Name != "demo" || p.Header.Seed != 1 {
 		t.Fatalf("header %+v", p.Header)
 	}
-	if len(p.Scenarios) != 1 || p.Scenarios[0].EntryStep != 0 || p.Scenarios[0].InFlightCeiling != 4 {
+	if len(p.Scenarios) != 1 || p.Scenarios[0].EntryStepIndex != 0 || p.Scenarios[0].InFlightCeiling != 4 {
 		t.Fatalf("scenario %+v", p.Scenarios)
 	}
-	if len(p.Steps) != 2 || p.Steps[0].Kind != "get" || p.Steps[0].Opcode != planv0.Opcode_OP {
+	if len(p.Steps) != 2 || p.Steps[0].Kind != "get" || p.Steps[0].Opcode != planv1.Opcode_OPCODE_OP {
 		t.Fatalf("steps %+v", p.Steps)
 	}
 	if len(p.Expressions) != 1 || p.Expressions[0].Cel != "1 < 2" {
@@ -49,8 +49,8 @@ func TestBuildDigest(t *testing.T) {
 	}
 	changed, err := New("demo").
 		Scenario("constant:1/s", "Drop", 4).
-		Step(planv0.Opcode_OP, "post").
-		Step(planv0.Opcode_END, "").
+		Step(planv1.Opcode_OPCODE_OP, "post").
+		Step(planv1.Opcode_OPCODE_END, "").
 		Expr("1 < 2", "bool").
 		Build()
 	if err != nil {

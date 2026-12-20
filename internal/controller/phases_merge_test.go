@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 	"github.com/dipjyotimetia/typhon/internal/engine/report"
@@ -65,7 +65,7 @@ func TestFleetMergesPhasesAndScenarioBytes(t *testing.T) {
 	workerHists := map[string]map[string]int64{} // worker -> series -> count
 	for i, sub := range []string{"w0", "w1"} {
 		tok := IssueToken(testSecret, RoleWorker, sub)
-		resp, err := m.Register(incomingAuth(tok), &workerv0.RegisterRequest{
+		resp, err := m.RegisterWorker(incomingAuth(tok), &workerv1.RegisterWorkerRequest{
 			RunId: runID, WorkerInstanceId: sub, PlanContentDigest: sum[:],
 		})
 		if err != nil {
@@ -97,9 +97,9 @@ func TestFleetMergesPhasesAndScenarioBytes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		up, err := m.UploadEvidence(incomingAuth(tok), &workerv0.UploadEvidenceRequest{
+		up, err := uploadBundle(incomingAuth(tok), m, &testUpload{
 			RunId: runID, WorkerId: sub, FencingToken: resp.GetFencingToken(),
-			Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: body},
+			Bundle: body,
 		})
 		if err != nil || !up.GetAccepted() {
 			t.Fatalf("upload %s %+v %v", sub, up, err)
@@ -149,7 +149,7 @@ func TestFleetMergesPhasesAndScenarioBytes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("merged %s: %v", k, err)
 		}
-		var msg evidencev0.Histogram
+		var msg evidencev1.Histogram
 		if err := proto.Unmarshal(b, &msg); err != nil {
 			t.Fatal(err)
 		}

@@ -4,14 +4,14 @@ import (
 	"errors"
 	"strconv"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	pfcel "github.com/dipjyotimetia/typhon/internal/cel"
 )
 
-// exprIndex maps a proto3 id to an expressions-table index.
-// Zero means the field is unset. Ids are 1-based so a SET can choose a
-// template (ExprId == 0) or an expression (ExprId >= 1).
-func exprIndex(id uint32, plan *planv0.Plan) (int, bool) {
+// exprIndex maps a 1-based expression id (plantoken.StepExprID or
+// StepKeyExprID) to an expressions-table index. Zero means the step has
+// none, so a SET without one writes its template.
+func exprIndex(id uint32, plan *planv1.Plan) (int, bool) {
 	if id == 0 || plan == nil || int(id) > len(plan.Expressions) {
 		return 0, false
 	}

@@ -12,17 +12,19 @@ import (
 
 	_ "embed"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
+	"github.com/dipjyotimetia/typhon/internal/pbtime"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
 
-// defaultWatchInterval is the Watch update gap when the request sets none.
+// defaultWatchInterval is the WatchRun update gap when the request sets none.
 const defaultWatchInterval = time.Second
 
-// statusMaxAge is how long one status snapshot serves every Watch stream,
+// statusMaxAge is how long one status snapshot serves every WatchRun stream,
 // /api/status and /metrics. Building one walks every worker under m.mu;
 // built per watcher per tick, a large fleet with a few dashboards spent
 // its lock on status instead of heartbeats.
@@ -31,14 +33,14 @@ const statusMaxAge = 250 * time.Millisecond
 // statusSnap is a shared status snapshot and when it was built.
 type statusSnap struct {
 	at time.Time
-	st *workerv0.RunStatus
+	st *workerv1.RunStatus
 }
 
 // sharedStatus returns a snapshot at most statusMaxAge old, building it at
 // most once per interval however many readers ask. A rebuilt snapshot equal
 // to the previous one is the previous pointer, so a watcher tells change
 // from no change by pointer. Callers must not modify it.
-func (m *Manager) sharedStatus(now time.Time) *workerv0.RunStatus {
+func (m *Manager) sharedStatus(now time.Time) *workerv1.RunStatus {
 	if c := m.statusCache.Load(); c != nil && !now.Before(c.at) && now.Sub(c.at) < statusMaxAge {
 		return c.st
 	}
@@ -58,26 +60,26 @@ func (m *Manager) sharedStatus(now time.Time) *workerv0.RunStatus {
 
 // Status is a snapshot of the run for operators: phase, timing, every slot's
 // holder and lease, and the verdict once there is one.
-func (m *Manager) Status(now time.Time) *workerv0.RunStatus {
+func (m *Manager) Status(now time.Time) *workerv1.RunStatus {
 	m.mu.Lock()
 	defer m.unlock()
-	st := &workerv0.RunStatus{
-		RunId:     m.runID,
-		Phase:     string(m.phase),
-		Slots:     uint32(len(m.slots)),
-		Failovers: uint32(m.failovers),
+	st := &workerv1.RunStatus{
+		RunId:         m.runID,
+		Phase:         m.phase.proto(),
+		SlotCount:     uint32(len(m.slots)),
+		FailoverCount: uint32(m.failovers),
 	}
 	if !m.startAt.IsZero() {
-		st.StartUnixNano = m.startAt.UnixNano()
-		st.HardEndUnixNano = m.startAt.Add(m.hardEnd).UnixNano()
+		st.StartTime = pbtime.Timestamp(m.startAt.UnixNano())
+		st.HardEndTime = pbtime.Timestamp(m.startAt.Add(m.hardEnd).UnixNano())
 	}
 	for _, sl := range m.slots {
 		if sl.uploaded {
-			st.SlotsUploaded++
+			st.UploadedSlotCount++
 		}
 	}
 	if len(m.slots) == 0 {
-		st.SlotsUploaded = uint32(len(m.bundles))
+		st.UploadedSlotCount = uint32(len(m.bundles))
 	}
 	ids := make([]string, 0, len(m.workers))
 	for id := range m.workers {
@@ -86,35 +88,38 @@ func (m *Manager) Status(now time.Time) *workerv0.RunStatus {
 	slices.Sort(ids)
 	for _, id := range ids {
 		w := m.workers[id]
-		ws := &workerv0.WorkerStatus{
+		ws := &workerv1.WorkerStatus{
 			WorkerId:        id,
-			Slot:            int32(w.slot),
-			ScenarioIndex:   w.scenario,
-			ShardId:         w.shard,
+			ShardIndex:      w.shard,
 			ShardCount:      w.count,
-			VuShardId:       w.vuShard,
+			VuShardIndex:    w.vuShard,
 			VuShardCount:    w.vuCount,
 			Evicted:         w.evicted,
-			InFlightOps:     w.inFlight,
+			InFlightOpCount: w.inFlight,
 			CpuUtilization:  w.cpu,
 			ClockMeasured:   w.clockMeasured,
 			ClockOffsetNano: int64(w.clockOffset),
 			ClockRttNano:    int64(w.clockRTT),
 			Progress:        w.progress,
 		}
+		if w.slot >= 0 {
+			ws.Slot = new(uint32(w.slot))
+		}
 		if !w.lastHeartbeat.IsZero() {
-			ws.LastHeartbeatUnixNano = w.lastHeartbeat.UnixNano()
+			ws.LastHeartbeatTime = pbtime.Timestamp(w.lastHeartbeat.UnixNano())
 		}
+		lease := ""
 		if l := m.leases[id]; l != nil {
-			ws.Lease = l.state
+			lease = l.state
 			if l.state == leaseActive && !now.Before(l.expiry) {
-				ws.Lease = leaseExpired
+				lease = leaseExpired
 			}
-			ws.LeaseExpiryUnixNano = l.expiry.UnixNano()
+			ws.LeaseExpireTime = pbtime.Timestamp(l.expiry.UnixNano())
 		}
-		if !w.evicted && ws.Lease == leaseActive && readyForStart(w) {
+		ws.LeaseState, _ = plantoken.ParseLeaseState(lease)
+		if !w.evicted && lease == leaseActive && readyForStart(w) {
 			ws.Prepared = true
-			st.SlotsPrepared++
+			st.PreparedSlotCount++
 		}
 		if _, ok := m.bundles[id]; ok {
 			ws.Uploaded = true
@@ -123,15 +128,14 @@ func (m *Manager) Status(now time.Time) *workerv0.RunStatus {
 	}
 	st.Fleet = m.fleetProgressLocked(now)
 	if m.report != nil {
-		st.VerdictReady = true
-		st.ExitCode = int32(m.report.ExitCode)
+		st.ExitCode = new(int32(m.report.ExitCode))
 	}
 	return st
 }
 
 // watch sends a status at once, then each interval in which it changed,
 // until ctx ends or the run reaches a final phase.
-func (m *Manager) watch(ctx context.Context, interval time.Duration, send func(*workerv0.RunStatus) error) error {
+func (m *Manager) watch(ctx context.Context, interval time.Duration, send func(*workerv1.RunStatus) error) error {
 	if interval <= 0 {
 		interval = defaultWatchInterval
 	}
@@ -140,7 +144,7 @@ func (m *Manager) watch(ctx context.Context, interval time.Duration, send func(*
 	}
 	t := time.NewTicker(interval)
 	defer t.Stop()
-	var last *workerv0.RunStatus
+	var last *workerv1.RunStatus
 	for {
 		// Every watcher shares one snapshot per statusMaxAge; an
 		// unchanged snapshot is the same pointer.
@@ -166,8 +170,8 @@ func (m *Manager) watch(ctx context.Context, interval time.Duration, send func(*
 	}
 }
 
-// checkWatchRun refuses a Watch that names a run other than this one
-// (WatchRequest.run_id). Empty names this run, as older clients send.
+// checkWatchRun refuses a WatchRun that names a run other than this one
+// (WatchRunRequest.run_id). Empty names this run.
 func (m *Manager) checkWatchRun(runID string) error {
 	if runID == "" {
 		return nil
@@ -183,28 +187,36 @@ func (m *Manager) checkWatchRun(runID string) error {
 
 // watchDone reports whether the run has ended for a watcher: aborted or
 // failed (neither ever gets a verdict), or completed with its verdict ready.
-func watchDone(st *workerv0.RunStatus) bool {
-	switch Phase(st.GetPhase()) {
-	case PhaseAborted, PhaseFailed:
+func watchDone(st *workerv1.RunStatus) bool {
+	switch st.GetPhase() {
+	case workerv1.RunPhase_RUN_PHASE_ABORTED, workerv1.RunPhase_RUN_PHASE_FAILED:
 		return true
-	case PhaseCompleted:
-		return st.GetVerdictReady()
+	case workerv1.RunPhase_RUN_PHASE_COMPLETED:
+		return st.ExitCode != nil
 	}
 	return false
 }
 
-// Watch is the grpc-go form of the operator status stream.
-func (m *Manager) Watch(req *workerv0.WatchRequest, stream workerv0.WorkerControl_WatchServer) error {
-	if _, err := m.authorizeCtx(stream.Context(), ActionRead); err != nil {
+// WatchRun is the grpc-go form of the operator status stream.
+func (m *Manager) WatchRun(req *workerv1.WatchRunRequest, stream workerv1.WorkerControlService_WatchRunServer) error {
+	return m.watchRun(stream.Context(), req, stream.Send)
+}
+
+// watchRun checks a WatchRun call's token and run, then streams the run's
+// status to send.
+func (m *Manager) watchRun(ctx context.Context, req *workerv1.WatchRunRequest, send func(*workerv1.WatchRunResponse) error) error {
+	if _, err := m.authorizeCtx(ctx, ActionRead); err != nil {
 		return err
 	}
 	if err := m.checkWatchRun(req.GetRunId()); err != nil {
 		return err
 	}
-	return m.watch(stream.Context(), time.Duration(req.GetIntervalNano()), stream.Send)
+	return m.watch(ctx, pbtime.AsDuration(req.GetInterval()), func(st *workerv1.RunStatus) error {
+		return send(&workerv1.WatchRunResponse{Status: st})
+	})
 }
 
-// Handler serves WorkerControl (Connect, gRPC and gRPC-Web), plus:
+// Handler serves WorkerControlService (Connect, gRPC and gRPC-Web), plus:
 //
 //	GET /api/status  the RunStatus as JSON (bearer token with read access)
 //	GET /metrics     Prometheus text exposition of fleet progress
@@ -228,7 +240,7 @@ func (m *Manager) serveStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing bearer token", http.StatusUnauthorized)
 		return
 	}
-	// The same check as the Watch RPC, run scope included.
+	// The same check as the WatchRun RPC, run scope included.
 	if _, err := m.authorizeToken(strings.TrimSpace(tok), ActionRead); err != nil {
 		if errors.Is(err, ErrBadToken) {
 			http.Error(w, "bad token", http.StatusUnauthorized)
@@ -257,7 +269,7 @@ func (m *Manager) serveMetrics(w http.ResponseWriter, _ *http.Request) {
 	}
 	for _, p := range []Phase{PhaseCreated, PhaseValidated, PhaseRunning, PhasePaused, PhaseFinalizing, PhaseCompleted, PhaseAborted, PhaseFailed} {
 		v := 0.0
-		if string(p) == st.GetPhase() {
+		if p.proto() == st.GetPhase() {
 			v = 1
 		}
 		if p == PhaseCreated {
@@ -267,15 +279,15 @@ func (m *Manager) serveMetrics(w http.ResponseWriter, _ *http.Request) {
 	}
 	active := 0
 	for _, ws := range st.GetWorkers() {
-		if ws.GetLease() == leaseActive {
+		if ws.GetLeaseState() == workerv1.LeaseState_LEASE_STATE_ACTIVE {
 			active++
 		}
 	}
-	gauge("typhon_controller_slots", "Expected worker slots.", float64(st.GetSlots()), "")
-	gauge("typhon_controller_slots_prepared", "Strict worker slots that acknowledged engine setup.", float64(st.GetSlotsPrepared()), "")
-	gauge("typhon_controller_slots_uploaded", "Slots whose holder uploaded evidence.", float64(st.GetSlotsUploaded()), "")
+	gauge("typhon_controller_slots", "Expected worker slots.", float64(st.GetSlotCount()), "")
+	gauge("typhon_controller_slots_prepared", "Strict worker slots that acknowledged engine setup.", float64(st.GetPreparedSlotCount()), "")
+	gauge("typhon_controller_slots_uploaded", "Slots whose holder uploaded evidence.", float64(st.GetUploadedSlotCount()), "")
 	gauge("typhon_controller_workers_active", "Workers holding a live lease.", float64(active), "")
-	gauge("typhon_controller_failovers", "Slots handed to a replacement worker.", float64(st.GetFailovers()), "")
+	gauge("typhon_controller_failovers", "Slots handed to a replacement worker.", float64(st.GetFailoverCount()), "")
 	var worstOffset, worstRTT float64
 	for _, ws := range st.GetWorkers() {
 		if !ws.GetClockMeasured() {
@@ -291,7 +303,7 @@ func (m *Manager) serveMetrics(w http.ResponseWriter, _ *http.Request) {
 	gauge("typhon_controller_clock_offset_max_seconds", "Largest |controller minus worker| wall-clock offset any worker measured.", worstOffset, "")
 	gauge("typhon_controller_clock_rtt_max_seconds", "Largest heartbeat round trip behind a worker's clock measurement.", worstRTT, "")
 	if f := st.GetFleet(); f != nil {
-		if f.GetLatencySamples() > 0 {
+		if f.GetLatencySampleCount() > 0 {
 			fmt.Fprintf(&b, "# HELP typhon_controller_fleet_latency_seconds Fleet operation latency over the last %s, merged from the workers' histograms.\n# TYPE typhon_controller_fleet_latency_seconds gauge\n", time.Duration(f.GetLatencyWindowNano()))
 			for _, q := range []struct {
 				label string
@@ -300,12 +312,12 @@ func (m *Manager) serveMetrics(w http.ResponseWriter, _ *http.Request) {
 				fmt.Fprintf(&b, "typhon_controller_fleet_latency_seconds{quantile=%q} %g\n", q.label, float64(q.v)/1e9)
 			}
 		}
-		gauge("typhon_controller_fleet_latency_samples", "Operations the fleet latency quantiles are over.", float64(f.GetLatencySamples()), "")
+		gauge("typhon_controller_fleet_latency_samples", "Operations the fleet latency quantiles are over.", float64(f.GetLatencySampleCount()), "")
 		if steps := f.GetSteps(); len(steps) > 0 {
 			// At most --live-steps steps, so the series stay bounded.
 			fmt.Fprintf(&b, "# HELP typhon_controller_fleet_step_latency_seconds Per-step fleet operation latency over the last %s, for the steps with the most operations (--live-steps).\n# TYPE typhon_controller_fleet_step_latency_seconds gauge\n", time.Duration(f.GetLatencyWindowNano()))
 			for _, s := range steps {
-				if s.GetSamples() == 0 {
+				if s.GetSampleCount() == 0 {
 					continue
 				}
 				lbl := "scenario=" + quoteLabel(s.GetScenario()) + ",step=" + quoteLabel(s.GetStep())
@@ -318,17 +330,17 @@ func (m *Manager) serveMetrics(w http.ResponseWriter, _ *http.Request) {
 			}
 			fmt.Fprintf(&b, "# HELP typhon_controller_fleet_step_latency_samples Operations each step's live quantiles are over.\n# TYPE typhon_controller_fleet_step_latency_samples gauge\n")
 			for _, s := range steps {
-				fmt.Fprintf(&b, "typhon_controller_fleet_step_latency_samples{scenario=%s,step=%s} %d\n", quoteLabel(s.GetScenario()), quoteLabel(s.GetStep()), s.GetSamples())
+				fmt.Fprintf(&b, "typhon_controller_fleet_step_latency_samples{scenario=%s,step=%s} %d\n", quoteLabel(s.GetScenario()), quoteLabel(s.GetStep()), s.GetSampleCount())
 			}
 		}
 		gauge("typhon_controller_worst_worker_p95_seconds", "The slowest worker's last-second p95 latency (not the fleet's p95).", float64(f.GetP95MaxNano())/1e9, "")
 	}
 	ready := 0.0
-	if st.GetVerdictReady() {
+	if st.ExitCode != nil {
 		ready = 1
 	}
 	gauge("typhon_controller_verdict_ready", "1 once the fleet verdict exists.", ready, "")
-	if st.GetVerdictReady() {
+	if st.ExitCode != nil {
 		gauge("typhon_controller_exit_code", "Fleet verdict exit code.", float64(st.GetExitCode()), "")
 	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")

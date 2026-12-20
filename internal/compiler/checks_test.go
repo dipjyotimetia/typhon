@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
-func compileChecksDoc(t *testing.T, doc string) (*planv0.Plan, []Diagnostic, error) {
+func compileChecksDoc(t *testing.T, doc string) (*planv1.Plan, []Diagnostic, error) {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "s.yaml")
 	if err := os.WriteFile(p, []byte(doc), 0o644); err != nil {
@@ -34,7 +34,7 @@ func TestChecksLowerToSoftAsserts(t *testing.T) {
 	}
 	var kinds []string
 	for _, st := range plan.Steps {
-		if st.Opcode == planv0.Opcode_ASSERT {
+		if st.Opcode == planv1.Opcode_OPCODE_ASSERT {
 			kinds = append(kinds, st.Kind)
 		}
 	}
@@ -44,10 +44,10 @@ func TestChecksLowerToSoftAsserts(t *testing.T) {
 	}
 	// The two check metrics come first; the op step's own latency metric,
 	// added for every op step, comes after them.
-	if len(plan.Metrics) != 3 || plan.Metrics[2].Step != "get" || plan.Metrics[2].Measure != "latency_nano" || plan.Metrics[0].Measure != "checks" || plan.Metrics[0].Step != "" || plan.Metrics[1].Step != "named" {
+	if len(plan.Metrics) != 3 || plan.Metrics[2].Step != "get" || plan.Metrics[2].Measure != planv1.Measure_MEASURE_ARRIVAL_LATENCY || plan.Metrics[0].Measure != planv1.Measure_MEASURE_CHECKS || plan.Metrics[0].Step != "" || plan.Metrics[1].Step != "named" {
 		t.Fatalf("metrics %v", plan.Metrics)
 	}
-	if plan.Thresholds[0].MetricId != 0 || plan.Thresholds[1].MetricId != 1 || plan.Thresholds[0].Limit != 0.99 {
+	if plan.Thresholds[0].MetricIndex != 0 || plan.Thresholds[1].MetricIndex != 1 || plan.Thresholds[0].Limit != 0.99 {
 		t.Fatalf("thresholds %v", plan.Thresholds)
 	}
 }

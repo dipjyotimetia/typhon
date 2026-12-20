@@ -5,9 +5,11 @@ import (
 	"strings"
 	"testing"
 
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/slo"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 )
 
 const sloBase = `name: s
@@ -50,15 +52,15 @@ func TestSLOsCompileToThresholds(t *testing.T) {
 	}
 	for i, w := range want {
 		th := ths[i]
-		if th.GetStatistic() != w.stat || th.GetLimit() != w.limit || th.GetWindow() != w.window || th.GetComparison() != "gte" {
+		if plantoken.ThresholdStatistic(th) != w.stat || th.GetStatistic() != planv1.Statistic_STATISTIC_UNSPECIFIED || th.GetLimit() != w.limit || th.GetWindow() != w.window || th.GetComparison() != planv1.Comparison_COMPARISON_GTE {
 			t.Fatalf("slo %d: %+v, want %+v", i, th, w)
 		}
-		if !verdict.KnownStatistic(th.GetStatistic()) {
-			t.Fatalf("verdict does not know %q", th.GetStatistic())
+		if !verdict.KnownStatistic(th.GetSlo()) {
+			t.Fatalf("verdict does not know %q", th.GetSlo())
 		}
-		m := plan.GetMetrics()[th.GetMetricId()]
-		key := m.GetScenario() + "." + m.GetStep() + "." + m.GetMeasure()
-		if m.GetMeasure() == verdict.JourneyMeasure {
+		m := plan.GetMetrics()[th.GetMetricIndex()]
+		key := m.GetScenario() + "." + m.GetStep() + "." + plantoken.MeasureToken(m.GetMeasure())
+		if plantoken.MeasureToken(m.GetMeasure()) == verdict.JourneyMeasure {
 			key = slo.JourneyPrefix + m.GetScenario()
 		}
 		if key != w.key {

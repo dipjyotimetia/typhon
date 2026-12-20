@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"google.golang.org/protobuf/proto"
@@ -83,7 +83,7 @@ func resultOf(orig, low, high float64, steps []Step) Result {
 // copy of the plan. MaxArrivals is rate * window seconds, at least 1.
 // HardEnd is window. The probe is ok when Execute returns a nil error and
 // exit code 0.
-func ExecuteProbe(plan *planv0.Plan, base run.Config, window time.Duration) Probe {
+func ExecuteProbe(plan *planv1.Plan, base run.Config, window time.Duration) Probe {
 	return ExecuteProbeWith(plan, base, window, ProbeOptions{AutoHighLoad: true})
 }
 
@@ -112,7 +112,7 @@ func Arrivals(rate float64, window time.Duration) uint64 { return arrivals(rate,
 
 // ExecuteProbeWith is ExecuteProbe with per-probe evidence directories and
 // an observer.
-func ExecuteProbeWith(plan *planv0.Plan, base run.Config, window time.Duration, opt ProbeOptions) Probe {
+func ExecuteProbeWith(plan *planv1.Plan, base run.Config, window time.Duration, opt ProbeOptions) Probe {
 	i := 0
 	return func(ctx context.Context, rate float64) (bool, string) {
 		cfg := base
@@ -145,7 +145,7 @@ func ExecuteProbeWith(plan *planv0.Plan, base run.Config, window time.Duration, 
 // ProbeArrivals is how many arrivals a probe at rate schedules over window
 // in all: every selected scenario of plan (all when only is empty) runs at
 // rate, and the run's safety cap counts the total.
-func ProbeArrivals(plan *planv0.Plan, only []uint32, rate float64, window time.Duration) uint64 {
+func ProbeArrivals(plan *planv1.Plan, only []uint32, rate float64, window time.Duration) uint64 {
 	n := arrivals(rate, window)
 	var k uint64
 	for i, sc := range plan.GetScenarios() {
@@ -176,11 +176,11 @@ func arrivals(rate float64, window time.Duration) uint64 {
 
 // atRate copies plan with every scenario's workload set to a constant
 // arrival rate. A nil plan stays nil.
-func atRate(plan *planv0.Plan, rate float64) *planv0.Plan {
+func atRate(plan *planv1.Plan, rate float64) *planv1.Plan {
 	if plan == nil {
 		return nil
 	}
-	out := proto.Clone(plan).(*planv0.Plan)
+	out := proto.Clone(plan).(*planv1.Plan)
 	model := "constant:" + strconv.FormatFloat(rate, 'f', -1, 64) + "/s"
 	for _, sc := range out.GetScenarios() {
 		sc.WorkloadModel = model
@@ -189,7 +189,7 @@ func atRate(plan *planv0.Plan, rate float64) *planv0.Plan {
 	// does not claim the original's.
 	if sum, err := canonical.Digest(out); err == nil {
 		if out.Header == nil {
-			out.Header = &planv0.Header{}
+			out.Header = &planv1.Header{}
 		}
 		out.Header.ContentDigest = append([]byte(nil), sum[:]...)
 	}

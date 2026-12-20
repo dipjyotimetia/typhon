@@ -30,7 +30,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/dipjyotimetia/typhon/contracts"
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/adapters/httpobs"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
@@ -356,26 +356,20 @@ func New() *Adapter {
 }
 
 // Descriptor publishes the http Call kinds and payload schema.
-func (a *Adapter) Descriptor() *adapterv0.AdapterDescriptor {
+func (a *Adapter) Descriptor() *adapterv1.AdapterDescriptor {
 	names := []string{"get", "post", "put", "patch", "delete", "request"}
-	kinds := make([]*adapterv0.OperationKind, 0, len(names))
+	kinds := make([]*adapterv1.OperationKind, 0, len(names))
 	for _, name := range names {
-		kinds = append(kinds, &adapterv0.OperationKind{
+		kinds = append(kinds, &adapterv1.OperationKind{
 			Name:             name,
-			InteractionShape: "Call",
+			InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_CALL,
 			JsonSchema:       payloadSchema,
 		})
 	}
-	return &adapterv0.AdapterDescriptor{
+	return &adapterv1.AdapterDescriptor{
 		Name:            "http",
 		ContractVersion: contracts.Version,
-		SessionModel:    "session",
 		Kinds:           kinds,
-		Limits: map[string]string{
-			"max_redirects": "5",
-			"max_body":      strconv.Itoa(defaultMaxBody),
-			"dns_ttl":       "5s",
-		},
 	}
 }
 
@@ -731,9 +725,9 @@ func (a *Adapter) CloseSession(_ context.Context, key string) error {
 }
 
 // Execute performs one HTTP call. Kind selects the method except for request.
-func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv0.Operation) (*adapterv0.Outcome, error) {
+func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.Operation) (*adapterv1.Outcome, error) {
 	if op == nil {
-		op = &adapterv0.Operation{}
+		op = &adapterv1.Operation{}
 	}
 	dispatched := a.now()
 	if err := ctx.Err(); err != nil {
@@ -874,21 +868,21 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv0.
 		out := a.finish(ctx, op, nil, rerr, pt, dispatched, capBody)
 		out.NativeCode = int32(resp.StatusCode)
 		out.PhasesNano = phases
-		out.CompletedMonoNano = done
+		out.CompleteTimeUnixNano = done
 		return out, nil
 	}
-	out := &adapterv0.Outcome{
-		OpId:               op.GetOpId(),
-		Status:             adapterv0.Status_OK,
-		NativeCode:         int32(resp.StatusCode),
-		CapturesJson:       capBody,
-		PhasesNano:         phases,
-		DispatchedMonoNano: dispatched,
-		FirstByteMonoNano:  firstOr(pt, dispatched),
-		CompletedMonoNano:  done,
+	out := &adapterv1.Outcome{
+		OpId:                  op.GetOpId(),
+		Status:                adapterv1.OutcomeStatus_OUTCOME_STATUS_OK,
+		NativeCode:            int32(resp.StatusCode),
+		CapturesJson:          capBody,
+		PhasesNano:            phases,
+		DispatchTimeUnixNano:  dispatched,
+		FirstByteTimeUnixNano: firstOr(pt, dispatched),
+		CompleteTimeUnixNano:  done,
 	}
 	if !statusExpected(resp.StatusCode, payload.ExpectStatus) {
-		out.Status = adapterv0.Status_ERROR
+		out.Status = adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR
 		out.ErrorClass = "http_status"
 		out.ErrorMessage = "unexpected status " + resp.Status
 	}
@@ -903,7 +897,7 @@ func (a *Adapter) Shutdown(context.Context) error {
 	return nil
 }
 
-func (a *Adapter) readFile(ctx context.Context, op *adapterv0.Operation, u *url.URL, pol policy, dispatched int64) *adapterv0.Outcome {
+func (a *Adapter) readFile(ctx context.Context, op *adapterv1.Operation, u *url.URL, pol policy, dispatched int64) *adapterv1.Outcome {
 	path := u.Path
 	if path == "" {
 		return a.finish(ctx, op, nil, &policyError{msg: "file url has no path"}, nil, dispatched, nil)
@@ -920,35 +914,35 @@ func (a *Adapter) readFile(ctx context.Context, op *adapterv0.Operation, u *url.
 	if rerr != nil {
 		return a.finish(ctx, op, nil, rerr, nil, dispatched, body)
 	}
-	return &adapterv0.Outcome{
-		OpId:               op.GetOpId(),
-		Status:             adapterv0.Status_OK,
-		CapturesJson:       body,
-		PhasesNano:         httpobs.Empty(),
-		DispatchedMonoNano: dispatched,
-		FirstByteMonoNano:  dispatched,
-		CompletedMonoNano:  done,
+	return &adapterv1.Outcome{
+		OpId:                  op.GetOpId(),
+		Status:                adapterv1.OutcomeStatus_OUTCOME_STATUS_OK,
+		CapturesJson:          body,
+		PhasesNano:            httpobs.Empty(),
+		DispatchTimeUnixNano:  dispatched,
+		FirstByteTimeUnixNano: dispatched,
+		CompleteTimeUnixNano:  done,
 	}
 }
 
-func (a *Adapter) finish(ctx context.Context, op *adapterv0.Operation, _ *http.Response, err error, pt *httpobs.Trace, dispatched int64, captures []byte) *adapterv0.Outcome {
+func (a *Adapter) finish(ctx context.Context, op *adapterv1.Operation, _ *http.Response, err error, pt *httpobs.Trace, dispatched int64, captures []byte) *adapterv1.Outcome {
 	done := a.now()
-	out := &adapterv0.Outcome{
-		OpId:               op.GetOpId(),
-		DispatchedMonoNano: dispatched,
-		CompletedMonoNano:  done,
-		CapturesJson:       captures,
-		PhasesNano:         httpobs.Empty(),
+	out := &adapterv1.Outcome{
+		OpId:                 op.GetOpId(),
+		DispatchTimeUnixNano: dispatched,
+		CompleteTimeUnixNano: done,
+		CapturesJson:         captures,
+		PhasesNano:           httpobs.Empty(),
 	}
 	if pt != nil {
 		out.PhasesNano = pt.Phases(done)
-		out.FirstByteMonoNano = firstOr(pt, dispatched)
+		out.FirstByteTimeUnixNano = firstOr(pt, dispatched)
 	}
 	if err == nil {
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		} else {
-			out.Status = adapterv0.Status_OK
+			out.Status = adapterv1.OutcomeStatus_OUTCOME_STATUS_OK
 			return out
 		}
 	}
@@ -956,8 +950,8 @@ func (a *Adapter) finish(ctx context.Context, op *adapterv0.Operation, _ *http.R
 	out.Status = st
 	out.ErrorClass = class
 	out.ErrorMessage = msg
-	if out.CompletedMonoNano < out.DispatchedMonoNano {
-		out.CompletedMonoNano = out.DispatchedMonoNano
+	if out.CompleteTimeUnixNano < out.DispatchTimeUnixNano {
+		out.CompleteTimeUnixNano = out.DispatchTimeUnixNano
 	}
 	return out
 }
@@ -1158,20 +1152,20 @@ func newUUID() string {
 	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
 }
 
-func classify(ctx context.Context, err error) (adapterv0.Status, string, string) {
+func classify(ctx context.Context, err error) (adapterv1.OutcomeStatus, string, string) {
 	if pe, ok := errors.AsType[*policyError](err); ok {
-		return adapterv0.Status_REJECTED, "rejected", pe.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, "rejected", pe.Error()
 	}
 	if isGeneratorFault(err) {
-		return adapterv0.Status_GENERATOR_FAULT, "generator_fault", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT, "generator_fault", err.Error()
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return adapterv0.Status_TIMEOUT, "timeout", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, "timeout", err.Error()
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-		return adapterv0.Status_CANCELLED, "cancelled", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, "cancelled", err.Error()
 	}
-	return adapterv0.Status_ERROR, "transport", err.Error()
+	return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, "transport", err.Error()
 }
 
 // isGeneratorFault reports an error that is the generator running out of

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/host"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 	sdk "github.com/dipjyotimetia/typhon/pkg/adaptersdk"
@@ -17,24 +17,24 @@ import (
 // on its outcomes.
 type sdkPhaseHandler struct{}
 
-func (sdkPhaseHandler) Describe(context.Context) (*adapterv0.AdapterDescriptor, error) {
-	return &adapterv0.AdapterDescriptor{
-		Name: "phasey", ContractVersion: "0.1.0",
-		Kinds: []*adapterv0.OperationKind{{Name: "echo", InteractionShape: "Call"}},
+func (sdkPhaseHandler) Describe(context.Context) (*adapterv1.AdapterDescriptor, error) {
+	return &adapterv1.AdapterDescriptor{
+		Name: "phasey", ContractVersion: "1.0.0",
+		Kinds: []*adapterv1.OperationKind{{Name: "echo", InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_CALL}},
 	}, nil
 }
-func (sdkPhaseHandler) Validate(context.Context, *adapterv0.ValidateRequest) (*adapterv0.ValidateResponse, error) {
-	return &adapterv0.ValidateResponse{}, nil
+func (sdkPhaseHandler) Validate(context.Context, *adapterv1.ValidateRequest) (*adapterv1.ValidateResponse, error) {
+	return &adapterv1.ValidateResponse{}, nil
 }
-func (sdkPhaseHandler) Prepare(context.Context, *adapterv0.PrepareRequest) (*adapterv0.PrepareResponse, error) {
-	return &adapterv0.PrepareResponse{Ready: true}, nil
+func (sdkPhaseHandler) Prepare(context.Context, *adapterv1.PrepareRequest) (*adapterv1.PrepareResponse, error) {
+	return &adapterv1.PrepareResponse{}, nil
 }
-func (sdkPhaseHandler) Shutdown(context.Context, *adapterv0.ShutdownRequest) (*adapterv0.ShutdownResponse, error) {
-	return &adapterv0.ShutdownResponse{}, nil
+func (sdkPhaseHandler) Shutdown(context.Context, *adapterv1.ShutdownRequest) (*adapterv1.ShutdownResponse, error) {
+	return &adapterv1.ShutdownResponse{}, nil
 }
-func (sdkPhaseHandler) Execute(_ context.Context, op *adapterv0.Operation) (*adapterv0.Outcome, error) {
-	return &adapterv0.Outcome{
-		OpId: op.GetOpId(), Status: adapterv0.Status_OK,
+func (sdkPhaseHandler) Execute(_ context.Context, op *adapterv1.Operation) (*adapterv1.Outcome, error) {
+	return &adapterv1.Outcome{
+		OpId: op.GetOpId(), Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK,
 		PhasesNano: map[string]int64{"dns": 700, "waiting": 9000},
 		BytesSent:  123, BytesReceived: 4567,
 	}, nil
@@ -72,7 +72,7 @@ func TestSidecarPassesPhasesAndBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("status %s (%s)", out.GetStatus(), out.GetErrorMessage())
 	}
 	if ph := out.GetPhasesNano(); ph["dns"] != 700 || ph["waiting"] != 9000 {

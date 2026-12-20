@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/bundle"
 	"github.com/dipjyotimetia/typhon/internal/engine/interp"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
@@ -146,7 +146,7 @@ func (r *runner) noLoadOffered(c map[string]uint64) bool {
 
 // intendsLoad reports whether the plan's selected scenarios design any
 // load: arrivals over the run's window, or closed-loop users.
-func intendsLoad(plan *planv0.Plan, only []uint32, planned uint64) bool {
+func intendsLoad(plan *planv1.Plan, only []uint32, planned uint64) bool {
 	if planned > 0 {
 		return true
 	}
@@ -172,8 +172,8 @@ func judgeNoLoad(report verdict.Report) verdict.Report {
 }
 
 // failedSignal is a validity record for a run-level signal that fired.
-func failedSignal(name string) evidencev0.ValidityRecord {
-	return evidencev0.ValidityRecord{
+func failedSignal(name string) evidencev1.ValidityRecord {
+	return evidencev1.ValidityRecord{
 		Signal:     name,
 		Observed:   1,
 		Limit:      0,
@@ -248,7 +248,7 @@ func (r *runner) bundleFiles(report verdict.Report, endUnix int64) (bundle.Files
 		WorkerIDs: []string{"local"},
 		Counters:  rec.Counters(),
 		Encoded:   encoded,
-		Journeys: &evidencev0.JourneyOutcomes{
+		Journeys: &evidencev1.JourneyOutcomes{
 			JourneysStarted:     r.started.Load(),
 			JourneysCompleted:   r.done.Load(),
 			JourneysFailed:      r.failed.Load(),

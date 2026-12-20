@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/tlsconf/tlstest"
 )
 
@@ -51,19 +51,19 @@ func (s *sessionServer) handler() http.HandlerFunc {
 	}
 }
 
-func wsExec(t *testing.T, a *Adapter, ctx context.Context, session, kind string, payload map[string]any) *adapterv0.Outcome {
+func wsExec(t *testing.T, a *Adapter, ctx context.Context, session, kind string, payload map[string]any) *adapterv1.Outcome {
 	t.Helper()
 	raw, _ := json.Marshal(payload)
-	out, err := a.Execute(ctx, session, &adapterv0.Operation{OpId: 1, Kind: kind, Payload: raw})
+	out, err := a.Execute(ctx, session, &adapterv1.Operation{OpId: 1, Kind: kind, Payload: raw})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return out
 }
 
-func mustOK(t *testing.T, out *adapterv0.Outcome) captured {
+func mustOK(t *testing.T, out *adapterv1.Outcome) captured {
 	t.Helper()
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("status %s %s %s", out.GetStatus(), out.GetErrorClass(), out.GetErrorMessage())
 	}
 	var c captured
@@ -115,7 +115,7 @@ func TestSessionLifecycle(t *testing.T) {
 	// A receive that times out leaves the connection usable.
 	tctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	mustOK(t, wsExec(t, a, ctx, "vu1", KindSend, map[string]any{"message": "silent"}))
-	if out := wsExec(t, a, tctx, "vu1", KindReceive, map[string]any{}); out.GetStatus() != adapterv0.Status_TIMEOUT {
+	if out := wsExec(t, a, tctx, "vu1", KindReceive, map[string]any{}); out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT {
 		t.Fatalf("receive timeout: %s", out.GetStatus())
 	}
 	cancel()
@@ -158,7 +158,7 @@ func TestReceiveDefaultTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustOK(t, wsExec(t, a, ctx, "s", KindConnect, map[string]any{"url": hs.URL}))
-	if out := wsExec(t, a, ctx, "s", KindReceive, map[string]any{}); out.GetStatus() != adapterv0.Status_TIMEOUT {
+	if out := wsExec(t, a, ctx, "s", KindReceive, map[string]any{}); out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT {
 		t.Fatalf("status %s", out.GetStatus())
 	}
 	_ = a.Shutdown(ctx)
@@ -179,7 +179,7 @@ func TestWSSMutualTLS(t *testing.T) {
 	if err := a.Prepare(ctx, nil, map[string]string{"tls.ca_file": pki.CAFile}); err != nil {
 		t.Fatal(err)
 	}
-	if out := wsExec(t, a, ctx, "s", KindOneShot, map[string]any{"url": url, "message": "x"}); out.GetStatus() == adapterv0.Status_OK {
+	if out := wsExec(t, a, ctx, "s", KindOneShot, map[string]any{"url": url, "message": "x"}); out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatal("mTLS server accepted a client without a certificate")
 	}
 	if err := a.Prepare(ctx, nil, map[string]string{"tls.ca_file": pki.CAFile, "tls.cert_file": pki.ClientCert, "tls.key_file": pki.ClientKey}); err != nil {

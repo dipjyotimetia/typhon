@@ -6,7 +6,7 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 	"google.golang.org/protobuf/proto"
@@ -58,12 +58,12 @@ func TestFleetPercentilesMergeHistograms(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var back workerv0.LatencyBuckets
+		var back workerv1.LatencyBuckets
 		if err := proto.Unmarshal(raw, &back); err != nil {
 			t.Fatal(err)
 		}
 		m.liveLat.add(&back, now)
-		m.workers[string(rune('a'+i))] = &workerState{lastHeartbeat: now, progress: &workerv0.ProgressUpdate{WindowP95Nano: h.ValueAtPercentile(95)}}
+		m.workers[string(rune('a'+i))] = &workerState{lastHeartbeat: now, progress: &workerv1.ProgressUpdate{WindowP95Nano: h.ValueAtPercentile(95)}}
 	}
 	f := m.fleetProgressLocked(now)
 	near := func(got int64, want int64) bool { return math.Abs(float64(got-want)) <= float64(want)/32 }
@@ -73,8 +73,8 @@ func TestFleetPercentilesMergeHistograms(t *testing.T) {
 	if f.GetP95MaxNano() < int64(400*time.Millisecond) || f.GetP95Nano() > int64(20*time.Millisecond) {
 		t.Fatalf("worst worker p95 %d, fleet p95 %d", f.GetP95MaxNano(), f.GetP95Nano())
 	}
-	if f.GetLatencySamples() != 9100 {
-		t.Fatalf("samples %d", f.GetLatencySamples())
+	if f.GetLatencySampleCount() != 9100 {
+		t.Fatalf("samples %d", f.GetLatencySampleCount())
 	}
 	// The window rolls: eleven seconds later nothing is left.
 	if _, _, _, n := m.liveLat.percentiles(now.Add(11 * time.Second)); n != 0 {
@@ -85,7 +85,7 @@ func TestFleetPercentilesMergeHistograms(t *testing.T) {
 // Two progress windows between heartbeats both reach the controller, once.
 func TestWorkerSendsEachWindowOnce(t *testing.T) {
 	s := &workerSession{}
-	s.progress.Store(&workerv0.ProgressUpdate{})
+	s.progress.Store(&workerv1.ProgressUpdate{})
 	s.noteProgress(run.Progress{WindowLatency: map[int]uint64{liveBucket(int64(time.Millisecond)): 10}})
 	s.noteProgress(run.Progress{WindowLatency: map[int]uint64{liveBucket(int64(2 * time.Millisecond)): 5}})
 	hb := s.heartbeat().GetHeartbeat()
@@ -103,7 +103,7 @@ func TestWorkerSendsEachWindowOnce(t *testing.T) {
 
 // encodeLatency turns an HDR histogram into LatencyBuckets, each HDR bar
 // going whole to the bucket of its midpoint. Nil for an empty histogram.
-func encodeLatency(h *hdr.Histogram) *workerv0.LatencyBuckets {
+func encodeLatency(h *hdr.Histogram) *workerv1.LatencyBuckets {
 	if h == nil || h.TotalCount() == 0 {
 		return nil
 	}
@@ -117,7 +117,7 @@ func encodeLatency(h *hdr.Histogram) *workerv0.LatencyBuckets {
 		counts[idx] += uint64(bar.Count)
 		maxIdx = max(maxIdx, idx)
 	}
-	out := &workerv0.LatencyBuckets{}
+	out := &workerv1.LatencyBuckets{}
 	prev := 0
 	for i := 0; i <= maxIdx; i++ {
 		if c := counts[i]; c > 0 {

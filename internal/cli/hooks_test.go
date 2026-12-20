@@ -11,15 +11,15 @@ import (
 	"strings"
 	"testing"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 func TestRunHooksRunsInOrderAndStopsOnFailure(t *testing.T) {
 	dir := t.TempDir()
-	plan := &planv0.Plan{DataSources: []*planv0.DataSource{
-		{Format: "hook", SelectionMode: "setup", Location: "setup:echo one >> log"},
-		{Format: "hook", SelectionMode: "setup", Location: "setup:echo $TYPHON_RUN_ID >> log"},
-		{Format: "hook", SelectionMode: "teardown", Location: "teardown:echo never >> log"},
+	plan := &planv1.Plan{Hooks: []*planv1.Hook{
+		{Phase: planv1.HookPhase_HOOK_PHASE_SETUP, Command: "echo one >> log"},
+		{Phase: planv1.HookPhase_HOOK_PHASE_SETUP, Command: "echo $TYPHON_RUN_ID >> log"},
+		{Phase: planv1.HookPhase_HOOK_PHASE_TEARDOWN, Command: "echo never >> log"},
 	}}
 	var out bytes.Buffer
 	if err := runHooks(context.Background(), plan, "setup", dir, &out, "run-7"); err != nil {
@@ -32,9 +32,9 @@ func TestRunHooksRunsInOrderAndStopsOnFailure(t *testing.T) {
 	if string(got) != "one\nrun-7\n" {
 		t.Fatalf("log = %q", got)
 	}
-	fail := &planv0.Plan{DataSources: []*planv0.DataSource{
-		{Format: "hook", SelectionMode: "setup", Location: "setup:exit 4"},
-		{Format: "hook", SelectionMode: "setup", Location: "setup:echo after >> log2"},
+	fail := &planv1.Plan{Hooks: []*planv1.Hook{
+		{Phase: planv1.HookPhase_HOOK_PHASE_SETUP, Command: "exit 4"},
+		{Phase: planv1.HookPhase_HOOK_PHASE_SETUP, Command: "echo after >> log2"},
 	}}
 	if err := runHooks(context.Background(), fail, "setup", dir, &out, "r"); err == nil {
 		t.Fatal("want an error from a failing hook")
@@ -56,10 +56,10 @@ func TestGateCIProfile(t *testing.T) {
 
 func TestTeardownHooksAllRunAndFailuresJoin(t *testing.T) {
 	dir := t.TempDir()
-	plan := &planv0.Plan{DataSources: []*planv0.DataSource{
-		{Format: "hook", SelectionMode: "teardown", Location: "teardown:exit 4"},
-		{Format: "hook", SelectionMode: "teardown", Location: "teardown:echo after >> log"},
-		{Format: "hook", SelectionMode: "setup", Location: "setup:echo never >> setup-log"},
+	plan := &planv1.Plan{Hooks: []*planv1.Hook{
+		{Phase: planv1.HookPhase_HOOK_PHASE_TEARDOWN, Command: "exit 4"},
+		{Phase: planv1.HookPhase_HOOK_PHASE_TEARDOWN, Command: "echo after >> log"},
+		{Phase: planv1.HookPhase_HOOK_PHASE_SETUP, Command: "echo never >> setup-log"},
 	}}
 	var out bytes.Buffer
 	err := runTeardownHooks(context.Background(), plan, dir, &out, "r")

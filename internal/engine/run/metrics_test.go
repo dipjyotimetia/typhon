@@ -10,10 +10,11 @@ import (
 	"testing"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 	"github.com/dipjyotimetia/typhon/internal/evidence"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -32,7 +33,7 @@ func latencyServer(t *testing.T) *httptest.Server {
 	return srv
 }
 
-func compileYAML(t *testing.T, src string) *planv0.Plan {
+func compileYAML(t *testing.T, src string) *planv1.Plan {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "plan.yaml")
 	if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
@@ -51,7 +52,7 @@ func readHist(t *testing.T, dir, series string) (count int64, p50 int64) {
 	if err != nil {
 		t.Fatalf("series %s: %v", series, err)
 	}
-	msg := new(evidencev0.Histogram)
+	msg := new(evidencev1.Histogram)
 	if err := proto.Unmarshal(raw, msg); err != nil {
 		t.Fatal(err)
 	}
@@ -72,10 +73,10 @@ func TestPerStepMetrics(t *testing.T) {
 		"      - name: fast\n        op: http\n        kind: get\n        url: "+srv.URL+"/fast\n        timeout: 2s\n"+
 		"      - end: true\n"+
 		"metrics:\n  - {scenario: s, step: slow, measure: latency_nano}\n  - {scenario: s, step: fast, measure: latency_nano}\n")
-	if got := plan.GetSteps()[0].GetMetricId(); got != 1 {
+	if got := plantoken.StepMetricID(plan.GetSteps()[0]); got != 1 {
 		t.Fatalf("slow step metric_id %d, want 1", got)
 	}
-	if got := plan.GetSteps()[1].GetMetricId(); got != 2 {
+	if got := plantoken.StepMetricID(plan.GetSteps()[1]); got != 2 {
 		t.Fatalf("fast step metric_id %d, want 2", got)
 	}
 	out := filepath.Join(t.TempDir(), "out")

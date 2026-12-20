@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 func TestStagesHoldAndRamp(t *testing.T) {
@@ -195,7 +195,7 @@ func TestArrivalsBeyondCountsTheCut(t *testing.T) {
 		t.Fatalf("a longer window cut %d", n)
 	}
 	// The budget and the cut account for every designed arrival once.
-	total, _, err := ExpectedArrivals(&planv0.Plan{Scenarios: []*planv0.Scenario{{WorkloadModel: w}}}, time.Second, nil)
+	total, _, err := ExpectedArrivals(&planv1.Plan{Scenarios: []*planv1.Scenario{{WorkloadModel: w}}}, time.Second, nil)
 	if err != nil || total+got != 20000 {
 		t.Fatalf("expected %d + beyond %d != 20000 (%v)", total, got, err)
 	}

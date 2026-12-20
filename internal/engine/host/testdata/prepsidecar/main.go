@@ -13,31 +13,31 @@ import (
 	"os"
 	"sync"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"google.golang.org/grpc"
 )
 
 type server struct {
-	adapterv0.UnimplementedAdapterServer
+	adapterv1.UnimplementedAdapterServiceServer
 	mu       sync.Mutex
 	mode     string
 	sessions map[string]bool
 }
 
-func (s *server) Describe(context.Context, *adapterv0.DescribeRequest) (*adapterv0.AdapterDescriptor, error) {
-	return &adapterv0.AdapterDescriptor{Name: "prep", ContractVersion: "0.1.0", Kinds: []*adapterv0.OperationKind{
-		{Name: "state", InteractionShape: "Call"}, {Name: "crash", InteractionShape: "Call"},
-	}}, nil
+func (s *server) Describe(context.Context, *adapterv1.DescribeRequest) (*adapterv1.DescribeResponse, error) {
+	return &adapterv1.DescribeResponse{Adapter: &adapterv1.AdapterDescriptor{Name: "prep", ContractVersion: "1.0.0", Kinds: []*adapterv1.OperationKind{
+		{Name: "state", InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_CALL}, {Name: "crash", InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_CALL},
+	}}}, nil
 }
 
-func (s *server) Prepare(_ context.Context, req *adapterv0.PrepareRequest) (*adapterv0.PrepareResponse, error) {
+func (s *server) Prepare(_ context.Context, req *adapterv1.PrepareRequest) (*adapterv1.PrepareResponse, error) {
 	s.mu.Lock()
 	s.mode = req.GetConfig()["mode"]
 	s.mu.Unlock()
-	return &adapterv0.PrepareResponse{Ready: true}, nil
+	return &adapterv1.PrepareResponse{}, nil
 }
 
-func (s *server) Sessions(stream grpc.BidiStreamingServer[adapterv0.SessionCommand, adapterv0.SessionEvent]) error {
+func (s *server) ManageSessions(stream grpc.BidiStreamingServer[adapterv1.ManageSessionsRequest, adapterv1.ManageSessionsResponse]) error {
 	for {
 		cmd, err := stream.Recv()
 		if err != nil {
@@ -47,7 +47,7 @@ func (s *server) Sessions(stream grpc.BidiStreamingServer[adapterv0.SessionComma
 			s.mu.Lock()
 			s.sessions[o.GetSessionKey()] = true
 			s.mu.Unlock()
-			_ = stream.Send(&adapterv0.SessionEvent{Event: &adapterv0.SessionEvent_Ready{Ready: &adapterv0.SessionReady{SessionKey: o.GetSessionKey()}}})
+			_ = stream.Send(&adapterv1.ManageSessionsResponse{Event: &adapterv1.ManageSessionsResponse_Ready{Ready: &adapterv1.SessionReady{SessionKey: o.GetSessionKey()}}})
 		}
 		if c := cmd.GetClose(); c != nil {
 			s.mu.Lock()
@@ -58,7 +58,7 @@ func (s *server) Sessions(stream grpc.BidiStreamingServer[adapterv0.SessionComma
 	}
 }
 
-func (s *server) Execute(stream grpc.BidiStreamingServer[adapterv0.ExecuteFrame, adapterv0.OutcomeFrame]) error {
+func (s *server) Execute(stream grpc.BidiStreamingServer[adapterv1.ExecuteRequest, adapterv1.ExecuteResponse]) error {
 	for {
 		fr, err := stream.Recv()
 		if err == io.EOF {
@@ -67,7 +67,7 @@ func (s *server) Execute(stream grpc.BidiStreamingServer[adapterv0.ExecuteFrame,
 		if err != nil {
 			return err
 		}
-		op := fr.GetOp()
+		op := fr.GetOperation()
 		if op == nil {
 			continue
 		}
@@ -78,16 +78,16 @@ func (s *server) Execute(stream grpc.BidiStreamingServer[adapterv0.ExecuteFrame,
 		s.mu.Lock()
 		capt, _ := json.Marshal(map[string]any{"mode": s.mode, "sessions": len(s.sessions)})
 		s.mu.Unlock()
-		if err := stream.Send(&adapterv0.OutcomeFrame{Frame: &adapterv0.OutcomeFrame_Outcome{Outcome: &adapterv0.Outcome{
-			OpId: op.GetOpId(), Status: adapterv0.Status_OK, CapturesJson: capt,
+		if err := stream.Send(&adapterv1.ExecuteResponse{Frame: &adapterv1.ExecuteResponse_Outcome{Outcome: &adapterv1.Outcome{
+			OpId: op.GetOpId(), Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, CapturesJson: capt,
 		}}}); err != nil {
 			return err
 		}
 	}
 }
 
-func (s *server) Shutdown(context.Context, *adapterv0.ShutdownRequest) (*adapterv0.ShutdownResponse, error) {
-	return &adapterv0.ShutdownResponse{}, nil
+func (s *server) Shutdown(context.Context, *adapterv1.ShutdownRequest) (*adapterv1.ShutdownResponse, error) {
+	return &adapterv1.ShutdownResponse{}, nil
 }
 
 func main() {
@@ -99,6 +99,6 @@ func main() {
 		panic(err)
 	}
 	g := grpc.NewServer()
-	adapterv0.RegisterAdapterServer(g, &server{sessions: map[string]bool{}})
+	adapterv1.RegisterAdapterServiceServer(g, &server{sessions: map[string]bool{}})
 	_ = g.Serve(lis)
 }

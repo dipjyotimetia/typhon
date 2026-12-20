@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"testing"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 )
@@ -148,8 +148,8 @@ func TestBytesReachOpmeta(t *testing.T) {
 	}
 	op := &opmeta.Op{}
 	ctx := opmeta.With(t.Context(), op)
-	out, err := a.Execute(ctx, "", &adapterv0.Operation{OpId: 1, Kind: "get", Payload: []byte(`{"url":"` + srv.URL + `"}`)})
-	if err != nil || out.GetStatus() != adapterv0.Status_OK {
+	out, err := a.Execute(ctx, "", &adapterv1.Operation{OpId: 1, Kind: "get", Payload: []byte(`{"url":"` + srv.URL + `"}`)})
+	if err != nil || out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("Execute = %v, %v", out, err)
 	}
 	sent, recv := op.Bytes()
@@ -212,11 +212,11 @@ func TestReadFile(t *testing.T) {
 	tests := []struct {
 		name   string
 		url    string
-		wantSt adapterv0.Status
+		wantSt adapterv1.OutcomeStatus
 		body   string
 	}{
-		{name: "reads", url: "file://" + path, wantSt: adapterv0.Status_OK, body: "contents"},
-		{name: "missing", url: "file://" + path + ".missing", wantSt: adapterv0.Status_ERROR},
+		{name: "reads", url: "file://" + path, wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, body: "contents"},
+		{name: "missing", url: "file://" + path + ".missing", wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

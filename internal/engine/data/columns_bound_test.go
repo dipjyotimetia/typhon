@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 // Column names are read from regular files only, with the CSV header read
@@ -20,7 +20,9 @@ func TestColumnNamesBounded(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "long.csv"), []byte(strings.Repeat("x", maxHeaderBytes+10)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	csv := func(loc string) *planv0.DataSource { return &planv0.DataSource{Location: loc, Format: "csv"} }
+	csv := func(loc string) *planv1.DataSource {
+		return &planv1.DataSource{Location: loc, Format: planv1.DataFormat_DATA_FORMAT_CSV}
+	}
 	if got := ColumnNames(csv("ok.csv"), dir); strings.Join(got, ",") != "id,name" {
 		t.Fatalf("ok.csv: %v", got)
 	}
@@ -31,7 +33,7 @@ func TestColumnNamesBounded(t *testing.T) {
 		if got := ColumnNames(csv("/dev/zero"), dir); got != nil {
 			t.Fatalf("/dev/zero gave names")
 		}
-		if _, err := Digest(&planv0.Plan{DataSources: []*planv0.DataSource{csv("/dev/zero")}}, dir); err == nil {
+		if _, err := Digest(&planv1.Plan{DataSources: []*planv1.DataSource{csv("/dev/zero")}}, dir); err == nil {
 			t.Fatal("Digest read a device")
 		}
 	}
@@ -51,11 +53,11 @@ func TestColumnNamesBounded(t *testing.T) {
 		if got := ColumnNamesIn(csv(loc), root, "."); got != nil {
 			t.Fatalf("%s outside the root gave %v", loc, got)
 		}
-		if _, err := DigestIn(&planv0.Plan{DataSources: []*planv0.DataSource{csv(loc)}}, root, "."); err == nil {
+		if _, err := DigestIn(&planv1.Plan{DataSources: []*planv1.DataSource{csv(loc)}}, root, "."); err == nil {
 			t.Fatalf("DigestIn read %s outside the root", loc)
 		}
 	}
-	if sum, err := DigestIn(&planv0.Plan{DataSources: []*planv0.DataSource{csv("ok.csv")}}, root, "."); err != nil || len(sum) == 0 {
+	if sum, err := DigestIn(&planv1.Plan{DataSources: []*planv1.DataSource{csv("ok.csv")}}, root, "."); err != nil || len(sum) == 0 {
 		t.Fatalf("DigestIn inside: %v", err)
 	}
 }

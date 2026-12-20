@@ -137,7 +137,7 @@ Every record carries `run_id` and `worker_id`.
 | `worker.registering` | debug | Dialling the controller | `controller` (URL, without any user info) |
 | `worker.register_retry` | info (debug for a spare) | The controller is not up yet or has no free slot; retrying | `code`, `reason`, `backoff_ms` |
 | `worker.run_queued` | info | The run waits in a multi-run controller's queue (`run is queued`); the worker asks again about every second until it is admitted | |
-| `worker.spare_waiting` | info | `worker --spare`: the worker keeps retrying Register until a slot frees up or the run ends | |
+| `worker.spare_waiting` | info | `worker --spare`: the worker keeps retrying RegisterWorker until a slot frees up or the run ends | |
 | `worker.spare_unused` | info | `worker --spare`: the run ended before a slot freed up; the worker exits 0 | `reason` |
 | `worker.registered` | info | Registered | `scenarios`, `shard`, `shard_count`, `fence`, `heartbeat_ms`, `lease_expiry`, `join` |
 | `clock.offset` | info | First clock measurement against the controller | `offset_ms`, `rtt_ms`, `uncertainty_ms` |
@@ -155,7 +155,7 @@ Every record carries `run_id` and `worker_id`.
 | `worker.lease_lost` | error | The lease ran out during the run; load stopped, nothing uploaded | `reason` |
 | `run.shard_finished` | info | The engine finished the shard | `duration_ms`, `exit_code` |
 | `upload.retry` | warn | An upload failed in transit; retrying | `code`, `reason`, `backoff_ms` |
-| `upload.sent` | info | Evidence accepted by the controller | `bytes`, `mode` (`bytes`, `stream` or `file`), `duration_ms` |
+| `upload.sent` | info | Evidence accepted by the controller | `bytes`, `mode` (`stream` for UploadEvidence or `file` for ImportEvidence), `duration_ms` |
 | `upload.rejected` | error | The controller refused the evidence | `reason` |
 
 ## Secrets

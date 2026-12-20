@@ -4,8 +4,8 @@
 // how fast it burned, over the whole run and over sliding windows.
 //
 // An SLO is declared in the scenario YAML (slos:) and compiled into a plan
-// Threshold whose statistic names it (see Spec.Statistic), so the plan
-// contract stays as it is, the plan digest covers the SLO, and the verdict
+// Threshold whose slo field holds Spec.Statistic, so the plan digest
+// covers the SLO, the objective record carries it as its statistic, and the verdict
 // judges it like any threshold in standalone and fleet runs. The report
 // side reads the SLO back from the objective records, so a merged fleet
 // directory (which has no plan) still gets its SLO section.
@@ -20,7 +20,8 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 )
 
 // SLI kinds.
@@ -233,14 +234,14 @@ func FormatObjective(f float64) string {
 // one of its steps, enforced or report-only) are judged by that SLO and do
 // not fail the run by themselves. Failed journeys of other scenarios still
 // do. failed is the run's total; counters hold journeys.<scenario>.failed.
-func UncoveredFailures(plan *planv0.Plan, counters map[string]uint64, failed uint64) uint64 {
+func UncoveredFailures(plan *planv1.Plan, counters map[string]uint64, failed uint64) uint64 {
 	covered := map[string]bool{}
 	metrics := plan.GetMetrics()
 	for _, th := range plan.GetThresholds() {
-		if !IsStatistic(th.GetStatistic()) {
+		if !IsStatistic(plantoken.ThresholdStatistic(th)) {
 			continue
 		}
-		if id := int(th.GetMetricId()); id < len(metrics) && metrics[id] != nil {
+		if id := int(th.GetMetricIndex()); id < len(metrics) && metrics[id] != nil {
 			covered[metrics[id].GetScenario()] = true
 		}
 	}

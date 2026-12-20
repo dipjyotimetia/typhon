@@ -15,26 +15,28 @@ import (
 
 	"connectrpc.com/connect/v2"
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
+	"github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1/workerv1connect"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
+	"github.com/dipjyotimetia/typhon/internal/pbtime"
 	"google.golang.org/protobuf/proto"
 )
 
 const hostAdminSecret = "typhon-host-admin-secret-0123456789abcdef"
 
 // hostPlan is the plan a hosted test run of the given name compiles to.
-func hostPlan(name string) *planv0.Plan {
-	return &planv0.Plan{
-		Header:    &planv0.Header{Name: name, HardEndUnixNano: int64(2 * time.Second)},
-		Scenarios: []*planv0.Scenario{{WorkloadModel: "constant:10/s", InFlightCeiling: 4}},
+func hostPlan(name string) *planv1.Plan {
+	return &planv1.Plan{
+		Header:    &planv1.Header{Name: name, HardEndOffsetNano: int64(2 * time.Second)},
+		Scenarios: []*planv1.Scenario{{WorkloadModel: "constant:10/s", InFlightCeiling: 4}},
 	}
 }
 
 // hostCompile reads the first scenario file's content as the plan name.
-func hostCompile(_ string, scenarios []string, _ bool) (*planv0.Plan, []byte, error) {
+func hostCompile(_ string, scenarios []string, _ bool) (*planv1.Plan, []byte, error) {
 	raw, err := os.ReadFile(scenarios[0])
 	if err != nil {
 		return nil, nil, err
@@ -73,12 +75,7 @@ func newTestHost(t *testing.T, mod func(*HostOptions)) *testHost {
 	return &testHost{h: h, addr: lis.Addr().String(), dir: dir}
 }
 
-func (th *testHost) admin(t *testing.T) (context.Context, interface {
-	CreateRun(context.Context, *workerv0.CreateRunRequest) (*workerv0.CreateRunResponse, error)
-	ListRuns(context.Context, *workerv0.ListRunsRequest) (*workerv0.ListRunsResponse, error)
-	GetRun(context.Context, *workerv0.GetRunRequest) (*workerv0.RunSummary, error)
-	CancelRun(context.Context, *workerv0.CancelRunRequest) (*workerv0.RunSummary, error)
-}) {
+func (th *testHost) admin(t *testing.T) (context.Context, workerv1connect.RunAdminServiceClient) {
 	t.Helper()
 	c, closeIdle, err := NewRunAdminClient(th.addr, nil)
 	if err != nil {
@@ -88,15 +85,15 @@ func (th *testHost) admin(t *testing.T) (context.Context, interface {
 	return WithBearer(t.Context(), IssueToken(hostAdminSecret, RoleOperator, "admin")), c
 }
 
-func submit(t *testing.T, th *testHost, name string, workers uint32) *workerv0.CreateRunResponse {
+func submit(t *testing.T, th *testHost, name string, workers uint32) *workerv1.CreateRunResponse {
 	t.Helper()
 	ctx, c := th.admin(t)
-	res, err := c.CreateRun(ctx, &workerv0.CreateRunRequest{
-		Files:               []*workerv0.PlanFile{{Path: "plans/" + name + ".yaml", Content: []byte(name)}, {Path: "plans/data/rows.csv", Content: []byte("id\n1\n")}},
-		Workers:             workers,
-		Team:                "team-" + name,
-		RegisterTimeoutNano: int64(20 * time.Second),
-		FinishGraceNano:     int64(20 * time.Second),
+	res, err := c.CreateRun(ctx, &workerv1.CreateRunRequest{
+		Files:           []*workerv1.PlanFile{{Path: "plans/" + name + ".yaml", Content: []byte(name)}, {Path: "plans/data/rows.csv", Content: []byte("id\n1\n")}},
+		WorkerCount:     workers,
+		Team:            "team-" + name,
+		RegisterTimeout: pbtime.Duration(20 * time.Second),
+		FinishGrace:     pbtime.Duration(20 * time.Second),
 	})
 	if err != nil {
 		t.Fatalf("create %s: %v", name, err)
@@ -108,7 +105,7 @@ func submit(t *testing.T, th *testHost, name string, workers uint32) *workerv0.C
 func countingExec(t *testing.T, n uint64) ExecFunc {
 	return func(context.Context, run.Config) (run.Summary, error) {
 		dir := t.TempDir()
-		raw, err := proto.Marshal(&evidencev0.Counters{Values: map[string]uint64{"completed": n}})
+		raw, err := proto.Marshal(&evidencev1.Counters{Values: map[string]uint64{"completed": n}})
 		if err != nil {
 			return run.Summary{}, err
 		}
@@ -153,7 +150,7 @@ func TestHostTwoConcurrentRunsAreIsolated(t *testing.T) {
 	ctx, admin := th.admin(t)
 
 	// --max-runs 2: a third run is refused while both are in progress.
-	_, err := admin.CreateRun(ctx, &workerv0.CreateRunRequest{Files: []*workerv0.PlanFile{{Path: "g.yaml", Content: []byte("gamma")}}, Workers: 1})
+	_, err := admin.CreateRun(ctx, &workerv1.CreateRunRequest{Files: []*workerv1.PlanFile{{Path: "g.yaml", Content: []byte("gamma")}}, WorkerCount: 1})
 	if connect.CodeOf(err) != connect.CodeResourceExhausted {
 		t.Fatalf("third run: %v, want ResourceExhausted", err)
 	}
@@ -163,8 +160,8 @@ func TestHostTwoConcurrentRunsAreIsolated(t *testing.T) {
 	sumB, _ := canonical.Digest(hostPlan("beta"))
 	wc, closeIdle := newWorkerClient(th.addr, nil, nil)
 	defer closeIdle()
-	_, err = wc.Register(withHeader(t.Context(), http.Header{"Authorization": {"Bearer " + a.GetJoinToken()}}), &workerv0.RegisterRequest{
-		RunId: "beta", WorkerInstanceId: "intruder", PlanContentDigest: sumB[:], AcceptsStartBinding: true,
+	_, err = wc.RegisterWorker(withHeader(t.Context(), http.Header{"Authorization": {"Bearer " + a.GetJoinToken()}}), &workerv1.RegisterWorkerRequest{
+		RunId: "beta", WorkerInstanceId: "intruder", PlanContentDigest: sumB[:],
 	})
 	if err == nil || connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("alpha's join token registered on beta: %v", err)
@@ -173,18 +170,18 @@ func TestHostTwoConcurrentRunsAreIsolated(t *testing.T) {
 	// beta and fails its MAC check.
 	alphaMgr := th.h.Manager("alpha")
 	forged := IssueJoinToken(alphaMgr.secret, "beta", alphaMgr.joinNonce, time.Now().Add(time.Hour))
-	_, err = wc.Register(withHeader(t.Context(), http.Header{"Authorization": {"Bearer " + forged}}), &workerv0.RegisterRequest{
-		RunId: "beta", WorkerInstanceId: "intruder", PlanContentDigest: sumB[:], AcceptsStartBinding: true,
+	_, err = wc.RegisterWorker(withHeader(t.Context(), http.Header{"Authorization": {"Bearer " + forged}}), &workerv1.RegisterWorkerRequest{
+		RunId: "beta", WorkerInstanceId: "intruder", PlanContentDigest: sumB[:],
 	})
 	if connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Fatalf("forged token on beta: %v, want Unauthenticated", err)
 	}
 	// The admin token is good on no run's worker API.
-	_, err = wc.Register(withHeader(t.Context(), http.Header{"Authorization": {"Bearer " + IssueToken(hostAdminSecret, RoleOperator, "admin")}}), &workerv0.RegisterRequest{RunId: "beta"})
+	_, err = wc.RegisterWorker(withHeader(t.Context(), http.Header{"Authorization": {"Bearer " + IssueToken(hostAdminSecret, RoleOperator, "admin")}}), &workerv1.RegisterWorkerRequest{RunId: "beta"})
 	if connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Fatalf("admin token on the worker API: %v", err)
 	}
-	// alpha's viewer cannot read beta, by summary, status, Watch or cancel.
+	// alpha's viewer cannot read beta, by summary, status, WatchRun or cancel.
 	if code := getStatus(t, th.addr+"/api/runs/beta", a.GetViewerToken()); code != http.StatusUnauthorized {
 		t.Fatalf("alpha viewer read beta: %d", code)
 	}
@@ -197,14 +194,14 @@ func TestHostTwoConcurrentRunsAreIsolated(t *testing.T) {
 	if code := getStatus(t, th.addr+"/api/runs", a.GetOperatorToken()); code != http.StatusUnauthorized {
 		t.Fatalf("a run token listed every run: %d", code)
 	}
-	if _, err := admin.CancelRun(WithBearer(t.Context(), a.GetOperatorToken()), &workerv0.CancelRunRequest{RunId: "beta"}); connect.CodeOf(err) != connect.CodeUnauthenticated {
+	if _, err := admin.CancelRun(WithBearer(t.Context(), a.GetOperatorToken()), &workerv1.CancelRunRequest{RunId: "beta"}); connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Fatalf("alpha operator cancelled beta: %v", err)
 	}
-	if _, err := admin.GetRun(WithBearer(t.Context(), a.GetViewerToken()), &workerv0.GetRunRequest{RunId: "alpha"}); err != nil {
+	if _, err := admin.GetRun(WithBearer(t.Context(), a.GetViewerToken()), &workerv1.GetRunRequest{RunId: "alpha"}); err != nil {
 		t.Fatalf("alpha viewer GetRun alpha: %v", err)
 	}
-	watch := workerv0.WatchRequest{RunId: "beta"}
-	ws, err := wc.Watch(withHeader(t.Context(), http.Header{"Authorization": {"Bearer " + a.GetViewerToken()}}), &watch)
+	watch := workerv1.WatchRunRequest{RunId: "beta"}
+	ws, err := wc.WatchRun(withHeader(t.Context(), http.Header{"Authorization": {"Bearer " + a.GetViewerToken()}}), &watch)
 	if err == nil {
 		_, err = ws.Receive()
 	}
@@ -228,14 +225,14 @@ func TestHostTwoConcurrentRunsAreIsolated(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	res, err := admin.ListRuns(ctx, &workerv0.ListRunsRequest{})
+	res, err := admin.ListRuns(ctx, &workerv1.ListRunsRequest{})
 	if err != nil || len(res.GetRuns()) != 2 {
 		t.Fatalf("list %v %v", res, err)
 	}
 	want := map[string]uint64{"alpha": 14, "beta": 11}
 	dirs := map[string]bool{}
 	for _, s := range res.GetRuns() {
-		if !s.GetVerdictReady() || s.GetPhase() != string(PhaseCompleted) || s.GetFinishedUnixNano() == 0 || s.GetMemoryReservedBytes() != 0 {
+		if s.ExitCode == nil || s.GetPhase() != PhaseCompleted.proto() || s.GetFinishTime() == nil || s.GetMemoryReservedBytes() != 0 {
 			t.Fatalf("run %+v", s)
 		}
 		if s.GetTeam() != "team-"+s.GetRunId() {
@@ -280,7 +277,7 @@ func TestHostSamePlanTwiceAtOnce(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	for _, r := range []struct {
-		res *workerv0.CreateRunResponse
+		res *workerv1.CreateRunResponse
 		n   uint64
 	}{{a, 3}, {b, 5}} {
 		for err := range startWorkers(t, ctx, th.addr, "alpha", r.res.GetJoinToken(), 1, countingExec(t, r.n)) {
@@ -312,11 +309,11 @@ func TestHostBudgetsRefuseAdmission(t *testing.T) {
 	})
 	ctx, admin := th.admin(t)
 	a := submit(t, th, "alpha", 1)
-	_, err := admin.CreateRun(ctx, &workerv0.CreateRunRequest{Files: []*workerv0.PlanFile{{Path: "b.yaml", Content: []byte("beta")}}, Workers: 1})
+	_, err := admin.CreateRun(ctx, &workerv1.CreateRunRequest{Files: []*workerv1.PlanFile{{Path: "b.yaml", Content: []byte("beta")}}, WorkerCount: 1})
 	if connect.CodeOf(err) != connect.CodeResourceExhausted || !strings.Contains(err.Error(), "memory budget") {
 		t.Fatalf("over the memory budget: %v", err)
 	}
-	if _, err := admin.CancelRun(WithBearer(t.Context(), a.GetOperatorToken()), &workerv0.CancelRunRequest{RunId: "alpha"}); err != nil {
+	if _, err := admin.CancelRun(WithBearer(t.Context(), a.GetOperatorToken()), &workerv1.CancelRunRequest{RunId: "alpha"}); err != nil {
 		t.Fatal(err)
 	}
 	wctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -324,21 +321,22 @@ func TestHostBudgetsRefuseAdmission(t *testing.T) {
 	if err := th.h.Wait(wctx, "alpha"); err != nil {
 		t.Fatal(err)
 	}
-	s, err := admin.GetRun(ctx, &workerv0.GetRunRequest{RunId: "alpha"})
-	if err != nil || s.GetPhase() != string(PhaseAborted) || s.GetError() != "cancelled before the start" {
+	sRes, err := admin.GetRun(ctx, &workerv1.GetRunRequest{RunId: "alpha"})
+	s := sRes.GetRun()
+	if err != nil || s.GetPhase() != PhaseAborted.proto() || s.GetErrorMessage() != "cancelled before the start" {
 		t.Fatalf("cancelled run %+v %v", s, err)
 	}
 	// Four workers' worth of evidence does not fit three.
 	th2 := newTestHost(t, func(o *HostOptions) { o.EvidenceBudgetBytes = 3 * DefaultMaxUploadBytes })
 	ctx2, admin2 := th2.admin(t)
-	_, err = admin2.CreateRun(ctx2, &workerv0.CreateRunRequest{Files: []*workerv0.PlanFile{{Path: "b.yaml", Content: []byte("beta")}}, Workers: 4})
+	_, err = admin2.CreateRun(ctx2, &workerv1.CreateRunRequest{Files: []*workerv1.PlanFile{{Path: "b.yaml", Content: []byte("beta")}}, WorkerCount: 4})
 	if connect.CodeOf(err) != connect.CodeResourceExhausted || !strings.Contains(err.Error(), "evidence") {
 		t.Fatalf("over the evidence budget: %v", err)
 	}
 	// A run over the per-run worker cap is refused too.
 	th3 := newTestHost(t, func(o *HostOptions) { o.MaxWorkersPerRun = 2 })
 	ctx3, admin3 := th3.admin(t)
-	_, err = admin3.CreateRun(ctx3, &workerv0.CreateRunRequest{Files: []*workerv0.PlanFile{{Path: "b.yaml", Content: []byte("beta")}}, Workers: 3})
+	_, err = admin3.CreateRun(ctx3, &workerv1.CreateRunRequest{Files: []*workerv1.PlanFile{{Path: "b.yaml", Content: []byte("beta")}}, WorkerCount: 3})
 	if connect.CodeOf(err) != connect.CodeResourceExhausted {
 		t.Fatalf("over the per-run worker cap: %v", err)
 	}
@@ -352,7 +350,7 @@ func TestHostAdmissionChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeIdle()
-	req := &workerv0.CreateRunRequest{Files: []*workerv0.PlanFile{{Path: "a.yaml", Content: []byte("alpha")}}, Workers: 1}
+	req := &workerv1.CreateRunRequest{Files: []*workerv1.PlanFile{{Path: "a.yaml", Content: []byte("alpha")}}, WorkerCount: 1}
 	for _, tok := range []string{"", IssueToken("another-secret-that-is-long-enough-000", RoleOperator, "admin"), IssueToken(hostAdminSecret, RoleViewer, "admin")} {
 		if _, err := c.CreateRun(WithBearer(t.Context(), tok), req); connect.CodeOf(err) != connect.CodeUnauthenticated {
 			t.Fatalf("token %q admitted: %v", tok, err)
@@ -360,12 +358,12 @@ func TestHostAdmissionChecks(t *testing.T) {
 	}
 	ctx := WithBearer(t.Context(), IssueToken(hostAdminSecret, RoleOperator, "admin"))
 	for _, p := range []string{"../x.yaml", "/etc/x.yaml", "a/../../x.yaml", `a\b.yaml`} {
-		bad := &workerv0.CreateRunRequest{Files: []*workerv0.PlanFile{{Path: p, Content: []byte("alpha")}}, Workers: 1}
+		bad := &workerv1.CreateRunRequest{Files: []*workerv1.PlanFile{{Path: p, Content: []byte("alpha")}}, WorkerCount: 1}
 		if _, err := c.CreateRun(ctx, bad); connect.CodeOf(err) != connect.CodeInvalidArgument {
 			t.Fatalf("path %q: %v", p, err)
 		}
 	}
-	if _, err := c.GetRun(ctx, &workerv0.GetRunRequest{RunId: "nope"}); connect.CodeOf(err) != connect.CodeNotFound {
+	if _, err := c.GetRun(ctx, &workerv1.GetRunRequest{RunId: "nope"}); connect.CodeOf(err) != connect.CodeNotFound {
 		t.Fatalf("unknown run: %v", err)
 	}
 }
@@ -393,7 +391,7 @@ func TestHostRetention(t *testing.T) {
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		res, err := admin.ListRuns(ctx, &workerv0.ListRunsRequest{})
+		res, err := admin.ListRuns(ctx, &workerv1.ListRunsRequest{})
 		if err != nil {
 			t.Fatal(err)
 		}

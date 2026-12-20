@@ -1,6 +1,6 @@
 package compiler
 
-import planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+import planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 
 func (b *builder) checkFlow() {
 	for _, sc := range b.ranges {
@@ -31,7 +31,7 @@ func (b *builder) checkFlow() {
 		}
 		for i := sc.begin; i < sc.end; i++ {
 			st := b.emitted[i].step
-			if st == nil || st.Opcode != planv0.Opcode_AWAIT {
+			if st == nil || st.Opcode != planv1.Opcode_OPCODE_AWAIT {
 				continue
 			}
 			if st.HandleSlot >= sc.slots {
@@ -39,7 +39,7 @@ func (b *builder) checkFlow() {
 			}
 			if avoids(sc.entry, i, succs, func(j int) bool {
 				s := b.emitted[j].step
-				return s != nil && s.Opcode == planv0.Opcode_AWAIT_REG && s.HandleSlot == st.HandleSlot
+				return s != nil && s.Opcode == planv1.Opcode_OPCODE_AWAIT_REG && s.HandleSlot == st.HandleSlot
 			}) {
 				e := b.emitted[i]
 				b.diagf(e.posNode(), "PF005", e.field, "await on slot %d is not dominated by awaitReg", st.HandleSlot)
@@ -72,24 +72,24 @@ func (b *builder) successors(i, begin, end int) []int {
 		}
 	}
 	switch st.Opcode {
-	case planv0.Opcode_JUMP:
+	case planv1.Opcode_OPCODE_JUMP:
 		if !e.unresolved {
-			add(int(st.TargetStep))
+			add(int(st.TargetStepIndex))
 		}
-	case planv0.Opcode_JUMP_IF:
+	case planv1.Opcode_OPCODE_JUMP_IF:
 		if !e.unresolved {
-			add(int(st.TargetStep))
-		}
-		add(i + 1)
-	case planv0.Opcode_LOOP:
-		add(int(st.BodyStart))
-		add(int(st.BodyEnd) + 1)
-	case planv0.Opcode_FORK:
-		if !e.unresolved {
-			add(int(st.TargetStep))
+			add(int(st.TargetStepIndex))
 		}
 		add(i + 1)
-	case planv0.Opcode_END:
+	case planv1.Opcode_OPCODE_LOOP:
+		add(int(st.BodyStartIndex))
+		add(int(st.BodyEndIndex) + 1)
+	case planv1.Opcode_OPCODE_FORK:
+		if !e.unresolved {
+			add(int(st.TargetStepIndex))
+		}
+		add(i + 1)
+	case planv1.Opcode_OPCODE_END:
 	default:
 		add(i + 1)
 	}
@@ -103,10 +103,10 @@ func (b *builder) fallsPastEnd(i, end int) bool {
 		return false
 	}
 	switch st.Opcode {
-	case planv0.Opcode_END, planv0.Opcode_JUMP:
+	case planv1.Opcode_OPCODE_END, planv1.Opcode_OPCODE_JUMP:
 		return false
-	case planv0.Opcode_LOOP:
-		return int(st.BodyEnd)+1 >= end
+	case planv1.Opcode_OPCODE_LOOP:
+		return int(st.BodyEndIndex)+1 >= end
 	default:
 		return i+1 >= end
 	}

@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/report"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
@@ -23,9 +23,9 @@ const ivSeries = "browse.list.latency_nano"
 
 // workerSeries is n one-second intervals from start, each with ops
 // operations at latency lat.
-func workerSeries(t *testing.T, start time.Time, n int, ops uint64, lat time.Duration) []*evidencev0.IntervalSnapshot {
+func workerSeries(t *testing.T, start time.Time, n int, ops uint64, lat time.Duration) []*evidencev1.IntervalSnapshot {
 	t.Helper()
-	var out []*evidencev0.IntervalSnapshot
+	var out []*evidencev1.IntervalSnapshot
 	for i := range n {
 		h := iev.NewLatencyHistogram()
 		for range ops {
@@ -35,11 +35,11 @@ func workerSeries(t *testing.T, start time.Time, n int, ops uint64, lat time.Dur
 		if err != nil {
 			t.Fatal(err)
 		}
-		out = append(out, &evidencev0.IntervalSnapshot{
+		out = append(out, &evidencev1.IntervalSnapshot{
 			StartUnixNano: start.Add(time.Duration(i) * time.Second).UnixNano(),
 			EndUnixNano:   start.Add(time.Duration(i+1) * time.Second).UnixNano(),
-			Counters:      &evidencev0.Counters{Values: map[string]uint64{"ops.total": ops, ivSeries + ".total": ops}},
-			Histograms:    []*evidencev0.Histogram{msg},
+			Counters:      &evidencev1.Counters{Values: map[string]uint64{"ops.total": ops, ivSeries + ".total": ops}},
+			Histograms:    []*evidencev1.Histogram{msg},
 		})
 	}
 	return out
@@ -99,7 +99,7 @@ func TestMergeIntervalsAlignsWorkers(t *testing.T) {
 	}
 }
 
-func zipWithIntervals(t *testing.T, counters map[string]uint64, ivs []*evidencev0.IntervalSnapshot) []byte {
+func zipWithIntervals(t *testing.T, counters map[string]uint64, ivs []*evidencev1.IntervalSnapshot) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
@@ -116,7 +116,7 @@ func zipWithIntervals(t *testing.T, counters map[string]uint64, ivs []*evidencev
 			t.Fatal(err)
 		}
 	}
-	add("counters.pb", &evidencev0.Counters{Values: counters})
+	add("counters.pb", &evidencev1.Counters{Values: counters})
 	total := iev.NewLatencyHistogram()
 	for i, s := range ivs {
 		add(fmt.Sprintf("intervals/%03d.pb", i), s)
@@ -158,7 +158,7 @@ func TestFinishWritesMergedTimeSeries(t *testing.T) {
 	start := time.Now()
 	for i, sub := range []string{"a", "b"} {
 		tok := IssueToken(testSecret, RoleWorker, sub)
-		resp, err := m.Register(incomingAuth(tok), &workerv0.RegisterRequest{
+		resp, err := m.RegisterWorker(incomingAuth(tok), &workerv1.RegisterWorkerRequest{
 			RunId: "demo", WorkerInstanceId: sub, PlanContentDigest: sum[:],
 		})
 		if err != nil {
@@ -167,9 +167,9 @@ func TestFinishWritesMergedTimeSeries(t *testing.T) {
 		ivs := workerSeries(t, start, 3, uint64(10*(i+1)), time.Duration(i+1)*10*time.Millisecond)
 		ops := uint64(30 * (i + 1))
 		body := zipWithIntervals(t, map[string]uint64{"ops.total": ops, ivSeries + ".total": ops}, ivs)
-		up, err := m.UploadEvidence(incomingAuth(tok), &workerv0.UploadEvidenceRequest{
+		up, err := uploadBundle(incomingAuth(tok), m, &testUpload{
 			RunId: "demo", WorkerId: sub, FencingToken: resp.GetFencingToken(),
-			Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: body},
+			Bundle: body,
 		})
 		if err != nil || !up.GetAccepted() {
 			t.Fatalf("upload %s %+v %v", sub, up, err)
@@ -192,7 +192,7 @@ func TestFinishWritesMergedTimeSeries(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var snap evidencev0.IntervalSnapshot
+		var snap evidencev1.IntervalSnapshot
 		if err := proto.Unmarshal(raw, &snap); err != nil {
 			t.Fatal(err)
 		}

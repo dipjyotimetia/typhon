@@ -7,7 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	"github.com/dipjyotimetia/typhon/contracts"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 	"google.golang.org/protobuf/proto"
 )
@@ -60,37 +61,37 @@ func main() {
 	interval2Counters := map[string]uint64{
 		"ops.completed": 40,
 	}
-	snap1 := &evidencev0.IntervalSnapshot{
+	snap1 := &evidencev1.IntervalSnapshot{
 		StartUnixNano: 1_700_000_000_000_000_000,
 		EndUnixNano:   1_700_000_001_000_000_000,
-		Counters:      &evidencev0.Counters{Values: intervalCounters},
+		Counters:      &evidencev1.Counters{Values: intervalCounters},
 	}
-	snap2 := &evidencev0.IntervalSnapshot{
+	snap2 := &evidencev1.IntervalSnapshot{
 		StartUnixNano: 1_700_000_001_000_000_000,
 		EndUnixNano:   1_700_000_002_000_000_000,
-		Counters:      &evidencev0.Counters{Values: interval2Counters},
+		Counters:      &evidencev1.Counters{Values: interval2Counters},
 	}
 	b1, _ := proto.Marshal(snap1)
 	b2, _ := proto.Marshal(snap2)
 	write(root, filepath.Join("intervals", "000.pb"), b1)
 	write(root, filepath.Join("intervals", "001.pb"), b2)
 
-	journeys := &evidencev0.JourneyOutcomes{
+	journeys := &evidencev1.JourneyOutcomes{
 		JourneysStarted: 10, JourneysCompleted: 9, JourneysFailed: 1,
 	}
 	jb, _ := proto.Marshal(journeys)
 	write(root, "journeys.pb", jb)
 
-	cb, _ := proto.Marshal(&evidencev0.Counters{Values: counters})
+	cb, _ := proto.Marshal(&evidencev1.Counters{Values: counters})
 	write(root, "counters.pb", cb)
 
 	p99 := float64(h.ValueAtPercentile(99))
 
-	validity := []evidencev0.ValidityRecord{
+	validity := []evidencev1.ValidityRecord{
 		{Signal: "ops.completed", Observed: 100, Limit: 50, Comparison: "gte", Passed: true},
 		{Signal: "ops.errors", Observed: 1, Limit: 5, Comparison: "lte", Passed: true},
 	}
-	objectives := []evidencev0.ObjectiveRecord{
+	objectives := []evidencev1.ObjectiveRecord{
 		{ThresholdId: 1, MetricKey: "ops.completed", Statistic: "count", Observed: 100, Limit: 50, Comparison: "gte", Passed: true},
 		{ThresholdId: 2, MetricKey: "op.latency_nano", Statistic: "p99", Observed: p99, Limit: 500_000, Comparison: "lte", Passed: p99 <= 500_000},
 	}
@@ -124,7 +125,7 @@ func main() {
 	}
 	bundleDigest := iev.BundleDigest(memberDigests)
 	manifest := map[string]any{
-		"contract_version":           "0.1.0",
+		"contract_version":           contracts.Version,
 		"run_id":                     "sample-run-0001",
 		"plan_content_digest":        iev.HexDigest(planDigest),
 		"collection_start_unix_nano": snap1.StartUnixNano,

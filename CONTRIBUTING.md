@@ -64,7 +64,7 @@ should treat as important. Put personal overrides in
 ## Adapters
 
 A new protocol does not need to live in this repository. Write a sidecar
-in any language against [the adapter contract](contracts/adapter/v0/adapter.proto);
+in any language against [the adapter contract](proto/typhon/adapter/v1/adapter.proto);
 in Go, [`pkg/adaptersdk`](pkg/adaptersdk/doc.go) does the plumbing and
 [`pkg/adapterkit`](pkg/adapterkit/kit.go) checks conformance. Adapters with
 heavy dependencies that ship with Typhon live under [extensions/](extensions/),
@@ -72,12 +72,15 @@ each its own Go module. See [docs/adapters.md](docs/adapters.md).
 
 ## Protobuf contracts
 
-`contracts/` holds the wire contracts. Read
-[contracts/README.md](contracts/README.md) before you edit a `.proto`
-file: add fields, never renumber or remove them, comment every element, and
-run `make proto` to regenerate the Go code. CI checks lint, formatting,
-breaking changes and stale generated code. A change to the plan or adapter
-contract also needs an [ADR](docs/adr/).
+`proto/typhon/<name>/v1/` holds the wire contracts, with the generated Go
+code under `gen/go/`. Read [contracts/README.md](contracts/README.md) before
+you edit a `.proto` file: comment every element, follow its naming
+conventions, and run `make proto` to regenerate the Go code (and
+`make proto-python` when `adapter.proto` changed). CI checks lint,
+formatting, breaking changes and stale generated code. The contracts are
+beta until Typhon 1.0: a breaking change needs the `buf skip breaking`
+label on the pull request and an upgrade note in CHANGELOG.md. A change to
+the plan or adapter contract also needs an [ADR](docs/adr/).
 
 ## Clean room
 

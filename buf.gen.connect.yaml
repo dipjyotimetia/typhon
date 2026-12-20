@@ -1,11 +1,19 @@
-# ConnectRPC handlers and clients for WorkerControl only. The adapter contract
-# stays on grpc-go over Unix sockets. Run by `make proto`.
+# ConnectRPC handlers and clients for typhon.worker.v1 only. The adapter
+# contract stays on grpc-go over Unix sockets. Run by `make proto`.
 version: v2
+managed:
+  enabled: true
+  disable:
+    - file_option: go_package
+      module: buf.build/bufbuild/protovalidate
+  override:
+    - file_option: go_package_prefix
+      value: github.com/dipjyotimetia/typhon/gen/go
 inputs:
-  - directory: .
+  - directory: proto
     paths:
-      - contracts/worker/v0
+      - proto/typhon/worker/v1
 plugins:
   - local: ["go", "tool", "protoc-gen-connect-go"]
-    out: .
-    opt: module=github.com/dipjyotimetia/typhon
+    out: gen/go
+    opt: paths=source_relative

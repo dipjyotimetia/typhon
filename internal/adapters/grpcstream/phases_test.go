@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"google.golang.org/grpc"
 )
@@ -53,7 +53,7 @@ func startSlowEcho(t *testing.T) string {
 	return lis.Addr().String()
 }
 
-func assertStreamPhases(t *testing.T, out *adapterv0.Outcome) map[string]int64 {
+func assertStreamPhases(t *testing.T, out *adapterv1.Outcome) map[string]int64 {
 	t.Helper()
 	ph := out.GetPhasesNano()
 	if len(ph) != len(streamPhases) {
@@ -67,17 +67,17 @@ func assertStreamPhases(t *testing.T, out *adapterv0.Outcome) map[string]int64 {
 		}
 		sum += v
 	}
-	if total := out.GetCompletedMonoNano() - out.GetDispatchedMonoNano(); sum > total {
+	if total := out.GetCompleteTimeUnixNano() - out.GetDispatchTimeUnixNano(); sum > total {
 		t.Fatalf("phases sum %d > op duration %d: %v", sum, total, ph)
 	}
 	return ph
 }
 
-func runMeasured(t *testing.T, a *Adapter, payload map[string]any) (*adapterv0.Outcome, int64, int64) {
+func runMeasured(t *testing.T, a *Adapter, payload map[string]any) (*adapterv1.Outcome, int64, int64) {
 	t.Helper()
 	raw, _ := json.Marshal(payload)
 	op := &opmeta.Op{}
-	out, err := a.Execute(opmeta.With(t.Context(), op), "", &adapterv0.Operation{OpId: 1, Kind: "bidi", Payload: raw})
+	out, err := a.Execute(opmeta.With(t.Context(), op), "", &adapterv1.Operation{OpId: 1, Kind: "bidi", Payload: raw})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestStreamPhasesAndBytes(t *testing.T) {
 	payload := map[string]any{"target": addr, "method": "/slow.Echo/Talk", "messages": []string{"a", "bbbb"}}
 
 	cold, sent, recv := runMeasured(t, a, payload)
-	if cold.GetStatus() != adapterv0.Status_OK {
+	if cold.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("status %s %s", cold.GetStatus(), cold.GetErrorMessage())
 	}
 	ph := assertStreamPhases(t, cold)
@@ -135,7 +135,7 @@ func TestStreamPhasesOnFailure(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = a.Shutdown(context.Background()) })
 	out, sent, _ := runMeasured(t, a, map[string]any{"target": dead, "messages": []string{"x"}})
-	if out.GetStatus() == adapterv0.Status_OK {
+	if out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatal("stream to a closed port succeeded")
 	}
 	ph := assertStreamPhases(t, out)
@@ -145,7 +145,7 @@ func TestStreamPhasesOnFailure(t *testing.T) {
 
 	// Rejected before any connection: every phase present and 0.
 	out, _, _ = runMeasured(t, a, map[string]any{"target": "192.0.2.1:1"})
-	if out.GetStatus() != adapterv0.Status_REJECTED {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 		t.Fatalf("status %s", out.GetStatus())
 	}
 	for k, v := range assertStreamPhases(t, out) {

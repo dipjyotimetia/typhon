@@ -4,16 +4,16 @@ import (
 	"context"
 	"testing"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 )
 
 var httpPhases = []string{"blocked", "dns", "connect", "tls", "sending", "waiting", "receiving"}
 
-func execMeasured(t *testing.T, a *Adapter, kind, payload string) (*adapterv0.Outcome, int64, int64) {
+func execMeasured(t *testing.T, a *Adapter, kind, payload string) (*adapterv1.Outcome, int64, int64) {
 	t.Helper()
 	op := &opmeta.Op{}
-	out, err := a.Execute(opmeta.With(context.Background(), op), "s", &adapterv0.Operation{Kind: kind, Payload: []byte(payload)})
+	out, err := a.Execute(opmeta.With(context.Background(), op), "s", &adapterv1.Operation{Kind: kind, Payload: []byte(payload)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,7 +21,7 @@ func execMeasured(t *testing.T, a *Adapter, kind, payload string) (*adapterv0.Ou
 	return out, s, r
 }
 
-func checkPhases(t *testing.T, out *adapterv0.Outcome, names []string) map[string]int64 {
+func checkPhases(t *testing.T, out *adapterv1.Outcome, names []string) map[string]int64 {
 	t.Helper()
 	ph := out.GetPhasesNano()
 	if len(ph) != len(names) {
@@ -35,7 +35,7 @@ func checkPhases(t *testing.T, out *adapterv0.Outcome, names []string) map[strin
 		}
 		sum += v
 	}
-	if total := out.GetCompletedMonoNano() - out.GetDispatchedMonoNano(); sum > total {
+	if total := out.GetCompleteTimeUnixNano() - out.GetDispatchTimeUnixNano(); sum > total {
 		t.Fatalf("phases sum %d > op duration %d: %v", sum, total, ph)
 	}
 	return ph
@@ -44,7 +44,7 @@ func checkPhases(t *testing.T, out *adapterv0.Outcome, names []string) map[strin
 func TestMemoryPhasesAndBytes(t *testing.T) {
 	a := New()
 	out, sent, recv := execMeasured(t, a, "publish", `{"topic":"t","body":"hello"}`)
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatal(out.GetErrorMessage())
 	}
 	checkPhases(t, out, []string{"waiting"})
@@ -52,7 +52,7 @@ func TestMemoryPhasesAndBytes(t *testing.T) {
 		t.Fatalf("publish bytes sent=%d recv=%d", sent, recv)
 	}
 	out, sent, recv = execMeasured(t, a, "pull", `{"topic":"t","group":"g"}`)
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatal(out.GetErrorMessage())
 	}
 	checkPhases(t, out, []string{"waiting"})
@@ -73,7 +73,7 @@ func TestGCPPhasesAndBytes(t *testing.T) {
 	a.SetBackend(&GCPBackend{Project: "p1", Endpoint: srv.URL, Token: func(context.Context) (string, error) { return "tok", nil }})
 
 	out, sent, recv := execMeasured(t, a, "publish", `{"topic":"orders","body":"hello"}`)
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatal(out.GetErrorMessage())
 	}
 	ph := checkPhases(t, out, httpPhases)
@@ -88,7 +88,7 @@ func TestGCPPhasesAndBytes(t *testing.T) {
 
 	// Pull is two requests (pull, acknowledge) on the kept-alive connection.
 	out, sent, recv = execMeasured(t, a, "pull", `{"topic":"orders","group":"orders-sub"}`)
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatal(out.GetErrorMessage())
 	}
 	ph = checkPhases(t, out, httpPhases)
@@ -102,7 +102,7 @@ func TestGCPPhasesAndBytes(t *testing.T) {
 
 	// A failed call still carries its phases.
 	out, _, _ = execMeasured(t, a, "publish", `{"topic":"nope","body":"x"}`)
-	if out.GetStatus() != adapterv0.Status_ERROR {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR {
 		t.Fatalf("status %s", out.GetStatus())
 	}
 	checkPhases(t, out, httpPhases)

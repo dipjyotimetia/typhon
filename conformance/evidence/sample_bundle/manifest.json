@@ -2,7 +2,7 @@
   "bundle_digest": "eb80ad20fed20549aad812df33f1d50d91c314f7ba8ea2695a8e7cfd8f210e29",
   "collection_end_unix_nano": 1700000002000000000,
   "collection_start_unix_nano": 1700000000000000000,
-  "contract_version": "0.1.0",
+  "contract_version": "1.0.0",
   "files": [
     {
       "path": "plan.pb",

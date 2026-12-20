@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/export"
 	"github.com/dipjyotimetia/typhon/internal/engine/interp"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
@@ -22,6 +22,7 @@ import (
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 	"github.com/dipjyotimetia/typhon/internal/engine/summary"
 	"github.com/dipjyotimetia/typhon/internal/extadapter"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 	"go.opentelemetry.io/otel/attribute"
 	oteltrace "go.opentelemetry.io/otel/trace"
 )
@@ -72,7 +73,7 @@ type observer struct {
 	otlp bool
 
 	scenarios []string
-	steps     map[*planv0.Step]stepInfo
+	steps     map[*planv1.Step]stepInfo
 
 	wall0 time.Time
 	mono0 int64
@@ -317,7 +318,7 @@ func (o *observer) wallAt(mono int64) time.Time {
 	return o.wall0.Add(time.Duration(mono - o.mono0))
 }
 
-func (o *observer) stepName(st *planv0.Step) string {
+func (o *observer) stepName(st *planv1.Step) string {
 	if info, ok := o.steps[st]; ok {
 		return info.name
 	}
@@ -358,13 +359,13 @@ func (o *observer) lag(nanos int64) {
 // request wraps one adapter call: the in-flight gauge and, with tracing on,
 // a client span that is a child of the journey span. The traceparent the
 // adapter sends names this span.
-func (o *observer) request(ctx context.Context, kind string) (context.Context, func(*adapterv0.Outcome, error)) {
+func (o *observer) request(ctx context.Context, kind string) (context.Context, func(*adapterv1.Outcome, error)) {
 	if o == nil {
-		return ctx, func(*adapterv0.Outcome, error) {}
+		return ctx, func(*adapterv1.Outcome, error) {}
 	}
 	o.reg.AddInFlight(1)
 	if !o.pipe.Tracing() {
-		return ctx, func(*adapterv0.Outcome, error) { o.reg.AddInFlight(-1) }
+		return ctx, func(*adapterv1.Outcome, error) { o.reg.AddInFlight(-1) }
 	}
 	info := o.steps[stepOf(ctx)]
 	name := kind
@@ -379,9 +380,9 @@ func (o *observer) request(ctx context.Context, kind string) (context.Context, f
 		attrs = append(attrs, attribute.String("url.template", info.urlTemplate))
 	}
 	ctx, end := o.pipe.StartRequest(ctx, name, attrs...)
-	return ctx, func(out *adapterv0.Outcome, err error) {
+	return ctx, func(out *adapterv1.Outcome, err error) {
 		o.reg.AddInFlight(-1)
-		ok := err == nil && out.GetStatus() == adapterv0.Status_OK
+		ok := err == nil && out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK
 		class := out.GetErrorClass()
 		if err != nil && class == "" {
 			class = "adapter"
@@ -390,7 +391,7 @@ func (o *observer) request(ctx context.Context, kind string) (context.Context, f
 	}
 }
 
-func stepOf(ctx context.Context) *planv0.Step {
+func stepOf(ctx context.Context) *planv1.Step {
 	if m := opmeta.From(ctx); m != nil {
 		return m.Step
 	}
@@ -484,13 +485,13 @@ func closedChan() <-chan struct{} {
 // it: an HTTP method kind on no plan-declared (sidecar) adapter. A sidecar
 // with a get or delete kind reports its own codes, so a "200" series there
 // would be a phantom that never moves.
-func (o *observer) declareSteps(plan *planv0.Plan, i int, scenario string, sidecars map[uint32]bool) {
+func (o *observer) declareSteps(plan *planv1.Plan, i int, scenario string, sidecars map[uint32]bool) {
 	steps := plan.GetSteps()
 	begin, end := scenarioRange(plan, i)
 	seen := map[string]bool{}
 	for k := begin; k < end && k < len(steps); k++ {
 		st := steps[k]
-		if st.GetOpcode() != planv0.Opcode_OP || st.GetMetricId() == 0 {
+		if st.GetOpcode() != planv1.Opcode_OPCODE_OP || plantoken.StepMetricID(st) == 0 {
 			continue
 		}
 		name := o.stepName(st)
@@ -498,14 +499,14 @@ func (o *observer) declareSteps(plan *planv0.Plan, i int, scenario string, sidec
 			continue
 		}
 		seen[name] = true
-		http := httpMethods[strings.ToLower(st.GetKind())] && !sidecars[st.GetAdapterId()]
+		http := httpMethods[strings.ToLower(st.GetKind())] && !sidecars[st.GetCapabilityIndex()]
 		o.reg.DeclareStep(scenario, name, http)
 	}
 }
 
 // sidecarIDs are the adapter ids of the plan's declared (sidecar)
 // adapters, whose ops never reach the HTTP adapter.
-func sidecarIDs(plan *planv0.Plan) map[uint32]bool {
+func sidecarIDs(plan *planv1.Plan) map[uint32]bool {
 	decl, err := extadapter.FromPlan(plan)
 	if err != nil || len(decl) == 0 {
 		return nil
@@ -522,12 +523,12 @@ var httpMethods = map[string]bool{"get": true, "post": true, "put": true, "patch
 
 // scenarioRange is the [begin, end) step range of scenario i: from its entry
 // step to the next scenario's entry step.
-func scenarioRange(plan *planv0.Plan, i int) (begin, end int) {
+func scenarioRange(plan *planv1.Plan, i int) (begin, end int) {
 	scens := plan.GetScenarios()
-	begin = int(scens[i].GetEntryStep())
+	begin = int(scens[i].GetEntryStepIndex())
 	end = len(plan.GetSteps())
 	for j, other := range scens {
-		if e := int(other.GetEntryStep()); j != i && e > begin && e < end {
+		if e := int(other.GetEntryStepIndex()); j != i && e > begin && e < end {
 			end = e
 		}
 	}
@@ -537,7 +538,7 @@ func scenarioRange(plan *planv0.Plan, i int) (begin, end int) {
 // scenarioChecks lists each scenario's soft check names, in step order and
 // without repeats, so their counters can be declared before the first
 // journey.
-func scenarioChecks(plan *planv0.Plan) [][]string {
+func scenarioChecks(plan *planv1.Plan) [][]string {
 	steps := plan.GetSteps()
 	out := make([][]string, len(plan.GetScenarios()))
 	for i := range out {
@@ -557,7 +558,7 @@ func scenarioChecks(plan *planv0.Plan) [][]string {
 // steps (the plan keeps no scenario names of its own). A scenario's steps
 // run from its entry step to the next scenario's; one without a bound
 // metric is "scenario_<index>".
-func scenarioNames(plan *planv0.Plan) []string {
+func scenarioNames(plan *planv1.Plan) []string {
 	scens := plan.GetScenarios()
 	steps := plan.GetSteps()
 	metrics := plan.GetMetrics()
@@ -566,7 +567,7 @@ func scenarioNames(plan *planv0.Plan) []string {
 		out[i] = "scenario_" + strconv.Itoa(i)
 		begin, end := scenarioRange(plan, i)
 		for k := begin; k < end && k < len(steps); k++ {
-			id := steps[k].GetMetricId()
+			id := plantoken.StepMetricID(steps[k])
 			if id > 0 && int(id) <= len(metrics) && metrics[id-1].GetScenario() != "" {
 				out[i] = metrics[id-1].GetScenario()
 				break
@@ -579,18 +580,18 @@ func scenarioNames(plan *planv0.Plan) []string {
 // stepInfos labels every op step: the step name of the plan metric bound
 // to it, or step_<index>; and, for spans, the method and URL template from
 // its request template with each variable shown as {var}.
-func stepInfos(plan *planv0.Plan) map[*planv0.Step]stepInfo {
-	out := make(map[*planv0.Step]stepInfo, len(plan.GetSteps()))
+func stepInfos(plan *planv1.Plan) map[*planv1.Step]stepInfo {
+	out := make(map[*planv1.Step]stepInfo, len(plan.GetSteps()))
 	metrics := plan.GetMetrics()
 	for i, st := range plan.GetSteps() {
 		if st == nil {
 			continue
 		}
 		info := stepInfo{name: "step_" + strconv.Itoa(i)}
-		if id := st.GetMetricId(); id > 0 && int(id) <= len(metrics) && metrics[id-1].GetStep() != "" {
+		if id := plantoken.StepMetricID(st); id > 0 && int(id) <= len(metrics) && metrics[id-1].GetStep() != "" {
 			info.name = metrics[id-1].GetStep()
 		}
-		if tid := int(st.GetTemplateId()); tid < len(plan.GetTemplates()) {
+		if tid := int(st.GetTemplateIndex()); tid < len(plan.GetTemplates()) {
 			info.method, info.urlTemplate = templateTarget(plan.GetTemplates()[tid])
 		}
 		out[st] = info
@@ -598,16 +599,16 @@ func stepInfos(plan *planv0.Plan) map[*planv0.Step]stepInfo {
 	return out
 }
 
-func templateTarget(t *planv0.Template) (method, urlTemplate string) {
+func templateTarget(t *planv1.Template) (method, urlTemplate string) {
 	if t == nil {
 		return "", ""
 	}
 	var b strings.Builder
 	for _, seg := range t.GetSegments() {
 		switch part := seg.GetPart().(type) {
-		case *planv0.TemplateSegment_Literal:
+		case *planv1.TemplateSegment_Literal:
 			b.Write(part.Literal)
-		case *planv0.TemplateSegment_Slot:
+		case *planv1.TemplateSegment_Slot:
 			b.WriteString("{var}")
 		}
 	}

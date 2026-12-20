@@ -11,7 +11,7 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/report/reasons"
 )
 
@@ -556,7 +556,7 @@ func correctnessView(ev *Evidence, tl *timeline, cs *chartSet) correctness {
 
 // trustVerdict says whether the generator kept its own promises, from the
 // validity gates.
-func trustVerdict(validity []evidencev0.ValidityRecord) (trust, title string, text []string) {
+func trustVerdict(validity []evidencev1.ValidityRecord) (trust, title string, text []string) {
 	var failedSignals []string
 	for i := range validity {
 		r := &validity[i]

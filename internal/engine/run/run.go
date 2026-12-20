@@ -19,7 +19,7 @@ import (
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/correlator"
 	"github.com/dipjyotimetia/typhon/internal/engine/data"
 	"github.com/dipjyotimetia/typhon/internal/engine/interp"
@@ -41,10 +41,10 @@ const lateJoin = time.Second
 const defaultInterval = 10 * time.Second
 
 // perScenarioCap is each scenario's arrivals under a budget of limit.
-func perScenarioCap(plan *planv0.Plan, window time.Duration, only []uint32, limit uint64) []uint64 {
+func perScenarioCap(plan *planv1.Plan, window time.Duration, only []uint32, limit uint64) []uint64 {
 	var out []uint64
 	for i := range plan.GetScenarios() {
-		_, n, err := scheduler.ExpectedArrivals(&planv0.Plan{Scenarios: plan.GetScenarios()[i : i+1]}, window, nil)
+		_, n, err := scheduler.ExpectedArrivals(&planv1.Plan{Scenarios: plan.GetScenarios()[i : i+1]}, window, nil)
 		if err != nil || !scenarioSelected(only, uint32(i)) {
 			continue
 		}
@@ -71,7 +71,7 @@ const safetyCap = 100_000_000
 
 // Config is one standalone run.
 type Config struct {
-	Plan       *planv0.Plan
+	Plan       *planv1.Plan
 	AllowHosts []string
 	Lab        bool
 	// StartUnixNano is the run's scheduled start, for a worker of a
@@ -376,7 +376,7 @@ const (
 // ceiling, 256 for a scenario without one, at most 256 in all. The pool
 // then grows on demand up to ExecutorCeiling. Only listed scenarios count
 // when only is non-empty. Closed-loop (vus) scenarios do not use the pool.
-func DefaultExecutors(plan *planv0.Plan, only []uint32) int {
+func DefaultExecutors(plan *planv1.Plan, only []uint32) int {
 	return min(ExecutorCeiling(plan, only), initialExecutors)
 }
 
@@ -385,7 +385,7 @@ func DefaultExecutors(plan *planv0.Plan, only []uint32) int {
 // none, a limit derived from the memory the process may use (the Go
 // runtime's soft limit, 64 KiB a journey, between 1,024 and 100,000), or
 // 100,000 when none is known. At least 1.
-func ExecutorCeiling(plan *planv0.Plan, only []uint32) int {
+func ExecutorCeiling(plan *planv1.Plan, only []uint32) int {
 	want := make(map[uint32]bool, len(only))
 	for _, s := range only {
 		want[s] = true
@@ -428,7 +428,7 @@ func scenarioActive(only []uint32, index uint32) bool {
 	return slices.Contains(only, index)
 }
 
-func sessionSlots(plan *planv0.Plan) int {
+func sessionSlots(plan *planv1.Plan) int {
 	n := 8
 	for _, sc := range plan.GetScenarios() {
 		if sc != nil && int(sc.GetVariableSlotCount()) > n {
@@ -437,8 +437,6 @@ func sessionSlots(plan *planv0.Plan) int {
 	}
 	return n
 }
-
-const unixDeadlineFloor int64 = 1_000_000_000_000_000_000
 
 // promptHost asks prompt about host but returns as soon as ctx ends: a
 // terminal read does not watch ctx, and the CLI swallows the first SIGINT.
@@ -525,11 +523,11 @@ func rowSlots(set *data.Set) ([]string, error) {
 	return out, nil
 }
 
-func allowSet(plan *planv0.Plan, extra []string) map[string]struct{} {
+func allowSet(plan *planv1.Plan, extra []string) map[string]struct{} {
 	out := map[string]struct{}{}
-	for _, ds := range plan.GetDataSources() {
-		if ds.GetFormat() == "allow" && ds.GetLocation() != "" {
-			out[strings.ToLower(ds.GetLocation())] = struct{}{}
+	for _, h := range plan.GetAllowedHosts() {
+		if h != "" {
+			out[strings.ToLower(h)] = struct{}{}
 		}
 	}
 	for _, h := range extra {
@@ -550,7 +548,7 @@ func allowList(set map[string]struct{}) []string {
 	return out
 }
 
-func unlisted(plan *planv0.Plan, allow map[string]struct{}) []string {
+func unlisted(plan *planv1.Plan, allow map[string]struct{}) []string {
 	seen := map[string]struct{}{}
 	var missing []string
 	for _, tmpl := range plan.GetTemplates() {
@@ -578,25 +576,22 @@ func unlisted(plan *planv0.Plan, allow map[string]struct{}) []string {
 	return missing
 }
 
-func hooksFrom(plan *planv0.Plan, fn func(context.Context, string) error) data.Lifecycle {
+func hooksFrom(plan *planv1.Plan, fn func(context.Context, string) error) data.Lifecycle {
 	if fn == nil {
 		fn = func(context.Context, string) error { return nil }
 	}
 	var life data.Lifecycle
-	for _, ds := range plan.GetDataSources() {
-		if ds.GetFormat() != "hook" {
-			continue
-		}
-		cmd := strings.TrimPrefix(ds.GetLocation(), ds.GetSelectionMode()+":")
+	for _, h := range plan.GetHooks() {
+		cmd := h.GetCommand()
 		// No Name: the Hook callback's error names the command already
 		// (the CLI's shellHook does), so a name would print it twice.
 		hook := data.Hook{Fn: func(ctx context.Context) error {
 			return fn(ctx, cmd)
 		}}
-		switch ds.GetSelectionMode() {
-		case "teardown":
+		switch h.GetPhase() {
+		case planv1.HookPhase_HOOK_PHASE_TEARDOWN:
 			life.Teardown = append(life.Teardown, hook)
-		case "session_init":
+		case planv1.HookPhase_HOOK_PHASE_SESSION_INIT:
 			life.SessionInit = append(life.SessionInit, hook)
 		default:
 			life.Setup = append(life.Setup, hook)

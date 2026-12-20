@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 )
 
@@ -24,13 +24,13 @@ func TestWriteRejectsBadMembers(t *testing.T) {
 		{"series with slash", Files{Histograms: map[string]*hdr.Histogram{"a/b": h}}, `bundle: invalid histogram series "a/b"`},
 		{"series with backslash", Files{Histograms: map[string]*hdr.Histogram{`a\b`: h}}, "bundle: invalid histogram series"},
 		{"dot series", Files{Histograms: map[string]*hdr.Histogram{"..": h}}, "bundle: invalid histogram series"},
-		{"nil interval", Files{Intervals: []*evidencev0.IntervalSnapshot{nil}}, "bundle: nil interval snapshot"},
+		{"nil interval", Files{Intervals: []*evidencev1.IntervalSnapshot{nil}}, "bundle: nil interval snapshot"},
 		{"total without interval", Files{
 			Counters:  map[string]uint64{"x": 1},
-			Intervals: []*evidencev0.IntervalSnapshot{{}},
+			Intervals: []*evidencev1.IntervalSnapshot{{}},
 		}, "bundle: counter x interval sum 0 != total 1"},
 		{"interval without total", Files{
-			Intervals: []*evidencev0.IntervalSnapshot{{Counters: &evidencev0.Counters{Values: map[string]uint64{"y": 2}}}},
+			Intervals: []*evidencev1.IntervalSnapshot{{Counters: &evidencev1.Counters{Values: map[string]uint64{"y": 2}}}},
 		}, "bundle: counter y interval sum 2 != total 0"},
 	}
 	for _, tt := range tests {
@@ -56,11 +56,11 @@ func TestWriteRejectsBadMembers(t *testing.T) {
 }
 
 func TestPlanDigestHex(t *testing.T) {
-	stamped := &planv0.Plan{Header: &planv0.Header{Name: "p", ContentDigest: []byte{0xab, 0xcd}}}
+	stamped := &planv1.Plan{Header: &planv1.Header{Name: "p", ContentDigest: []byte{0xab, 0xcd}}}
 	if got, err := planDigestHex(stamped); err != nil || got != "abcd" {
 		t.Fatalf("stamped: %q %v", got, err)
 	}
-	unstamped := &planv0.Plan{Header: &planv0.Header{Name: "p"}}
+	unstamped := &planv1.Plan{Header: &planv1.Header{Name: "p"}}
 	want, err := canonical.Digest(unstamped)
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +68,7 @@ func TestPlanDigestHex(t *testing.T) {
 	if got, err := planDigestHex(unstamped); err != nil || got != hex.EncodeToString(want[:]) {
 		t.Fatalf("unstamped: %q %v", got, err)
 	}
-	empty, _ := canonical.Digest(&planv0.Plan{})
+	empty, _ := canonical.Digest(&planv1.Plan{})
 	if got, err := planDigestHex(nil); err != nil || got != hex.EncodeToString(empty[:]) {
 		t.Fatalf("nil: %q %v", got, err)
 	}

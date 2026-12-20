@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 )
 
@@ -30,22 +30,22 @@ func TestStatusFleetProgress(t *testing.T) {
 	m.workers["d"] = &workerState{slot: -1, lastHeartbeat: now}
 	st := m.Status(now)
 	f := st.GetFleet()
-	if f.GetReportingWorkers() != 3 || f.GetRequests() != 1550 || f.GetErrors() != 10 || f.GetMissed() != 1 {
+	if f.GetReportingWorkerCount() != 3 || f.GetRequestCount() != 1550 || f.GetErrorCount() != 10 || f.GetMissedCount() != 1 {
 		t.Fatalf("fleet totals %+v", f)
 	}
 	if f.GetRequestsPerSecond() != 150 || f.GetErrorsPerSecond() != 2 {
 		t.Fatalf("fleet rates %v/s, %v errors/s; want 150 and 2", f.GetRequestsPerSecond(), f.GetErrorsPerSecond())
 	}
-	if f.GetInFlight() != 5 || f.GetVus() != 2 || f.GetP95MaxNano() != int64(80*time.Millisecond) {
+	if f.GetInFlightCount() != 5 || f.GetVuCount() != 2 || f.GetP95MaxNano() != int64(80*time.Millisecond) {
 		t.Fatalf("fleet live %+v", f)
 	}
-	var got *workerv0.WorkerStatus
+	var got *workerv1.WorkerStatus
 	for _, w := range st.GetWorkers() {
 		if w.GetWorkerId() == "a" {
 			got = w
 		}
 	}
-	if got.GetProgress().GetCompletedOps() != 1000 {
+	if got.GetProgress().GetCompletedOpCount() != 1000 {
 		t.Fatalf("worker a progress %+v", got.GetProgress())
 	}
 }

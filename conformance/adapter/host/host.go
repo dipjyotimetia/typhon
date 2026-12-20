@@ -11,9 +11,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	"github.com/dipjyotimetia/typhon/contracts"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 )
 
 // RunOptions configures a conformance run against an adapter.
@@ -33,8 +37,8 @@ type RunOptions struct {
 type KindCase struct {
 	// Name is the kind; Describe must list it.
 	Name string
-	// Shape is the interaction shape Describe must give it (Call when
-	// empty).
+	// Shape is the interaction shape Describe must give it, as its
+	// token: Call, Send, Subscribe or Stream (Call when empty).
 	Shape string
 	// Payload is an op payload the adapter completes OK.
 	Payload []byte
@@ -58,21 +62,25 @@ func Run(ctx context.Context, opts RunOptions) error {
 	if len(kinds) == 0 {
 		kinds = EchoKinds
 	}
-	cli := adapterv0.NewAdapterClient(opts.Conn)
+	cli := adapterv1.NewAdapterServiceClient(opts.Conn)
 
-	desc, err := cli.Describe(ctx, &adapterv0.DescribeRequest{})
+	resp, err := cli.Describe(ctx, &adapterv1.DescribeRequest{})
+	if status.Code(err) == codes.Unimplemented {
+		return fmt.Errorf("describe: adapter does not implement typhon.adapter.v1; rebuild it against contract 1.x: %w", err)
+	}
 	if err != nil {
 		return fmt.Errorf("describe: %w", err)
 	}
-	if desc.GetContractVersion() == "" {
-		return errors.New("empty contract_version")
+	desc := resp.GetAdapter()
+	if !contracts.SameMajor(desc.GetContractVersion()) {
+		return fmt.Errorf("contract_version %q, want major version of %s", desc.GetContractVersion(), contracts.Version)
 	}
 	declared := map[string]string{}
 	for _, k := range desc.GetKinds() {
 		if k.GetName() == "step" {
 			return errors.New("adapter registered reserved kind step")
 		}
-		declared[k.GetName()] = k.GetInteractionShape()
+		declared[k.GetName()] = plantoken.InteractionShapeToken(k.GetInteractionShape())
 	}
 	for _, kc := range kinds {
 		want := kc.Shape
@@ -88,37 +96,33 @@ func Run(ctx context.Context, opts RunOptions) error {
 		}
 	}
 
-	val, err := cli.Validate(ctx, &adapterv0.ValidateRequest{Kinds: desc.GetKinds(), SamplePayload: kinds[0].Payload})
+	val, err := cli.Validate(ctx, &adapterv1.ValidateRequest{Kinds: desc.GetKinds(), SamplePayload: kinds[0].Payload})
 	if err != nil {
 		return fmt.Errorf("validate: %w", err)
 	}
-	if !val.GetOk() {
-		return fmt.Errorf("validate failed: %v", val.GetErrors())
+	if len(val.GetProblems()) > 0 {
+		return fmt.Errorf("validate failed: %v", val.GetProblems())
 	}
 
 	config := opts.PrepareConfig
 	if config == nil {
 		config = map[string]string{"mode": "conformance"}
 	}
-	prep, err := cli.Prepare(ctx, &adapterv0.PrepareRequest{Config: config, Secrets: opts.PrepareSecrets})
-	if err != nil {
+	if _, err := cli.Prepare(ctx, &adapterv1.PrepareRequest{Config: config, Secrets: opts.PrepareSecrets}); err != nil {
 		return fmt.Errorf("prepare: %w", err)
-	}
-	if !prep.GetReady() {
-		return fmt.Errorf("prepare not ready: %s", prep.GetErrorMessage())
 	}
 
 	if err := exerciseExecute(ctx, cli, kinds); err != nil {
 		return err
 	}
 
-	if _, err := cli.Shutdown(ctx, &adapterv0.ShutdownRequest{Reason: "conformance"}); err != nil {
+	if _, err := cli.Shutdown(ctx, &adapterv1.ShutdownRequest{Reason: "conformance"}); err != nil {
 		return fmt.Errorf("shutdown: %w", err)
 	}
 	return nil
 }
 
-func exerciseExecute(ctx context.Context, cli adapterv0.AdapterClient, kinds []KindCase) error {
+func exerciseExecute(ctx context.Context, cli adapterv1.AdapterServiceClient, kinds []KindCase) error {
 	// Cancelling on return ends the stream, and with it the reader below,
 	// on every early exit.
 	ctx, cancel := context.WithCancel(ctx)
@@ -133,9 +137,8 @@ func exerciseExecute(ctx context.Context, cli adapterv0.AdapterClient, kinds []K
 	// engine sends.
 	deadline := time.Now().Add(30 * time.Second).UnixNano()
 	var mu sync.Mutex
-	outcomes := make(map[uint64]*adapterv0.Outcome)
+	outcomes := make(map[uint64]*adapterv1.Outcome)
 	var statsSeen atomic.Int32
-	var creditAck atomic.Bool
 	// requireCaptures is set before each op is sent and read only after
 	// its outcome arrives.
 	requireCaptures := map[uint64]bool{}
@@ -155,7 +158,7 @@ func exerciseExecute(ctx context.Context, cli adapterv0.AdapterClient, kinds []K
 				return
 			}
 			switch f := frame.GetFrame().(type) {
-			case *adapterv0.OutcomeFrame_Outcome:
+			case *adapterv1.ExecuteResponse_Outcome:
 				mu.Lock()
 				outcomes[f.Outcome.GetOpId()] = f.Outcome
 				mu.Unlock()
@@ -163,22 +166,20 @@ func exerciseExecute(ctx context.Context, cli adapterv0.AdapterClient, kinds []K
 					recvDone <- err
 					return
 				}
-			case *adapterv0.OutcomeFrame_Stats:
+			case *adapterv1.ExecuteResponse_Stats:
 				statsSeen.Add(1)
-			case *adapterv0.OutcomeFrame_Credit:
-				creditAck.Store(true)
 			}
 		}
 	}()
 
 	const creditWindow = 4
-	if err := stream.Send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Credit{Credit: &adapterv0.Credit{WindowOps: creditWindow}}}); err != nil {
+	if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{OpCount: creditWindow}}}); err != nil {
 		return err
 	}
 
 	for i := uint64(1); i <= creditWindow; i++ {
-		if err := stream.Send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Op{Op: &adapterv0.Operation{
-			OpId: i, Kind: main.Name, Payload: main.Payload, DeadlineMonoNano: deadline,
+		if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Operation{Operation: &adapterv1.Operation{
+			OpId: i, Kind: main.Name, Payload: main.Payload, DeadlineUnixNano: deadline,
 		}}}); err != nil {
 			return err
 		}
@@ -203,14 +204,14 @@ func exerciseExecute(ctx context.Context, cli adapterv0.AdapterClient, kinds []K
 	}
 	mu.Lock()
 	for i := uint64(1); i <= creditWindow; i++ {
-		if st := outcomes[i].GetStatus(); st != adapterv0.Status_OK {
+		if st := outcomes[i].GetStatus(); st != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 			mu.Unlock()
-			return fmt.Errorf("op %d (%s) status %s: %s", i, main.Name, st, outcomes[i].GetErrorMessage())
+			return fmt.Errorf("op %d (%s) status %q: %s", i, main.Name, plantoken.OutcomeStatusToken(st), outcomes[i].GetErrorMessage())
 		}
 	}
 	mu.Unlock()
-	_ = stream.Send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Op{Op: &adapterv0.Operation{
-		OpId: 99, Kind: main.Name, Payload: main.Payload, DeadlineMonoNano: deadline,
+	_ = stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Operation{Operation: &adapterv1.Operation{
+		OpId: 99, Kind: main.Name, Payload: main.Payload, DeadlineUnixNano: deadline,
 	}}})
 
 	time.Sleep(50 * time.Millisecond)
@@ -221,30 +222,30 @@ func exerciseExecute(ctx context.Context, cli adapterv0.AdapterClient, kinds []K
 	}
 	mu.Unlock()
 
-	if err := stream.Send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Credit{Credit: &adapterv0.Credit{WindowOps: 2}}}); err != nil {
+	if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{OpCount: 2}}}); err != nil {
 		return err
 	}
-	_ = stream.Send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Op{Op: &adapterv0.Operation{
-		OpId: 100, Kind: main.Name, Payload: main.Payload, DeadlineMonoNano: deadline,
+	_ = stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Operation{Operation: &adapterv1.Operation{
+		OpId: 100, Kind: main.Name, Payload: main.Payload, DeadlineUnixNano: deadline,
 	}}})
-	if err := stream.Send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Credit{Credit: &adapterv0.Credit{WindowOps: uint32(2 + len(kinds) - 1)}}}); err != nil {
+	if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{OpCount: uint32(2 + len(kinds) - 1)}}}); err != nil {
 		return err
 	}
 	cancelCheck := main.SlowPayload != nil
 	if cancelCheck {
-		_ = stream.Send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Op{Op: &adapterv0.Operation{
-			OpId: 50, Kind: main.Name, Payload: main.SlowPayload, DeadlineMonoNano: deadline,
+		_ = stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Operation{Operation: &adapterv1.Operation{
+			OpId: 50, Kind: main.Name, Payload: main.SlowPayload, DeadlineUnixNano: deadline,
 		}}})
-		_ = stream.Send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Op{Op: &adapterv0.Operation{
-			OpId: 51, Kind: main.Name, Payload: main.SlowPayload, DeadlineMonoNano: deadline,
+		_ = stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Operation{Operation: &adapterv1.Operation{
+			OpId: 51, Kind: main.Name, Payload: main.SlowPayload, DeadlineUnixNano: deadline,
 		}}})
 		time.Sleep(15 * time.Millisecond)
-		_ = stream.Send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Cancel{Cancel: &adapterv0.Cancel{CancelBound: 50}}})
+		_ = stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Cancel{Cancel: &adapterv1.Cancel{Target: &adapterv1.Cancel_UpToOpId{UpToOpId: 50}}}})
 	}
 	// Every other kind under test completes one op.
 	for i, kc := range kinds[1:] {
-		_ = stream.Send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Op{Op: &adapterv0.Operation{
-			OpId: uint64(1000 + i), Kind: kc.Name, Payload: kc.Payload, DeadlineMonoNano: deadline,
+		_ = stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Operation{Operation: &adapterv1.Operation{
+			OpId: uint64(1000 + i), Kind: kc.Name, Payload: kc.Payload, DeadlineUnixNano: deadline,
 		}}})
 	}
 	// The window's ops, 99 and 100, and one op per other kind; 50 and 51
@@ -254,17 +255,17 @@ func exerciseExecute(ctx context.Context, cli adapterv0.AdapterClient, kinds []K
 	deadlineWait := time.After(5 * time.Second)
 	for {
 		mu.Lock()
-		cancelled50 := !cancelCheck || (outcomes[50] != nil && outcomes[50].GetStatus() == adapterv0.Status_CANCELLED)
-		ok51 := !cancelCheck || (outcomes[51] != nil && outcomes[51].GetStatus() == adapterv0.Status_OK)
+		cancelled50 := !cancelCheck || (outcomes[50] != nil && outcomes[50].GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED)
+		ok51 := !cancelCheck || (outcomes[51] != nil && outcomes[51].GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK)
 		n := len(outcomes)
 		othersOK := true
 		for i := range kinds[1:] {
 			o := outcomes[uint64(1000+i)]
 			if o == nil {
 				othersOK = false
-			} else if o.GetStatus() != adapterv0.Status_OK {
+			} else if o.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 				mu.Unlock()
-				return fmt.Errorf("kind %s status %s: %s", kinds[i+1].Name, o.GetStatus(), o.GetErrorMessage())
+				return fmt.Errorf("kind %s status %q: %s", kinds[i+1].Name, plantoken.OutcomeStatusToken(o.GetStatus()), o.GetErrorMessage())
 			}
 		}
 		mu.Unlock()
@@ -296,20 +297,17 @@ func exerciseExecute(ctx context.Context, cli adapterv0.AdapterClient, kinds []K
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
-	if !creditAck.Load() {
-		return errors.New("expected credit ack")
-	}
 
 	_ = stream.CloseSend()
 	return nil
 }
 
-func checkMono(o *adapterv0.Outcome, requireCaptures bool) error {
-	d, f, c := o.GetDispatchedMonoNano(), o.GetFirstByteMonoNano(), o.GetCompletedMonoNano()
+func checkMono(o *adapterv1.Outcome, requireCaptures bool) error {
+	d, f, c := o.GetDispatchTimeUnixNano(), o.GetFirstByteTimeUnixNano(), o.GetCompleteTimeUnixNano()
 	if d > f || f > c {
 		return fmt.Errorf("op %d non-monotonic phases %d %d %d", o.GetOpId(), d, f, c)
 	}
-	if requireCaptures && len(o.GetCapturesJson()) == 0 && o.GetStatus() == adapterv0.Status_OK {
+	if requireCaptures && len(o.GetCapturesJson()) == 0 && o.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		return fmt.Errorf("op %d missing captures", o.GetOpId())
 	}
 	return nil

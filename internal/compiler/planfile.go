@@ -9,8 +9,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -18,7 +20,7 @@ import (
 // `typhon compile` writes) when paths is that one file, otherwise the compiled scenario YAML. Static
 // findings in YAML return a nil plan, the diagnostics and a non-nil error,
 // as Compile does.
-func Load(paths []string, opt Options) (*planv0.Plan, []Diagnostic, error) {
+func Load(paths []string, opt Options) (*planv1.Plan, []Diagnostic, error) {
 	if len(paths) == 1 {
 		path := paths[0]
 		if opt.BaseDir != "" && !filepath.IsAbs(path) {
@@ -118,14 +120,22 @@ func readPlanFile(path string) ([]byte, error) {
 const MaxPlanBytes = 64 << 20
 
 // LoadPlanProto unmarshals a binary plan and checks it is one this build
-// can run: a 0.x contract, no fields it does not know, and, when the plan
-// carries a content digest, a digest that matches its content.
-func LoadPlanProto(data []byte) (*planv0.Plan, error) {
-	plan := &planv0.Plan{}
+// can run: a 1.x contract, no fields it does not know, every step with an
+// opcode, and, when the plan carries a content digest, a digest that
+// matches its content.
+func LoadPlanProto(data []byte) (*planv1.Plan, error) {
+	// The contract is checked first, from the header alone: a plan of
+	// another contract need not parse as this one.
+	if v, ok := planContractVersion(data); ok {
+		if err := CheckContractVersion(v); err != nil {
+			return nil, err
+		}
+	}
+	plan := &planv1.Plan{}
 	if err := proto.Unmarshal(data, plan); err != nil {
 		return nil, fmt.Errorf("not a typhon plan: %w", err)
 	}
-	known := &planv0.Plan{}
+	known := &planv1.Plan{}
 	if err := (proto.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(data, known); err != nil {
 		return nil, fmt.Errorf("not a typhon plan: %w", err)
 	}
@@ -133,10 +143,13 @@ func LoadPlanProto(data []byte) (*planv0.Plan, error) {
 		return nil, errors.New("plan has fields this build does not know; compile it with the same typhon version")
 	}
 	if plan.Header == nil {
-		plan.Header = &planv0.Header{}
+		plan.Header = &planv1.Header{}
 	}
-	if v := plan.Header.GetContractVersion(); v != "" && !strings.HasPrefix(v, "0.") {
-		return nil, fmt.Errorf("plan contract %s is not supported (want 0.x)", v)
+	if err := CheckContractVersion(plan.Header.GetContractVersion()); err != nil {
+		return nil, err
+	}
+	if err := plantoken.CheckPlan(plan); err != nil {
+		return nil, err
 	}
 	if len(plan.GetScenarios()) == 0 {
 		return nil, errors.New("plan has no scenarios")
@@ -153,4 +166,55 @@ func LoadPlanProto(data []byte) (*planv0.Plan, error) {
 	}
 	plan.Header.ContentDigest = append([]byte(nil), sum[:]...)
 	return plan, nil
+}
+
+// CheckContractVersion refuses a plan whose contract is not 1.x, an empty
+// version included: such a plan was compiled by another Typhon release.
+func CheckContractVersion(v string) error {
+	if !strings.HasPrefix(v, "1.") {
+		shown := v
+		if shown == "" {
+			shown = "(none)"
+		}
+		return fmt.Errorf("plan contract %s is not supported (want 1.x); recompile the scenario", shown)
+	}
+	return nil
+}
+
+// planContractVersion reads Header.contract_version from an encoded plan
+// without parsing the rest, which may belong to another contract. ok is
+// false when data has no readable header.
+func planContractVersion(data []byte) (string, bool) {
+	var header []byte
+	found := false
+	for len(data) > 0 {
+		num, typ, n := protowire.ConsumeTag(data)
+		if n < 0 {
+			return "", false
+		}
+		data = data[n:]
+		if num == 1 && typ == protowire.BytesType {
+			v, m := protowire.ConsumeBytes(data)
+			if m < 0 {
+				return "", false
+			}
+			header = append(header, v...) // repeated occurrences merge
+			found = true
+			data = data[m:]
+			continue
+		}
+		m := protowire.ConsumeFieldValue(num, typ, data)
+		if m < 0 {
+			return "", false
+		}
+		data = data[m:]
+	}
+	if !found {
+		return "", false
+	}
+	h := &planv1.Header{}
+	if err := proto.Unmarshal(header, h); err != nil {
+		return "", false
+	}
+	return h.GetContractVersion(), true
 }

@@ -8,9 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
-	"strings"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 )
 
 // shellHook returns a run.Config.Hook that runs a plan's hooks: commands
@@ -38,11 +38,11 @@ func shellHook(dir string, w io.Writer, runID string) func(context.Context, stri
 }
 
 // planHooks lists the plan's hook commands of one mode (setup, teardown).
-func planHooks(plan *planv0.Plan, mode string) []string {
+func planHooks(plan *planv1.Plan, mode string) []string {
 	var out []string
-	for _, ds := range plan.GetDataSources() {
-		if ds.GetFormat() == "hook" && ds.GetSelectionMode() == mode {
-			out = append(out, strings.TrimPrefix(ds.GetLocation(), mode+":"))
+	for _, h := range plan.GetHooks() {
+		if plantoken.HookPhaseToken(h.GetPhase()) == mode {
+			out = append(out, h.GetCommand())
 		}
 	}
 	return out
@@ -50,7 +50,7 @@ func planHooks(plan *planv0.Plan, mode string) []string {
 
 // runHooks runs every hook of one mode in order, stopping at the first
 // failure.
-func runHooks(ctx context.Context, plan *planv0.Plan, mode, dir string, w io.Writer, runID string) error {
+func runHooks(ctx context.Context, plan *planv1.Plan, mode, dir string, w io.Writer, runID string) error {
 	fn := shellHook(dir, w, runID)
 	for _, h := range planHooks(plan, mode) {
 		if err := fn(ctx, h); err != nil {
@@ -63,7 +63,7 @@ func runHooks(ctx context.Context, plan *planv0.Plan, mode, dir string, w io.Wri
 // runTeardownHooks runs every teardown hook in order, whatever an earlier
 // one did, and joins the failures: one failing clean-up step must not
 // leave the others undone.
-func runTeardownHooks(ctx context.Context, plan *planv0.Plan, dir string, w io.Writer, runID string) error {
+func runTeardownHooks(ctx context.Context, plan *planv1.Plan, dir string, w io.Writer, runID string) error {
 	fn := shellHook(dir, w, runID)
 	var errs []error
 	for _, h := range planHooks(plan, "teardown") {

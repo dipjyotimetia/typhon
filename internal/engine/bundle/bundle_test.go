@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	ce "github.com/dipjyotimetia/typhon/conformance/evidence"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/record"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
@@ -32,6 +32,9 @@ func TestWriteValidates(t *testing.T) {
 	if err := ce.ValidateBundleDir(dir); err != nil {
 		t.Fatal(err)
 	}
+	if err := ce.CheckJSONSchema(dir); err != nil {
+		t.Fatal(err)
+	}
 
 	raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	if err != nil {
@@ -41,7 +44,7 @@ func TestWriteValidates(t *testing.T) {
 	if err := json.Unmarshal(raw, &man); err != nil {
 		t.Fatal(err)
 	}
-	if man.ContractVersion != "0.1.0" {
+	if man.ContractVersion != "1.0.0" {
 		t.Fatalf("contract %s", man.ContractVersion)
 	}
 	wantDigest, err := canonical.DigestHex(files.Plan)
@@ -67,8 +70,8 @@ func TestWriteValidates(t *testing.T) {
 	}
 
 	stamped := files
-	stamped.Plan = &planv0.Plan{
-		Header:     &planv0.Header{ContentDigest: bytes.Repeat([]byte{0xab}, 32)},
+	stamped.Plan = &planv1.Plan{
+		Header:     &planv1.Header{ContentDigest: bytes.Repeat([]byte{0xab}, 32)},
 		Metrics:    files.Plan.Metrics,
 		Thresholds: files.Plan.Thresholds,
 	}
@@ -91,10 +94,10 @@ func TestWriteValidates(t *testing.T) {
 
 func TestIntervalMismatchRejected(t *testing.T) {
 	files, _ := tinyFiles(t)
-	files.Intervals = []*evidencev0.IntervalSnapshot{{
+	files.Intervals = []*evidencev1.IntervalSnapshot{{
 		StartUnixNano: files.StartUnixNano,
 		EndUnixNano:   files.EndUnixNano,
-		Counters:      &evidencev0.Counters{Values: map[string]uint64{"browse.fetch.latency_nano": 1}},
+		Counters:      &evidencev1.Counters{Values: map[string]uint64{"browse.fetch.latency_nano": 1}},
 	}}
 	dir := filepath.Join(t.TempDir(), "bad")
 	if err := Write(dir, files); err == nil {
@@ -175,7 +178,7 @@ func TestWriteTarZst(t *testing.T) {
 			if err := json.NewDecoder(tr).Decode(&man); err != nil {
 				t.Fatal(err)
 			}
-			if man.ContractVersion != "0.1.0" || man.BundleDigest == "" {
+			if man.ContractVersion != "1.0.0" || man.BundleDigest == "" {
 				t.Fatalf("manifest %+v", man)
 			}
 		}
@@ -199,14 +202,14 @@ func tinyFiles(t *testing.T) (Files, verdict.Report) {
 	}
 	h := rec.Histograms()[key]
 	p99 := float64(iev.Percentile(h, 99))
-	plan := &planv0.Plan{
-		Header: &planv0.Header{ContractVersion: "0.1.0", Name: "tiny"},
-		Metrics: []*planv0.MetricDef{{
-			Scenario: "browse", Step: "fetch", Measure: "latency_nano",
+	plan := &planv1.Plan{
+		Header: &planv1.Header{ContractVersion: "1.0.0", Name: "tiny"},
+		Metrics: []*planv1.MetricDef{{
+			Scenario: "browse", Step: "fetch", Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY,
 		}},
-		Thresholds: []*planv0.Threshold{
-			{MetricId: 0, Statistic: "count", Comparison: "gte", Limit: 1},
-			{MetricId: 0, Statistic: "p99", Comparison: "lte", Limit: p99},
+		Thresholds: []*planv1.Threshold{
+			{MetricIndex: 0, Statistic: planv1.Statistic_STATISTIC_COUNT, Comparison: planv1.Comparison_COMPARISON_GTE, Limit: 1},
+			{MetricIndex: 0, Statistic: planv1.Statistic_STATISTIC_P99, Comparison: planv1.Comparison_COMPARISON_LTE, Limit: p99},
 		},
 	}
 	rep := verdict.Evaluate(verdict.Input{
@@ -223,7 +226,7 @@ func tinyFiles(t *testing.T) (Files, verdict.Report) {
 		WorkerIDs:     []string{"w0"},
 		Counters:      rec.Counters(),
 		Histograms:    rec.Histograms(),
-		Journeys:      &evidencev0.JourneyOutcomes{JourneysStarted: n, JourneysCompleted: n},
+		Journeys:      &evidencev1.JourneyOutcomes{JourneysStarted: n, JourneysCompleted: n},
 		Validity:      rep.Validity,
 		Objectives:    rep.Objectives,
 		Environment:   map[string]any{"hostname": "test"},

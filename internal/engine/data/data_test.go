@@ -14,7 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 func TestUniqueEightShards(t *testing.T) {
@@ -27,11 +27,11 @@ func TestUniqueEightShards(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "users.csv"), []byte(b.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	plan := &planv0.Plan{DataSources: []*planv0.DataSource{{
+	plan := &planv1.Plan{DataSources: []*planv1.DataSource{{
 		Location:      "users.csv",
-		Format:        "csv",
-		SelectionMode: "unique",
-		PartitionRule: "shard",
+		Format:        planv1.DataFormat_DATA_FORMAT_CSV,
+		SelectionMode: planv1.SelectionMode_SELECTION_MODE_UNIQUE,
+		PartitionRule: planv1.PartitionRule_PARTITION_RULE_SHARD,
 	}}}
 	seen := map[string]int{}
 	for shard := range uint32(8) {
@@ -75,11 +75,11 @@ func TestReloadAppend(t *testing.T) {
 	if err := os.WriteFile(path, []byte("id\n1\n2\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	plan := &planv0.Plan{DataSources: []*planv0.DataSource{{
+	plan := &planv1.Plan{DataSources: []*planv1.DataSource{{
 		Location:      "rows.csv",
-		Format:        "csv",
-		SelectionMode: "sequential",
-		PartitionRule: "shard",
+		Format:        planv1.DataFormat_DATA_FORMAT_CSV,
+		SelectionMode: planv1.SelectionMode_SELECTION_MODE_SEQUENTIAL,
+		PartitionRule: planv1.PartitionRule_PARTITION_RULE_SHARD,
 	}}}
 	s, err := Load(plan, dir, 0, 1, 1)
 	if err != nil {
@@ -116,9 +116,9 @@ func TestShardPartitionAndGenerator(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "ids.csv"), []byte("id\na\nb\nc\nd\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	plan := &planv0.Plan{DataSources: []*planv0.DataSource{
-		{Location: "ids.csv", Format: "csv", SelectionMode: "sequential", PartitionRule: "shard"},
-		{Location: "range:1-100", Format: "generator", SelectionMode: "sequential"},
+	plan := &planv1.Plan{DataSources: []*planv1.DataSource{
+		{Location: "ids.csv", Format: planv1.DataFormat_DATA_FORMAT_CSV, SelectionMode: planv1.SelectionMode_SELECTION_MODE_SEQUENTIAL, PartitionRule: planv1.PartitionRule_PARTITION_RULE_SHARD},
+		{Location: "range:1-100", Format: planv1.DataFormat_DATA_FORMAT_GENERATOR, SelectionMode: planv1.SelectionMode_SELECTION_MODE_SEQUENTIAL},
 	}}
 	s0, err := Load(plan, dir, 0, 2, 7)
 	if err != nil {
@@ -159,8 +159,8 @@ func TestShardPartitionAndGenerator(t *testing.T) {
 		t.Fatalf("shard 1: %v", odd)
 	}
 
-	genPlan := &planv0.Plan{DataSources: []*planv0.DataSource{{
-		Location: "range:1-100", Format: "generator", SelectionMode: "sequential",
+	genPlan := &planv1.Plan{DataSources: []*planv1.DataSource{{
+		Location: "range:1-100", Format: planv1.DataFormat_DATA_FORMAT_GENERATOR, SelectionMode: planv1.SelectionMode_SELECTION_MODE_SEQUENTIAL,
 	}}}
 	gen, err := Load(genPlan, dir, 0, 0, 1)
 	if err != nil {
@@ -198,8 +198,8 @@ func TestJSONLAndRandom(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "rows.jsonl"), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	plan := &planv0.Plan{DataSources: []*planv0.DataSource{{
-		Location: "rows.jsonl", Format: "jsonl", SelectionMode: "random",
+	plan := &planv1.Plan{DataSources: []*planv1.DataSource{{
+		Location: "rows.jsonl", Format: planv1.DataFormat_DATA_FORMAT_JSONL, SelectionMode: planv1.SelectionMode_SELECTION_MODE_RANDOM,
 	}}}
 	a, err := Load(plan, dir, 0, 1, 42)
 	if err != nil {
@@ -387,8 +387,8 @@ func TestReloadDuringNext(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "rows.csv"), []byte("id\n1\n2\n3\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	plan := &planv0.Plan{DataSources: []*planv0.DataSource{{
-		Location: "rows.csv", Format: "csv", SelectionMode: "random", PartitionRule: "shard",
+	plan := &planv1.Plan{DataSources: []*planv1.DataSource{{
+		Location: "rows.csv", Format: planv1.DataFormat_DATA_FORMAT_CSV, SelectionMode: planv1.SelectionMode_SELECTION_MODE_RANDOM, PartitionRule: planv1.PartitionRule_PARTITION_RULE_SHARD,
 	}}}
 	s, err := Load(plan, dir, 0, 1, 1)
 	if err != nil {
@@ -424,8 +424,8 @@ func TestReloadDuringNextCycle(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "rows.csv"), []byte("id\n1\n2\n3\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	plan := &planv0.Plan{DataSources: []*planv0.DataSource{{
-		Location: "rows.csv", Format: "csv", SelectionMode: "cycle", PartitionRule: "shard",
+	plan := &planv1.Plan{DataSources: []*planv1.DataSource{{
+		Location: "rows.csv", Format: planv1.DataFormat_DATA_FORMAT_CSV, SelectionMode: planv1.SelectionMode_SELECTION_MODE_CYCLE, PartitionRule: planv1.PartitionRule_PARTITION_RULE_SHARD,
 	}}}
 	s, err := Load(plan, dir, 0, 1, 1)
 	if err != nil {
@@ -467,7 +467,7 @@ func TestCycleAndColumnOrder(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "u.csv"), []byte("user,pass\nalice,pw1\nbob,pw2\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	set, err := Load(&planv0.Plan{DataSources: []*planv0.DataSource{{Location: "u.csv", Format: "csv"}}}, dir, 0, 1, 1)
+	set, err := Load(&planv1.Plan{DataSources: []*planv1.DataSource{{Location: "u.csv", Format: planv1.DataFormat_DATA_FORMAT_CSV}}}, dir, 0, 1, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -490,7 +490,7 @@ func TestCycleAndColumnOrder(t *testing.T) {
 // A generator range is not materialised: a billion values load at once, and
 // the shards split the range into disjoint parts that cover it.
 func TestGeneratorLazyAndSharded(t *testing.T) {
-	big := &planv0.Plan{DataSources: []*planv0.DataSource{{Location: "range:1-1000000000", Format: "generator", SelectionMode: "unique"}}}
+	big := &planv1.Plan{DataSources: []*planv1.DataSource{{Location: "range:1-1000000000", Format: planv1.DataFormat_DATA_FORMAT_GENERATOR, SelectionMode: planv1.SelectionMode_SELECTION_MODE_UNIQUE}}}
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
@@ -510,7 +510,7 @@ func TestGeneratorLazyAndSharded(t *testing.T) {
 		const shards = 3
 		seen := map[string]int{}
 		for id := range uint32(shards) {
-			p := &planv0.Plan{DataSources: []*planv0.DataSource{{Location: "range:10-20", Format: "generator", SelectionMode: "sequential", PartitionRule: part}}}
+			p := &planv1.Plan{DataSources: []*planv1.DataSource{{Location: "range:10-20", Format: planv1.DataFormat_DATA_FORMAT_GENERATOR, SelectionMode: planv1.SelectionMode_SELECTION_MODE_SEQUENTIAL, PartitionRule: partitionOf(t, part)}}}
 			s, err := Load(p, "", id, shards, 1)
 			if err != nil {
 				t.Fatal(err)
@@ -536,7 +536,7 @@ func TestGeneratorLazyAndSharded(t *testing.T) {
 		}
 	}
 
-	shared := &planv0.Plan{DataSources: []*planv0.DataSource{{Location: "range:1-3", Format: "generator", SelectionMode: "sequential", PartitionRule: "shared"}}}
+	shared := &planv1.Plan{DataSources: []*planv1.DataSource{{Location: "range:1-3", Format: planv1.DataFormat_DATA_FORMAT_GENERATOR, SelectionMode: planv1.SelectionMode_SELECTION_MODE_SEQUENTIAL, PartitionRule: planv1.PartitionRule_PARTITION_RULE_SHARED}}}
 	s, err = Load(shared, "", 2, 3, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -553,7 +553,7 @@ func TestGeneratorLazyAndSharded(t *testing.T) {
 		t.Fatalf("shared generator on shard 2: %v", got)
 	}
 
-	few := &planv0.Plan{DataSources: []*planv0.DataSource{{Location: "range:1-2", Format: "generator", SelectionMode: "sequential"}}}
+	few := &planv1.Plan{DataSources: []*planv1.DataSource{{Location: "range:1-2", Format: planv1.DataFormat_DATA_FORMAT_GENERATOR, SelectionMode: planv1.SelectionMode_SELECTION_MODE_SEQUENTIAL}}}
 	s, err = Load(few, "", 2, 3, 1)
 	if err != nil {
 		t.Fatal(err)

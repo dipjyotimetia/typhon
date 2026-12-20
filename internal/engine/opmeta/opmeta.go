@@ -12,13 +12,13 @@ import (
 	"sync"
 	"sync/atomic"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 // Op is one adapter operation in flight.
 type Op struct {
 	// Step is the plan step being executed.
-	Step *planv0.Step
+	Step *planv1.Step
 
 	sent atomic.Int64
 	recv atomic.Int64
@@ -119,7 +119,7 @@ func (o *Op) Bytes() (sent, recv int64) {
 }
 
 // Canonical phase names (k6-aligned) an adapter reports in
-// adapterv0.Outcome.PhasesNano, in wire order. See contracts/TIMING.md.
+// adapterv1.Outcome.PhasesNano, in wire order. See contracts/TIMING.md.
 const (
 	// PhaseBlocked is time spent waiting for a connection or stream slot
 	// before the request could start (HTTP pool wait, gRPC conn ready).

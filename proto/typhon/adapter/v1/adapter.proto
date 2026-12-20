@@ -1,0 +1,382 @@
+syntax = "proto3";
+
+// Package typhon.adapter.v1 is the contract between the engine host and
+// a protocol adapter running as a sidecar process, over gRPC on a Unix
+// socket. Built-in adapters implement the same model in process.
+//
+// Lifecycle, credits, cancel and deadline rules are in spec.md next to this
+// file. RPC failures are gRPC status errors.
+//
+// Clocks: host times are Unix nanoseconds on a clock that starts at wall
+// time and advances monotonically, so a sidecar can treat a deadline as an
+// absolute Unix time (the Go SDK does). Outcome times may come from the
+// adapter's own clock; the host maps times that fall outside its dispatch
+// window back into it.
+package typhon.adapter.v1;
+
+// AdapterService is the host-to-sidecar contract for protocol drivers. Its
+// RPCs are the handler names of the adapter SPI: the service is the noun.
+service AdapterService {
+  // Describe returns what the adapter supports. The host calls it first.
+  rpc Describe(DescribeRequest) returns (DescribeResponse);
+  // Validate dry-runs operation kinds and a sample payload without sending
+  // anything. Used by the conformance kit; optional for the host.
+  rpc Validate(ValidateRequest) returns (ValidateResponse);
+  // Prepare does one-time setup before any operation. It is the only call
+  // that carries secrets. The host calls it again after a sidecar restart.
+  // An adapter that cannot get ready fails the call with FAILED_PRECONDITION
+  // and a message saying why.
+  rpc Prepare(PrepareRequest) returns (PrepareResponse);
+  // ManageSessions opens and closes adapter sessions (connections, logins)
+  // keyed by the host's session key. An adapter that keeps no sessions
+  // answers every open with SessionReady.
+  rpc ManageSessions(stream ManageSessionsRequest) returns (stream ManageSessionsResponse);
+  // Execute is the operation stream: the host sends operations, cancels and
+  // credits; the adapter answers with one Outcome per operation and
+  // periodic stats.
+  rpc Execute(stream ExecuteRequest) returns (stream ExecuteResponse);
+  // Subscribe streams events from a channel (such as a Kafka topic) until
+  // the host cancels or the deadline passes. The host uses it for
+  // Subscribe-shaped operation kinds.
+  rpc Subscribe(SubscribeRequest) returns (stream SubscribeResponse);
+  // Shutdown tears the adapter down after every stream has closed. The host
+  // bounds the call with its own timeout.
+  rpc Shutdown(ShutdownRequest) returns (ShutdownResponse);
+}
+
+// DescribeRequest asks for the adapter's descriptor.
+message DescribeRequest {}
+
+// DescribeResponse carries the adapter's descriptor.
+message DescribeResponse {
+  // What the adapter supports.
+  AdapterDescriptor adapter = 1;
+}
+
+// ValidateRequest asks the adapter to check kinds and a payload.
+message ValidateRequest {
+  // Kinds the caller intends to use.
+  repeated OperationKind kinds = 1;
+  // An example operation payload to check.
+  bytes sample_payload = 2;
+}
+
+// ValidateResponse is the result of Validate.
+message ValidateResponse {
+  // Why the kinds or payload are not acceptable, one entry per problem.
+  // Empty means they are acceptable.
+  repeated string problems = 1;
+}
+
+// PrepareRequest carries one-time setup.
+message PrepareRequest {
+  // Resolved secret values by name. Secrets appear only here, never on
+  // Execute, ManageSessions or Subscribe.
+  map<string, string> secrets = 1;
+  // Adapter options from the plan's Capability.options.
+  map<string, string> config = 2;
+}
+
+// PrepareResponse says the adapter is ready to take operations. Failure is
+// a FAILED_PRECONDITION status instead of a response.
+message PrepareResponse {}
+
+// ManageSessionsRequest is one host-to-adapter message on ManageSessions.
+message ManageSessionsRequest {
+  // The command.
+  oneof command {
+    // Open a session.
+    SessionOpen open = 1;
+    // Close a session.
+    SessionClose close = 2;
+    // Liveness probe; the adapter answers with SessionPong.
+    SessionPing ping = 3;
+  }
+}
+
+// ManageSessionsResponse is one adapter-to-host message on ManageSessions.
+message ManageSessionsResponse {
+  // The event.
+  oneof event {
+    // A session opened.
+    SessionReady ready = 1;
+    // A session could not open or broke.
+    SessionFailed failed = 2;
+    // The answer to a SessionPing.
+    SessionPong pong = 3;
+  }
+}
+
+// ExecuteRequest is one host-to-adapter message on Execute.
+message ExecuteRequest {
+  // The frame's content.
+  oneof frame {
+    // An operation to run.
+    Operation operation = 1;
+    // Cancel operations already sent.
+    Cancel cancel = 2;
+    // More in-flight credit: the host sends the starting window first, then
+    // one credit for each outcome it receives.
+    Credit credit = 3;
+  }
+}
+
+// ExecuteResponse is one adapter-to-host message on Execute.
+message ExecuteResponse {
+  // The frame's content.
+  oneof frame {
+    // The result of one operation.
+    Outcome outcome = 1;
+    // Periodic adapter health, about once a second. The host does not act
+    // on it.
+    AdapterStats stats = 2;
+  }
+}
+
+// SubscribeRequest opens one subscription.
+message SubscribeRequest {
+  // The host's id for this subscription; every SubscribeResponse echoes it.
+  uint64 subscription_id = 1;
+  // The channel to read, such as kafka:orders.
+  string channel = 2;
+  // The subscribe operation's JSON payload (channel or topic, count,
+  // match), for adapters that filter at the source.
+  bytes filter_json = 3;
+  // End the stream at this host time (Unix nanoseconds; see the package
+  // comment). Zero means no deadline.
+  int64 deadline_unix_nano = 4;
+}
+
+// SubscribeResponse is one event from a subscription.
+message SubscribeResponse {
+  // SubscribeRequest.subscription_id.
+  uint64 subscription_id = 1;
+  // The event body.
+  bytes payload = 2;
+  // When the adapter received the event, in Unix nanoseconds.
+  int64 receive_time_unix_nano = 3;
+}
+
+// ShutdownRequest asks the adapter to stop.
+message ShutdownRequest {
+  // Why, for logs.
+  string reason = 1;
+}
+
+// ShutdownResponse acknowledges Shutdown.
+message ShutdownResponse {}
+
+// AdapterDescriptor describes an adapter.
+message AdapterDescriptor {
+  // The adapter's name, as plans refer to it (http, grpc, kafka, ...).
+  string name = 1;
+  // The adapter contract version it implements, such as 1.0.0. The host
+  // refuses an adapter whose major version is not 1.
+  string contract_version = 2;
+  // The operation kinds it executes. It must not register the reserved
+  // kind "step", which is for engine-internal drivers (ADR-008).
+  repeated OperationKind kinds = 3;
+}
+
+// OperationKind is one operation the adapter can execute.
+message OperationKind {
+  // The kind name a plan step uses, such as http.request.
+  string name = 1;
+  // How operations of this kind interact with the target.
+  InteractionShape interaction_shape = 2;
+  // JSON Schema of the operation payload. Empty when the adapter does not
+  // publish one.
+  string json_schema = 3;
+}
+
+// SessionOpen opens one session.
+message SessionOpen {
+  // The host's key for the session; operations name it.
+  string session_key = 1;
+  // Adapter-specific session settings.
+  map<string, string> attributes = 2;
+}
+
+// SessionClose closes one session.
+message SessionClose {
+  // The session to close.
+  string session_key = 1;
+}
+
+// SessionPing probes the ManageSessions stream.
+message SessionPing {
+  // The host's clock at send, in Unix nanoseconds; echoed in SessionPong.
+  int64 send_time_unix_nano = 1;
+}
+
+// SessionReady reports an open session.
+message SessionReady {
+  // The session that opened.
+  string session_key = 1;
+}
+
+// SessionFailed reports a session failure.
+message SessionFailed {
+  // The session that failed.
+  string session_key = 1;
+  // A short, stable failure class for grouping, such as connect or auth.
+  string error_class = 2;
+  // Human-readable detail.
+  string error_message = 3;
+}
+
+// SessionPong answers a SessionPing.
+message SessionPong {
+  // Echo of SessionPing.send_time_unix_nano.
+  int64 ping_send_time_unix_nano = 1;
+}
+
+// Operation is one unit of work for the adapter.
+message Operation {
+  // Unique on this Execute stream; the outcome echoes it.
+  uint64 op_id = 1;
+  // One of the adapter's OperationKind names.
+  string kind = 2;
+  // The rendered payload, as the kind's schema describes it (JSON for the
+  // built-in adapters).
+  bytes payload = 3;
+  // Abort and report OUTCOME_STATUS_TIMEOUT after this host time (Unix
+  // nanoseconds; see the package comment). Zero means no deadline.
+  int64 deadline_unix_nano = 4;
+  // Values to extract from the response into Outcome.captures_json.
+  repeated CaptureRule captures = 5;
+  // W3C trace context (traceparent, tracestate) to propagate. Empty when
+  // tracing is off.
+  map<string, string> trace_context = 6;
+}
+
+// Cancel cancels operations in flight. A Cancel with no target set cancels
+// nothing.
+message Cancel {
+  // Which operations to cancel.
+  oneof target {
+    // Cancel the operation with this op_id.
+    uint64 op_id = 1;
+    // Cancel every operation whose op_id is at or below this one.
+    uint64 up_to_op_id = 2;
+  }
+}
+
+// Credit grants in-flight capacity. The adapter must not run more
+// operations at once than the credits it holds.
+message Credit {
+  // Operations granted by this frame.
+  uint32 op_count = 1;
+}
+
+// CaptureRule extracts one value from an operation's response.
+message CaptureRule {
+  // Where the value comes from.
+  CaptureSource source = 1;
+  // The rule: a JSON pointer, a header name, or a regular expression;
+  // empty for CAPTURE_SOURCE_BODY.
+  string rule = 2;
+}
+
+// Outcome is the result of one operation.
+message Outcome {
+  // Operation.op_id of the operation.
+  uint64 op_id = 1;
+  // The result class. Must be set: the host counts
+  // OUTCOME_STATUS_UNSPECIFIED as OUTCOME_STATUS_ADAPTER_FAULT with error
+  // class status_unspecified.
+  OutcomeStatus status = 2;
+  // The protocol's own code, such as an HTTP status or a gRPC code. Zero
+  // when the protocol has none.
+  int32 native_code = 3;
+  // The response as a JSON envelope the plan's captures read, such as
+  // {"status", "headers", "body"} for HTTP. Empty when nothing was
+  // captured.
+  bytes captures_json = 4;
+  // When the adapter started sending the operation, in Unix nanoseconds.
+  int64 dispatch_time_unix_nano = 5;
+  // When the first response byte arrived, in Unix nanoseconds. Zero when
+  // unknown.
+  int64 first_byte_time_unix_nano = 6;
+  // When the operation finished, in Unix nanoseconds.
+  int64 complete_time_unix_nano = 7;
+  // Time spent in each phase in nanoseconds, keyed by phase name: blocked,
+  // dns, connect, tls, sending, waiting, receiving, or an adapter's own
+  // name. Missing phases were not measured.
+  map<string, int64> phases_nano = 8;
+  // A short, stable failure class for grouping, such as timeout,
+  // http_status, rejected or adapter_fault. An open set. Empty on success.
+  string error_class = 9;
+  // Human-readable detail. Empty on success.
+  string error_message = 10;
+  // Application-level bytes the adapter put on the wire for this op
+  // (payload plus the protocol headers it can see). The engine uses a field
+  // for a direction only when the in-process byte hook reported 0 for it.
+  // 0 means not reported.
+  int64 bytes_sent = 11;
+  // Application-level bytes the adapter took off the wire for this op; see
+  // bytes_sent.
+  int64 bytes_received = 12;
+}
+
+// AdapterStats is the adapter's periodic health report.
+message AdapterStats {
+  // Operations queued and not yet sent.
+  uint32 queue_depth = 1;
+  // Operations sent and not yet answered.
+  uint32 in_flight_count = 2;
+  // Failures since the stream opened.
+  uint64 error_count = 3;
+}
+
+// OutcomeStatus is an operation's result class. The engine counts every
+// status other than OUTCOME_STATUS_OK as a failed operation; error_class
+// says why.
+enum OutcomeStatus {
+  // Not set. The host treats it as OUTCOME_STATUS_ADAPTER_FAULT.
+  OUTCOME_STATUS_UNSPECIFIED = 0;
+  // The operation succeeded.
+  OUTCOME_STATUS_OK = 1;
+  // The target answered with an error, or the response failed a check.
+  OUTCOME_STATUS_ERROR = 2;
+  // The deadline passed before the operation finished.
+  OUTCOME_STATUS_TIMEOUT = 3;
+  // The host cancelled the operation.
+  OUTCOME_STATUS_CANCELLED = 4;
+  // The adapter refused the operation before sending it (bad payload,
+  // unknown kind).
+  OUTCOME_STATUS_REJECTED = 5;
+  // The load generator, not the target, failed the operation (scheduler
+  // lag, resource exhaustion).
+  OUTCOME_STATUS_GENERATOR_FAULT = 6;
+  // The adapter itself failed (crash, broken stream, lost sidecar).
+  OUTCOME_STATUS_ADAPTER_FAULT = 7;
+}
+
+// InteractionShape is how an operation kind interacts with its target.
+enum InteractionShape {
+  // Not set.
+  INTERACTION_SHAPE_UNSPECIFIED = 0;
+  // One request, one response.
+  INTERACTION_SHAPE_CALL = 1;
+  // A message sent with no response to wait for.
+  INTERACTION_SHAPE_SEND = 2;
+  // Events read from a channel on Subscribe.
+  INTERACTION_SHAPE_SUBSCRIBE = 3;
+  // A stream opened, written and read by STREAM_* steps.
+  INTERACTION_SHAPE_STREAM = 4;
+}
+
+// CaptureSource is where a capture rule reads its value.
+enum CaptureSource {
+  // Not set; such a rule captures nothing.
+  CAPTURE_SOURCE_UNSPECIFIED = 0;
+  // A JSON pointer into the response body.
+  CAPTURE_SOURCE_JSON_POINTER = 1;
+  // A response header, by name.
+  CAPTURE_SOURCE_HEADER = 2;
+  // The whole response body.
+  CAPTURE_SOURCE_BODY = 3;
+  // A regular expression over the response.
+  CAPTURE_SOURCE_REGEX = 4;
+}

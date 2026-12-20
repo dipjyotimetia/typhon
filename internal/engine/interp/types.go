@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 )
@@ -22,7 +22,7 @@ const (
 // StepTrace is one dispatched opcode, filled only when Request.Debug is set.
 type StepTrace struct {
 	PC     uint32
-	Opcode planv0.Opcode
+	Opcode planv1.Opcode
 	File   string
 	Line   uint32
 	Column uint32
@@ -50,11 +50,12 @@ type OpSample struct {
 	// FirstOfJourney marks the op the scheduler dispatched: the first op of a
 	// journey, outside any fork. Only its Dispatched-Intended is scheduler lag.
 	FirstOfJourney bool
-	// MetricID is the step's Plan metric_id: a 1-based index into
-	// Plan.metrics, or 0 when the step feeds no metric.
+	// MetricID is the step's metric as a 1-based id
+	// (plantoken.StepMetricID: Step.metric_index + 1), or 0 when the step
+	// feeds no metric.
 	MetricID uint32
 	// PlanStep is the plan step the op ran, for metric labels.
-	PlanStep *planv0.Step
+	PlanStep *planv1.Step
 	// BytesSent and BytesRecv are what the adapter reported through
 	// opmeta.AddBytes (headers and body) or, for a direction it reported 0
 	// there, the Outcome's bytes_sent / bytes_received (out-of-process
@@ -101,7 +102,7 @@ const CheckKindPrefix = "check:"
 // AWAIT fail with a timeout. Nil Plan or a scenario index past the plan
 // returns an error instead of StatusFailed.
 type Request struct {
-	Plan     *planv0.Plan
+	Plan     *planv1.Plan
 	Scenario uint32
 	// Seed is the plan header's uint64 seed with its 64 bits reinterpreted
 	// as an int64 (int64(header.Seed)), so seeds >= 2^63 are negative here
@@ -129,7 +130,7 @@ type Request struct {
 	// journey until the run is cut. Zero selects DefaultOpTimeout; a
 	// negative value leaves such ops unbounded. Stream steps are exempt.
 	OpTimeout time.Duration
-	// AdapterOpTimeouts, indexed by Step.adapter_id, overrides OpTimeout
+	// AdapterOpTimeouts, indexed by Step.capability_index, overrides OpTimeout
 	// for op steps of that capability without a timeout of their own: an
 	// adapter's defaultTimeout option. Zero entries keep OpTimeout.
 	AdapterOpTimeouts []time.Duration

@@ -8,7 +8,7 @@ import (
 	"sync"
 
 	"github.com/dipjyotimetia/typhon/contracts"
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 	"github.com/dipjyotimetia/typhon/pkg/adaptersdk"
@@ -45,14 +45,13 @@ func New(h Handler) *Adapter {
 }
 
 // Descriptor publishes the reserved step kind.
-func (a *Adapter) Descriptor() *adapterv0.AdapterDescriptor {
-	return &adapterv0.AdapterDescriptor{
+func (a *Adapter) Descriptor() *adapterv1.AdapterDescriptor {
+	return &adapterv1.AdapterDescriptor{
 		Name:            "driver",
 		ContractVersion: contracts.Version,
-		SessionModel:    "session",
-		Kinds: []*adapterv0.OperationKind{{
+		Kinds: []*adapterv1.OperationKind{{
 			Name:             "step",
-			InteractionShape: "Call",
+			InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_CALL,
 			JsonSchema:       payloadSchema,
 		}},
 	}
@@ -88,32 +87,32 @@ func (a *Adapter) CloseSession(_ context.Context, key string) error {
 }
 
 // Execute runs the handler for kind step. The handler sees ctx.
-func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv0.Operation) (*adapterv0.Outcome, error) {
+func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.Operation) (*adapterv1.Outcome, error) {
 	_ = sessionKey
 	if op == nil {
-		op = &adapterv0.Operation{}
+		op = &adapterv1.Operation{}
 	}
 	dispatched := adaptersdk.MonoNano()
 	if a.closed() {
-		return finish(op, dispatched, adapterv0.Status_ERROR, nil, "error", "adapter shut down"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, "error", "adapter shut down"), nil
 	}
 	if op.GetKind() != "step" {
-		return finish(op, dispatched, adapterv0.Status_REJECTED, nil, "rejected", "unknown kind "+op.GetKind()), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "unknown kind "+op.GetKind()), nil
 	}
 	h := a.handler()
 	if h == nil {
-		return finish(op, dispatched, adapterv0.Status_ERROR, nil, "error", "nil handler"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, "error", "nil handler"), nil
 	}
 	var payload requestPayload
 	if len(op.GetPayload()) == 0 {
-		return finish(op, dispatched, adapterv0.Status_REJECTED, nil, "rejected", "invalid payload"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "invalid payload"), nil
 	}
 	if err := json.Unmarshal(op.GetPayload(), &payload); err != nil {
-		return finish(op, dispatched, adapterv0.Status_REJECTED, nil, "rejected", "invalid payload"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "invalid payload"), nil
 	}
 	payload.Name = strings.TrimSpace(payload.Name)
 	if payload.Name == "" {
-		return finish(op, dispatched, adapterv0.Status_REJECTED, nil, "rejected", "name is required"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "name is required"), nil
 	}
 	if err := ctx.Err(); err != nil {
 		st, class, msg := classify(ctx, err)
@@ -125,7 +124,7 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv0.
 		return finish(op, dispatched, st, nil, class, msg), nil
 	}
 	reportBytes(ctx, payload.Input, output)
-	return finish(op, dispatched, adapterv0.Status_OK, mustJSON(captured{Output: output}), "", ""), nil
+	return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, mustJSON(captured{Output: output}), "", ""), nil
 }
 
 // reportBytes reports the step's input as sent and its output as received,
@@ -158,14 +157,14 @@ func (a *Adapter) closed() bool {
 	return a.shut
 }
 
-func classify(ctx context.Context, err error) (adapterv0.Status, string, string) {
+func classify(ctx context.Context, err error) (adapterv1.OutcomeStatus, string, string) {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return adapterv0.Status_TIMEOUT, "timeout", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, "timeout", err.Error()
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-		return adapterv0.Status_CANCELLED, "cancelled", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, "cancelled", err.Error()
 	}
-	return adapterv0.Status_ERROR, "error", err.Error()
+	return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, "error", err.Error()
 }
 
 func mustJSON(v any) []byte {
@@ -176,24 +175,24 @@ func mustJSON(v any) []byte {
 	return b
 }
 
-func finish(op *adapterv0.Operation, dispatched int64, st adapterv0.Status, cap []byte, class, msg string) *adapterv0.Outcome {
+func finish(op *adapterv1.Operation, dispatched int64, st adapterv1.OutcomeStatus, cap []byte, class, msg string) *adapterv1.Outcome {
 	if cap == nil {
 		cap = []byte(`{}`)
 	}
 	done := max(adaptersdk.MonoNano(), dispatched)
-	if st == adapterv0.Status_OK {
+	if st == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		class = ""
 		msg = ""
 	}
-	return &adapterv0.Outcome{
-		OpId:               op.GetOpId(),
-		Status:             st,
-		CapturesJson:       cap,
-		DispatchedMonoNano: dispatched,
-		FirstByteMonoNano:  done,
-		CompletedMonoNano:  done,
-		ErrorClass:         class,
-		ErrorMessage:       msg,
+	return &adapterv1.Outcome{
+		OpId:                  op.GetOpId(),
+		Status:                st,
+		CapturesJson:          cap,
+		DispatchTimeUnixNano:  dispatched,
+		FirstByteTimeUnixNano: done,
+		CompleteTimeUnixNano:  done,
+		ErrorClass:            class,
+		ErrorMessage:          msg,
 	}
 }
 

@@ -4,7 +4,7 @@ import (
 	"slices"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 )
 
@@ -29,7 +29,7 @@ func liveBucketBounds(i int) (lo, width int64) { return iev.LiveBucketBounds(i) 
 
 // encodeBuckets turns sparse live-bucket counts into LatencyBuckets; nil
 // when empty.
-func encodeBuckets(b map[int]uint64) *workerv0.LatencyBuckets {
+func encodeBuckets(b map[int]uint64) *workerv1.LatencyBuckets {
 	idx := make([]int, 0, len(b))
 	for i, c := range b {
 		if c > 0 && i >= 0 && i < liveBuckets {
@@ -40,7 +40,7 @@ func encodeBuckets(b map[int]uint64) *workerv0.LatencyBuckets {
 		return nil
 	}
 	slices.Sort(idx)
-	out := &workerv0.LatencyBuckets{IndexDeltas: make([]uint32, len(idx)), Counts: make([]uint64, len(idx))}
+	out := &workerv1.LatencyBuckets{IndexDeltas: make([]uint32, len(idx)), Counts: make([]uint64, len(idx))}
 	prev := 0
 	for k, i := range idx {
 		out.IndexDeltas[k] = uint32(i - prev)
@@ -62,7 +62,7 @@ type liveLatency struct {
 
 // add folds one worker's window into the slot of second now and
 // returns how many ops it added.
-func (l *liveLatency) add(b *workerv0.LatencyBuckets, now time.Time) (added uint64) {
+func (l *liveLatency) add(b *workerv1.LatencyBuckets, now time.Time) (added uint64) {
 	deltas, counts := b.GetIndexDeltas(), b.GetCounts()
 	if len(deltas) == 0 || len(deltas) != len(counts) {
 		return 0

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 )
 
 // The adapter must not cap requests in flight per host: 200 concurrent
@@ -38,7 +38,7 @@ func TestNoPerHostConnectionCap(t *testing.T) {
 	for range n {
 		wg.Go(func() {
 			out := mustExec(t, a, "", "get", map[string]any{"url": srv.URL})
-			if out.GetStatus() != adapterv0.Status_OK {
+			if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 				t.Errorf("status %s", out.GetStatus())
 			}
 		})

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/host"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 )
@@ -50,12 +50,12 @@ func TestOneShotReturnsByDeadlineWhenCloseUnanswered(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	out, err := a.Execute(ctx, "s", &adapterv0.Operation{OpId: 1, Kind: "websocket", Payload: payload})
+	out, err := a.Execute(ctx, "s", &adapterv1.Operation{OpId: 1, Kind: "websocket", Payload: payload})
 	took := time.Since(start)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("status %s (%s)", out.GetStatus(), out.GetErrorMessage())
 	}
 	if took > 2*time.Second {
@@ -105,9 +105,9 @@ func TestOneShotCompletedIsNotTimeoutThroughHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("a reply that arrived well inside the 1s deadline recorded as %s (%s), latency %s",
-			out.GetStatus(), out.GetErrorMessage(), time.Duration(out.GetCompletedMonoNano()-out.GetDispatchedMonoNano()).Round(time.Millisecond))
+			out.GetStatus(), out.GetErrorMessage(), time.Duration(out.GetCompleteTimeUnixNano()-out.GetDispatchTimeUnixNano()).Round(time.Millisecond))
 	}
 }
 
@@ -139,8 +139,8 @@ func TestOneShotCloseDoesNotLeakConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := range 3 {
-		out, err := a.Execute(context.Background(), "s", &adapterv0.Operation{OpId: uint64(i + 1), Kind: "websocket", Payload: payload})
-		if err != nil || out.GetStatus() != adapterv0.Status_OK {
+		out, err := a.Execute(context.Background(), "s", &adapterv1.Operation{OpId: uint64(i + 1), Kind: "websocket", Payload: payload})
+		if err != nil || out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 			t.Fatalf("op %d: %v %s", i, err, out.GetErrorMessage())
 		}
 	}

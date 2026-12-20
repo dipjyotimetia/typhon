@@ -8,8 +8,8 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 // hostileEvidence names every user-controlled thing (plan, run, scenario,
@@ -43,11 +43,11 @@ func hostileEvidence(t *testing.T, payloads map[string]string) *Evidence {
 		End:        start.Add(3 * time.Second),
 		Counters:   counters(0),
 		Histograms: hists,
-		Plan:       &planv0.Plan{Header: &planv0.Header{Name: payloads["plan"]}, Metrics: []*planv0.MetricDef{{Scenario: scen, Step: stepName, Measure: "latency_nano"}}},
+		Plan:       &planv1.Plan{Header: &planv1.Header{Name: payloads["plan"]}, Metrics: []*planv1.MetricDef{{Scenario: scen, Step: stepName, Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY}}},
 		Workers:    []Worker{{ID: payloads["worker"], Uploaded: true, HasStats: true, Requests: 10, Errors: 1, P99: time.Millisecond}},
 	}
 	ev.Report.ExitCode = 1
-	ev.Report.Objectives = []evidencev0.ObjectiveRecord{{MetricKey: key, Statistic: "p95", Observed: 5e6, Limit: 1e6, Comparison: "lte"}}
+	ev.Report.Objectives = []evidencev1.ObjectiveRecord{{MetricKey: key, Statistic: "p95", Observed: 5e6, Limit: 1e6, Comparison: "lte"}}
 	for i := range 3 {
 		ev.Intervals = append(ev.Intervals, Interval{
 			Start: start.Add(time.Duration(i) * time.Second), End: start.Add(time.Duration(i+1) * time.Second),

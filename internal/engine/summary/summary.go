@@ -27,13 +27,14 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/report/phases"
 	"github.com/dipjyotimetia/typhon/internal/engine/report/reasons"
 	"github.com/dipjyotimetia/typhon/internal/engine/slo"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -214,8 +215,8 @@ type Input struct {
 	Phases map[string]*hdr.PackedHistogram
 	// Precomputed digests for series without a histogram (latency.json).
 	Digests    map[string]Metric
-	Objectives []evidencev0.ObjectiveRecord
-	Validity   []evidencev0.ValidityRecord
+	Objectives []evidencev1.ObjectiveRecord
+	Validity   []evidencev1.ValidityRecord
 	// Journeys are run totals when known (run.json); otherwise they come
 	// from the journeys.<scenario>.* counters.
 	JourneysStarted, JourneysFailed, JourneysInterrupted uint64
@@ -546,13 +547,16 @@ func Read(path string) (*Summary, error) {
 // FromEvidenceDir builds the summary of a single-run bundle or a merged
 // fleet directory.
 func FromEvidenceDir(dir string) (*Summary, error) {
+	if err := iev.CheckBundleContract(dir); err != nil {
+		return nil, err
+	}
 	in := Input{Counters: map[string]uint64{}, Histograms: map[string]*hdr.Histogram{}, Phases: map[string]*hdr.PackedHistogram{}}
 	if err := readMetadata(dir, &in); err != nil {
 		return nil, err
 	}
 	// Counters: counters.pb (bundle) or counters.json (merged).
 	if raw, err := os.ReadFile(filepath.Join(dir, "counters.pb")); err == nil {
-		var c evidencev0.Counters
+		var c evidencev1.Counters
 		if err := proto.Unmarshal(raw, &c); err != nil {
 			return nil, fmt.Errorf("counters.pb: %w", err)
 		}
@@ -579,7 +583,7 @@ func FromEvidenceDir(dir string) (*Summary, error) {
 		if err != nil {
 			return nil, err
 		}
-		var msg evidencev0.Histogram
+		var msg evidencev1.Histogram
 		if err := proto.Unmarshal(raw, &msg); err != nil {
 			return nil, fmt.Errorf("histograms/%s: %w", e.Name(), err)
 		}
@@ -795,13 +799,13 @@ func uncoveredFailures(dir string, failed uint64) uint64 {
 	if err != nil {
 		return failed
 	}
-	var plan planv0.Plan
-	if proto.Unmarshal(raw, &plan) != nil {
+	var plan planv1.Plan
+	if proto.Unmarshal(raw, &plan) != nil || plantoken.CheckPlan(&plan) != nil {
 		return failed
 	}
 	counters := map[string]uint64{}
 	if raw, err := os.ReadFile(filepath.Join(dir, "counters.pb")); err == nil {
-		var c evidencev0.Counters
+		var c evidencev1.Counters
 		if proto.Unmarshal(raw, &c) != nil {
 			return failed
 		}
@@ -816,7 +820,7 @@ func uncoveredFailures(dir string, failed uint64) uint64 {
 	return slo.UncoveredFailures(&plan, counters, failed)
 }
 
-func exitFromRecords(val []evidencev0.ValidityRecord, obj []evidencev0.ObjectiveRecord, have bool) int {
+func exitFromRecords(val []evidencev1.ValidityRecord, obj []evidencev1.ObjectiveRecord, have bool) int {
 	if !have {
 		return 2
 	}
@@ -826,8 +830,8 @@ func exitFromRecords(val []evidencev0.ValidityRecord, obj []evidencev0.Objective
 type previous struct {
 	exit       int
 	exitKnown  bool
-	validity   []evidencev0.ValidityRecord
-	objectives []evidencev0.ObjectiveRecord
+	validity   []evidencev1.ValidityRecord
+	objectives []evidencev1.ObjectiveRecord
 	summary    *Summary
 }
 
@@ -853,15 +857,15 @@ func parsePrevious(raw []byte) (previous, error) {
 		}
 		p.summary = &s
 		for _, v := range s.Validity {
-			p.validity = append(p.validity, evidencev0.ValidityRecord{Signal: v.Signal, Observed: v.Observed, Limit: v.Limit, Comparison: v.Comparison, Passed: v.Passed})
+			p.validity = append(p.validity, evidencev1.ValidityRecord{Signal: v.Signal, Observed: v.Observed, Limit: v.Limit, Comparison: v.Comparison, Passed: v.Passed})
 		}
 		for _, o := range s.Thresholds {
-			p.objectives = append(p.objectives, evidencev0.ObjectiveRecord{ThresholdId: o.ThresholdID, MetricKey: o.MetricKey, Statistic: o.Statistic, Observed: o.Observed, Limit: o.Limit, Comparison: o.Comparison, Passed: o.Passed})
+			p.objectives = append(p.objectives, evidencev1.ObjectiveRecord{ThresholdId: o.ThresholdID, MetricKey: o.MetricKey, Statistic: o.Statistic, Observed: o.Observed, Limit: o.Limit, Comparison: o.Comparison, Passed: o.Passed})
 		}
 	default:
 		var doc struct {
-			Validity   []evidencev0.ValidityRecord  `json:"validity"`
-			Objectives []evidencev0.ObjectiveRecord `json:"objectives"`
+			Validity   []evidencev1.ValidityRecord  `json:"validity"`
+			Objectives []evidencev1.ObjectiveRecord `json:"objectives"`
 		}
 		if err := json.Unmarshal(raw, &doc); err != nil {
 			return previous{}, fmt.Errorf("summary.json: %w", err)
@@ -909,7 +913,7 @@ func latencyJSON(path string) (map[string]Metric, error) {
 }
 
 // hasSLO reports whether any objective record is an SLO.
-func hasSLO(recs []evidencev0.ObjectiveRecord) bool {
+func hasSLO(recs []evidencev1.ObjectiveRecord) bool {
 	for i := range recs {
 		if slo.IsStatistic(recs[i].GetStatistic()) {
 			return true

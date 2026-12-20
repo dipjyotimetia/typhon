@@ -107,7 +107,7 @@ Overlap cases are clamped, so none add up beyond the op:
   lost the race to an idle connection (or fired after `GotConn`) are
   ignored.
 
-`FirstByteMonoNano` is the first response byte of the op's first request,
+`FirstByteTimeUnixNano` is the first response byte of the op's first request,
 as before.
 
 ## gRPC (unary) and gRPC streams
@@ -137,7 +137,7 @@ possibly compressed message) plus header fields counted as name + value:
 the outgoing metadata, `user-agent`, and the pseudo-headers and
 `content-type`/`te` gRPC adds; the response header and trailer metadata.
 
-Unary `FirstByteMonoNano` is now the first response header (it was about the
+Unary `FirstByteTimeUnixNano` is now the first response header (it was about the
 completion time before). Streams keep the first reply message.
 
 ## WebSocket
@@ -161,7 +161,7 @@ phases (`waiting` is the wait for `101 Switching Protocols`). The
   is not part of the op's phase sum.
 - `ws_close`: no phases.
 
-`FirstByteMonoNano` is now the first byte of the 101 for `ws_connect` and
+`FirstByteTimeUnixNano` is now the first byte of the 101 for `ws_connect` and
 the reply's arrival for the one-shot kind (both were the completion time).
 
 Bytes are frame payload sizes. `ws_receive` counts every message it took

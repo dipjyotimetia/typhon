@@ -7,13 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
-	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
 
 	"github.com/dipjyotimetia/typhon/contracts"
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/tlsconf"
 	"github.com/dipjyotimetia/typhon/pkg/adaptersdk"
 	"google.golang.org/grpc"
@@ -49,19 +48,19 @@ func producePhases(b Broker, start, accepted, ack int64) map[string]int64 {
 	return map[string]int64{phBlocked: accepted - start, phWaiting: ack - accepted}
 }
 
-// Server is the Kafka adapter as an adapter.v0 server: the adapter SDK's
+// Server is the Kafka adapter as a typhon.adapter.v1 server: the adapter SDK's
 // Execute loop (credits, cancels, deadlines, stats, sessions) around a
 // handler that runs one produce at a time and serves consumes over
 // Subscribe.
 type Server struct {
-	adapterv0.AdapterServer
+	adapterv1.AdapterServiceServer
 	h *handler
 }
 
 // New returns a sidecar server that uses b. A nil broker selects memory.
 func New(b Broker) *Server {
 	h := newHandler(b)
-	return &Server{AdapterServer: adaptersdk.NewServer(h), h: h}
+	return &Server{AdapterServiceServer: adaptersdk.NewServer(h), h: h}
 }
 
 // NewHandler returns the Kafka adapter as an adaptersdk handler (it also
@@ -96,33 +95,27 @@ func newHandler(b Broker) *handler {
 	}
 }
 
-func (s *handler) Describe(context.Context) (*adapterv0.AdapterDescriptor, error) {
-	return &adapterv0.AdapterDescriptor{
+func (s *handler) Describe(context.Context) (*adapterv1.AdapterDescriptor, error) {
+	return &adapterv1.AdapterDescriptor{
 		Name:            "kafka",
 		ContractVersion: contracts.Version,
-		SessionModel:    "session",
-		Kinds: []*adapterv0.OperationKind{
-			{Name: "produce", InteractionShape: "Send", JsonSchema: produceSchema},
-			{Name: "consume", InteractionShape: "Subscribe", JsonSchema: consumeSchema},
-		},
-		Limits: map[string]string{
-			"credit_window":       "256",
-			"stats_interval_nano": "1000000000",
-			"deadline_grace_nano": strconv.FormatInt(adaptersdk.DeadlineGrace.Nanoseconds(), 10),
+		Kinds: []*adapterv1.OperationKind{
+			{Name: "produce", InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_SEND, JsonSchema: produceSchema},
+			{Name: "consume", InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_SUBSCRIBE, JsonSchema: consumeSchema},
 		},
 	}, nil
 }
 
-func (s *handler) Validate(_ context.Context, req *adapterv0.ValidateRequest) (*adapterv0.ValidateResponse, error) {
+func (s *handler) Validate(_ context.Context, req *adapterv1.ValidateRequest) (*adapterv1.ValidateResponse, error) {
 	for _, k := range req.GetKinds() {
 		if k.GetName() == "step" {
-			return &adapterv0.ValidateResponse{Ok: false, Errors: []string{"reserved kind step"}}, nil
+			return &adapterv1.ValidateResponse{Problems: []string{"reserved kind step"}}, nil
 		}
 	}
-	return &adapterv0.ValidateResponse{Ok: true}, nil
+	return &adapterv1.ValidateResponse{}, nil
 }
 
-func (s *handler) Prepare(_ context.Context, req *adapterv0.PrepareRequest) (*adapterv0.PrepareResponse, error) {
+func (s *handler) Prepare(_ context.Context, req *adapterv1.PrepareRequest) (*adapterv1.PrepareResponse, error) {
 	cfg := req.GetConfig()
 	mode := strings.TrimSpace(cfg["broker"])
 	if mode == "" {
@@ -135,7 +128,7 @@ func (s *handler) Prepare(_ context.Context, req *adapterv0.PrepareRequest) (*ad
 		s.mu.Lock()
 		if s.shut {
 			s.mu.Unlock()
-			return &adapterv0.PrepareResponse{Ready: false, ErrorMessage: "shutdown"}, nil
+			return nil, status.Error(codes.FailedPrecondition, "shutdown")
 		}
 		s.secrets = secrets
 		var prev Broker
@@ -150,7 +143,7 @@ func (s *handler) Prepare(_ context.Context, req *adapterv0.PrepareRequest) (*ad
 		if prev != nil {
 			_ = prev.Close()
 		}
-		return &adapterv0.PrepareResponse{Ready: true}, nil
+		return &adapterv1.PrepareResponse{}, nil
 	case "franz":
 		brokers := compactBrokers(strings.Split(cfg["brokers"], ","))
 		if len(brokers) == 0 {
@@ -159,11 +152,11 @@ func (s *handler) Prepare(_ context.Context, req *adapterv0.PrepareRequest) (*ad
 				s.secrets = secrets
 			}
 			s.mu.Unlock()
-			return &adapterv0.PrepareResponse{Ready: false, ErrorMessage: "brokers required for franz"}, nil
+			return nil, status.Error(codes.FailedPrecondition, "brokers required for franz")
 		}
 		fc, err := franzConfig(brokers, cfg, secrets)
 		if err != nil {
-			return &adapterv0.PrepareResponse{Ready: false, ErrorMessage: err.Error()}, nil
+			return nil, status.Error(codes.FailedPrecondition, err.Error())
 		}
 		next, err := NewFranzConfig(fc)
 		if err != nil {
@@ -172,13 +165,13 @@ func (s *handler) Prepare(_ context.Context, req *adapterv0.PrepareRequest) (*ad
 				s.secrets = secrets
 			}
 			s.mu.Unlock()
-			return &adapterv0.PrepareResponse{Ready: false, ErrorMessage: err.Error()}, nil
+			return nil, status.Error(codes.FailedPrecondition, err.Error())
 		}
 		s.mu.Lock()
 		if s.shut {
 			s.mu.Unlock()
 			_ = next.Close()
-			return &adapterv0.PrepareResponse{Ready: false, ErrorMessage: "shutdown"}, nil
+			return nil, status.Error(codes.FailedPrecondition, "shutdown")
 		}
 		prev := s.broker
 		s.broker = next
@@ -188,9 +181,9 @@ func (s *handler) Prepare(_ context.Context, req *adapterv0.PrepareRequest) (*ad
 		if prev != nil {
 			_ = prev.Close()
 		}
-		return &adapterv0.PrepareResponse{Ready: true}, nil
+		return &adapterv1.PrepareResponse{}, nil
 	default:
-		return &adapterv0.PrepareResponse{Ready: false, ErrorMessage: "unknown broker"}, nil
+		return nil, status.Error(codes.FailedPrecondition, "unknown broker")
 	}
 }
 
@@ -227,7 +220,7 @@ func franzConfig(brokers []string, cfg, secrets map[string]string) (FranzConfig,
 // Execute runs one produce. The SDK stamps dispatch, answers an op whose
 // deadline passed before it ran TIMEOUT, and bounds the broker call by the
 // op's deadline plus grace.
-func (s *handler) Execute(ctx context.Context, op *adapterv0.Operation) (*adapterv0.Outcome, error) {
+func (s *handler) Execute(ctx context.Context, op *adapterv1.Operation) (*adapterv1.Outcome, error) {
 	if op.GetKind() != "produce" {
 		return s.reject(op, "unknown kind"), nil
 	}
@@ -275,15 +268,15 @@ func (s *handler) Execute(ctx context.Context, op *adapterv0.Operation) (*adapte
 	firstByte := adaptersdk.MonoNano()
 	phases := producePhases(b, sendStart, stamp.accepted.Load(), firstByte)
 	if err != nil {
-		out := &adapterv0.Outcome{
-			OpId: op.GetOpId(), Status: adapterv0.Status_ERROR,
-			FirstByteMonoNano: firstByte, CompletedMonoNano: adaptersdk.MonoNano(),
+		out := &adapterv1.Outcome{
+			OpId: op.GetOpId(), Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR,
+			FirstByteTimeUnixNano: firstByte, CompleteTimeUnixNano: adaptersdk.MonoNano(),
 			PhasesNano: phases,
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
-			out.Status = adapterv0.Status_CANCELLED
+			out.Status = adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED
 			if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				out.Status = adapterv0.Status_TIMEOUT
+				out.Status = adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT
 			}
 			return out, nil
 		}
@@ -295,10 +288,10 @@ func (s *handler) Execute(ctx context.Context, op *adapterv0.Operation) (*adapte
 	sent := int64(len(payload.Key) + len(val))
 
 	completed := adaptersdk.MonoNano()
-	if adaptersdk.PastDeadline(op.GetDeadlineMonoNano()) {
-		return &adapterv0.Outcome{
-			OpId: op.GetOpId(), Status: adapterv0.Status_TIMEOUT,
-			FirstByteMonoNano: firstByte, CompletedMonoNano: completed,
+	if adaptersdk.PastDeadline(op.GetDeadlineUnixNano()) {
+		return &adapterv1.Outcome{
+			OpId: op.GetOpId(), Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT,
+			FirstByteTimeUnixNano: firstByte, CompleteTimeUnixNano: completed,
 			PhasesNano: phases, BytesSent: sent,
 		}, nil
 	}
@@ -314,23 +307,23 @@ func (s *handler) Execute(ctx context.Context, op *adapterv0.Operation) (*adapte
 	if err != nil {
 		return s.reject(op, "capture"), nil
 	}
-	return &adapterv0.Outcome{
-		OpId: op.GetOpId(), Status: adapterv0.Status_OK,
-		CapturesJson:      s.scrub(captures),
-		FirstByteMonoNano: firstByte, CompletedMonoNano: completed,
+	return &adapterv1.Outcome{
+		OpId: op.GetOpId(), Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK,
+		CapturesJson:          s.scrub(captures),
+		FirstByteTimeUnixNano: firstByte, CompleteTimeUnixNano: completed,
 		PhasesNano: phases, BytesSent: sent,
 	}, nil
 }
 
 // reject is a REJECTED outcome; the SDK stamps it.
-func (s *handler) reject(op *adapterv0.Operation, message string) *adapterv0.Outcome {
-	return &adapterv0.Outcome{
-		OpId: op.GetOpId(), Status: adapterv0.Status_REJECTED,
+func (s *handler) reject(op *adapterv1.Operation, message string) *adapterv1.Outcome {
+	return &adapterv1.Outcome{
+		OpId: op.GetOpId(), Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED,
 		ErrorMessage: string(s.scrub([]byte(message))),
 	}
 }
 
-func (s *handler) Subscribe(req *adapterv0.SubscribeRequest, stream grpc.ServerStreamingServer[adapterv0.EventFrame]) error {
+func (s *handler) Subscribe(req *adapterv1.SubscribeRequest, stream grpc.ServerStreamingServer[adapterv1.SubscribeResponse]) error {
 	sub, err := parseSubscribe(req)
 	if err != nil {
 		return err
@@ -370,10 +363,10 @@ func (s *handler) Subscribe(req *adapterv0.SubscribeRequest, stream grpc.ServerS
 			if len(sub.match) == 0 || bytes.Contains(payload, sub.match) {
 				matched++
 			}
-			if err := stream.Send(&adapterv0.EventFrame{
-				SubscriptionId:   req.GetSubscriptionId(),
-				Payload:          payload,
-				ReceivedMonoNano: adaptersdk.MonoNano(),
+			if err := stream.Send(&adapterv1.SubscribeResponse{
+				SubscriptionId:      req.GetSubscriptionId(),
+				Payload:             payload,
+				ReceiveTimeUnixNano: adaptersdk.MonoNano(),
 			}); err != nil {
 				return err
 			}
@@ -406,11 +399,11 @@ func consumeEvent(rec Record) consumeJSON {
 	return ev
 }
 
-func (s *handler) Shutdown(context.Context, *adapterv0.ShutdownRequest) (*adapterv0.ShutdownResponse, error) {
+func (s *handler) Shutdown(context.Context, *adapterv1.ShutdownRequest) (*adapterv1.ShutdownResponse, error) {
 	s.mu.Lock()
 	if s.shut {
 		s.mu.Unlock()
-		return &adapterv0.ShutdownResponse{}, nil
+		return &adapterv1.ShutdownResponse{}, nil
 	}
 	s.shut = true
 	b := s.broker
@@ -420,7 +413,7 @@ func (s *handler) Shutdown(context.Context, *adapterv0.ShutdownRequest) (*adapte
 	if b != nil {
 		_ = b.Close()
 	}
-	return &adapterv0.ShutdownResponse{}, nil
+	return &adapterv1.ShutdownResponse{}, nil
 }
 
 // subscription is a consume's channel and filter_json (the op payload).
@@ -434,7 +427,7 @@ type subscription struct {
 	match []byte
 }
 
-func parseSubscribe(req *adapterv0.SubscribeRequest) (subscription, error) {
+func parseSubscribe(req *adapterv1.SubscribeRequest) (subscription, error) {
 	const prefix = "kafka:"
 	channel := req.GetChannel()
 	if !strings.HasPrefix(channel, prefix) || len(channel) == len(prefix) {

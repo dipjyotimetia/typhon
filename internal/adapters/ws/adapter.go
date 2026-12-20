@@ -17,7 +17,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/dipjyotimetia/typhon/contracts"
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/adapters/httpobs"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
@@ -197,17 +197,16 @@ func (r *router) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // Descriptor publishes the websocket kinds.
-func (a *Adapter) Descriptor() *adapterv0.AdapterDescriptor {
-	return &adapterv0.AdapterDescriptor{
+func (a *Adapter) Descriptor() *adapterv1.AdapterDescriptor {
+	return &adapterv1.AdapterDescriptor{
 		Name:            "websocket",
 		ContractVersion: contracts.Version,
-		SessionModel:    "session",
-		Kinds: []*adapterv0.OperationKind{
-			{Name: KindOneShot, InteractionShape: "Call", JsonSchema: payloadSchema},
-			{Name: KindConnect, InteractionShape: "Call", JsonSchema: connectSchema},
-			{Name: KindSend, InteractionShape: "Send", JsonSchema: sendSchema},
-			{Name: KindReceive, InteractionShape: "Call", JsonSchema: receiveSchema},
-			{Name: KindClose, InteractionShape: "Call", JsonSchema: closeSchema},
+		Kinds: []*adapterv1.OperationKind{
+			{Name: KindOneShot, InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_CALL, JsonSchema: payloadSchema},
+			{Name: KindConnect, InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_CALL, JsonSchema: connectSchema},
+			{Name: KindSend, InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_SEND, JsonSchema: sendSchema},
+			{Name: KindReceive, InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_CALL, JsonSchema: receiveSchema},
+			{Name: KindClose, InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_CALL, JsonSchema: closeSchema},
 		},
 	}
 }
@@ -270,18 +269,18 @@ func (a *Adapter) CloseSession(_ context.Context, key string) error {
 }
 
 // Execute runs one op. See the kind constants.
-func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv0.Operation) (*adapterv0.Outcome, error) {
+func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.Operation) (*adapterv1.Outcome, error) {
 	if op == nil {
-		op = &adapterv0.Operation{}
+		op = &adapterv1.Operation{}
 	}
 	dispatched := adaptersdk.MonoNano()
 	if a.closed() {
-		return finish(op, dispatched, adapterv0.Status_ERROR, nil, "error", "adapter shut down"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, "error", "adapter shut down"), nil
 	}
 	switch op.GetKind() {
 	case KindOneShot, KindConnect, KindSend, KindReceive, KindClose:
 	default:
-		return finish(op, dispatched, adapterv0.Status_REJECTED, nil, "rejected", "unknown kind "+op.GetKind()), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "unknown kind "+op.GetKind()), nil
 	}
 	if err := ctx.Err(); err != nil {
 		st, class, msg := classify(ctx, err)
@@ -293,7 +292,7 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv0.
 			// A step that sets only a url compiles to the bare URL.
 			raw := strings.TrimSpace(string(op.GetPayload()))
 			if !strings.Contains(raw, "://") {
-				return finish(op, dispatched, adapterv0.Status_REJECTED, nil, "rejected", "invalid payload"), nil
+				return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "invalid payload"), nil
 			}
 			payload.URL = raw
 		}
@@ -363,9 +362,9 @@ type rejectErr struct{ msg string }
 
 func (e *rejectErr) Error() string { return e.msg }
 
-func (a *Adapter) failed(ctx context.Context, op *adapterv0.Operation, dispatched int64, err error) *adapterv0.Outcome {
+func (a *Adapter) failed(ctx context.Context, op *adapterv1.Operation, dispatched int64, err error) *adapterv1.Outcome {
 	if re, ok := errors.AsType[*rejectErr](err); ok {
-		return finish(op, dispatched, adapterv0.Status_REJECTED, nil, "rejected", re.msg)
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", re.msg)
 	}
 	st, class, msg := classify(ctx, err)
 	return finish(op, dispatched, st, nil, class, msg)
@@ -379,7 +378,7 @@ func (a *Adapter) failed(ctx context.Context, op *adapterv0.Operation, dispatche
 // written -> reply read to waiting (the library reads a message whole, so
 // its first byte is not seen and receiving gets nothing for it). Bytes: the
 // handshake's plus both frames' payloads.
-func (a *Adapter) oneShot(ctx context.Context, op *adapterv0.Operation, payload requestPayload, dispatched int64) *adapterv0.Outcome {
+func (a *Adapter) oneShot(ctx context.Context, op *adapterv1.Operation, payload requestPayload, dispatched int64) *adapterv1.Outcome {
 	tr := httpobs.New(adaptersdk.MonoNano)
 	conn, resp, err := a.open(ctx, payload, tr)
 	reportHandshake(ctx, resp)
@@ -389,7 +388,7 @@ func (a *Adapter) oneShot(ctx context.Context, op *adapterv0.Operation, payload 
 	shaken := adaptersdk.MonoNano()
 	if !a.track(conn) {
 		_ = conn.Close(websocket.StatusGoingAway, "shutdown")
-		return withPhases(finish(op, dispatched, adapterv0.Status_ERROR, nil, "error", "adapter shut down"), tr, shaken, nil)
+		return withPhases(finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, "error", "adapter shut down"), tr, shaken, nil)
 	}
 	defer a.release(conn)
 
@@ -408,8 +407,8 @@ func (a *Adapter) oneShot(ctx context.Context, op *adapterv0.Operation, payload 
 	x.read = adaptersdk.MonoNano()
 	opmeta.AddBytes(ctx, 0, int64(len(data)))
 	body, enc := text(typ, data)
-	out := finish(op, dispatched, adapterv0.Status_OK, mustJSON(captured{Body: body, BodyEncoding: enc}), "", "")
-	out.FirstByteMonoNano = min(max(x.read, dispatched), out.CompletedMonoNano)
+	out := finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, mustJSON(captured{Body: body, BodyEncoding: enc}), "", "")
+	out.FirstByteTimeUnixNano = min(max(x.read, dispatched), out.CompleteTimeUnixNano)
 	return withPhases(out, tr, shaken, &x)
 }
 
@@ -419,8 +418,8 @@ type exchange struct{ writeStart, written, read int64 }
 // withPhases sets out's phases: the handshake's, which ended at shaken (0:
 // it was still running when the op ended), plus x's frame exchange when
 // there was one. A step still open when the op ended runs to its end.
-func withPhases(out *adapterv0.Outcome, tr *httpobs.Trace, shaken int64, x *exchange) *adapterv0.Outcome {
-	done := out.CompletedMonoNano
+func withPhases(out *adapterv1.Outcome, tr *httpobs.Trace, shaken int64, x *exchange) *adapterv1.Outcome {
+	done := out.CompleteTimeUnixNano
 	if shaken <= 0 || shaken > done {
 		shaken = done
 	}
@@ -470,7 +469,7 @@ func span(start, end int64) int64 {
 // times one: blocked, dns, connect, tls, then sending the upgrade request,
 // waiting for the 101 and receiving it. Bytes are the upgrade request and
 // response heads.
-func (a *Adapter) connect(ctx context.Context, key string, op *adapterv0.Operation, payload requestPayload, dispatched int64) *adapterv0.Outcome {
+func (a *Adapter) connect(ctx context.Context, key string, op *adapterv1.Operation, payload requestPayload, dispatched int64) *adapterv1.Outcome {
 	tr := httpobs.New(adaptersdk.MonoNano)
 	conn, resp, err := a.open(ctx, payload, tr)
 	reportHandshake(ctx, resp)
@@ -487,7 +486,7 @@ func (a *Adapter) connect(ctx context.Context, key string, op *adapterv0.Operati
 	if a.shut {
 		a.mu.Unlock()
 		s.close(websocket.StatusGoingAway, "shutdown")
-		return withPhases(finish(op, dispatched, adapterv0.Status_ERROR, nil, "error", "adapter shut down"), tr, shaken, nil)
+		return withPhases(finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, "error", "adapter shut down"), tr, shaken, nil)
 	}
 	if a.sessions[key] == nil {
 		a.sessions[key] = map[string]*session{}
@@ -499,9 +498,9 @@ func (a *Adapter) connect(ctx context.Context, key string, op *adapterv0.Operati
 		prev.close(websocket.StatusNormalClosure, "replaced")
 	}
 	cap := captured{Subprotocol: conn.Subprotocol()}
-	out := withPhases(finish(op, dispatched, adapterv0.Status_OK, mustJSON(cap), "", ""), tr, shaken, nil)
+	out := withPhases(finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, mustJSON(cap), "", ""), tr, shaken, nil)
 	if f := tr.First(); f > 0 {
-		out.FirstByteMonoNano = min(max(f, dispatched), out.CompletedMonoNano)
+		out.FirstByteTimeUnixNano = min(max(f, dispatched), out.CompleteTimeUnixNano)
 	}
 	if resp != nil {
 		out.NativeCode = int32(resp.StatusCode)
@@ -515,10 +514,10 @@ func (a *Adapter) session(key, name string) *session {
 	return a.sessions[key][name]
 }
 
-func (a *Adapter) send(ctx context.Context, key string, op *adapterv0.Operation, payload requestPayload, dispatched int64) *adapterv0.Outcome {
+func (a *Adapter) send(ctx context.Context, key string, op *adapterv1.Operation, payload requestPayload, dispatched int64) *adapterv1.Outcome {
 	s := a.session(key, payload.Conn)
 	if s == nil {
-		return finish(op, dispatched, adapterv0.Status_ERROR, nil, "no_connection", "ws_send before ws_connect")
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, "no_connection", "ws_send before ws_connect")
 	}
 	typ := websocket.MessageText
 	data := []byte(payload.Message)
@@ -528,7 +527,7 @@ func (a *Adapter) send(ctx context.Context, key string, op *adapterv0.Operation,
 	if payload.MessageB64 != "" {
 		raw, err := base64.StdEncoding.DecodeString(payload.MessageB64)
 		if err != nil {
-			return finish(op, dispatched, adapterv0.Status_REJECTED, nil, "rejected", "invalid message_b64")
+			return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "invalid message_b64")
 		}
 		data = raw
 		typ = websocket.MessageBinary
@@ -543,7 +542,7 @@ func (a *Adapter) send(ctx context.Context, key string, op *adapterv0.Operation,
 	s.mu.Unlock()
 	err := s.c.Write(ctx, typ, data)
 	end := adaptersdk.MonoNano()
-	var out *adapterv0.Outcome
+	var out *adapterv1.Outcome
 	if err != nil {
 		out = a.failed(ctx, op, dispatched, err)
 	} else {
@@ -551,10 +550,10 @@ func (a *Adapter) send(ctx context.Context, key string, op *adapterv0.Operation,
 		s.sentAt = end
 		s.mu.Unlock()
 		opmeta.AddBytes(ctx, int64(len(data)), 0)
-		out = finish(op, dispatched, adapterv0.Status_OK, nil, "", "")
+		out = finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, nil, "", "")
 	}
 	// Writing the frame is the op: sending, up to its end.
-	out.PhasesNano = map[string]int64{phSending: span(start, min(end, out.CompletedMonoNano))}
+	out.PhasesNano = map[string]int64{phSending: span(start, min(end, out.CompleteTimeUnixNano))}
 	return out
 }
 
@@ -569,10 +568,10 @@ func (a *Adapter) send(ctx context.Context, key string, op *adapterv0.Operation,
 // starting to the last wanted message, which can begin before the op.
 // Bytes received are the payloads of every message the op took off the
 // inbox, wanted or dropped.
-func (a *Adapter) receive(ctx context.Context, key string, op *adapterv0.Operation, payload requestPayload, dispatched int64) *adapterv0.Outcome {
+func (a *Adapter) receive(ctx context.Context, key string, op *adapterv1.Operation, payload requestPayload, dispatched int64) *adapterv1.Outcome {
 	s := a.session(key, payload.Conn)
 	if s == nil {
-		return finish(op, dispatched, adapterv0.Status_ERROR, nil, "no_connection", "ws_receive before ws_connect")
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, "no_connection", "ws_receive before ws_connect")
 	}
 	want := payload.Count
 	if want <= 0 {
@@ -585,12 +584,12 @@ func (a *Adapter) receive(ctx context.Context, key string, op *adapterv0.Operati
 		enc   string
 		recv  int64
 	)
-	measured := func(out *adapterv0.Outcome) *adapterv0.Outcome {
+	measured := func(out *adapterv1.Outcome) *adapterv1.Outcome {
 		opmeta.AddBytes(ctx, 0, recv)
 		s.mu.Lock()
 		sendStart, sentAt := s.lastSend, s.sentAt
 		s.mu.Unlock()
-		done := out.CompletedMonoNano
+		done := out.CompleteTimeUnixNano
 		from := max(sentAt, dispatched)
 		ph := map[string]int64{phWaiting: 0, phReceiving: 0}
 		if first > 0 {
@@ -599,11 +598,11 @@ func (a *Adapter) receive(ctx context.Context, key string, op *adapterv0.Operati
 		} else {
 			ph[phWaiting] = span(from, done)
 		}
-		if out.Status != adapterv0.Status_OK && first > 0 {
+		if out.Status != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK && first > 0 {
 			// Cut off after some messages: still receiving.
 			ph[phReceiving] = span(max(first, from), done)
 		}
-		if out.Status == adapterv0.Status_OK && sendStart > 0 && last.at >= sendStart {
+		if out.Status == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK && sendStart > 0 && last.at >= sendStart {
 			ph[phRTT] = last.at - sendStart
 		}
 		out.PhasesNano = ph
@@ -625,7 +624,7 @@ func (a *Adapter) receive(ctx context.Context, key string, op *adapterv0.Operati
 					if s.err != nil {
 						msg = s.err.Error()
 					}
-					return measured(finish(op, dispatched, adapterv0.Status_ERROR, mustJSON(captured{Messages: msgs, Count: len(msgs)}), "closed", fmt.Sprintf("%s after %d of %d messages", msg, len(msgs), want)))
+					return measured(finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, mustJSON(captured{Messages: msgs, Count: len(msgs)}), "closed", fmt.Sprintf("%s after %d of %d messages", msg, len(msgs), want)))
 				}
 			}
 		}
@@ -640,14 +639,14 @@ func (a *Adapter) receive(ctx context.Context, key string, op *adapterv0.Operati
 		msgs = append(msgs, body)
 		last, enc = m, e
 	}
-	out := finish(op, dispatched, adapterv0.Status_OK, mustJSON(captured{Body: msgs[len(msgs)-1], BodyEncoding: enc, Messages: msgs, Count: len(msgs)}), "", "")
+	out := finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, mustJSON(captured{Body: msgs[len(msgs)-1], BodyEncoding: enc, Messages: msgs, Count: len(msgs)}), "", "")
 	if first > 0 && first >= dispatched {
-		out.FirstByteMonoNano = first
+		out.FirstByteTimeUnixNano = first
 	}
 	return measured(out)
 }
 
-func (a *Adapter) closeConn(key string, op *adapterv0.Operation, payload requestPayload, dispatched int64) *adapterv0.Outcome {
+func (a *Adapter) closeConn(key string, op *adapterv1.Operation, payload requestPayload, dispatched int64) *adapterv1.Outcome {
 	a.mu.Lock()
 	s := a.sessions[key][payload.Conn]
 	if s != nil {
@@ -658,14 +657,14 @@ func (a *Adapter) closeConn(key string, op *adapterv0.Operation, payload request
 	}
 	a.mu.Unlock()
 	if s == nil {
-		return finish(op, dispatched, adapterv0.Status_OK, nil, "", "")
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, nil, "", "")
 	}
 	code := websocket.StatusNormalClosure
 	if payload.Code != 0 {
 		code = websocket.StatusCode(payload.Code)
 	}
 	s.close(code, payload.Reason)
-	return finish(op, dispatched, adapterv0.Status_OK, nil, "", "")
+	return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, nil, "", "")
 }
 
 func (s *session) read(ctx context.Context) {
@@ -873,23 +872,23 @@ func hostOfURL(raw string) (string, error) {
 	return host, nil
 }
 
-func classify(ctx context.Context, err error) (adapterv0.Status, string, string) {
+func classify(ctx context.Context, err error) (adapterv1.OutcomeStatus, string, string) {
 	if err == nil {
-		return adapterv0.Status_OK, "", ""
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, "", ""
 	}
 	// Out of file descriptors or local ports is the generator's limit,
 	// not the target's error, but only on an errno from our own dial: a
 	// close frame's reason is the server's text, whatever it says.
 	if _, closed := errors.AsType[websocket.CloseError](err); !closed && sysres.IsResourceExhausted(err) {
-		return adapterv0.Status_GENERATOR_FAULT, "generator_fault", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT, "generator_fault", err.Error()
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return adapterv0.Status_TIMEOUT, "timeout", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, "timeout", err.Error()
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-		return adapterv0.Status_CANCELLED, "cancelled", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, "cancelled", err.Error()
 	}
-	return adapterv0.Status_ERROR, "error", err.Error()
+	return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, "error", err.Error()
 }
 
 func mustJSON(v any) []byte {
@@ -900,24 +899,24 @@ func mustJSON(v any) []byte {
 	return b
 }
 
-func finish(op *adapterv0.Operation, dispatched int64, st adapterv0.Status, cap []byte, class, msg string) *adapterv0.Outcome {
+func finish(op *adapterv1.Operation, dispatched int64, st adapterv1.OutcomeStatus, cap []byte, class, msg string) *adapterv1.Outcome {
 	if cap == nil {
 		cap = []byte(`{}`)
 	}
 	done := max(adaptersdk.MonoNano(), dispatched)
-	if st == adapterv0.Status_OK {
+	if st == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		class = ""
 		msg = ""
 	}
-	return &adapterv0.Outcome{
-		OpId:               op.GetOpId(),
-		Status:             st,
-		CapturesJson:       cap,
-		DispatchedMonoNano: dispatched,
-		FirstByteMonoNano:  done,
-		CompletedMonoNano:  done,
-		ErrorClass:         class,
-		ErrorMessage:       msg,
+	return &adapterv1.Outcome{
+		OpId:                  op.GetOpId(),
+		Status:                st,
+		CapturesJson:          cap,
+		DispatchTimeUnixNano:  dispatched,
+		FirstByteTimeUnixNano: done,
+		CompleteTimeUnixNano:  done,
+		ErrorClass:            class,
+		ErrorMessage:          msg,
 	}
 }
 

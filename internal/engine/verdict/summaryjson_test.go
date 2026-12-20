@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 )
 
 // False and zero fields (passed, threshold_id 0, observed 0) are emitted,
@@ -12,8 +12,8 @@ import (
 func TestSummaryJSONAlwaysEmitsPassedAndThresholdID(t *testing.T) {
 	r := Report{
 		ExitCode:   2,
-		Validity:   []evidencev0.ValidityRecord{{Signal: "missed_arrival_rate", Observed: 0, Limit: 0, Comparison: "lte", Passed: false}},
-		Objectives: []evidencev0.ObjectiveRecord{{ThresholdId: 0, MetricKey: "s.get.latency_nano", Statistic: "p99", Observed: 5, Limit: 1, Comparison: "lte", Passed: false}},
+		Validity:   []evidencev1.ValidityRecord{{Signal: "missed_arrival_rate", Observed: 0, Limit: 0, Comparison: "lte", Passed: false}},
+		Objectives: []evidencev1.ObjectiveRecord{{ThresholdId: 0, MetricKey: "s.get.latency_nano", Statistic: "p99", Observed: 5, Limit: 1, Comparison: "lte", Passed: false}},
 	}
 	raw, err := r.SummaryJSON()
 	if err != nil {

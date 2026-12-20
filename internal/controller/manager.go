@@ -24,15 +24,18 @@ import (
 	"unicode"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 	"github.com/dipjyotimetia/typhon/internal/logging"
+	"github.com/dipjyotimetia/typhon/internal/pbtime"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 const (
@@ -144,6 +147,13 @@ const (
 	PhaseFailed     Phase = "failed"
 )
 
+// proto is p as the RunPhase of the worker contract. The token is what
+// run.json and the resume journal store; the enum is only for the wire.
+func (p Phase) proto() workerv1.RunPhase {
+	v, _ := plantoken.ParseRunPhase(string(p))
+	return v
+}
+
 // Options configures one in-memory manager.
 type Options struct {
 	Dir             string
@@ -177,7 +187,7 @@ type Options struct {
 	// MaxArrivals is the per-scenario arrival budget for the fleet, sent to
 	// every worker with StartScenario. Zero lets each worker schedule what the profile needs.
 	MaxArrivals uint64
-	// TLS serves WorkerControl over TLS. Nil serves plaintext.
+	// TLS serves WorkerControlService over TLS. Nil serves plaintext.
 	TLS *tls.Config
 	// MaxUploadBytes bounds one evidence upload. Zero uses
 	// DefaultMaxUploadBytes.
@@ -219,11 +229,8 @@ type Options struct {
 	// hold a live slot at Start but at least MinWorkers do, Start re-shards
 	// the plan over the workers that registered and sends each its new
 	// binding with StartScenario. Zero (or ExpectedWorkers) needs every
-	// slot. Workers that cannot apply a start binding are refused at
-	// Register while a quorum start is possible. With ExecutionID the
-	// fleet is sealed first (Seal, ADR-031): workers prepare only once the
-	// started slot count is fixed, and workers that cannot defer their
-	// preparation are refused at Register.
+	// slot. With ExecutionID the fleet is sealed first (Seal, ADR-031):
+	// workers prepare only once the started slot count is fixed.
 	MinWorkers int
 	// PrepareTimeout is how long a driver waits for a strict quorum's
 	// sealed workers to prepare (--prepare-timeout); zero is
@@ -231,7 +238,7 @@ type Options struct {
 	// their Start at least that long plus the start lead and a margin
 	// (PrepareScenario.preparation_timeout_nano).
 	PrepareTimeout time.Duration
-	// LiveSteps is how many steps the live view (Watch, /api/status,
+	// LiveSteps is how many steps the live view (WatchRun, /api/status,
 	// /metrics, dashboard) shows fleet percentiles for: those with the
 	// most operations since the start. Zero uses DefaultLiveSteps; a
 	// negative value shows none and asks workers for no per-step
@@ -277,9 +284,9 @@ type Options struct {
 	Logger *slog.Logger
 }
 
-// Manager owns one run, its worker leases, and the WorkerControl server.
+// Manager owns one run, its worker leases, and the WorkerControlService server.
 type Manager struct {
-	workerv0.UnimplementedWorkerControlServer
+	workerv1.UnimplementedWorkerControlServiceServer
 
 	mu sync.Mutex
 	// commitMu orders strict evidence commits with Finish (see
@@ -294,7 +301,7 @@ type Manager struct {
 	// statusCache (see sharedStatus). Never taken under mu.
 	statusMu    sync.Mutex
 	statusCache atomic.Pointer[statusSnap]
-	// finishing is set while Finish works without mu: Register then
+	// finishing is set while Finish works without mu: RegisterWorker then
 	// treats the run as finalizing.
 	finishing bool
 
@@ -341,7 +348,7 @@ type Manager struct {
 	rebound    bool
 	// A strict quorum (sealMode) seals its fleet before preparation:
 	// sealing is set while Seal writes fleet-seal.json, sealPublished once
-	// it is on disk (Register then grants no slot), and sealed holds the
+	// it is on disk (RegisterWorker then grants no slot), and sealed holds the
 	// seal once it has been applied.
 	sealing       bool
 	sealPublished bool
@@ -387,7 +394,7 @@ type Manager struct {
 	// executions use their execution id for both.
 	evidenceID string
 	phase      Phase
-	plan       *planv0.Plan
+	plan       *planv1.Plan
 	digest     []byte
 	openedAt   time.Time
 	// startAt is the scheduled start instant sent to workers. The hard end
@@ -398,7 +405,7 @@ type Manager struct {
 	// hard end, then journeys in flight may run this much longer.
 	grace time.Duration
 	// servers are the HTTP servers Serve runs. stopped is set, and stopping
-	// closed, by Shutdown or Stop: every Session and Watch then ends.
+	// closed, by Shutdown or Stop: every OpenSession and WatchRun then ends.
 	servers  map[*http.Server]struct{}
 	stopped  bool
 	stopping chan struct{}
@@ -419,7 +426,7 @@ type Manager struct {
 	mergedHists map[string]*hdr.Histogram
 	// mergedJourneys and mergedSpan are the fleet's journey outcomes and
 	// the length of its collection window, from the last Finish.
-	mergedJourneys *evidencev0.JourneyOutcomes
+	mergedJourneys *evidencev1.JourneyOutcomes
 	mergedSpan     time.Duration
 	// mergedSend is the fleet's send window (see fleetSendWindow).
 	mergedSend time.Duration
@@ -484,7 +491,7 @@ type workerState struct {
 	token     uint64
 	expiry    time.Time
 	inbox     *frameQueue
-	// One Session stream serves a worker at a time. A newer stream cancels
+	// One OpenSession stream serves a worker at a time. A newer stream cancels
 	// the older one through sessCancel; sessGen tells them apart.
 	sessGen    uint64
 	sessCancel context.CancelFunc
@@ -493,7 +500,7 @@ type workerState struct {
 	inFlight      uint32
 	cpu           float64
 	// progress is the live load from the latest heartbeat that had one.
-	progress *workerv0.ProgressUpdate
+	progress *workerv1.ProgressUpdate
 	// The worker's latest clock measurement: controller minus worker.
 	clockOffset   time.Duration
 	clockRTT      time.Duration
@@ -501,7 +508,7 @@ type workerState struct {
 	// preparedFence belongs to one grant, never inherited by a replacement.
 	preparedFence uint64
 	// sealedFrom is the fencing token the worker held before the fleet
-	// seal gave it a new one: a Session opened under it adopts the sealed
+	// seal gave it a new one: an OpenSession opened under it adopts the sealed
 	// token at its next heartbeat. Zero when the worker was not sealed.
 	sealedFrom uint64
 }
@@ -509,7 +516,7 @@ type workerState struct {
 type delivery struct {
 	inbox *frameQueue
 	id    string
-	frame *workerv0.SessionFrame
+	frame *workerv1.OpenSessionResponse
 	mode  deliveryMode
 }
 
@@ -633,7 +640,7 @@ func New(opts Options) *Manager {
 // Open stores the plan and moves created to validated.
 // An empty header digest is stamped with canonical.Digest. A mismatch returns
 // an error and leaves the phase unchanged. Limits are checked before validation.
-func (m *Manager) Open(id Identity, plan *planv0.Plan) error {
+func (m *Manager) Open(id Identity, plan *planv1.Plan) error {
 	if err := Authorize(id, ActionOpen); err != nil {
 		return err
 	}
@@ -773,12 +780,12 @@ func (m *Manager) Open(id Identity, plan *planv0.Plan) error {
 		}
 	}
 	if plan.Header == nil {
-		plan.Header = &planv0.Header{}
+		plan.Header = &planv1.Header{}
 	}
 	if len(plan.Header.ContentDigest) == 0 {
 		plan.Header.ContentDigest = append([]byte(nil), sum[:]...)
 	}
-	cloned, ok := proto.Clone(plan).(*planv0.Plan)
+	cloned, ok := proto.Clone(plan).(*planv1.Plan)
 	if !ok || cloned == nil {
 		return fmt.Errorf("controller: clone plan")
 	}
@@ -903,7 +910,7 @@ func (m *Manager) Start(id Identity, runID string) error {
 				ds = append(ds, delivery{inbox: w.inbox, id: w.id, frame: m.startFrameLocked(w, at)})
 			}
 		} else {
-			ds = m.collectLocked(func(w *workerState) *workerv0.SessionFrame {
+			ds = m.collectLocked(func(w *workerState) *workerv1.OpenSessionResponse {
 				return m.startFrameLocked(w, at)
 			})
 		}
@@ -941,7 +948,7 @@ func (m *Manager) Pause(id Identity, runID string) error {
 		return err
 	}
 	err = m.mutateLife(runID, PhaseRunning, PhasePaused, func() []delivery {
-		return withMode(m.collectLocked(func(w *workerState) *workerv0.SessionFrame {
+		return withMode(m.collectLocked(func(w *workerState) *workerv1.OpenSessionResponse {
 			return pauseFrame()
 		}), deliverState)
 	}, func() { m.wasPaused = true }, nil)
@@ -968,10 +975,10 @@ func (m *Manager) Resume(id Identity, runID string) error {
 		return err
 	}
 	err = m.mutateLife(runID, PhasePaused, PhaseRunning, func() []delivery {
-		return withMode(m.collectLocked(func(w *workerState) *workerv0.SessionFrame {
-			return scenarioFrame(&workerv0.ScenarioCommand{
-				Command: &workerv0.ScenarioCommand_Resume{
-					Resume: &workerv0.ResumeScenario{},
+		return withMode(m.collectLocked(func(w *workerState) *workerv1.OpenSessionResponse {
+			return scenarioFrame(&workerv1.ScenarioCommand{
+				Command: &workerv1.ScenarioCommand_Resume{
+					Resume: &workerv1.ResumeScenario{},
 				},
 			})
 		}), deliverState)
@@ -1004,9 +1011,9 @@ func (m *Manager) Abort(id Identity, runID string) error {
 			if w.evicted {
 				continue
 			}
-			out = append(out, delivery{inbox: w.inbox, id: w.id, mode: deliverUrgent, frame: scenarioFrame(&workerv0.ScenarioCommand{
-				Command: &workerv0.ScenarioCommand_Abort{
-					Abort: &workerv0.AbortScenario{Reason: "abort"},
+			out = append(out, delivery{inbox: w.inbox, id: w.id, mode: deliverUrgent, frame: scenarioFrame(&workerv1.ScenarioCommand{
+				Command: &workerv1.ScenarioCommand_Abort{
+					Abort: &workerv1.AbortScenario{Reason: "abort"},
 				},
 			})})
 			out = append(out, delivery{inbox: w.inbox, id: w.id, mode: deliverUrgent, frame: stopFrame("abort")})
@@ -1076,10 +1083,10 @@ func (m *Manager) stopLoadLocked(reason string) (int, error) {
 		if w.evicted {
 			continue
 		}
-		f := scenarioFrame(&workerv0.ScenarioCommand{
+		f := scenarioFrame(&workerv1.ScenarioCommand{
 			StateVersion: m.stateVersion,
-			Command: &workerv0.ScenarioCommand_Abort{
-				Abort: &workerv0.AbortScenario{Reason: reason},
+			Command: &workerv1.ScenarioCommand_Abort{
+				Abort: &workerv1.AbortScenario{Reason: reason},
 			},
 		})
 		frames = append(frames, delivery{inbox: w.inbox, id: w.id, mode: deliverUrgent, frame: f})
@@ -1247,7 +1254,7 @@ func (m *Manager) beginFinish(runID string, partial bool) (*finishInput, error) 
 // completeLocked publishes a merged run that is on disk, moves the run to
 // completed and returns the StopWorker frames for every worker.
 func (m *Manager) completeLocked(in *finishInput, run *mergedRun) ([]delivery, error) {
-	frames := withMode(m.collectLocked(func(w *workerState) *workerv0.SessionFrame {
+	frames := withMode(m.collectLocked(func(w *workerState) *workerv1.OpenSessionResponse {
 		return stopFrame("finish")
 	}), deliverUrgent)
 	if m.phase != PhaseFinalizing {
@@ -1562,7 +1569,7 @@ func readyForStart(w *workerState) bool {
 // desiredStateLocked is the run state every heartbeat ack repeats for
 // worker w, so a command frame lost with a broken stream still takes
 // effect within one heartbeat.
-func (m *Manager) desiredStateLocked(w *workerState, ack *workerv0.HeartbeatAck) {
+func (m *Manager) desiredStateLocked(w *workerState, ack *workerv1.HeartbeatAck) {
 	ack.StateVersion = m.stateVersion
 	if m.interrupted || m.workerLost {
 		// Interrupt (or a strict worker loss) sent AbortScenario; repeat
@@ -1586,7 +1593,7 @@ func (m *Manager) desiredStateLocked(w *workerState, ack *workerv0.HeartbeatAck)
 	}
 }
 
-func (m *Manager) collectLocked(build func(*workerState) *workerv0.SessionFrame) []delivery {
+func (m *Manager) collectLocked(build func(*workerState) *workerv1.OpenSessionResponse) []delivery {
 	out := make([]delivery, 0, len(m.workers))
 	now := m.now()
 	for _, w := range m.workers {
@@ -1597,7 +1604,7 @@ func (m *Manager) collectLocked(build func(*workerState) *workerv0.SessionFrame)
 		if m.leaseDeadLocked(w.id, now) {
 			// A worker whose lease lapsed reads nothing; a frame for it
 			// would only fill its inbox. If it comes back it registers
-			// again, and Register and every heartbeat ack give it the
+			// again, and RegisterWorker and every heartbeat ack give it the
 			// current state.
 			continue
 		}
@@ -1685,9 +1692,9 @@ func transitionError(from, to Phase) error {
 
 // PlanRunID is the run id the controller and workers derive from plan: its
 // header name, or "run". A join token's subject must equal it.
-func PlanRunID(plan *planv0.Plan) string { return planRunID(plan) }
+func PlanRunID(plan *planv1.Plan) string { return planRunID(plan) }
 
-func planRunID(plan *planv0.Plan) string {
+func planRunID(plan *planv1.Plan) string {
 	if n := plan.GetHeader().GetName(); n != "" {
 		return n
 	}
@@ -1769,60 +1776,64 @@ func (m *Manager) EvidenceID() string {
 	return m.evidenceID
 }
 
-// hardEndDuration reads Header.HardEndUnixNano as a duration when it is at
-// least one second. Smaller, zero, and negative values use 30s.
-func hardEndDuration(plan *planv0.Plan) time.Duration {
-	n := plan.GetHeader().GetHardEndUnixNano()
-	if n >= minHardEndNanos {
-		return time.Duration(n)
+// hardEndDuration reads the plan's hard end offset as a duration when it
+// is at least one second. Smaller, zero, and negative values use 30s. A
+// plan with an absolute deadline never gets here: Open and precheckPlan
+// refuse it.
+func hardEndDuration(plan *planv1.Plan) time.Duration {
+	n, _ := plantoken.HardEnd(plan)
+	if int64(n) >= minHardEndNanos {
+		return n
 	}
 	return defaultHardEnd
 }
 
 // startFrame carries the shared start instant and the absolute hard end, so a
 // worker that joins late (a replacement, say) runs only the time that is left.
-func startFrame(scenario uint32, when time.Time, hardEnd time.Duration, budget uint64) *workerv0.SessionFrame {
-	return scenarioFrame(&workerv0.ScenarioCommand{
-		Command: &workerv0.ScenarioCommand_Start{
-			Start: &workerv0.StartScenario{
-				ScenarioIndex:          scenario,
-				ScheduledStartUnixNano: when.UnixNano(),
-				HardEndUnixNano:        when.Add(hardEnd).UnixNano(),
-				MaxArrivals:            budget,
+func startFrame(when time.Time, hardEnd time.Duration, budget uint64) *workerv1.OpenSessionResponse {
+	return scenarioFrame(&workerv1.ScenarioCommand{
+		Command: &workerv1.ScenarioCommand_Start{
+			Start: &workerv1.StartScenario{
+				ScheduledStartTime: pbtime.Timestamp(when.UnixNano()),
+				HardEndTime:        pbtime.Timestamp(when.Add(hardEnd).UnixNano()),
+				MaxArrivals:        budget,
 			},
 		},
 	})
 }
 
-func pauseFrame() *workerv0.SessionFrame {
-	return scenarioFrame(&workerv0.ScenarioCommand{
-		Command: &workerv0.ScenarioCommand_Pause{
-			Pause: &workerv0.PauseScenario{Reason: "pause"},
+func pauseFrame() *workerv1.OpenSessionResponse {
+	return scenarioFrame(&workerv1.ScenarioCommand{
+		Command: &workerv1.ScenarioCommand_Pause{
+			Pause: &workerv1.PauseScenario{Reason: "pause"},
 		},
 	})
 }
 
-func scenarioFrame(cmd *workerv0.ScenarioCommand) *workerv0.SessionFrame {
-	return &workerv0.SessionFrame{
-		Frame: &workerv0.SessionFrame_ScenarioCommand{ScenarioCommand: cmd},
+func scenarioFrame(cmd *workerv1.ScenarioCommand) *workerv1.OpenSessionResponse {
+	return &workerv1.OpenSessionResponse{
+		Frame: &workerv1.OpenSessionResponse_ScenarioCommand{ScenarioCommand: cmd},
 	}
 }
 
-func stopFrame(reason string) *workerv0.SessionFrame {
-	return &workerv0.SessionFrame{
-		Frame: &workerv0.SessionFrame_Stop{
-			Stop: &workerv0.StopWorker{Reason: reason, GraceNano: int64(time.Second)},
+func stopFrame(reason string) *workerv1.OpenSessionResponse {
+	return &workerv1.OpenSessionResponse{
+		Frame: &workerv1.OpenSessionResponse_Stop{
+			Stop: &workerv1.StopWorker{Reason: reason, Grace: pbtime.Duration(time.Second)},
 		},
 	}
 }
 
-func ackFrame(mono, expiry, controllerNow int64) *workerv0.SessionFrame {
-	return &workerv0.SessionFrame{
-		Frame: &workerv0.SessionFrame_HeartbeatAck{
-			HeartbeatAck: &workerv0.HeartbeatAck{
-				MonoNano:            mono,
-				LeaseExpiryUnixNano: expiry,
-				ControllerUnixNano:  controllerNow,
+// ackFrame answers a heartbeat: it echoes the worker's send time and
+// carries the renewed lease's expiry and the controller's receive time,
+// from which the worker measures its clock offset.
+func ackFrame(workerSend *timestamppb.Timestamp, expiry, controllerNow int64) *workerv1.OpenSessionResponse {
+	return &workerv1.OpenSessionResponse{
+		Frame: &workerv1.OpenSessionResponse_HeartbeatAck{
+			HeartbeatAck: &workerv1.HeartbeatAck{
+				WorkerSendTime:        workerSend,
+				LeaseExpireTime:       pbtime.Timestamp(expiry),
+				ControllerReceiveTime: pbtime.Timestamp(controllerNow),
 			},
 		},
 	}

@@ -18,19 +18,20 @@ import (
 	"strings"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/logging"
+	"github.com/dipjyotimetia/typhon/internal/pbtime"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
-// Compile-time check that UnimplementedWorkerControlServer is embedded by value.
-var _ workerv0.WorkerControlServer = (*Manager)(nil)
+// Compile-time check that Manager serves WorkerControlService.
+var _ workerv1.WorkerControlServiceServer = (*Manager)(nil)
 
 var errExpectedFull = errors.New("controller: expected workers already registered")
 
-// Serve answers WorkerControl on lis until Shutdown or Stop: ConnectRPC
+// Serve answers WorkerControlService on lis until Shutdown or Stop: ConnectRPC
 // handlers that also speak gRPC and gRPC-Web, next to the status API,
 // Prometheus metrics and the dashboard (see Handler). Plaintext serves
 // HTTP/1.1 and h2c; with Options.TLS it serves HTTPS with HTTP/2. Serve
@@ -58,7 +59,7 @@ func (m *Manager) serve(lis net.Listener, tlsCfg *tls.Config) error {
 		// the ping goes unanswered, as the worker's transport does from its
 		// side. A worker whose host died leaves a half-open connection that
 		// no read would otherwise notice for many minutes, holding its
-		// Session goroutines. This applies to h2c and to HTTP/2 over TLS.
+		// OpenSession goroutines. This applies to h2c and to HTTP/2 over TLS.
 		HTTP2: &http.HTTP2Config{
 			SendPingTimeout: 10 * time.Second,
 			PingTimeout:     5 * time.Second,
@@ -95,8 +96,8 @@ func (m *Manager) serve(lis net.Listener, tlsCfg *tls.Config) error {
 	return err
 }
 
-// beginStop marks the manager stopped, which ends every Session and
-// Watch (see stopping), and returns the servers to stop.
+// beginStop marks the manager stopped, which ends every OpenSession and
+// WatchRun (see stopping), and returns the servers to stop.
 func (m *Manager) beginStop() []*http.Server {
 	m.mu.Lock()
 	defer m.unlock()
@@ -111,9 +112,9 @@ func (m *Manager) beginStop() []*http.Server {
 	return out
 }
 
-// Shutdown stops serving gracefully. Every Session sends the frames still
+// Shutdown stops serving gracefully. Every OpenSession sends the frames still
 // queued for its worker (the StopWorker that Finish or Abort queued, say)
-// and ends cleanly, every Watch ends, the listeners close, and requests
+// and ends cleanly, every WatchRun ends, the listeners close, and requests
 // under way, such as an evidence upload, run to completion. When ctx ends
 // first the remaining connections are closed at once and Shutdown returns
 // ctx's error. Serve then returns nil.
@@ -137,8 +138,9 @@ func (m *Manager) Stop() {
 	}
 }
 
-// Register checks the worker token, plan digest, and worker limit, then grants a lease.
-func (m *Manager) Register(ctx context.Context, req *workerv0.RegisterRequest) (*workerv0.RegisterResponse, error) {
+// RegisterWorker checks the worker token, plan digest, and worker limit,
+// then grants a lease.
+func (m *Manager) RegisterWorker(ctx context.Context, req *workerv1.RegisterWorkerRequest) (*workerv1.RegisterWorkerResponse, error) {
 	res, err := m.register(ctx, req)
 	if err != nil {
 		code, reason := statusReason(err)
@@ -155,7 +157,7 @@ func (m *Manager) Register(ctx context.Context, req *workerv0.RegisterRequest) (
 	return res, err
 }
 
-func (m *Manager) register(ctx context.Context, req *workerv0.RegisterRequest) (*workerv0.RegisterResponse, error) {
+func (m *Manager) register(ctx context.Context, req *workerv1.RegisterWorkerRequest) (*workerv1.RegisterWorkerResponse, error) {
 	id, err := m.authorizeCtx(ctx, ActionRegister)
 	if err != nil {
 		return nil, err
@@ -181,18 +183,6 @@ func (m *Manager) register(ctx context.Context, req *workerv0.RegisterRequest) (
 		if err := m.checkStrictIdentityLocked(req); err != nil {
 			return nil, err
 		}
-	}
-	if m.quorumPossibleLocked() && !req.GetAcceptsStartBinding() {
-		// The run may start with fewer workers than expected and then
-		// re-shard at Start; a worker that ignores the start binding
-		// would run its share of the larger fleet.
-		return nil, status.Error(codes.FailedPrecondition, "this run may start with fewer workers (--min-workers) and this worker cannot take a binding at start; run the controller's build")
-	}
-	if m.sealMode() && !req.GetAcceptsSealedPrepare() {
-		// A strict quorum prepares only once the fleet is sealed; a worker
-		// that prepares at Register would prepare for a share the sealed
-		// fleet may not run.
-		return nil, status.Error(codes.FailedPrecondition, "this strict execution seals its fleet before preparation (--min-workers) and this worker cannot defer its preparation; run the controller's build")
 	}
 	workerID := req.GetWorkerInstanceId()
 	join := id.Role == RoleJoin
@@ -220,7 +210,7 @@ func (m *Manager) register(ctx context.Context, req *workerv0.RegisterRequest) (
 		return nil, status.Error(codes.FailedPrecondition, "run is "+string(m.phase))
 	}
 	if m.execID != "" && m.startedLocked() {
-		// A worker resumes transport with Session, never a fresh grant
+		// A worker resumes transport with OpenSession, never a fresh grant
 		// after the prepared fleet has been committed. The answer starts
 		// "run is ", so a spare takes it as the end of its wait.
 		return nil, status.Error(codes.FailedPrecondition, "run is started: a strict execution grants no slot after its start; an existing worker reconnects its session")
@@ -318,42 +308,40 @@ func (m *Manager) register(ctx context.Context, req *workerv0.RegisterRequest) (
 			w.inbox.push(pause)
 		}
 	}
-	return &workerv0.RegisterResponse{
-		WorkerId:            workerID,
-		SessionToken:        sessionToken,
-		FencingToken:        token,
-		LeaseExpiryUnixNano: exp.UnixNano(),
-		PrepareBeforeStart:  m.execID != "",
+	return &workerv1.RegisterWorkerResponse{
+		WorkerId:           workerID,
+		SessionToken:       sessionToken,
+		FencingToken:       token,
+		LeaseExpireTime:    pbtime.Timestamp(exp.UnixNano()),
+		PrepareBeforeStart: m.execID != "",
 		// A strict quorum: prepare only for the sealed binding.
 		PrepareOnSeal: m.sealMode(),
 		// A resumable run never hands a started slot on, so a worker may
 		// keep its load through a controller outage.
-		AutonomousUntilHardEnd:  m.resume,
-		PreparationMaxArrivals:  m.budget,
-		PreparationDurationNano: int64(m.hardEnd),
-		Binding: &workerv0.RunBinding{
-			RunId:                 m.runID,
-			PlanContentDigest:     append([]byte(nil), m.digest...),
-			ScenarioIndex:         w.scenario,
-			ShardId:               w.shard,
-			ShardCount:            w.count,
-			ScenarioIndices:       append([]uint32(nil), w.scenarios...),
-			VuShardId:             w.vuShard,
-			VuShardCount:          w.vuCount,
-			DataShardId:           w.dataShard,
-			DataShardCount:        w.dataCount,
-			HeartbeatIntervalNano: int64(m.hbEvery),
-			MaxUploadBytes:        int64(m.maxUploadLocked()),
-			UploadStream:          true,
-			SharedUploadDir:       m.sharedUploadDir,
-			LiveStepLimit:         uint32(min(m.liveStepsN*liveStepHeadroom, maxLiveStepLimit)),
+		AutonomousUntilHardEnd: m.resume,
+		PreparationMaxArrivals: m.budget,
+		PreparationDuration:    pbtime.Duration(m.hardEnd),
+		Binding: &workerv1.RunBinding{
+			RunId:             m.runID,
+			PlanContentDigest: append([]byte(nil), m.digest...),
+			ShardIndex:        w.shard,
+			ShardCount:        w.count,
+			ScenarioIndexes:   append([]uint32(nil), w.scenarios...),
+			VuShardIndex:      w.vuShard,
+			VuShardCount:      w.vuCount,
+			DataShardIndex:    w.dataShard,
+			DataShardCount:    w.dataCount,
+			HeartbeatInterval: pbtime.Duration(m.hbEvery),
+			MaxUploadBytes:    uint64(m.maxUploadLocked()),
+			SharedUploadDir:   m.sharedUploadDir,
+			LiveStepLimit:     uint32(min(m.liveStepsN*liveStepHeadroom, maxLiveStepLimit)),
 		},
 	}, nil
 }
 
 // notePreparedLocked only accepts an acknowledgment from the current
 // session for the current grant, after the lease has been renewed.
-func (m *Manager) notePreparedLocked(w *workerState, gen, token uint64, hb *workerv0.WorkerHeartbeat) {
+func (m *Manager) notePreparedLocked(w *workerState, gen, token uint64, hb *workerv1.WorkerHeartbeat) {
 	if m.sealMode() && m.sealed == nil {
 		// A strict quorum prepares only for the sealed binding.
 		return
@@ -368,10 +356,10 @@ func (m *Manager) notePreparedLocked(w *workerState, gen, token uint64, hb *work
 // checkFleetIdentityLocked holds every worker to the engine build and data
 // digest the first worker to hold a slot reported; a worker that differs
 // would merge results from another build or other input files into the
-// same verdict. Workers that send neither (older builds) are not checked.
+// same verdict. A worker that sends neither is not checked.
 // It only checks: recordFleetIdentityLocked pins the identity once a
 // registration has succeeded, so a refused caller leaves nothing behind.
-func (m *Manager) checkFleetIdentityLocked(req *workerv0.RegisterRequest) error {
+func (m *Manager) checkFleetIdentityLocked(req *workerv1.RegisterWorkerRequest) error {
 	if v := req.GetEngineVersion(); v != "" && m.fleetVersion != "" && v != m.fleetVersion {
 		return status.Error(codes.FailedPrecondition, fmt.Sprintf("engine version %q differs from the fleet's %q", v, m.fleetVersion))
 	}
@@ -384,7 +372,7 @@ func (m *Manager) checkFleetIdentityLocked(req *workerv0.RegisterRequest) error 
 // recordFleetIdentityLocked pins the fleet's engine build and data digest
 // from the first registration that is granted a slot. Call it only after
 // checkFleetIdentityLocked passed and every refusal check is behind us.
-func (m *Manager) recordFleetIdentityLocked(req *workerv0.RegisterRequest) {
+func (m *Manager) recordFleetIdentityLocked(req *workerv1.RegisterWorkerRequest) {
 	if v := req.GetEngineVersion(); v != "" && m.fleetVersion == "" {
 		m.fleetVersion = v
 	}
@@ -414,10 +402,10 @@ func (m *Manager) checkJoinLocked(id Identity, workerID string) error {
 	return nil
 }
 
-// Session answers heartbeats and forwards queued scenario commands.
+// OpenSession answers heartbeats and forwards queued scenario commands.
 // The worker is the metadata worker-id, or the token subject when that matches
-// a registered worker. The proto session frame has no worker id.
-func (m *Manager) Session(stream workerv0.WorkerControl_SessionServer) error {
+// a registered worker. The session frames carry no worker id.
+func (m *Manager) OpenSession(stream workerv1.WorkerControlService_OpenSessionServer) error {
 	ctx := stream.Context()
 	id, err := m.authorizeCtx(ctx, ActionHeartbeat)
 	if err != nil {
@@ -510,7 +498,7 @@ func (m *Manager) Session(stream workerv0.WorkerControl_SessionServer) error {
 	// recv is stamped as the frame comes off the wire, so time spent queued
 	// here does not count as clock offset.
 	type stampedHeartbeat struct {
-		*workerv0.WorkerHeartbeat
+		*workerv1.WorkerHeartbeat
 		recv time.Time
 	}
 	hbCh := make(chan stampedHeartbeat, 8)
@@ -587,7 +575,7 @@ func (m *Manager) Session(stream workerv0.WorkerControl_SessionServer) error {
 			now := hb.recv
 			m.mu.Lock()
 			w.lastHeartbeat = now
-			w.inFlight = hb.GetInFlightOps()
+			w.inFlight = hb.GetInFlightOpCount()
 			w.cpu = hb.GetCpuUtilization()
 			if p := hb.GetProgress(); p != nil {
 				if lat := p.GetWindowLatency(); lat != nil {
@@ -597,9 +585,9 @@ func (m *Manager) Session(stream workerv0.WorkerControl_SessionServer) error {
 					// Kept out of the stored progress: it was counted.
 					p.WindowLatency = nil
 				}
-				if len(p.GetStepLatency()) > 0 || p.GetStepLatencyOmitted() > 0 {
+				if len(p.GetStepLatency()) > 0 || p.GetOmittedStepCount() > 0 {
 					if !w.evicted && m.liveStepsN > 0 {
-						m.liveSteps.add(p.GetStepLatency(), p.GetStepLatencyOmitted(), len(m.plan.GetMetrics()), m.liveStepsN*liveStepHeadroom, now)
+						m.liveSteps.add(p.GetStepLatency(), p.GetOmittedStepCount(), len(m.plan.GetMetrics()), m.liveStepsN*liveStepHeadroom, now)
 					}
 					p.StepLatency = nil
 				}
@@ -622,9 +610,9 @@ func (m *Manager) Session(stream workerv0.WorkerControl_SessionServer) error {
 			// renewal holding the pre-seal token, which is refused as
 			// stale, and a sealed execution cannot be sealed again.
 			exp, rerr := m.renewLocked(workerID, token, m.now())
-			var ack *workerv0.SessionFrame
+			var ack *workerv1.OpenSessionResponse
 			if rerr == nil {
-				ack = ackFrame(hb.GetMonoNano(), exp.UnixNano(), now.UnixNano())
+				ack = ackFrame(hb.GetSendTime(), exp.UnixNano(), now.UnixNano())
 				m.notePreparedLocked(w, gen, token, hb.WorkerHeartbeat)
 				m.desiredStateLocked(w, ack.GetHeartbeatAck())
 			}
@@ -652,7 +640,7 @@ func (m *Manager) Session(stream workerv0.WorkerControl_SessionServer) error {
 // logHeartbeat logs a heartbeat at debug and, the first time a worker
 // reports a clock measurement, its offset at info (warn when the offset
 // is less certain than --max-clock-skew allows).
-func (m *Manager) logHeartbeat(workerID string, hb *workerv0.WorkerHeartbeat, firstClock bool) {
+func (m *Manager) logHeartbeat(workerID string, hb *workerv1.WorkerHeartbeat, firstClock bool) {
 	offset := time.Duration(hb.GetClockOffsetNano())
 	rtt := time.Duration(hb.GetClockRttNano())
 	if firstClock {
@@ -674,7 +662,7 @@ func (m *Manager) logHeartbeat(workerID string, hb *workerv0.WorkerHeartbeat, fi
 	}
 	attrs := []slog.Attr{
 		workerAttr(workerID),
-		slog.Uint64("in_flight", uint64(hb.GetInFlightOps())),
+		slog.Uint64("in_flight", uint64(hb.GetInFlightOpCount())),
 		slog.Float64("cpu", hb.GetCpuUtilization()),
 	}
 	if hb.GetClockMeasured() {
@@ -683,18 +671,91 @@ func (m *Manager) logHeartbeat(workerID string, hb *workerv0.WorkerHeartbeat, fi
 	m.event(slog.LevelDebug, evHeartbeat, "worker heartbeat", attrs...)
 }
 
-// UploadEvidence writes an active worker's bundle bytes and returns their SHA-256.
-// Expired, released, and unknown workers are rejected without writing.
-func (m *Manager) UploadEvidence(ctx context.Context, req *workerv0.UploadEvidenceRequest) (*workerv0.UploadEvidenceResponse, error) {
+// bundleUpload is an evidence bundle that has reached the controller whole,
+// from UploadEvidence's chunks or ImportEvidence's file, with the worker
+// and fencing token it was sent under. Its getters read like the request
+// messages', so the lease checks take either.
+type bundleUpload struct {
+	runID    string
+	workerID string
+	fence    uint64
+	body     []byte
+}
+
+func (u *bundleUpload) GetRunId() string {
+	if u == nil {
+		return ""
+	}
+	return u.runID
+}
+
+func (u *bundleUpload) GetWorkerId() string {
+	if u == nil {
+		return ""
+	}
+	return u.workerID
+}
+
+func (u *bundleUpload) GetFencingToken() uint64 {
+	if u == nil {
+		return 0
+	}
+	return u.fence
+}
+
+// uploadRef is what the lease checks read from an upload: the run, the
+// worker and the fencing token it was sent under.
+type uploadRef interface {
+	GetRunId() string
+	GetWorkerId() string
+	GetFencingToken() uint64
+}
+
+// ImportEvidence stores the bundle an active worker wrote to the shared
+// upload directory and names with a file:// URI. The lease is checked
+// before the file is read, so a stale worker's bundle is never read; the
+// bundle is then stored as a streamed upload's would be.
+func (m *Manager) ImportEvidence(ctx context.Context, req *workerv1.ImportEvidenceRequest) (*workerv1.ImportEvidenceResponse, error) {
 	began := time.Now()
-	res, err := m.uploadEvidence(ctx, req)
-	m.logUpload(began, req, len(req.GetBundleBytes()), res, err)
-	return res, err
+	rec, size, err := m.importEvidence(ctx, req)
+	m.logUpload(began, req, size, rec, err)
+	if err != nil {
+		return nil, err
+	}
+	return &workerv1.ImportEvidenceResponse{Receipt: rec}, nil
+}
+
+func (m *Manager) importEvidence(ctx context.Context, req *workerv1.ImportEvidenceRequest) (*workerv1.EvidenceReceipt, int, error) {
+	id, err := m.authorizeCtx(ctx, ActionUpload)
+	if err != nil {
+		return nil, 0, err
+	}
+	if req == nil {
+		return rejected("missing request"), 0, nil
+	}
+	if err := checkWorkerID(id, req.GetWorkerId()); err != nil {
+		return nil, 0, err
+	}
+	m.mu.Lock()
+	reason := m.uploadRejectionLocked(req)
+	if m.sharedUploadDir == "" {
+		reason = "uri payload rejected"
+	}
+	m.unlock()
+	if reason != "" {
+		return rejected(reason), 0, nil
+	}
+	up, err := m.resolveBundleURI(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	rec, err := m.storeBundle(up)
+	return rec, len(up.body), err
 }
 
 // logUpload records an upload's answer: upload.received or
 // upload.refused, with the bundle's size in bytes.
-func (m *Manager) logUpload(began time.Time, req *workerv0.UploadEvidenceRequest, size int, res *workerv0.UploadEvidenceResponse, err error) {
+func (m *Manager) logUpload(began time.Time, req uploadRef, size int, res *workerv1.EvidenceReceipt, err error) {
 	attrs := []slog.Attr{
 		workerAttr(req.GetWorkerId()),
 		slog.Int("bytes", size),
@@ -708,71 +769,43 @@ func (m *Manager) logUpload(began time.Time, req *workerv0.UploadEvidenceRequest
 		m.event(slog.LevelWarn, evUploadRefused, "evidence upload refused", append(attrs, slog.String("reason", res.GetRejectionReason()))...)
 	default:
 		m.event(slog.LevelInfo, evUploadReceived, "evidence upload received", append(attrs,
-			slog.String("sha256", hex.EncodeToString(res.GetStoredManifestDigest())),
+			slog.String("sha256", hex.EncodeToString(res.GetStoredBundleSha256())),
 			sinceMs("store_ms", began))...)
 	}
 }
 
-func (m *Manager) uploadEvidence(ctx context.Context, req *workerv0.UploadEvidenceRequest) (*workerv0.UploadEvidenceResponse, error) {
-	id, err := m.authorizeCtx(ctx, ActionUpload)
-	if err != nil {
-		return nil, err
-	}
-	if req == nil {
-		return rejected("missing request")
-	}
-	if err := checkWorkerID(id, req.GetWorkerId()); err != nil {
-		return nil, err
-	}
-	if _, ok := req.GetPayload().(*workerv0.UploadEvidenceRequest_BundleUri); ok {
-		// Check the lease before reading the file, so a stale worker's
-		// bundle is never read.
-		m.mu.Lock()
-		reason := m.uploadRejectionLocked(req)
-		if m.sharedUploadDir == "" {
-			reason = "uri payload rejected"
-		}
-		m.unlock()
-		if reason != "" {
-			return rejected(reason)
-		}
-		if req, err = m.resolveBundleURI(req); err != nil {
-			return nil, err
-		}
-	}
+// storeBundle stores a whole bundle up has brought: a strict execution's
+// through uploadStrict, a legacy run's after its lease is checked and its
+// contents inspected.
+func (m *Manager) storeBundle(up *bundleUpload) (*workerv1.EvidenceReceipt, error) {
 	if m.execID != "" {
-		return m.uploadStrict(req)
+		return m.uploadStrict(up)
 	}
 	// Check the lease first so a stale worker's bytes are never unzipped,
 	// then inspect and write without the lock: a bundle can be hundreds of
-	// MiB, and heartbeats, Register and status must not wait on it. The
+	// MiB, and heartbeats, RegisterWorker and status must not wait on it. The
 	// lease is checked again before the bundle counts.
 	m.mu.Lock()
 	runID := m.runID
 	evID := m.evidenceID
 	maxUp := m.maxUploadLocked()
-	if reason := m.uploadRejectionLocked(req); reason != "" {
+	if reason := m.uploadRejectionLocked(up); reason != "" {
 		m.unlock()
-		return rejected(reason)
+		return rejected(reason), nil
 	}
 	m.unlock()
 	// The transport limit leaves room for the request envelope; the
 	// bundle itself is held to the advertised max_upload_bytes.
-	if n := len(req.GetBundleBytes()); n > maxUp {
+	if n := len(up.body); n > maxUp {
 		return nil, status.Errorf(codes.ResourceExhausted, "controller: evidence bundle is %d bytes, over the %d byte upload limit", n, maxUp)
 	}
-	switch req.GetPayload().(type) {
-	case *workerv0.UploadEvidenceRequest_BundleBytes:
-	default:
-		return rejected("missing bundle bytes")
-	}
-	body := req.GetBundleBytes()
+	body := up.body
 	// Inspect before writing so a malformed bundle never replaces a good one on disk.
 	ev, ierr := inspectBundleLimits(body, m.bundleLimits)
 	if ierr != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "controller: evidence: %v", ierr)
 	}
-	path := m.bundlePath(evID, req.GetWorkerId())
+	path := m.bundlePath(evID, up.GetWorkerId())
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, status.Errorf(codes.Internal, "controller: store evidence: %v", err)
 	}
@@ -791,13 +824,13 @@ func (m *Manager) uploadEvidence(ctx context.Context, req *workerv0.UploadEviden
 	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
 		return nil, status.Errorf(codes.Internal, "controller: store evidence: %v", err)
 	}
-	return m.commitUpload(req, runID, tmp.Name(), path, ev, sha256.Sum256(body))
+	return m.commitUpload(up, runID, tmp.Name(), path, ev, sha256.Sum256(body))
 }
 
 // commitUpload makes a checked bundle, written to tmpName beside path, the
 // worker's stored upload: the lease is checked again, the file renamed
 // into place and the bundle counted. sum is the bundle's SHA-256.
-func (m *Manager) commitUpload(req *workerv0.UploadEvidenceRequest, runID, tmpName, path string, ev storedEvidence, sum [sha256.Size]byte) (*workerv0.UploadEvidenceResponse, error) {
+func (m *Manager) commitUpload(req uploadRef, runID, tmpName, path string, ev storedEvidence, sum [sha256.Size]byte) (*workerv1.EvidenceReceipt, error) {
 	// A resumable legacy run makes the bundle durable before it counts.
 	// The sync of a bundle of hundreds of MiB runs before commitMu, so
 	// it holds up neither other workers' commits nor Finish.
@@ -816,11 +849,11 @@ func (m *Manager) commitUpload(req *workerv0.UploadEvidenceRequest, runID, tmpNa
 	m.mu.Lock()
 	if m.runID != runID {
 		m.unlock()
-		return rejected("unknown run")
+		return rejected("unknown run"), nil
 	}
 	if reason := m.uploadRejectionLocked(req); reason != "" {
 		m.unlock()
-		return rejected(reason)
+		return rejected(reason), nil
 	}
 	slot := -1
 	if w := m.workers[req.GetWorkerId()]; w != nil && w.slot >= 0 && w.slot < len(m.slots) && m.slots[w.slot].holder == w.id {
@@ -852,9 +885,9 @@ func (m *Manager) commitUpload(req *workerv0.UploadEvidenceRequest, runID, tmpNa
 		m.slots[slot].uploaded = true
 	}
 	digest := append([]byte(nil), sum[:]...)
-	return &workerv0.UploadEvidenceResponse{
-		Accepted:             true,
-		StoredManifestDigest: digest,
+	return &workerv1.EvidenceReceipt{
+		Accepted:           true,
+		StoredBundleSha256: digest,
 	}, nil
 }
 
@@ -863,7 +896,7 @@ func (m *Manager) commitUpload(req *workerv0.UploadEvidenceRequest, runID, tmpNa
 var syncUploadFile = syncFile
 
 // uploadRejectionLocked says why req may not store evidence now, or "".
-func (m *Manager) uploadRejectionLocked(req *workerv0.UploadEvidenceRequest) string {
+func (m *Manager) uploadRejectionLocked(req uploadRef) string {
 	if m.runID != "" && req.GetRunId() != "" && req.GetRunId() != m.runID {
 		return "unknown run"
 	}
@@ -1141,11 +1174,14 @@ func (m *Manager) bundlePath(evidenceID, workerID string) string {
 	return filepath.Join(m.dir, evidenceID, "workers", workerID, "bundle.bin")
 }
 
-func rejected(reason string) (*workerv0.UploadEvidenceResponse, error) {
-	return &workerv0.UploadEvidenceResponse{
+// rejected is the receipt of an upload refused for reason. A refusal is a
+// final answer the worker does not retry, so it travels in the receipt,
+// not as an RPC error.
+func rejected(reason string) *workerv1.EvidenceReceipt {
+	return &workerv1.EvidenceReceipt{
 		Accepted:        false,
 		RejectionReason: reason,
-	}, nil
+	}
 }
 
 // renameFile publishes an upload's temporary file; tests replace it to

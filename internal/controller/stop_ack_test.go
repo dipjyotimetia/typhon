@@ -4,11 +4,11 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 )
 
 // ackFor is the run state a heartbeat ack would repeat for worker sub.
-func ackFor(t *testing.T, m *Manager, sub string) *workerv0.HeartbeatAck {
+func ackFor(t *testing.T, m *Manager, sub string) *workerv1.HeartbeatAck {
 	t.Helper()
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -16,7 +16,7 @@ func ackFor(t *testing.T, m *Manager, sub string) *workerv0.HeartbeatAck {
 	if w == nil {
 		t.Fatalf("no worker %q", sub)
 	}
-	ack := &workerv0.HeartbeatAck{}
+	ack := &workerv1.HeartbeatAck{}
 	m.desiredStateLocked(w, ack)
 	return ack
 }

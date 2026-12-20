@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	sdk "github.com/dipjyotimetia/typhon/pkg/adaptersdk"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -43,7 +43,7 @@ func TestServeRejectsMissingArguments(t *testing.T) {
 
 type failingShutdown struct{ echoHandler }
 
-func (failingShutdown) Shutdown(context.Context, *adapterv0.ShutdownRequest) (*adapterv0.ShutdownResponse, error) {
+func (failingShutdown) Shutdown(context.Context, *adapterv1.ShutdownRequest) (*adapterv1.ShutdownResponse, error) {
 	return nil, errors.New("shutdown failed")
 }
 
@@ -61,34 +61,34 @@ func TestSessionsAndSubscribe(t *testing.T) {
 	conn := serveBuf(t, echoHandler{})
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	cli := adapterv0.NewAdapterClient(conn)
+	cli := adapterv1.NewAdapterServiceClient(conn)
 
-	stream, err := cli.Sessions(ctx)
+	stream, err := cli.ManageSessions(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	send := func(c *adapterv0.SessionCommand) {
+	send := func(c *adapterv1.ManageSessionsRequest) {
 		t.Helper()
 		if err := stream.Send(c); err != nil {
 			t.Fatal(err)
 		}
 	}
-	send(&adapterv0.SessionCommand{Command: &adapterv0.SessionCommand_Open{Open: &adapterv0.SessionOpen{SessionKey: "k1"}}})
+	send(&adapterv1.ManageSessionsRequest{Command: &adapterv1.ManageSessionsRequest_Open{Open: &adapterv1.SessionOpen{SessionKey: "k1"}}})
 	ev, err := stream.Recv()
 	if err != nil || ev.GetReady().GetSessionKey() != "k1" {
 		t.Fatalf("open: %v %v", ev, err)
 	}
-	send(&adapterv0.SessionCommand{Command: &adapterv0.SessionCommand_Ping{Ping: &adapterv0.SessionPing{}}})
+	send(&adapterv1.ManageSessionsRequest{Command: &adapterv1.ManageSessionsRequest_Ping{Ping: &adapterv1.SessionPing{SendTimeUnixNano: 1234}}})
 	ev, err = stream.Recv()
-	if err != nil || ev.GetPong() == nil || ev.GetPong().GetMonoNano() <= 0 {
+	if err != nil || ev.GetPong() == nil || ev.GetPong().GetPingSendTimeUnixNano() != 1234 {
 		t.Fatalf("ping: %v %v", ev, err)
 	}
-	send(&adapterv0.SessionCommand{Command: &adapterv0.SessionCommand_Close{Close: &adapterv0.SessionClose{SessionKey: "k1"}}})
+	send(&adapterv1.ManageSessionsRequest{Command: &adapterv1.ManageSessionsRequest_Close{Close: &adapterv1.SessionClose{SessionKey: "k1"}}})
 	if _, err := stream.Recv(); err == nil {
 		t.Fatal("stream still open after close")
 	}
 
-	sub, err := cli.Subscribe(ctx, &adapterv0.SubscribeRequest{Channel: "x"})
+	sub, err := cli.Subscribe(ctx, &adapterv1.SubscribeRequest{Channel: "x"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,28 +102,28 @@ func TestSessionsAndSubscribe(t *testing.T) {
 func TestCancelDropsQueuedOps(t *testing.T) {
 	tests := []struct {
 		name      string
-		cancel    *adapterv0.Cancel
+		cancel    *adapterv1.Cancel
 		wantIDs   []uint64
 		remaining int
 	}{
-		{name: "by id", cancel: &adapterv0.Cancel{OpId: 2}, wantIDs: []uint64{2}},
-		{name: "by bound", cancel: &adapterv0.Cancel{CancelBound: 2}, wantIDs: []uint64{1, 2}},
+		{name: "by id", cancel: &adapterv1.Cancel{Target: &adapterv1.Cancel_OpId{OpId: 2}}, wantIDs: []uint64{2}},
+		{name: "by bound", cancel: &adapterv1.Cancel{Target: &adapterv1.Cancel_UpToOpId{UpToOpId: 2}}, wantIDs: []uint64{1, 2}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			conn := serveBuf(t, blockHandler{})
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			stream, err := adapterv0.NewAdapterClient(conn).Execute(ctx)
+			stream, err := adapterv1.NewAdapterServiceClient(conn).Execute(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
 			for id := uint64(1); id <= 3; id++ {
-				if err := stream.Send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Op{Op: &adapterv0.Operation{OpId: id, Kind: "echo"}}}); err != nil {
+				if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Operation{Operation: &adapterv1.Operation{OpId: id, Kind: "echo"}}}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err := stream.Send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Cancel{Cancel: tt.cancel}}); err != nil {
+			if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Cancel{Cancel: tt.cancel}}); err != nil {
 				t.Fatal(err)
 			}
 			got := map[uint64]bool{}
@@ -136,7 +136,7 @@ func TestCancelDropsQueuedOps(t *testing.T) {
 				if out == nil {
 					continue
 				}
-				if out.GetStatus() != adapterv0.Status_CANCELLED {
+				if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED {
 					t.Fatalf("op %d status %s", out.GetOpId(), out.GetStatus())
 				}
 				got[out.GetOpId()] = true

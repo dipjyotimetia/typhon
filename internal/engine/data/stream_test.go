@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 // refShardRows is the shard rule as it was specified before rows were
@@ -77,7 +77,7 @@ func TestStreamedShardRowsMatchWholeFileRule(t *testing.T) {
 				}
 				for _, shards := range []uint32{1, 3} {
 					for shard := range shards {
-						plan := &planv0.Plan{DataSources: []*planv0.DataSource{{Location: "d." + format, Format: format, SelectionMode: mode, PartitionRule: partition}}}
+						plan := &planv1.Plan{DataSources: []*planv1.DataSource{{Location: "d." + format, Format: formatOf(t, format), SelectionMode: modeOf(t, mode), PartitionRule: partitionOf(t, partition)}}}
 						s, err := Load(plan, dir, shard, shards, 1)
 						if err != nil {
 							t.Fatal(err)
@@ -112,7 +112,7 @@ func TestAppendNextFollowsColumns(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "d.jsonl"), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	plan := &planv0.Plan{DataSources: []*planv0.DataSource{{Location: "d.jsonl", Format: "jsonl", SelectionMode: "sequential"}}}
+	plan := &planv1.Plan{DataSources: []*planv1.DataSource{{Location: "d.jsonl", Format: planv1.DataFormat_DATA_FORMAT_JSONL, SelectionMode: planv1.SelectionMode_SELECTION_MODE_SEQUENTIAL}}}
 	s, err := Load(plan, dir, 0, 1, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -145,7 +145,7 @@ func TestReloadKeepsColumnSlots(t *testing.T) {
 	if err := os.WriteFile(path, []byte("id,name\n1,ann\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	plan := &planv0.Plan{DataSources: []*planv0.DataSource{{Location: "d.csv", Format: "csv", SelectionMode: "sequential"}}}
+	plan := &planv1.Plan{DataSources: []*planv1.DataSource{{Location: "d.csv", Format: planv1.DataFormat_DATA_FORMAT_CSV, SelectionMode: planv1.SelectionMode_SELECTION_MODE_SEQUENTIAL}}}
 	s, err := Load(plan, dir, 0, 1, 1)
 	if err != nil {
 		t.Fatal(err)

@@ -10,7 +10,7 @@ scenarios:
       - name: echo
         op: grpc
         kind: unary
-        url: '{"target":"127.0.0.1:50051","method":"/typhon.refserver.v0.Echo/Echo","body":"ping"}'
+        url: '{"target":"127.0.0.1:50051","method":"/typhon.refserver.v1.EchoService/Echo","body":"ping"}'
         timeout: 2s
 thresholds:
   - {step: rpc/echo, p99: "<100ms"}

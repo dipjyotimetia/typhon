@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 	"google.golang.org/protobuf/proto"
 )
@@ -30,11 +30,11 @@ func TestUploadKeepsIntervalIndexOnly(t *testing.T) {
 	for i := range 300 {
 		_ = h.RecordValue(int64(1_000_000 + i*997_000))
 	}
-	var snaps []*evidencev0.IntervalSnapshot
+	var snaps []*evidencev1.IntervalSnapshot
 	for i := range intervals {
-		s := &evidencev0.IntervalSnapshot{
+		s := &evidencev1.IntervalSnapshot{
 			StartUnixNano: int64(i) * int64(time.Second), EndUnixNano: int64(i+1) * int64(time.Second),
-			Counters: &evidencev0.Counters{Values: map[string]uint64{"ops.total": 300}},
+			Counters: &evidencev1.Counters{Values: map[string]uint64{"ops.total": 300}},
 		}
 		for k := range series {
 			m, _ := iev.ToProto(fmt.Sprintf("s%02d.latency_nano", k), h)
@@ -68,10 +68,10 @@ func TestUploadKeepsIntervalIndexOnly(t *testing.T) {
 	}
 }
 
-func mustSnapshots(t *testing.T, body []byte) []*evidencev0.IntervalSnapshot {
+func mustSnapshots(t *testing.T, body []byte) []*evidencev1.IntervalSnapshot {
 	t.Helper()
 	zr := mustZip(t, body)
-	var out []*evidencev0.IntervalSnapshot
+	var out []*evidencev1.IntervalSnapshot
 	for _, f := range zr.File {
 		if !isIntervalMember(f.Name) {
 			continue
@@ -80,7 +80,7 @@ func mustSnapshots(t *testing.T, body []byte) []*evidencev0.IntervalSnapshot {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var s evidencev0.IntervalSnapshot
+		var s evidencev1.IntervalSnapshot
 		if err := proto.Unmarshal(b, &s); err != nil {
 			t.Fatal(err)
 		}

@@ -5,8 +5,8 @@ import (
 	"io"
 	"time"
 
+	refserverv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/refserver/v1"
 	"github.com/dipjyotimetia/typhon/internal/adapters/grpcstream"
-	refserverv0 "github.com/dipjyotimetia/typhon/refserver/gen/v0"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/reflection"
@@ -16,18 +16,18 @@ import (
 
 // TalkMethod is the bidi stream method the grpcstream adapter calls by
 // default: each frame is answered with the same bytes.
-const TalkMethod = "/typhon.stream.v0.Echo/Talk"
+const TalkMethod = "/typhon.stream.v1.EchoService/Talk"
 
 // EchoMethod is the unary echo (protobuf, so `json` requests work through
 // server reflection).
-const EchoMethod = "/typhon.refserver.v0.Echo/Echo"
+const EchoMethod = "/typhon.refserver.v1.EchoService/Echo"
 
 type echoGRPC struct {
-	refserverv0.UnimplementedEchoServer
+	refserverv1.UnimplementedEchoServiceServer
 	s *Server
 }
 
-func (e *echoGRPC) Echo(ctx context.Context, req *refserverv0.EchoRequest) (*refserverv0.EchoResponse, error) {
+func (e *echoGRPC) Echo(ctx context.Context, req *refserverv1.EchoRequest) (*refserverv1.EchoResponse, error) {
 	start := time.Now()
 	failed, err := e.s.work(ctx, EPGRPCEcho)
 	if err != nil {
@@ -38,7 +38,7 @@ func (e *echoGRPC) Echo(ctx context.Context, req *refserverv0.EchoRequest) (*ref
 		e.s.stats.Record(EPGRPCEcho, time.Since(start), true, in, 0)
 		return nil, status.Error(codes.Unavailable, "scripted failure")
 	}
-	resp := &refserverv0.EchoResponse{Body: req.GetBody()}
+	resp := &refserverv1.EchoResponse{Body: req.GetBody()}
 	e.s.stats.Record(EPGRPCEcho, time.Since(start), false, in, proto.Size(resp))
 	return resp, nil
 }
@@ -83,7 +83,7 @@ func (s *Server) talkDesc() *grpc.ServiceDesc {
 
 func (s *Server) newGRPC() *grpc.Server {
 	g := grpc.NewServer()
-	refserverv0.RegisterEchoServer(g, &echoGRPC{s: s})
+	refserverv1.RegisterEchoServiceServer(g, &echoGRPC{s: s})
 	// A nil implementation skips the handler type check: talkDesc's handler
 	// needs none.
 	g.RegisterService(s.talkDesc(), nil)

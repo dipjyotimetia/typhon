@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/logging"
@@ -214,10 +214,10 @@ func TestLostWorkerAndFailoverAreLogged(t *testing.T) {
 	ctxFor := func(sub string) context.Context {
 		return incomingAuth(IssueToken(testSecret, RoleWorker, sub))
 	}
-	registerReq := func(sub string) *workerv0.RegisterRequest {
-		return &workerv0.RegisterRequest{RunId: "demo", WorkerInstanceId: sub, PlanContentDigest: sum[:]}
+	registerReq := func(sub string) *workerv1.RegisterWorkerRequest {
+		return &workerv1.RegisterWorkerRequest{RunId: "demo", WorkerInstanceId: sub, PlanContentDigest: sum[:]}
 	}
-	reg, err := m.Register(ctxFor("a"), registerReq("a"))
+	reg, err := m.RegisterWorker(ctxFor("a"), registerReq("a"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +229,7 @@ func TestLostWorkerAndFailoverAreLogged(t *testing.T) {
 	if _, err := m.Renew("a", reg.GetFencingToken(), now); err == nil {
 		t.Fatal("renew after expiry should fail")
 	}
-	if _, err := m.Register(ctxFor("b"), registerReq("b")); err != nil {
+	if _, err := m.RegisterWorker(ctxFor("b"), registerReq("b")); err != nil {
 		t.Fatal(err)
 	}
 	ev := eventsOf(jsonRecords(t, buf.String()), "controller")

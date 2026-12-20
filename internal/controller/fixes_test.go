@@ -9,22 +9,23 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
-	"github.com/dipjyotimetia/typhon/contracts/worker/v0/workerv0connect"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
+	"github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1/workerv1connect"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
+	"github.com/dipjyotimetia/typhon/internal/pbtime"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
-func registerAs(t *testing.T, m *Manager, plan *planv0.Plan, sub string) (*workerv0.RegisterResponse, error) {
+func registerAs(t *testing.T, m *Manager, plan *planv1.Plan, sub string) (*workerv1.RegisterWorkerResponse, error) {
 	t.Helper()
 	sum, err := canonical.Digest(plan)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return m.Register(incomingAuth(IssueToken(testSecret, RoleWorker, sub)), &workerv0.RegisterRequest{
+	return m.RegisterWorker(incomingAuth(IssueToken(testSecret, RoleWorker, sub)), &workerv1.RegisterWorkerRequest{
 		RunId: plan.GetHeader().GetName(), WorkerInstanceId: sub, PlanContentDigest: sum[:],
 	})
 }
@@ -57,7 +58,7 @@ func TestAssignWeightedByRate(t *testing.T) {
 
 	// Open sizes the split from the plan's workloads.
 	m := New(Options{Secret: testSecret, Dir: t.TempDir(), ExpectedWorkers: 4})
-	plan := &planv0.Plan{Header: &planv0.Header{Name: "w", HardEndUnixNano: int64(10 * time.Second)}, Scenarios: []*planv0.Scenario{
+	plan := &planv1.Plan{Header: &planv1.Header{Name: "w", HardEndOffsetNano: int64(10 * time.Second)}, Scenarios: []*planv1.Scenario{
 		{WorkloadModel: "constant:900/s", InFlightCeiling: 1},
 		{WorkloadModel: "constant:100/s", InFlightCeiling: 1},
 	}}
@@ -232,7 +233,7 @@ func TestLeaseTTLConfigurable(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ttl := time.Unix(0, reg.GetLeaseExpiryUnixNano()).Sub(before)
+		ttl := time.Unix(0, pbtime.UnixNano(reg.GetLeaseExpireTime())).Sub(before)
 		if ttl < tc.want || ttl > tc.want+time.Second {
 			t.Fatalf("LeaseTTL %s: lease lasts %s, want %s", tc.opt, ttl, tc.want)
 		}
@@ -249,7 +250,7 @@ func TestJoinTokenExpiryNonceAndCap(t *testing.T) {
 	}
 	sum, _ := canonical.Digest(plan)
 	reg := func(tok, id string) error {
-		_, err := m.Register(incomingAuth(tok), &workerv0.RegisterRequest{RunId: "demo", WorkerInstanceId: id, PlanContentDigest: sum[:]})
+		_, err := m.RegisterWorker(incomingAuth(tok), &workerv1.RegisterWorkerRequest{RunId: "demo", WorkerInstanceId: id, PlanContentDigest: sum[:]})
 		return err
 	}
 	hour := time.Now().Add(time.Hour)
@@ -322,7 +323,7 @@ func TestUploadConcurrencyLimit(t *testing.T) {
 	srv := httptest.NewServer(m.guardBodies(inner, DefaultMaxUploadBytes))
 	t.Cleanup(srv.Close)
 	send := func() {
-		req, _ := http.NewRequest(http.MethodPost, srv.URL+workerv0connect.WorkerControlUploadEvidenceProcedure, strings.NewReader("x"))
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+workerv1connect.WorkerControlServiceUploadEvidenceProcedure, strings.NewReader("x"))
 		req.Header.Set("Authorization", "Bearer "+IssueToken(testSecret, RoleWorker, "w"))
 		resp, err := http.DefaultClient.Do(req)
 		if err == nil {

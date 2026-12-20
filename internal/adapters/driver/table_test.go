@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 )
 
 func TestExecuteTable(t *testing.T) {
@@ -19,31 +19,31 @@ func TestExecuteTable(t *testing.T) {
 	cancel()
 	expired, cancelExp := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer cancelExp()
-	step := func(payload string) *adapterv0.Operation {
-		return &adapterv0.Operation{OpId: 5, Kind: "step", Payload: []byte(payload)}
+	step := func(payload string) *adapterv1.Operation {
+		return &adapterv1.Operation{OpId: 5, Kind: "step", Payload: []byte(payload)}
 	}
 	tests := []struct {
 		name      string
 		h         Handler
 		ctx       context.Context
-		op        *adapterv0.Operation
+		op        *adapterv1.Operation
 		shut      bool
-		wantSt    adapterv0.Status
+		wantSt    adapterv1.OutcomeStatus
 		wantClass string
 		wantMsg   string
 		wantCap   string
 	}{
-		{name: "ok", h: echo, op: step(`{"name":" a ","input":"x"}`), wantSt: adapterv0.Status_OK, wantCap: `{"output":"a:x"}`},
-		{name: "nil op", h: echo, wantSt: adapterv0.Status_REJECTED, wantClass: "rejected", wantMsg: "unknown kind "},
-		{name: "shut down", h: echo, shut: true, op: step(`{"name":"a"}`), wantSt: adapterv0.Status_ERROR, wantClass: "error", wantMsg: "adapter shut down"},
-		{name: "nil handler", op: step(`{"name":"a"}`), wantSt: adapterv0.Status_ERROR, wantClass: "error", wantMsg: "nil handler"},
-		{name: "empty payload", h: echo, op: step(``), wantSt: adapterv0.Status_REJECTED, wantClass: "rejected", wantMsg: "invalid payload"},
-		{name: "bad json", h: echo, op: step(`[`), wantSt: adapterv0.Status_REJECTED, wantClass: "rejected", wantMsg: "invalid payload"},
-		{name: "blank name", h: echo, op: step(`{"name":" "}`), wantSt: adapterv0.Status_REJECTED, wantClass: "rejected", wantMsg: "name is required"},
-		{name: "cancelled before", h: echo, ctx: cancelled, op: step(`{"name":"a"}`), wantSt: adapterv0.Status_CANCELLED, wantClass: "cancelled", wantMsg: "context canceled"},
-		{name: "expired before", h: echo, ctx: expired, op: step(`{"name":"a"}`), wantSt: adapterv0.Status_TIMEOUT, wantClass: "timeout"},
-		{name: "handler error", h: fail(errors.New("nope")), op: step(`{"name":"a"}`), wantSt: adapterv0.Status_ERROR, wantClass: "error", wantMsg: "nope"},
-		{name: "handler timeout", h: fail(fmt.Errorf("call: %w", context.DeadlineExceeded)), op: step(`{"name":"a"}`), wantSt: adapterv0.Status_TIMEOUT, wantClass: "timeout"},
+		{name: "ok", h: echo, op: step(`{"name":" a ","input":"x"}`), wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, wantCap: `{"output":"a:x"}`},
+		{name: "nil op", h: echo, wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, wantClass: "rejected", wantMsg: "unknown kind "},
+		{name: "shut down", h: echo, shut: true, op: step(`{"name":"a"}`), wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, wantClass: "error", wantMsg: "adapter shut down"},
+		{name: "nil handler", op: step(`{"name":"a"}`), wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, wantClass: "error", wantMsg: "nil handler"},
+		{name: "empty payload", h: echo, op: step(``), wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, wantClass: "rejected", wantMsg: "invalid payload"},
+		{name: "bad json", h: echo, op: step(`[`), wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, wantClass: "rejected", wantMsg: "invalid payload"},
+		{name: "blank name", h: echo, op: step(`{"name":" "}`), wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, wantClass: "rejected", wantMsg: "name is required"},
+		{name: "cancelled before", h: echo, ctx: cancelled, op: step(`{"name":"a"}`), wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, wantClass: "cancelled", wantMsg: "context canceled"},
+		{name: "expired before", h: echo, ctx: expired, op: step(`{"name":"a"}`), wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, wantClass: "timeout"},
+		{name: "handler error", h: fail(errors.New("nope")), op: step(`{"name":"a"}`), wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, wantClass: "error", wantMsg: "nope"},
+		{name: "handler timeout", h: fail(fmt.Errorf("call: %w", context.DeadlineExceeded)), op: step(`{"name":"a"}`), wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, wantClass: "timeout"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

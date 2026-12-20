@@ -1,11 +1,23 @@
 # Code generation for the Typhon contracts. Run `make proto`.
 # Go plugins are pinned as Go tool dependencies in go.mod, so generation needs
-# no network and every machine produces the same bytes.
+# no network beyond fetching the protovalidate module once, and every machine
+# produces the same bytes. Managed mode sets go_package: the Go package of
+# proto/typhon/<name>/v1 is gen/go/typhon/<name>/v1, named <name>v1.
 version: v2
+managed:
+  enabled: true
+  disable:
+    - file_option: go_package
+      module: buf.build/bufbuild/protovalidate
+  override:
+    - file_option: go_package_prefix
+      value: github.com/dipjyotimetia/typhon/gen/go
+inputs:
+  - directory: proto
 plugins:
   - local: ["go", "tool", "protoc-gen-go"]
-    out: .
-    opt: module=github.com/dipjyotimetia/typhon
+    out: gen/go
+    opt: paths=source_relative
   - local: ["go", "tool", "protoc-gen-go-grpc"]
-    out: .
-    opt: module=github.com/dipjyotimetia/typhon
+    out: gen/go
+    opt: paths=source_relative

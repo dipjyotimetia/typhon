@@ -6,8 +6,8 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 	"google.golang.org/protobuf/proto"
 )
@@ -15,8 +15,8 @@ import (
 // abortPlan is a copy of plan holding only its abortOnFail thresholds, or
 // nil when it has none. Thresholds keep their metric ids, so the copy
 // judges the same series as the full plan.
-func abortPlan(plan *planv0.Plan) *planv0.Plan {
-	var keep []*planv0.Threshold
+func abortPlan(plan *planv1.Plan) *planv1.Plan {
+	var keep []*planv1.Threshold
 	for _, th := range plan.GetThresholds() {
 		if th.GetAbortOnFail() {
 			keep = append(keep, th)
@@ -121,6 +121,6 @@ func hasSamples(series string, counters map[string]uint64, hists map[string]*hdr
 
 // abortSignal records that a threshold stopped the run. It is informational
 // (passed), so it never makes the verdict invalid on its own.
-func abortSignal() evidencev0.ValidityRecord {
-	return evidencev0.ValidityRecord{Signal: verdict.ThresholdAbortSignal, Observed: 1, Limit: 1, Comparison: "lte", Passed: true}
+func abortSignal() evidencev1.ValidityRecord {
+	return evidencev1.ValidityRecord{Signal: verdict.ThresholdAbortSignal, Observed: 1, Limit: 1, Comparison: "lte", Passed: true}
 }

@@ -7,7 +7,7 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/record"
 )
 
@@ -77,10 +77,10 @@ func TestStepThatNeverRanIsListed(t *testing.T) {
 	ms := int64(time.Millisecond)
 	ev := &Evidence{
 		RunID: "r",
-		Plan: &planv0.Plan{Metrics: []*planv0.MetricDef{
-			{Scenario: "shop", Step: "login", Measure: "latency_nano"},
-			{Scenario: "shop", Step: "missing", Measure: "latency_nano"},
-			{Scenario: "shop", Step: "after", Measure: "latency_nano"},
+		Plan: &planv1.Plan{Metrics: []*planv1.MetricDef{
+			{Scenario: "shop", Step: "login", Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY},
+			{Scenario: "shop", Step: "missing", Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY},
+			{Scenario: "shop", Step: "after", Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY},
 		}},
 		Counters: map[string]uint64{"ops.total": 2, "ops.failed": 1, "shop.login.latency_nano.total": 1, "shop.missing.latency_nano.total": 1, "shop.missing.latency_nano.errors": 1},
 		Histograms: map[string]*hdr.Histogram{

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 )
 
@@ -193,12 +193,12 @@ func renderFirstOp(t *testing.T, y string) (renderedReq, bool) {
 		return renderedReq{}, false
 	}
 	for _, st := range plan.GetSteps() {
-		if st.GetOpcode() != planv0.Opcode_OP {
+		if st.GetOpcode() != planv1.Opcode_OPCODE_OP {
 			continue
 		}
 		var raw []byte
-		for _, seg := range plan.GetTemplates()[st.GetTemplateId()].GetSegments() {
-			lit, ok := seg.GetPart().(*planv0.TemplateSegment_Literal)
+		for _, seg := range plan.GetTemplates()[st.GetTemplateIndex()].GetSegments() {
+			lit, ok := seg.GetPart().(*planv1.TemplateSegment_Literal)
 			if !ok {
 				return renderedReq{}, false
 			}

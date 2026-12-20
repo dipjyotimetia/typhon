@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 	"github.com/dipjyotimetia/typhon/internal/extadapter"
@@ -46,14 +46,14 @@ var sharedKinds = map[string]bool{"unary": true, "bidi": true, "produce": true, 
 
 // scenarioConnUse is how scenario si's journeys use connections: the
 // heaviest use over the op steps reachable from its entry step.
-func scenarioConnUse(plan *planv0.Plan, si int) connUse {
+func scenarioConnUse(plan *planv1.Plan, si int) connUse {
 	sc := plan.GetScenarios()[si]
 	steps := plan.GetSteps()
 	caps := plan.GetCapabilities()
 	httpEach := httpConnEach(plan)
 	use := connShared
 	seen := map[uint32]bool{}
-	stack := []uint32{sc.GetEntryStep()}
+	stack := []uint32{sc.GetEntryStepIndex()}
 	for len(stack) > 0 {
 		i := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -63,32 +63,32 @@ func scenarioConnUse(plan *planv0.Plan, si int) connUse {
 		seen[i] = true
 		st := steps[i]
 		switch st.GetOpcode() {
-		case planv0.Opcode_OP, planv0.Opcode_STREAM_OPEN, planv0.Opcode_STREAM_SEND, planv0.Opcode_STREAM_RECV, planv0.Opcode_STREAM_CLOSE:
-			if id := int(st.GetAdapterId()); id < len(caps) && extadapter.IsSidecar(caps[id]) {
+		case planv1.Opcode_OPCODE_OP, planv1.Opcode_OPCODE_STREAM_OPEN, planv1.Opcode_OPCODE_STREAM_SEND, planv1.Opcode_OPCODE_STREAM_RECV, planv1.Opcode_OPCODE_STREAM_CLOSE:
+			if id := int(st.GetCapabilityIndex()); id < len(caps) && extadapter.IsSidecar(caps[id]) {
 				break // a sidecar's connections are its own
 			}
 			switch k := st.GetKind(); {
 			case sharedKinds[k]:
 			case k == "websocket" || strings.HasPrefix(k, "ws_"):
 				use = connEach
-			case httpEach || templateIsPlainHTTP(plan, st.GetTemplateId()):
+			case httpEach || templateIsPlainHTTP(plan, st.GetTemplateIndex()):
 				use = connEach
 			default:
 				use = max(use, connMaybe)
 			}
 		}
 		switch st.GetOpcode() {
-		case planv0.Opcode_END:
+		case planv1.Opcode_OPCODE_END:
 			continue
-		case planv0.Opcode_JUMP:
-			stack = append(stack, st.GetTargetStep())
+		case planv1.Opcode_OPCODE_JUMP:
+			stack = append(stack, st.GetTargetStepIndex())
 			continue
 		}
 		stack = append(stack, i+1)
-		if t := st.GetTargetStep(); t != 0 {
+		if t := st.GetTargetStepIndex(); t != 0 {
 			stack = append(stack, t)
 		}
-		if b := st.GetBodyStart(); b != 0 {
+		if b := st.GetBodyStartIndex(); b != 0 {
 			stack = append(stack, b)
 		}
 	}
@@ -98,7 +98,7 @@ func scenarioConnUse(plan *planv0.Plan, si int) connUse {
 // httpConnEach reports whether the plan's HTTP adapter holds a connection
 // per journey whatever the URL: HTTP/2 turned off, or connectionMode
 // perUser.
-func httpConnEach(plan *planv0.Plan) bool {
+func httpConnEach(plan *planv1.Plan) bool {
 	for _, c := range plan.GetCapabilities() {
 		if c.GetAdapter() != "http" {
 			continue
@@ -114,7 +114,7 @@ func httpConnEach(plan *planv0.Plan) bool {
 // templateIsPlainHTTP reports whether an HTTP op's payload names an
 // http:// URL and no https:// one: HTTP/1.1, one connection per request
 // in flight. A URL built from a variable is not known to be plain.
-func templateIsPlainHTTP(plan *planv0.Plan, id uint32) bool {
+func templateIsPlainHTTP(plan *planv1.Plan, id uint32) bool {
 	tpls := plan.GetTemplates()
 	if int(id) >= len(tpls) {
 		return false

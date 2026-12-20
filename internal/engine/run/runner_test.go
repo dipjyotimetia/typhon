@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/interp"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
@@ -17,7 +17,7 @@ import (
 )
 
 func TestWithDefaults(t *testing.T) {
-	plan := &planv0.Plan{Scenarios: []*planv0.Scenario{{InFlightCeiling: 7}}}
+	plan := &planv1.Plan{Scenarios: []*planv1.Scenario{{InFlightCeiling: 7}}}
 	tests := []struct {
 		name      string
 		in        Config
@@ -49,11 +49,11 @@ func TestPlanHardEnd(t *testing.T) {
 		cfg  Config
 		want time.Duration
 	}{
-		{"default", Config{Plan: &planv0.Plan{}}, defaultHardEnd},
+		{"default", Config{Plan: &planv1.Plan{}}, defaultHardEnd},
 		{"config wins", Config{Plan: withHardEnd(int64(time.Minute)), HardEnd: 2 * time.Second}, 2 * time.Second},
 		{"plan duration", Config{Plan: withHardEnd(int64(3 * time.Second))}, 3 * time.Second},
-		{"plan deadline is time left", Config{Plan: withHardEnd(abs)}, 5 * time.Second},
-		{"past deadline falls back", Config{Plan: withHardEnd(now.Add(-time.Second).UnixNano())}, defaultHardEnd},
+		{"plan deadline is time left", Config{Plan: withDeadline(abs)}, 5 * time.Second},
+		{"past deadline falls back", Config{Plan: withDeadline(now.Add(-time.Second).UnixNano())}, defaultHardEnd},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -64,8 +64,12 @@ func TestPlanHardEnd(t *testing.T) {
 	}
 }
 
-func withHardEnd(raw int64) *planv0.Plan {
-	return &planv0.Plan{Header: &planv0.Header{HardEndUnixNano: raw}}
+func withHardEnd(offset int64) *planv1.Plan {
+	return &planv1.Plan{Header: &planv1.Header{HardEndOffsetNano: offset}}
+}
+
+func withDeadline(unixNano int64) *planv1.Plan {
+	return &planv1.Plan{Header: &planv1.Header{HardEndUnixNano: unixNano}}
 }
 
 func TestBudgetWindow(t *testing.T) {
@@ -101,10 +105,10 @@ func TestRunDeadline(t *testing.T) {
 		wantHard time.Duration
 		wantEnd  int64
 	}{
-		{"relative", Config{Plan: &planv0.Plan{}}, 3 * time.Second, 3 * time.Second, start.Add(3 * time.Second).UnixNano()},
-		{"worker deadline shortens", Config{Plan: &planv0.Plan{}, HardEndUnix: start.Add(time.Second).UnixNano()}, 3 * time.Second, time.Second, start.Add(time.Second).UnixNano()},
-		{"plan deadline", Config{Plan: withHardEnd(start.Add(2 * time.Second).UnixNano())}, 9 * time.Second, 2 * time.Second, start.Add(2 * time.Second).UnixNano()},
-		{"passed deadline keeps a millisecond", Config{Plan: &planv0.Plan{}, HardEndUnix: start.Add(-time.Second).UnixNano()}, time.Second, time.Millisecond, start.Add(-time.Second).UnixNano()},
+		{"relative", Config{Plan: &planv1.Plan{}}, 3 * time.Second, 3 * time.Second, start.Add(3 * time.Second).UnixNano()},
+		{"worker deadline shortens", Config{Plan: &planv1.Plan{}, HardEndUnix: start.Add(time.Second).UnixNano()}, 3 * time.Second, time.Second, start.Add(time.Second).UnixNano()},
+		{"plan deadline", Config{Plan: withDeadline(start.Add(2 * time.Second).UnixNano())}, 9 * time.Second, 2 * time.Second, start.Add(2 * time.Second).UnixNano()},
+		{"passed deadline keeps a millisecond", Config{Plan: &planv1.Plan{}, HardEndUnix: start.Add(-time.Second).UnixNano()}, time.Second, time.Millisecond, start.Add(-time.Second).UnixNano()},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -117,7 +121,7 @@ func TestRunDeadline(t *testing.T) {
 }
 
 func TestGraceFor(t *testing.T) {
-	plan := &planv0.Plan{}
+	plan := &planv1.Plan{}
 	if got := graceFor(Config{Plan: plan, GracefulStop: time.Second}); got != time.Second {
 		t.Fatalf("relative run: %v", got)
 	}
@@ -345,8 +349,8 @@ type namedPort struct {
 }
 
 // vuShardPlan is a closed-loop plan of users users.
-func vuShardPlan(users int) *planv0.Plan {
-	return &planv0.Plan{Scenarios: []*planv0.Scenario{
+func vuShardPlan(users int) *planv1.Plan {
+	return &planv1.Plan{Scenarios: []*planv1.Scenario{
 		{WorkloadModel: "poisson:1/s"},
 		{WorkloadModel: "vus:" + itoa(uint64(users))},
 	}}
@@ -473,7 +477,7 @@ func TestExecuteVUShards(t *testing.T) {
 
 func TestPlanBudget(t *testing.T) {
 	// 10/s for 10s: the scheduler counts 101 arrivals (both ends).
-	plan := &planv0.Plan{Scenarios: []*planv0.Scenario{{WorkloadModel: "constant:10/s"}}}
+	plan := &planv1.Plan{Scenarios: []*planv1.Scenario{{WorkloadModel: "constant:10/s"}}}
 	now := time.Unix(2_000_000_000, 0)
 	tests := []struct {
 		name                    string

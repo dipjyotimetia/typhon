@@ -8,9 +8,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/data"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 )
 
 // Named variables are an authoring layer over slots. A scenario can refer
@@ -95,7 +96,8 @@ func (b *builder) dataColumns(doc *yNode) []string {
 		if format == "allow" {
 			continue
 		}
-		ds := &planv0.DataSource{Location: loc, Format: format}
+		df, _ := plantoken.ParseDataFormat(strings.TrimSpace(format))
+		ds := &planv1.DataSource{Location: loc, Format: df}
 		if root == nil {
 			cols = append(cols, data.ColumnNames(ds, base)...)
 			continue
@@ -316,24 +318,24 @@ func (b *builder) emitIf(n *yNode, field, name string, slots uint32) {
 		b.diagf(elseN, "PF009", field+".else", "else must be a non-empty list of steps")
 		return
 	}
-	st := &planv0.Step{Opcode: planv0.Opcode_JUMP_IF}
+	st := &planv1.Step{Opcode: planv1.Opcode_OPCODE_JUMP_IF}
 	if id, ok := b.compileExpr("!("+es+")", slots, cond, field+".if"); ok {
-		st.ExprId = id
+		plantoken.SetStepExprID(st, id)
 	}
 	jumpIdx := b.addStep(st, n, field, name)
 	for i, s := range thenN.items {
 		b.emitStep(s, fmt.Sprintf("%s.then[%d]", field, i), slots)
 	}
 	if elseN == nil {
-		b.emitted[jumpIdx].step.TargetStep = uint32(len(b.emitted))
+		b.emitted[jumpIdx].step.TargetStepIndex = uint32(len(b.emitted))
 		return
 	}
-	skip := b.addStep(&planv0.Step{Opcode: planv0.Opcode_JUMP}, n, field, "")
-	b.emitted[jumpIdx].step.TargetStep = uint32(len(b.emitted))
+	skip := b.addStep(&planv1.Step{Opcode: planv1.Opcode_OPCODE_JUMP}, n, field, "")
+	b.emitted[jumpIdx].step.TargetStepIndex = uint32(len(b.emitted))
 	for i, s := range elseN.items {
 		b.emitStep(s, fmt.Sprintf("%s.else[%d]", field, i), slots)
 	}
-	b.emitted[skip].step.TargetStep = uint32(len(b.emitted))
+	b.emitted[skip].step.TargetStepIndex = uint32(len(b.emitted))
 }
 
 // thresholdStepMetric resolves a threshold's scenario: and step: (and
@@ -373,15 +375,16 @@ func (b *builder) thresholdStepMetric(item *yNode, field string) (uint32, bool) 
 		b.diagf(item.get("step"), "PF009", field+".step", "scenario %q has no step named %q", scen, step)
 		return 0, false
 	}
+	mv, _ := plantoken.ParseMeasure(measure)
 	for i, m := range b.plan.Metrics {
-		if m.GetScenario() == scen && m.GetStep() == step && m.GetMeasure() == measure {
+		if m.GetScenario() == scen && m.GetStep() == step && m.GetMeasure() == mv {
 			return uint32(i), true
 		}
 	}
-	b.plan.Metrics = append(b.plan.Metrics, &planv0.MetricDef{Scenario: scen, Step: step, Measure: measure})
+	b.plan.Metrics = append(b.plan.Metrics, &planv1.MetricDef{Scenario: scen, Step: step, Measure: mv})
 	if idx := b.stepByName[[2]string{scen, step}]; idx < len(b.emitted) {
-		if st := b.emitted[idx].step; st != nil && st.MetricId == 0 {
-			st.MetricId = uint32(len(b.plan.Metrics))
+		if st := b.emitted[idx].step; st != nil && plantoken.StepMetricID(st) == 0 {
+			plantoken.SetStepMetricID(st, uint32(len(b.plan.Metrics)))
 		}
 	}
 	return uint32(len(b.plan.Metrics) - 1), true

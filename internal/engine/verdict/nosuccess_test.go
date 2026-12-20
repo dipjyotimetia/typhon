@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 // A latency objective on a step whose every request failed fast (a closed
@@ -13,9 +13,9 @@ import (
 // as before (k6 and Locust semantics).
 func TestLatencyObjectiveNeedsSuccesses(t *testing.T) {
 	const key = "s.get.latency_nano"
-	plan := &planv0.Plan{
-		Metrics:    []*planv0.MetricDef{{Scenario: "s", Step: "get", Measure: "latency_nano"}},
-		Thresholds: []*planv0.Threshold{{MetricId: 0, Statistic: "p95", Comparison: "lt", Limit: 50e6}},
+	plan := &planv1.Plan{
+		Metrics:    []*planv1.MetricDef{{Scenario: "s", Step: "get", Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY}},
+		Thresholds: []*planv1.Threshold{{MetricIndex: 0, Statistic: planv1.Statistic_STATISTIC_P95, Comparison: planv1.Comparison_COMPARISON_LT, Limit: 50e6}},
 	}
 	h := queueWaitHist(t, 100, 400_000)
 	in := Input{Plan: plan, Histograms: map[string]*hdr.Histogram{key: h},
@@ -47,9 +47,9 @@ func TestLatencyObjectiveNeedsSuccesses(t *testing.T) {
 // latency sample: an op that failed before it could be timed still ran.
 func TestCountReadsTotal(t *testing.T) {
 	const key = "s.get.latency_nano"
-	plan := &planv0.Plan{
-		Metrics:    []*planv0.MetricDef{{Scenario: "s", Step: "get", Measure: "latency_nano"}},
-		Thresholds: []*planv0.Threshold{{MetricId: 0, Statistic: "count", Comparison: "gte", Limit: 10}},
+	plan := &planv1.Plan{
+		Metrics:    []*planv1.MetricDef{{Scenario: "s", Step: "get", Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY}},
+		Thresholds: []*planv1.Threshold{{MetricIndex: 0, Statistic: planv1.Statistic_STATISTIC_COUNT, Comparison: planv1.Comparison_COMPARISON_GTE, Limit: 10}},
 	}
 	r := Evaluate(Input{Plan: plan, Counters: map[string]uint64{key: 6, key + ".total": 10, key + ".errors": 4}})
 	if r.ExitCode != 0 || r.Objectives[0].Observed != 10 {

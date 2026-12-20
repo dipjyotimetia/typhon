@@ -8,9 +8,12 @@ import (
 	"strings"
 	"testing"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+	"slices"
 )
 
 func TestInvalidFixtures(t *testing.T) {
@@ -105,20 +108,20 @@ func TestBrowse(t *testing.T) {
 	if !bytes.Equal(p1.Header.ContentDigest, sum[:]) || len(p1.Header.ContentDigest) != 32 {
 		t.Fatalf("content digest len %d", len(p1.Header.ContentDigest))
 	}
-	if p1.Header.ContractVersion != "0.1.0" || p1.Header.Name != "browse" || p1.Header.Seed != 1 {
+	if p1.Header.ContractVersion != "1.0.0" || p1.Header.Name != "browse" || p1.Header.Seed != 1 {
 		t.Fatalf("header %+v", p1.Header)
 	}
-	if p1.Header.HardEndUnixNano != 30_000_000_000 {
-		t.Fatalf("hardEnd %d", p1.Header.HardEndUnixNano)
+	if p1.Header.HardEndOffsetNano != 30_000_000_000 {
+		t.Fatalf("hardEnd %d", p1.Header.HardEndOffsetNano)
 	}
 	if len(p1.Scenarios) != 1 {
 		t.Fatalf("scenarios %d", len(p1.Scenarios))
 	}
 	sc := p1.Scenarios[0]
-	if sc.WorkloadModel != "constant:10/s,weight=3" || sc.OverloadPolicy != "Drop" {
+	if sc.WorkloadModel != "constant:10/s,weight=3" || sc.OverloadPolicy != planv1.OverloadPolicy_OVERLOAD_POLICY_DROP {
 		t.Fatalf("scenario %+v", sc)
 	}
-	if sc.VariableSlotCount != 4 || sc.InFlightCeiling != 64 || sc.EntryStep != 0 {
+	if sc.VariableSlotCount != 4 || sc.InFlightCeiling != 64 || sc.EntryStepIndex != 0 {
 		t.Fatalf("scenario slots %+v", sc)
 	}
 	if strings.Join(sc.Phases, ",") != "warmup,steady" {
@@ -139,7 +142,7 @@ func TestBrowse(t *testing.T) {
 			if len(seg.GetLiteral()) > 0 {
 				hasLit = true
 			}
-			if _, ok := seg.Part.(*planv0.TemplateSegment_Slot); ok {
+			if _, ok := seg.Part.(*planv1.TemplateSegment_Slot); ok {
 				hasSlot = true
 			}
 		}
@@ -166,11 +169,23 @@ func TestBrowse(t *testing.T) {
 	if bytes.Contains(raw, []byte("API_TOKEN")) || bytes.Contains(raw, []byte("secret://")) {
 		t.Fatalf("secret leaked into plan: %s", raw)
 	}
-	wantDS := []*planv0.DataSource{
-		{Location: "data/users.csv", Format: "csv", SelectionMode: "sequential", PartitionRule: "shard"},
-		{Location: "setup:echo setup", Format: "hook", SelectionMode: "setup"},
-		{Location: "teardown:echo teardown", Format: "hook", SelectionMode: "teardown"},
-		{Location: "example.test", Format: "allow"},
+	wantDS := []*planv1.DataSource{
+		{Location: "data/users.csv", Format: planv1.DataFormat_DATA_FORMAT_CSV, SelectionMode: planv1.SelectionMode_SELECTION_MODE_SEQUENTIAL, PartitionRule: planv1.PartitionRule_PARTITION_RULE_SHARD},
+	}
+	wantHooks := []*planv1.Hook{
+		{Phase: planv1.HookPhase_HOOK_PHASE_SETUP, Command: "echo setup"},
+		{Phase: planv1.HookPhase_HOOK_PHASE_TEARDOWN, Command: "echo teardown"},
+	}
+	if len(p1.Hooks) != len(wantHooks) {
+		t.Fatalf("hooks %d", len(p1.Hooks))
+	}
+	for i, want := range wantHooks {
+		if !proto.Equal(p1.Hooks[i], want) {
+			t.Fatalf("hook %d got %v want %v", i, p1.Hooks[i], want)
+		}
+	}
+	if !slices.Equal(p1.AllowedHosts, []string{"example.test"}) {
+		t.Fatalf("allowed hosts %v", p1.AllowedHosts)
 	}
 	if len(p1.DataSources) != len(wantDS) {
 		t.Fatalf("data sources %d", len(p1.DataSources))
@@ -203,13 +218,13 @@ func TestControlAndMerge(t *testing.T) {
 	if len(plan.Scenarios) != 6 {
 		t.Fatalf("scenarios %d", len(plan.Scenarios))
 	}
-	var fork *planv0.Step
+	var fork *planv1.Step
 	for _, st := range plan.Steps {
-		if st.Opcode == planv0.Opcode_FORK {
+		if st.Opcode == planv1.Opcode_OPCODE_FORK {
 			fork = st
 		}
 	}
-	if fork == nil || fork.JoinPolicy != 1 {
+	if fork == nil || !fork.FailOnBranchFailure {
 		t.Fatalf("fork %+v", fork)
 	}
 	found := false
@@ -260,16 +275,14 @@ func TestControlAndMerge(t *testing.T) {
 	}
 	gotHooks := map[string]string{}
 	var allow string
-	for _, ds := range over.DataSources {
-		if ds.Format == "hook" {
-			gotHooks[ds.SelectionMode] = ds.Location
-		}
-		if ds.Format == "allow" {
-			allow = ds.Location
-		}
+	for _, h := range over.Hooks {
+		gotHooks[plantoken.HookPhaseToken(h.Phase)] = h.Command
 	}
-	if gotHooks["setup"] != "setup:echo a" || gotHooks["teardown"] != "teardown:echo b" {
-		t.Fatalf("hooks %+v", over.DataSources)
+	for _, h := range over.AllowedHosts {
+		allow = h
+	}
+	if gotHooks["setup"] != "echo a" || gotHooks["teardown"] != "echo b" {
+		t.Fatalf("hooks %+v", over.Hooks)
 	}
 	if allow != "b.test" {
 		t.Fatalf("allow %q", allow)
@@ -477,8 +490,8 @@ func TestHardEndDurationKeepsDigestStable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.GetHeader().GetHardEndUnixNano() != int64(30*1e9) {
-		t.Fatalf("hard end %d", a.GetHeader().GetHardEndUnixNano())
+	if a.GetHeader().GetHardEndOffsetNano() != int64(30*1e9) {
+		t.Fatalf("hard end %d", a.GetHeader().GetHardEndOffsetNano())
 	}
 	da, err := canonical.DigestHex(a)
 	if err != nil {
@@ -533,7 +546,7 @@ func TestBuiltinAdaptersAreImplicit(t *testing.T) {
 	for _, c := range plan.GetCapabilities() {
 		got = append(got, c.GetAdapter())
 	}
-	if strings.Join(got, ",") != "http,kafka" || plan.GetSteps()[0].GetAdapterId() != 1 || plan.GetSteps()[1].GetAdapterId() != 0 {
-		t.Fatalf("capabilities %v, adapter ids %d %d", got, plan.GetSteps()[0].GetAdapterId(), plan.GetSteps()[1].GetAdapterId())
+	if strings.Join(got, ",") != "http,kafka" || plan.GetSteps()[0].GetCapabilityIndex() != 1 || plan.GetSteps()[1].GetCapabilityIndex() != 0 {
+		t.Fatalf("capabilities %v, adapter ids %d %d", got, plan.GetSteps()[0].GetCapabilityIndex(), plan.GetSteps()[1].GetCapabilityIndex())
 	}
 }

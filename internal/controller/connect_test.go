@@ -12,16 +12,17 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
-	"github.com/dipjyotimetia/typhon/contracts/worker/v0/workerv0connect"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
+	"github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1/workerv1connect"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
+	"github.com/dipjyotimetia/typhon/internal/pbtime"
 )
 
-func connectClient(t *testing.T, m *Manager) (workerv0connect.WorkerControlClient, *httptest.Server) {
+func connectClient(t *testing.T, m *Manager) (workerv1connect.WorkerControlServiceClient, *httptest.Server) {
 	t.Helper()
 	srv := httptest.NewServer(m.Handler())
 	t.Cleanup(srv.Close)
-	return workerv0connect.NewWorkerControlClient(connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL))), srv
+	return workerv1connect.NewWorkerControlServiceClient(connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL))), srv
 }
 
 func withToken(ctx context.Context, token string) context.Context {
@@ -42,40 +43,42 @@ func TestConnectRegisterAndWatch(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	sum, _ := canonical.Digest(plan)
-	reg, err := client.Register(withToken(ctx, IssueToken(testSecret, RoleWorker, "w1")), &workerv0.RegisterRequest{
+	reg, err := client.RegisterWorker(withToken(ctx, IssueToken(testSecret, RoleWorker, "w1")), &workerv1.RegisterWorkerRequest{
 		RunId: "demo", WorkerInstanceId: "w1", PlanContentDigest: sum[:],
 	})
 	if err != nil || reg.GetWorkerId() != "w1" {
 		t.Fatalf("register %+v %v", reg, err)
 	}
 	// A worker token cannot read status, and errors keep their code.
-	bad, err := client.Watch(withToken(ctx, IssueToken(testSecret, RoleWorker, "w1")), &workerv0.WatchRequest{})
+	bad, err := client.WatchRun(withToken(ctx, IssueToken(testSecret, RoleWorker, "w1")), &workerv1.WatchRunRequest{})
 	if err == nil {
 		_, err = bad.Receive()
 	}
 	if connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Fatalf("worker watch: %v", err)
 	}
-	stream, err := client.Watch(withToken(ctx, IssueToken(testSecret, RoleViewer, "v")), &workerv0.WatchRequest{IntervalNano: int64(50 * time.Millisecond)})
+	stream, err := client.WatchRun(withToken(ctx, IssueToken(testSecret, RoleViewer, "v")), &workerv1.WatchRunRequest{Interval: pbtime.Duration(50 * time.Millisecond)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer stream.Close()
-	first, err := stream.Receive()
+	firstRes, err := stream.Receive()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.GetPhase() != string(PhaseValidated) || len(first.GetWorkers()) != 1 || first.GetWorkers()[0].GetLease() != leaseActive {
+	first := firstRes.GetStatus()
+	if first.GetPhase() != PhaseValidated.proto() || len(first.GetWorkers()) != 1 || first.GetWorkers()[0].GetLeaseState() != workerv1.LeaseState_LEASE_STATE_ACTIVE {
 		t.Fatalf("first status %+v", first)
 	}
 	if err := m.Start(op, "demo"); err != nil {
 		t.Fatal(err)
 	}
-	next, err := stream.Receive()
+	nextRes, err := stream.Receive()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next.GetPhase() != string(PhaseRunning) || next.GetHardEndUnixNano() == 0 {
+	next := nextRes.GetStatus()
+	if next.GetPhase() != PhaseRunning.proto() || pbtime.UnixNano(next.GetHardEndTime()) == 0 {
 		t.Fatalf("after start %+v", next)
 	}
 }
@@ -114,9 +117,9 @@ func TestStatusMetricsAndDashboard(t *testing.T) {
 	var st struct {
 		RunID string `json:"runId"`
 		Phase string `json:"phase"`
-		Slots int    `json:"slots"`
+		Slots int    `json:"slotCount"`
 	}
-	if err := json.Unmarshal([]byte(body), &st); err != nil || st.RunID != "demo" || st.Phase != "validated" || st.Slots != 2 {
+	if err := json.Unmarshal([]byte(body), &st); err != nil || st.RunID != "demo" || st.Phase != "RUN_PHASE_VALIDATED" || st.Slots != 2 {
 		t.Fatalf("status json %s %v", body, err)
 	}
 	code, body = get("/metrics", "")

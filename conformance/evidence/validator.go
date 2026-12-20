@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 	"google.golang.org/protobuf/proto"
 )
@@ -59,8 +59,8 @@ func ValidateBundleDir(dir string) error {
 	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
 		return err
 	}
-	if manifest.ContractVersion == "" {
-		ve.add("missing contract_version")
+	if err := iev.CheckContractVersion(manifest.ContractVersion); err != nil {
+		return err
 	}
 
 	memberDigests := make(map[string][]byte)
@@ -128,7 +128,7 @@ func ValidateBundleDir(dir string) error {
 func loadCounters(dir string) (map[string]uint64, error) {
 	pbPath := filepath.Join(dir, "counters.pb")
 	if data, err := os.ReadFile(pbPath); err == nil {
-		var c evidencev0.Counters
+		var c evidencev1.Counters
 		if err := proto.Unmarshal(data, &c); err != nil {
 			return nil, err
 		}
@@ -161,7 +161,7 @@ func checkCountersFromIntervals(dir string, totals map[string]uint64) error {
 		if err != nil {
 			return err
 		}
-		var snap evidencev0.IntervalSnapshot
+		var snap evidencev1.IntervalSnapshot
 		if err := proto.Unmarshal(data, &snap); err != nil {
 			return err
 		}
@@ -179,31 +179,31 @@ func checkCountersFromIntervals(dir string, totals map[string]uint64) error {
 	return nil
 }
 
-func loadValidity(dir string) ([]evidencev0.ValidityRecord, error) {
+func loadValidity(dir string) ([]evidencev1.ValidityRecord, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "validity.json"))
 	if err != nil {
 		return nil, err
 	}
-	var records []evidencev0.ValidityRecord
+	var records []evidencev1.ValidityRecord
 	if err := json.Unmarshal(data, &records); err != nil {
 		return nil, err
 	}
 	return records, nil
 }
 
-func loadObjectives(dir string) ([]evidencev0.ObjectiveRecord, error) {
+func loadObjectives(dir string) ([]evidencev1.ObjectiveRecord, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "objectives.json"))
 	if err != nil {
 		return nil, err
 	}
-	var records []evidencev0.ObjectiveRecord
+	var records []evidencev1.ObjectiveRecord
 	if err := json.Unmarshal(data, &records); err != nil {
 		return nil, err
 	}
 	return records, nil
 }
 
-func rederviveValidity(dir string, counters map[string]uint64, records []evidencev0.ValidityRecord) error {
+func rederviveValidity(dir string, counters map[string]uint64, records []evidencev1.ValidityRecord) error {
 	for i := range records {
 		r := &records[i]
 		observed, err := validityObserved(dir, r.Signal, counters)
@@ -252,7 +252,7 @@ func validityObserved(dir, signal string, counters map[string]uint64) (float64, 
 	}
 }
 
-func rederiveObjectives(dir string, counters map[string]uint64, records []evidencev0.ObjectiveRecord) error {
+func rederiveObjectives(dir string, counters map[string]uint64, records []evidencev1.ObjectiveRecord) error {
 	for i := range records {
 		r := &records[i]
 		var observed float64
@@ -297,7 +297,7 @@ func loadHistogram(dir, seriesKey string) (*hdr.Histogram, error) {
 	if err != nil {
 		return nil, err
 	}
-	var msg evidencev0.Histogram
+	var msg evidencev1.Histogram
 	if err := proto.Unmarshal(data, &msg); err != nil {
 		return nil, err
 	}

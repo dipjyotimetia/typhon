@@ -328,13 +328,13 @@ value. The tiles are "Fleet p95 (last 10s)", "Fleet p99 (last 10s)" and
 chart draws fleet p95 and worst worker p95. The table "Steps: fleet
 latency (last 10s)" does the same for the `--live-steps` steps (default
 10) with the most requests since the start; "(partial)" marks a step a
-worker left out of its heartbeat. Workers of an older build send no
-histogram, and the fleet percentiles show `-`. The HTML report and the
+worker left out of its heartbeat. Until a worker has sent a histogram the
+fleet percentiles show `-`. The HTML report and the
 verdict use the exact merged evidence.
 
 | Where | Fields |
 | --- | --- |
-| `/api/status`, Watch | `fleet.p50Nano`, `p95Nano`, `p99Nano`, `latencyWindowNano`, `latencySamples`; `fleet.steps[]` with `scenario`, `step`, `p50Nano`, `p95Nano`, `p99Nano`, `samples`, `partial`, `totalSamples` |
+| `/api/status` (`typhon.worker.v1.RunStatus` protojson); `WatchRun` streams `WatchRunResponse` with it under `status` | `fleet.p50Nano`, `p95Nano`, `p99Nano`, `latencyWindowNano`, `latencySampleCount`; `fleet.steps[]` with `scenario`, `step`, `p50Nano`, `p95Nano`, `p99Nano`, `sampleCount`, `partial`, `totalSampleCount` |
 | `/metrics` | `typhon_controller_fleet_latency_seconds{quantile="0.5\|0.95\|0.99"}`, `typhon_controller_fleet_latency_samples`, `typhon_controller_worst_worker_p95_seconds`, `typhon_controller_fleet_step_latency_seconds{scenario,step,quantile}`, `typhon_controller_fleet_step_latency_samples{scenario,step}` |
 
 The status is built at most every 250 ms, so it may be that old.

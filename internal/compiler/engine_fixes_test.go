@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/interp"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 )
 
-func compilePlan(t *testing.T, body string) (*planv0.Plan, []Diagnostic, error) {
+func compilePlan(t *testing.T, body string) (*planv1.Plan, []Diagnostic, error) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "plan.yaml")
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
@@ -64,9 +64,9 @@ func TestPauseAndThinkRanges(t *testing.T) {
 	if !ok || verr != nil || vus.Think != time.Second || vus.ThinkMax != 3*time.Second {
 		t.Fatalf("users think: %q %+v %v", plan.GetScenarios()[0].GetWorkloadModel(), vus, verr)
 	}
-	var pauses []*planv0.Step
+	var pauses []*planv1.Step
 	for _, st := range plan.GetSteps() {
-		if st.GetOpcode() == planv0.Opcode_PAUSE {
+		if st.GetOpcode() == planv1.Opcode_OPCODE_PAUSE {
 			pauses = append(pauses, st)
 		}
 	}

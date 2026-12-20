@@ -4,18 +4,18 @@ import (
 	"context"
 	"time"
 
-	refserverv0 "github.com/dipjyotimetia/typhon/refserver/gen/v0"
+	refserverv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/refserver/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
 type echoGRPC struct {
-	refserverv0.UnimplementedEchoServer
+	refserverv1.UnimplementedEchoServiceServer
 	srv *Server
 }
 
-func (e *echoGRPC) Echo(ctx context.Context, req *refserverv0.EchoRequest) (*refserverv0.EchoResponse, error) {
+func (e *echoGRPC) Echo(ctx context.Context, req *refserverv1.EchoRequest) (*refserverv1.EchoResponse, error) {
 	start := time.Now()
 	e.srv.script.waitStall(ctx)
 	serviceSleep := e.srv.script.sampleServiceTime()
@@ -53,11 +53,11 @@ func (e *echoGRPC) Echo(ctx context.Context, req *refserverv0.EchoRequest) (*ref
 		StatusCode:    200,
 	})
 
-	return &refserverv0.EchoResponse{Body: body}, nil
+	return &refserverv1.EchoResponse{Body: body}, nil
 }
 
 func (s *Server) newGRPCServer() *grpc.Server {
 	grpcSrv := grpc.NewServer()
-	refserverv0.RegisterEchoServer(grpcSrv, &echoGRPC{srv: s})
+	refserverv1.RegisterEchoServiceServer(grpcSrv, &echoGRPC{srv: s})
 	return grpcSrv
 }

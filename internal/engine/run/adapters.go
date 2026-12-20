@@ -13,8 +13,8 @@ import (
 
 	"github.com/dipjyotimetia/typhon/internal/envvar"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/adapters/kafka"
 	"github.com/dipjyotimetia/typhon/internal/engine/data"
 	"github.com/dipjyotimetia/typhon/internal/engine/host"
@@ -32,15 +32,15 @@ const (
 // built-in adapters. Ops on a declared (sidecar) adapter are left out: their
 // kind names are the sidecar's own, and a sidecar's "produce" or "query"
 // must not start Kafka or be refused as a moved kind.
-func planKinds(plan *planv0.Plan) map[string]bool {
+func planKinds(plan *planv1.Plan) map[string]bool {
 	out := map[string]bool{}
 	caps := plan.GetCapabilities()
 	for _, st := range plan.GetSteps() {
-		if id := int(st.GetAdapterId()); id < len(caps) && extadapter.IsSidecar(caps[id]) {
+		if id := int(st.GetCapabilityIndex()); id < len(caps) && extadapter.IsSidecar(caps[id]) {
 			continue
 		}
 		switch st.GetOpcode() {
-		case planv0.Opcode_OP, planv0.Opcode_STREAM_OPEN, planv0.Opcode_STREAM_SEND, planv0.Opcode_STREAM_RECV, planv0.Opcode_STREAM_CLOSE:
+		case planv1.Opcode_OPCODE_OP, planv1.Opcode_OPCODE_STREAM_OPEN, planv1.Opcode_OPCODE_STREAM_SEND, planv1.Opcode_OPCODE_STREAM_RECV, planv1.Opcode_OPCODE_STREAM_CLOSE:
 			out[st.GetKind()] = true
 		}
 	}
@@ -58,9 +58,9 @@ func usesAny(kinds map[string]bool, names ...string) bool {
 
 // planUsesBind reports whether a bind step reads an earlier op's outcome.
 // Without one, adapters build capture JSON only for ops with capture rules.
-func planUsesBind(plan *planv0.Plan) bool {
+func planUsesBind(plan *planv1.Plan) bool {
 	for _, st := range plan.GetSteps() {
-		if st.GetOpcode() == planv0.Opcode_BIND {
+		if st.GetOpcode() == planv1.Opcode_OPCODE_BIND {
 			return true
 		}
 	}
@@ -76,16 +76,16 @@ func planUsesBind(plan *planv0.Plan) bool {
 // a fork's branch starts with no outcome. An adapter may skip building the
 // response capture for these steps. Anything the walk cannot follow (a
 // step or target out of range, an opcode it does not know) counts as read.
-func unboundOutcomes(plan *planv0.Plan) map[*planv0.Step]bool {
+func unboundOutcomes(plan *planv1.Plan) map[*planv1.Step]bool {
 	steps := plan.GetSteps()
 	if !planUsesBind(plan) {
 		return nil
 	}
 	n := uint32(len(steps))
-	produces := func(st *planv0.Step) bool {
+	produces := func(st *planv1.Step) bool {
 		switch st.GetOpcode() {
-		case planv0.Opcode_OP, planv0.Opcode_STREAM_OPEN, planv0.Opcode_STREAM_SEND,
-			planv0.Opcode_STREAM_RECV, planv0.Opcode_STREAM_CLOSE, planv0.Opcode_AWAIT:
+		case planv1.Opcode_OPCODE_OP, planv1.Opcode_OPCODE_STREAM_OPEN, planv1.Opcode_OPCODE_STREAM_SEND,
+			planv1.Opcode_OPCODE_STREAM_RECV, planv1.Opcode_OPCODE_STREAM_CLOSE, planv1.Opcode_OPCODE_AWAIT:
 			return true
 		}
 		return false
@@ -94,19 +94,19 @@ func unboundOutcomes(plan *planv0.Plan) map[*planv0.Step]bool {
 	next := func(pc uint32) (succ []uint32, ok bool) {
 		st := steps[pc]
 		switch st.GetOpcode() {
-		case planv0.Opcode_END:
+		case planv1.Opcode_OPCODE_END:
 			return nil, true
-		case planv0.Opcode_JUMP:
-			return []uint32{st.GetTargetStep()}, true
-		case planv0.Opcode_JUMP_IF:
-			return []uint32{pc + 1, st.GetTargetStep()}, true
-		case planv0.Opcode_LOOP:
-			return []uint32{st.GetBodyStart(), st.GetBodyEnd() + 1}, true
-		case planv0.Opcode_OP, planv0.Opcode_STREAM_OPEN, planv0.Opcode_STREAM_SEND,
-			planv0.Opcode_STREAM_RECV, planv0.Opcode_STREAM_CLOSE, planv0.Opcode_AWAIT,
-			planv0.Opcode_BIND, planv0.Opcode_SET, planv0.Opcode_ASSERT, planv0.Opcode_FORK,
-			planv0.Opcode_JOIN, planv0.Opcode_PAUSE, planv0.Opcode_AWAIT_REG,
-			planv0.Opcode_TXN_BEGIN, planv0.Opcode_TXN_END:
+		case planv1.Opcode_OPCODE_JUMP:
+			return []uint32{st.GetTargetStepIndex()}, true
+		case planv1.Opcode_OPCODE_JUMP_IF:
+			return []uint32{pc + 1, st.GetTargetStepIndex()}, true
+		case planv1.Opcode_OPCODE_LOOP:
+			return []uint32{st.GetBodyStartIndex(), st.GetBodyEndIndex() + 1}, true
+		case planv1.Opcode_OPCODE_OP, planv1.Opcode_OPCODE_STREAM_OPEN, planv1.Opcode_OPCODE_STREAM_SEND,
+			planv1.Opcode_OPCODE_STREAM_RECV, planv1.Opcode_OPCODE_STREAM_CLOSE, planv1.Opcode_OPCODE_AWAIT,
+			planv1.Opcode_OPCODE_BIND, planv1.Opcode_OPCODE_SET, planv1.Opcode_OPCODE_ASSERT, planv1.Opcode_OPCODE_FORK,
+			planv1.Opcode_OPCODE_JOIN, planv1.Opcode_OPCODE_PAUSE, planv1.Opcode_OPCODE_AWAIT_REG,
+			planv1.Opcode_OPCODE_TXN_BEGIN, planv1.Opcode_OPCODE_TXN_END:
 			return []uint32{pc + 1}, true
 		}
 		return nil, false
@@ -129,7 +129,7 @@ func unboundOutcomes(plan *planv0.Plan) map[*planv0.Step]bool {
 			}
 			seen[at] = true
 			st := steps[at]
-			if st.GetOpcode() == planv0.Opcode_BIND {
+			if st.GetOpcode() == planv1.Opcode_OPCODE_BIND {
 				return true
 			}
 			if produces(st) {
@@ -143,9 +143,9 @@ func unboundOutcomes(plan *planv0.Plan) map[*planv0.Step]bool {
 		}
 		return false
 	}
-	out := map[*planv0.Step]bool{}
+	out := map[*planv1.Step]bool{}
 	for pc, st := range steps {
-		if st == nil || !produces(st) || st.GetOpcode() == planv0.Opcode_AWAIT || len(st.GetCaptureIds()) > 0 {
+		if st == nil || !produces(st) || st.GetOpcode() == planv1.Opcode_OPCODE_AWAIT || len(st.GetCaptureIndexes()) > 0 {
 			continue
 		}
 		if !read(uint32(pc)) {
@@ -261,7 +261,7 @@ const kafkaStopGrace = 5 * time.Second
 
 // newKafkaServer builds the in-process Kafka adapter. Tests replace it to
 // watch the adapter's lifecycle.
-var newKafkaServer = func() adapterv0.AdapterServer { return kafka.New(kafka.NewMemory()) }
+var newKafkaServer = func() adapterv1.AdapterServiceServer { return kafka.New(kafka.NewMemory()) }
 
 func startKafka(ctx context.Context, cfg Config, h *host.Host, allow map[string]struct{}, warn io.Writer) (port.AdapterPort, map[string]string, func(), error) {
 	opts, _, err := adapterOptions(ctx, cfg, "kafka")
@@ -310,7 +310,7 @@ func startKafka(ctx context.Context, cfg Config, h *host.Host, allow map[string]
 		return nil, nil, nil, fmt.Errorf("run: kafka adapter socket: %w", err)
 	}
 	srv := grpc.NewServer()
-	adapterv0.RegisterAdapterServer(srv, newKafkaServer())
+	adapterv1.RegisterAdapterServiceServer(srv, newKafkaServer())
 	go func() { _ = srv.Serve(lis) }()
 	stop := func() {
 		// Let in-flight RPCs finish, but never wait on them for long.
@@ -332,10 +332,10 @@ func startKafka(ctx context.Context, cfg Config, h *host.Host, allow map[string]
 }
 
 // adapterOpTimeouts reads each capability's default_timeout option (an
-// adapter's defaultTimeout in YAML), indexed like Step.adapter_id. Op steps
+// adapter's defaultTimeout in YAML), indexed like Step.capability_index. Op steps
 // of that adapter without a timeout of their own get it instead of the
 // run's default op timeout. A plan that sets none returns nil.
-func adapterOpTimeouts(plan *planv0.Plan) []time.Duration {
+func adapterOpTimeouts(plan *planv1.Plan) []time.Duration {
 	var out []time.Duration
 	for i, c := range plan.GetCapabilities() {
 		raw := c.GetOptions()["default_timeout"]

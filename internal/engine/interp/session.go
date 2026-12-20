@@ -6,8 +6,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 )
 
@@ -25,7 +25,7 @@ type Session struct {
 	trace []StepTrace
 
 	pool    *Pool
-	plan    *planv0.Plan
+	plan    *planv1.Plan
 	clock   port.Clock
 	adapter port.AdapterPort
 	corr    Correlator
@@ -49,7 +49,7 @@ type Session struct {
 	txn      int
 	opID     uint64
 	debug    bool
-	outcome  *adapterv0.Outcome
+	outcome  *adapterv1.Outcome
 	detail   string
 	intended int64
 	// opsStarted is set once the journey has issued its first op.

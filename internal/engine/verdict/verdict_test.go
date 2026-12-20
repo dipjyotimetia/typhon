@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 )
 
@@ -41,13 +41,13 @@ func TestExitCodesAndReports(t *testing.T) {
 		}
 	}
 	p99 := float64(iev.Percentile(h, 99))
-	plan := &planv0.Plan{
-		Metrics: []*planv0.MetricDef{{
-			Scenario: "browse", Step: "fetch", Measure: "latency_nano",
+	plan := &planv1.Plan{
+		Metrics: []*planv1.MetricDef{{
+			Scenario: "browse", Step: "fetch", Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY,
 		}},
-		Thresholds: []*planv0.Threshold{
-			{MetricId: 0, Statistic: "count", Comparison: ">=", Limit: 10},
-			{MetricId: 0, Statistic: "p99", Comparison: "<=", Limit: p99},
+		Thresholds: []*planv1.Threshold{
+			{MetricIndex: 0, Statistic: planv1.Statistic_STATISTIC_COUNT, Comparison: planv1.Comparison_COMPARISON_GTE, Limit: 10},
+			{MetricIndex: 0, Statistic: planv1.Statistic_STATISTIC_P99, Comparison: planv1.Comparison_COMPARISON_LTE, Limit: p99},
 		},
 	}
 	hists := map[string]*hdr.Histogram{key: h}
@@ -93,9 +93,9 @@ func TestExitCodesAndReports(t *testing.T) {
 	}
 
 	bad := Evaluate(Input{
-		Plan: &planv0.Plan{
+		Plan: &planv1.Plan{
 			Metrics:    plan.Metrics,
-			Thresholds: []*planv0.Threshold{{MetricId: 0, Statistic: "p42", Comparison: "lte", Limit: 1}},
+			Thresholds: []*planv1.Threshold{{MetricIndex: 0, Statistic: planv1.Statistic(99), Comparison: planv1.Comparison_COMPARISON_LTE, Limit: 1}},
 		},
 		Counters: map[string]uint64{key: 1},
 	})
@@ -167,13 +167,13 @@ func TestStatisticsWindowsAndEmpty(t *testing.T) {
 	for v := int64(1); v <= 100; v++ {
 		_ = h.RecordValue(v * 1_000_000)
 	}
-	plan := &planv0.Plan{
-		Metrics: []*planv0.MetricDef{{Scenario: "s", Step: "a", Measure: "latency_nano"}},
-		Thresholds: []*planv0.Threshold{
-			{MetricId: 0, Statistic: "p95", Comparison: "lte", Limit: 96e6},
-			{MetricId: 0, Statistic: "max", Comparison: "lte", Limit: 101e6},
-			{MetricId: 0, Statistic: "error_rate", Comparison: "lt", Limit: 0.05},
-			{MetricId: 0, Statistic: "p50", Comparison: "lte", Limit: 1, Window: "10s.."},
+	plan := &planv1.Plan{
+		Metrics: []*planv1.MetricDef{{Scenario: "s", Step: "a", Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY}},
+		Thresholds: []*planv1.Threshold{
+			{MetricIndex: 0, Statistic: planv1.Statistic_STATISTIC_P95, Comparison: planv1.Comparison_COMPARISON_LTE, Limit: 96e6},
+			{MetricIndex: 0, Statistic: planv1.Statistic_STATISTIC_MAX, Comparison: planv1.Comparison_COMPARISON_LTE, Limit: 101e6},
+			{MetricIndex: 0, Statistic: planv1.Statistic_STATISTIC_ERROR_RATE, Comparison: planv1.Comparison_COMPARISON_LT, Limit: 0.05},
+			{MetricIndex: 0, Statistic: planv1.Statistic_STATISTIC_P50, Comparison: planv1.Comparison_COMPARISON_LTE, Limit: 1, Window: "10s.."},
 		},
 	}
 	r := Evaluate(Input{

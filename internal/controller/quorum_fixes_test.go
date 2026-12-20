@@ -7,8 +7,9 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/logging"
+	"github.com/dipjyotimetia/typhon/internal/pbtime"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -61,11 +62,11 @@ func TestSealBetweenHeartbeatAndRenewalKeepsTheWorker(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	auth := metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+IssueToken(testSecret, RoleWorker, "a"))
-	stream, err := client.Session(auth)
+	stream, err := client.OpenSession(auth)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := stream.Send(&workerv0.SessionFrame{Frame: &workerv0.SessionFrame_Heartbeat{Heartbeat: &workerv0.WorkerHeartbeat{MonoNano: 1}}}); err != nil {
+	if err := stream.Send(&workerv1.OpenSessionRequest{Frame: &workerv1.OpenSessionRequest_Heartbeat{Heartbeat: &workerv1.WorkerHeartbeat{SendTime: pbtime.Timestamp(1)}}}); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -92,7 +93,7 @@ func TestSealBetweenHeartbeatAndRenewalKeepsTheWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The worker keeps its session: it gets acks, not an Aborted end.
-	if err := stream.Send(&workerv0.SessionFrame{Frame: &workerv0.SessionFrame_Heartbeat{Heartbeat: &workerv0.WorkerHeartbeat{MonoNano: 2}}}); err != nil {
+	if err := stream.Send(&workerv1.OpenSessionRequest{Frame: &workerv1.OpenSessionRequest_Heartbeat{Heartbeat: &workerv1.WorkerHeartbeat{SendTime: pbtime.Timestamp(2)}}}); err != nil {
 		t.Fatal(err)
 	}
 	acks := 0
@@ -153,14 +154,14 @@ func TestSealedPrepareCarriesPreparationBound(t *testing.T) {
 	prep := r.m.prepareLocked(r.m.workers["a"])
 	lead := r.m.lead
 	r.m.mu.Unlock()
-	if got, want := time.Duration(prep.GetPreparationTimeoutNano()), 20*time.Minute+lead+prepareMargin; got != want {
+	if got, want := pbtime.AsDuration(prep.GetPreparationTimeout()), 20*time.Minute+lead+prepareMargin; got != want {
 		t.Fatalf("preparation bound %s, want %s", got, want)
 	}
-	if got := preparationTimeout(time.Duration(prep.GetPreparationTimeoutNano())); got <= 20*time.Minute {
+	if got := preparationTimeout(pbtime.AsDuration(prep.GetPreparationTimeout())); got <= 20*time.Minute {
 		t.Fatalf("worker waits %s, under the driver's --prepare-timeout", got)
 	}
 	if got := preparationTimeout(0); got != defaultPreparationTimeout {
-		t.Fatalf("an older controller's zero: %s", got)
+		t.Fatalf("an unset bound: %s", got)
 	}
 	if got := preparationTimeout(time.Minute); got != defaultPreparationTimeout {
 		t.Fatalf("a shorter bound: %s", got)

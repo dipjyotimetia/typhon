@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 )
 
 // The Host's /metrics names every team's runs, so it needs the admin token
@@ -65,14 +65,14 @@ func TestHostMetricsAndRunPagesNeedATokenOfTheirOwn(t *testing.T) {
 // by where the controller staged them.
 func TestHostPlanErrorsHideTheStateDir(t *testing.T) {
 	th := newTestHost(t, func(o *HostOptions) {
-		o.Compile = func(_ string, scenarios []string, _ bool) (*planv0.Plan, []byte, error) {
+		o.Compile = func(_ string, scenarios []string, _ bool) (*planv1.Plan, []byte, error) {
 			return nil, nil, fmt.Errorf("compiler: %s:3:1: bad step", scenarios[0])
 		}
 	})
 	ctx, c := th.admin(t)
-	_, err := c.CreateRun(ctx, &workerv0.CreateRunRequest{
-		Files:   []*workerv0.PlanFile{{Path: "plans/x.yaml", Content: []byte("x")}},
-		Workers: 1,
+	_, err := c.CreateRun(ctx, &workerv1.CreateRunRequest{
+		Files:       []*workerv1.PlanFile{{Path: "plans/x.yaml", Content: []byte("x")}},
+		WorkerCount: 1,
 	})
 	if err == nil || !strings.Contains(err.Error(), "plans/x.yaml:3:1") || strings.Contains(err.Error(), th.dir) || strings.Contains(err.Error(), ".typhon-serve") {
 		t.Fatalf("refusal %v", err)

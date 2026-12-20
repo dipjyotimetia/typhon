@@ -7,7 +7,7 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 )
 
@@ -199,13 +199,13 @@ func TestCompareRuns(t *testing.T) {
 		{
 			name: "objective that now fails",
 			base: func(*testing.T) Run {
-				return Run{Report: verdict.Report{Objectives: []evidencev0.ObjectiveRecord{
+				return Run{Report: verdict.Report{Objectives: []evidencev1.ObjectiveRecord{
 					{MetricKey: "http_nano", Statistic: "p99", Passed: true},
 					{MetricKey: "grpc_nano", Statistic: "p95", Passed: false},
 				}}}
 			},
 			cand: func(*testing.T) Run {
-				return Run{Report: verdict.Report{Objectives: []evidencev0.ObjectiveRecord{
+				return Run{Report: verdict.Report{Objectives: []evidencev1.ObjectiveRecord{
 					{MetricKey: "http_nano", Statistic: "p99", Passed: false, Observed: 2, Limit: 1},
 					{MetricKey: "grpc_nano", Statistic: "p95", Passed: false},
 					{MetricKey: "new_nano", Statistic: "p50", Passed: false},

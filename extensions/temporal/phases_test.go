@@ -5,17 +5,17 @@ import (
 	"encoding/json"
 	"testing"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 )
 
 var httpPhases = []string{"blocked", "dns", "connect", "tls", "sending", "waiting", "receiving"}
 
-func execMeasured(t *testing.T, a *Adapter, kind string, payload map[string]string) (*adapterv0.Outcome, int64, int64) {
+func execMeasured(t *testing.T, a *Adapter, kind string, payload map[string]string) (*adapterv1.Outcome, int64, int64) {
 	t.Helper()
 	raw, _ := json.Marshal(payload)
 	op := &opmeta.Op{}
-	out, err := a.Execute(opmeta.With(context.Background(), op), "s", &adapterv0.Operation{Kind: kind, Payload: raw})
+	out, err := a.Execute(opmeta.With(context.Background(), op), "s", &adapterv1.Operation{Kind: kind, Payload: raw})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +23,7 @@ func execMeasured(t *testing.T, a *Adapter, kind string, payload map[string]stri
 	return out, s, r
 }
 
-func checkPhases(t *testing.T, out *adapterv0.Outcome, names []string) map[string]int64 {
+func checkPhases(t *testing.T, out *adapterv1.Outcome, names []string) map[string]int64 {
 	t.Helper()
 	ph := out.GetPhasesNano()
 	if len(ph) != len(names) {
@@ -37,7 +37,7 @@ func checkPhases(t *testing.T, out *adapterv0.Outcome, names []string) map[strin
 		}
 		sum += v
 	}
-	if total := out.GetCompletedMonoNano() - out.GetDispatchedMonoNano(); sum > total {
+	if total := out.GetCompleteTimeUnixNano() - out.GetDispatchTimeUnixNano(); sum > total {
 		t.Fatalf("phases sum %d > op duration %d: %v", sum, total, ph)
 	}
 	return ph
@@ -56,7 +56,7 @@ func TestPhasesAndBytes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a := New(tc.client)
 			out, sent, recv := execMeasured(t, a, "start_workflow", map[string]string{"workflow": "Checkout", "id": "w1", "input": `{"sku":1}`})
-			if out.GetStatus() != adapterv0.Status_OK {
+			if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 				t.Fatal(out.GetErrorMessage())
 			}
 			ph := checkPhases(t, out, tc.phases)
@@ -65,7 +65,7 @@ func TestPhasesAndBytes(t *testing.T) {
 				t.Fatalf("start bytes sent=%d recv=%d", sent, recv)
 			}
 			out, sent, recv = execMeasured(t, a, "signal", map[string]string{"workflow_id": "w1", "signal": "go", "input": "ready"})
-			if out.GetStatus() != adapterv0.Status_OK {
+			if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 				t.Fatal(out.GetErrorMessage())
 			}
 			checkPhases(t, out, tc.phases)
@@ -73,7 +73,7 @@ func TestPhasesAndBytes(t *testing.T) {
 				t.Fatalf("signal bytes sent=%d recv=%d", sent, recv)
 			}
 			out, sent, recv = execMeasured(t, a, "query", map[string]string{"workflow_id": "w1", "query": "state"})
-			if out.GetStatus() != adapterv0.Status_OK {
+			if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 				t.Fatal(out.GetErrorMessage())
 			}
 			checkPhases(t, out, tc.phases)
@@ -82,7 +82,7 @@ func TestPhasesAndBytes(t *testing.T) {
 			}
 			// A rejected op made no call: no phases, no bytes.
 			out, sent, _ = execMeasured(t, a, "signal", map[string]string{"workflow_id": "w1"})
-			if out.GetStatus() != adapterv0.Status_REJECTED || len(out.GetPhasesNano()) != 0 || sent != 0 {
+			if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED || len(out.GetPhasesNano()) != 0 || sent != 0 {
 				t.Fatalf("rejected: %s %v sent=%d", out.GetStatus(), out.GetPhasesNano(), sent)
 			}
 		})

@@ -8,25 +8,36 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 )
 
-func planWith(model, policy string) *planv0.Plan {
-	return &planv0.Plan{
-		Scenarios: []*planv0.Scenario{{
+func planWith(model, policy string) *planv1.Plan {
+	return &planv1.Plan{
+		Scenarios: []*planv1.Scenario{{
 			WorkloadModel:  model,
-			OverloadPolicy: policy,
+			OverloadPolicy: policyOf(policy),
 		}},
 	}
 }
 
-func planMany(specs ...[2]string) *planv0.Plan {
-	sc := make([]*planv0.Scenario, len(specs))
-	for i, sp := range specs {
-		sc[i] = &planv0.Scenario{WorkloadModel: sp[0], OverloadPolicy: sp[1]}
+// policyOf is the plan value of an overload policy token. A token with no
+// value maps to a number no policy has, so the scheduler refuses it as it
+// refused the token.
+func policyOf(tok string) planv1.OverloadPolicy {
+	if v, ok := plantoken.ParseOverloadPolicy(tok); ok {
+		return v
 	}
-	return &planv0.Plan{Scenarios: sc}
+	return planv1.OverloadPolicy(99)
+}
+
+func planMany(specs ...[2]string) *planv1.Plan {
+	sc := make([]*planv1.Scenario, len(specs))
+	for i, sp := range specs {
+		sc[i] = &planv1.Scenario{WorkloadModel: sp[0], OverloadPolicy: policyOf(sp[1])}
+	}
+	return &planv1.Plan{Scenarios: sc}
 }
 
 func sumMissed(m map[Cause]uint64) uint64 {

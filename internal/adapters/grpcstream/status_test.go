@@ -8,7 +8,7 @@ import (
 	"net"
 	"testing"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -63,11 +63,11 @@ func TestTrailingStatusAfterCloseSendIsReported(t *testing.T) {
 	}
 	defer a.Shutdown(ctx)
 	payload, _ := json.Marshal(map[string]any{"target": addr, "messages": []string{"one", "two"}})
-	out, err := a.Execute(ctx, "s", &adapterv0.Operation{OpId: 1, Kind: "bidi", Payload: payload})
+	out, err := a.Execute(ctx, "s", &adapterv1.Operation{OpId: 1, Kind: "bidi", Payload: payload})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() == adapterv0.Status_OK {
+	if out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatal("a failure status sent after the last reply must fail the op")
 	}
 	if out.GetErrorMessage() == "" {

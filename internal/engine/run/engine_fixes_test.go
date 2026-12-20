@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 )
 
@@ -30,7 +30,7 @@ func hangServer(t *testing.T) (*httptest.Server, *atomic.Int64) {
 	return srv, &hits
 }
 
-func planFor(t *testing.T, url, workload, extra string) *planv0.Plan {
+func planFor(t *testing.T, url, workload, extra string) *planv1.Plan {
 	t.Helper()
 	src := "name: fix\nseed: 1\nhardEnd: 2s\nallowHosts: [127.0.0.1]\nscenarios:\n" +
 		"  - name: s\n    workload: " + workload + "\n    overload: Drop\n    slots: 1\n" + extra + "    steps:\n" +
@@ -207,7 +207,7 @@ func TestQueueCeilingHitIsCounted(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { time.Sleep(60 * time.Millisecond) }))
 	t.Cleanup(srv.Close)
 	plan := planFor(t, srv.URL, "constant:40/s", "    inFlight: 1\n")
-	plan.Scenarios[0].OverloadPolicy = "Queue"
+	plan.Scenarios[0].OverloadPolicy = planv1.OverloadPolicy_OVERLOAD_POLICY_QUEUE
 	sum, err := Execute(context.Background(), Config{
 		Plan: plan, OutDir: filepath.Join(t.TempDir(), "out"),
 		AllowHosts: []string{"127.0.0.1"}, HardEnd: 500 * time.Millisecond, GracefulStop: time.Second,

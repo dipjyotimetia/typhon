@@ -325,7 +325,7 @@ the number.
 
 ## Worker heartbeats
 
-In a distributed run each worker's heartbeat reports `in_flight_ops` (the
+In a distributed run each worker's heartbeat reports `in_flight_op_count` (the
 `typhon_in_flight` gauge) and `cpu_utilization`. `cpu_utilization` is the
 process CPU time since the previous heartbeat, from getrusage, divided by
 wall time and core count (0 to 1). It is 0 on platforms without getrusage

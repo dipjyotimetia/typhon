@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/tlsconf/tlstest"
 )
 
@@ -166,13 +166,13 @@ func TestWebSocketSessionInRun(t *testing.T) {
 // shutdownCounter is the in-process Kafka adapter with its Shutdown RPC
 // counted.
 type shutdownCounter struct {
-	adapterv0.AdapterServer
+	adapterv1.AdapterServiceServer
 	calls *atomic.Int32
 }
 
-func (s shutdownCounter) Shutdown(ctx context.Context, req *adapterv0.ShutdownRequest) (*adapterv0.ShutdownResponse, error) {
+func (s shutdownCounter) Shutdown(ctx context.Context, req *adapterv1.ShutdownRequest) (*adapterv1.ShutdownResponse, error) {
 	s.calls.Add(1)
-	return s.AdapterServer.Shutdown(ctx, req)
+	return s.AdapterServiceServer.Shutdown(ctx, req)
 }
 
 // Regression: the run shuts the host down before it stops the in-process
@@ -183,7 +183,9 @@ func TestKafkaAdapterShutdownReachesServer(t *testing.T) {
 	t.Setenv(EnvKafkaBrokers, "")
 	var calls atomic.Int32
 	orig := newKafkaServer
-	newKafkaServer = func() adapterv0.AdapterServer { return shutdownCounter{AdapterServer: orig(), calls: &calls} }
+	newKafkaServer = func() adapterv1.AdapterServiceServer {
+		return shutdownCounter{AdapterServiceServer: orig(), calls: &calls}
+	}
 	t.Cleanup(func() { newKafkaServer = orig })
 	var status bytes.Buffer
 	if _, err := Execute(context.Background(), Config{

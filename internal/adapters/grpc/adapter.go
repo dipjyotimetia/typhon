@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/dipjyotimetia/typhon/contracts"
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/adapters/grpcobs"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
@@ -156,14 +156,13 @@ func New() *Adapter {
 }
 
 // Descriptor publishes the unary Call kind and payload schema.
-func (a *Adapter) Descriptor() *adapterv0.AdapterDescriptor {
-	return &adapterv0.AdapterDescriptor{
+func (a *Adapter) Descriptor() *adapterv1.AdapterDescriptor {
+	return &adapterv1.AdapterDescriptor{
 		Name:            "grpc",
 		ContractVersion: contracts.Version,
-		SessionModel:    "session",
-		Kinds: []*adapterv0.OperationKind{{
+		Kinds: []*adapterv1.OperationKind{{
 			Name:             "unary",
-			InteractionShape: "Call",
+			InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_CALL,
 			JsonSchema:       payloadSchema,
 		}},
 	}
@@ -265,31 +264,31 @@ func (a *Adapter) CloseSession(_ context.Context, key string) error {
 }
 
 // Execute performs one unary RPC.
-func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv0.Operation) (*adapterv0.Outcome, error) {
+func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.Operation) (*adapterv1.Outcome, error) {
 	_ = sessionKey
 	if op == nil {
-		op = &adapterv0.Operation{}
+		op = &adapterv1.Operation{}
 	}
 	dispatched := adaptersdk.MonoNano()
 	if op.GetKind() != "unary" {
-		return finish(op, dispatched, adapterv0.Status_REJECTED, 0, nil, "rejected", "unknown kind "+op.GetKind(), nil), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, 0, nil, "rejected", "unknown kind "+op.GetKind(), nil), nil
 	}
 	var payload requestPayload
 	if err := json.Unmarshal(op.GetPayload(), &payload); err != nil {
-		return finish(op, dispatched, adapterv0.Status_REJECTED, 0, nil, "rejected", "invalid payload", nil), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, 0, nil, "rejected", "invalid payload", nil), nil
 	}
 	payload.Target = strings.TrimSpace(payload.Target)
 	payload.Method = strings.TrimSpace(payload.Method)
 	if payload.Target == "" || payload.Method == "" {
-		return finish(op, dispatched, adapterv0.Status_REJECTED, 0, nil, "rejected", "target and method are required", nil), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, 0, nil, "rejected", "target and method are required", nil), nil
 	}
 	host, err := hostOf(payload.Target)
 	if err != nil {
-		return finish(op, dispatched, adapterv0.Status_REJECTED, 0, nil, "rejected", "invalid target", nil), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, 0, nil, "rejected", "invalid target", nil), nil
 	}
 	pol := a.policy()
 	if err := pol.vet(host); err != nil {
-		return finish(op, dispatched, adapterv0.Status_REJECTED, 0, nil, "rejected", err.Error(), nil), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, 0, nil, "rejected", err.Error(), nil), nil
 	}
 	if _, has := ctx.Deadline(); !has && pol.timeout > 0 {
 		// Only when the step set no timeout (and the engine no default),
@@ -326,14 +325,14 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv0.
 			if ctx.Err() != nil {
 				return failOutcome(ctx, op, dispatched, ctx.Err(), nil, call, false), nil
 			}
-			return finish(op, dispatched, adapterv0.Status_REJECTED, 0, nil, "rejected", err.Error(), call), nil
+			return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, 0, nil, "rejected", err.Error(), call), nil
 		}
 		raw, err = sch.encodeJSON(mdesc, jsonBody(payload.JSON))
 	} else {
 		raw, err = encodeRequest(payload)
 	}
 	if err != nil {
-		return finish(op, dispatched, adapterv0.Status_REJECTED, 0, nil, "rejected", err.Error(), call), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, 0, nil, "rejected", err.Error(), call), nil
 	}
 
 	md := metadata.New(payload.Metadata)
@@ -593,10 +592,10 @@ func field1(b []byte) (string, bool) {
 
 // dialFault is whether the connection's latest dial ran the generator
 // out of file descriptors or local ports (see classify).
-func failOutcome(ctx context.Context, op *adapterv0.Operation, dispatched int64, err error, resp *[]byte, call *grpcobs.Call, dialFault bool) *adapterv0.Outcome {
+func failOutcome(ctx context.Context, op *adapterv1.Operation, dispatched int64, err error, resp *[]byte, call *grpcobs.Call, dialFault bool) *adapterv1.Outcome {
 	st, code, class, msg := classify(ctx, err, dialFault)
 	var cap []byte
-	if resp != nil || err == nil || st != adapterv0.Status_REJECTED {
+	if resp != nil || err == nil || st != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 		var raw []byte
 		if resp != nil {
 			raw = *resp
@@ -614,16 +613,16 @@ func failOutcome(ctx context.Context, op *adapterv0.Operation, dispatched int64,
 // a failed dial into an Unavailable status that keeps only the dial
 // error's text, and a server can send any text in its status, so the
 // status message is never read for this.
-func classify(ctx context.Context, err error, dialFault bool) (adapterv0.Status, codes.Code, string, string) {
+func classify(ctx context.Context, err error, dialFault bool) (adapterv1.OutcomeStatus, codes.Code, string, string) {
 	if err == nil {
-		return adapterv0.Status_OK, codes.OK, "", ""
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, codes.OK, "", ""
 	}
 	if s, isStatus := status.FromError(err); isStatus {
 		if dialFault && s.Code() == codes.Unavailable {
-			return adapterv0.Status_GENERATOR_FAULT, codes.Unavailable, "generator_fault", err.Error()
+			return adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT, codes.Unavailable, "generator_fault", err.Error()
 		}
 	} else if sysres.IsResourceExhausted(err) {
-		return adapterv0.Status_GENERATOR_FAULT, codes.Unavailable, "generator_fault", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT, codes.Unavailable, "generator_fault", err.Error()
 	}
 	st, ok := status.FromError(err)
 	code := codes.Unknown
@@ -636,26 +635,26 @@ func classify(ctx context.Context, err error, dialFault bool) (adapterv0.Status,
 	}
 	switch code {
 	case codes.DeadlineExceeded:
-		return adapterv0.Status_TIMEOUT, code, "timeout", msg
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, code, "timeout", msg
 	case codes.Canceled:
-		return adapterv0.Status_CANCELLED, code, "cancelled", msg
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, code, "cancelled", msg
 	case codes.Unavailable:
 		// The server (or its proxy) is overloaded or down: the target's
 		// failure, not the adapter's.
-		return adapterv0.Status_ERROR, code, "unavailable", msg
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, code, "unavailable", msg
 	case codes.ResourceExhausted:
-		return adapterv0.Status_ERROR, code, "resource_exhausted", msg
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, code, "resource_exhausted", msg
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return adapterv0.Status_TIMEOUT, codes.DeadlineExceeded, "timeout", msg
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, codes.DeadlineExceeded, "timeout", msg
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-		return adapterv0.Status_CANCELLED, codes.Canceled, "cancelled", msg
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, codes.Canceled, "cancelled", msg
 	}
 	if code == codes.OK {
 		code = codes.Unknown
 	}
-	return adapterv0.Status_ERROR, code, "error", msg
+	return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, code, "error", msg
 }
 
 func capture(code codes.Code, raw []byte) []byte {
@@ -682,7 +681,7 @@ func captureWith(code codes.Code, raw []byte, js json.RawMessage) []byte {
 // finish builds an outcome. call, when the op got as far as needing a
 // connection, supplies the phases and the first response time; otherwise
 // every phase is 0.
-func finish(op *adapterv0.Operation, dispatched int64, st adapterv0.Status, code codes.Code, cap []byte, class, msg string, call *grpcobs.Call) *adapterv0.Outcome {
+func finish(op *adapterv1.Operation, dispatched int64, st adapterv1.OutcomeStatus, code codes.Code, cap []byte, class, msg string, call *grpcobs.Call) *adapterv1.Outcome {
 	completed := max(adaptersdk.MonoNano(), dispatched)
 	first := completed
 	var phases map[string]int64
@@ -694,21 +693,21 @@ func finish(op *adapterv0.Operation, dispatched int64, st adapterv0.Status, code
 	} else {
 		phases = (&grpcobs.Call{}).Phases(completed, adaptersdk.MonoAt)
 	}
-	if st == adapterv0.Status_OK {
+	if st == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		class = ""
 		msg = ""
 	}
-	return &adapterv0.Outcome{
-		OpId:               op.GetOpId(),
-		Status:             st,
-		NativeCode:         int32(code),
-		CapturesJson:       cap,
-		DispatchedMonoNano: dispatched,
-		FirstByteMonoNano:  first,
-		CompletedMonoNano:  completed,
-		PhasesNano:         phases,
-		ErrorClass:         class,
-		ErrorMessage:       msg,
+	return &adapterv1.Outcome{
+		OpId:                  op.GetOpId(),
+		Status:                st,
+		NativeCode:            int32(code),
+		CapturesJson:          cap,
+		DispatchTimeUnixNano:  dispatched,
+		FirstByteTimeUnixNano: first,
+		CompleteTimeUnixNano:  completed,
+		PhasesNano:            phases,
+		ErrorClass:            class,
+		ErrorMessage:          msg,
 	}
 }
 

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 	"google.golang.org/protobuf/proto"
 )
@@ -22,7 +22,7 @@ import (
 // uploaded bundle on disk, read a window of buckets at a time when the
 // fleet merges, so a long run's intervals never sit in memory whole.
 type IntervalPart struct {
-	Snapshots []*evidencev0.IntervalSnapshot
+	Snapshots []*evidencev1.IntervalSnapshot
 	Offset    time.Duration
 	// Worker, when set, records the worker's own request and failure
 	// counts per bucket (see MergedIntervals.PerWorker).
@@ -108,10 +108,10 @@ func (g ivGrid) bucketOf(t int64) int {
 
 // MergeIntervals merges per-worker interval snapshots into one fleet time
 // series in the single-run format. See mergeIntervalStream.
-func MergeIntervals(parts []IntervalPart, origin int64) ([]*evidencev0.IntervalSnapshot, error) {
-	var out []*evidencev0.IntervalSnapshot
+func MergeIntervals(parts []IntervalPart, origin int64) ([]*evidencev1.IntervalSnapshot, error) {
+	var out []*evidencev1.IntervalSnapshot
 	chart := chartWorkers(parts)
-	_, err := mergeIntervalStream(parts, origin, func(idx int, snap *evidencev0.IntervalSnapshot, pw map[string][2]uint64) error {
+	_, err := mergeIntervalStream(parts, origin, func(idx int, snap *evidencev1.IntervalSnapshot, pw map[string][2]uint64) error {
 		if chart {
 			addChartKeys(snap, pw)
 		}
@@ -153,7 +153,7 @@ func MergeIntervals(parts []IntervalPart, origin int64) ([]*evidencev0.IntervalS
 // Buckets are merged a window at a time, at most intervalWindowBytes of
 // snapshot bytes loaded at once, and the buckets of a window in parallel.
 // It returns the number of buckets.
-func mergeIntervalStream(parts []IntervalPart, origin int64, emit func(idx int, snap *evidencev0.IntervalSnapshot, perWorker map[string][2]uint64) error) (int, error) {
+func mergeIntervalStream(parts []IntervalPart, origin int64, emit func(idx int, snap *evidencev1.IntervalSnapshot, perWorker map[string][2]uint64) error) (int, error) {
 	var items []ivItem
 	var widths []int64
 	add := func(p, n int, st, en, size int64) {
@@ -253,7 +253,7 @@ func mergeIntervalStream(parts []IntervalPart, origin int64, emit func(idx int, 
 				perBucket[b-w0] = append(perBucket[b-w0], i)
 			}
 		}
-		out := make([]*evidencev0.IntervalSnapshot, len(perBucket))
+		out := make([]*evidencev1.IntervalSnapshot, len(perBucket))
 		workers := make([]map[string][2]uint64, len(perBucket))
 		err = forEachParallel(len(perBucket), func(k int) error {
 			snap, pw, err := mergeBucket(g, w0+k, parts, items, perBucket[k], snaps)
@@ -275,8 +275,8 @@ func mergeIntervalStream(parts []IntervalPart, origin int64, emit func(idx int, 
 
 // loadWindow returns the snapshots of the items in win: in-memory ones as
 // they are, bundle ones read from each worker's zip once per window.
-func loadWindow(parts []IntervalPart, items []ivItem, win []int) (map[int]*evidencev0.IntervalSnapshot, error) {
-	out := make(map[int]*evidencev0.IntervalSnapshot, len(win))
+func loadWindow(parts []IntervalPart, items []ivItem, win []int) (map[int]*evidencev1.IntervalSnapshot, error) {
+	out := make(map[int]*evidencev1.IntervalSnapshot, len(win))
 	byPart := map[int][]int{}
 	for _, i := range win {
 		it := items[i]
@@ -300,7 +300,7 @@ func loadWindow(parts []IntervalPart, items []ivItem, win []int) (map[int]*evide
 }
 
 // readRefs reads the snapshots of one worker's bundle that the window needs.
-func readRefs(p IntervalPart, items []ivItem, idx []int, out map[int]*evidencev0.IntervalSnapshot) error {
+func readRefs(p IntervalPart, items []ivItem, idx []int, out map[int]*evidencev1.IntervalSnapshot) error {
 	f, err := os.Open(p.bundle)
 	if err != nil {
 		return fmt.Errorf("controller: worker %s intervals: %w", p.Worker, err)
@@ -323,7 +323,7 @@ func readRefs(p IntervalPart, items []ivItem, idx []int, out map[int]*evidencev0
 		if err != nil {
 			return err
 		}
-		var snap evidencev0.IntervalSnapshot
+		var snap evidencev1.IntervalSnapshot
 		if err := proto.Unmarshal(buf, &snap); err != nil {
 			return fmt.Errorf("controller: worker %s %s: %w", p.Worker, r.name, err)
 		}
@@ -372,7 +372,7 @@ func (g ivGrid) share(it ivItem, b int, v uint64) uint64 {
 }
 
 // mergeBucket merges the snapshots overlapping bucket idx.
-func mergeBucket(g ivGrid, idx int, parts []IntervalPart, items []ivItem, its []int, snaps map[int]*evidencev0.IntervalSnapshot) (*evidencev0.IntervalSnapshot, map[string][2]uint64, error) {
+func mergeBucket(g ivGrid, idx int, parts []IntervalPart, items []ivItem, its []int, snaps map[int]*evidencev1.IntervalSnapshot) (*evidencev1.IntervalSnapshot, map[string][2]uint64, error) {
 	counters := map[string]uint64{}
 	hists := map[string][][]byte{}
 	perWorker := map[string][2]uint64{}
@@ -438,10 +438,10 @@ func mergeBucket(g ivGrid, idx int, parts []IntervalPart, items []ivItem, its []
 	if idx == g.maxIdx && g.maxEnd > start && g.maxEnd < end {
 		end = g.maxEnd
 	}
-	snap := &evidencev0.IntervalSnapshot{
+	snap := &evidencev1.IntervalSnapshot{
 		StartUnixNano: start,
 		EndUnixNano:   end,
-		Counters:      &evidencev0.Counters{Values: counters},
+		Counters:      &evidencev1.Counters{Values: counters},
 	}
 	hs, err := mergeSeries(hists)
 	if err != nil {
@@ -480,7 +480,7 @@ func chartWorkers(parts []IntervalPart) bool {
 
 // addChartKeys adds worker:<id>:ops.total to a merged bucket for each
 // worker with requests in it.
-func addChartKeys(snap *evidencev0.IntervalSnapshot, perWorker map[string][2]uint64) {
+func addChartKeys(snap *evidencev1.IntervalSnapshot, perWorker map[string][2]uint64) {
 	c := snap.GetCounters().GetValues()
 	for w, v := range perWorker {
 		if v[0] > 0 {

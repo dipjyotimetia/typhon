@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"google.golang.org/protobuf/proto"
 )
 
-func compileText(t *testing.T, dir, name, text string) (*planv0.Plan, []Diagnostic) {
+func compileText(t *testing.T, dir, name, text string) (*planv1.Plan, []Diagnostic) {
 	t.Helper()
 	p := filepath.Join(dir, name)
 	if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
@@ -100,7 +100,7 @@ thresholds:
 	if len(da) > 0 || len(db) > 0 {
 		t.Fatalf("diagnostics: named %v, slots %v", da, db)
 	}
-	for _, p := range []*planv0.Plan{a, b} {
+	for _, p := range []*planv1.Plan{a, b} {
 		p.SourceMap = nil
 		p.Header.ContentDigest = nil
 	}
@@ -144,7 +144,7 @@ func TestMultipartEmbedsFile(t *testing.T) {
 		t.Fatal(diags)
 	}
 	var lit strings.Builder
-	for _, sg := range plan.Templates[plan.Steps[0].TemplateId].Segments {
+	for _, sg := range plan.Templates[plan.Steps[0].TemplateIndex].Segments {
 		lit.Write(sg.GetLiteral())
 	}
 	if !strings.Contains(lit.String(), `"doc":{"filename":"a.txt","content_type":"text/plain","data":"aGk="}`) {

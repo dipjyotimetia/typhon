@@ -34,8 +34,8 @@ for demos and for checking what Typhon reports against the truth:
     POST /mock/reset          clear the stats
     GET  /mock/config         the effective configuration
     GET  /metrics             the same as Prometheus metrics (typhon_mock_*)
-  gRPC (--grpc, default :50051): typhon.refserver.v0.Echo/Echo (unary,
-    with server reflection) and typhon.stream.v0.Echo/Talk (bidi, the
+  gRPC (--grpc, default :50051): typhon.refserver.v1.EchoService/Echo (unary,
+    with server reflection) and typhon.stream.v1.EchoService/Talk (bidi, the
     grpcstream adapter's default method)
   Pub/Sub REST (--pubsub, default :8085): the typhon-pubsub sidecar's
     emulator option

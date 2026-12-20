@@ -8,16 +8,18 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
+	"github.com/dipjyotimetia/typhon/internal/pbtime"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
@@ -27,14 +29,14 @@ import (
 type fakeBundle struct {
 	counters map[string]uint64
 	latency  map[string]int64 // series -> value recorded 100 times
-	journeys *evidencev0.JourneyOutcomes
+	journeys *evidencev1.JourneyOutcomes
 	validity string // raw validity.json
 }
 
 func (b fakeBundle) zip(t *testing.T) []byte {
 	t.Helper()
 	files := map[string][]byte{"plan.pb": []byte("same-plan")}
-	c, err := proto.Marshal(&evidencev0.Counters{Values: b.counters})
+	c, err := proto.Marshal(&evidencev1.Counters{Values: b.counters})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +91,7 @@ type fleet struct {
 	sum [32]byte
 }
 
-func newFleet(t *testing.T, plan *planv0.Plan, workers int) *fleet {
+func newFleet(t *testing.T, plan *planv1.Plan, workers int) *fleet {
 	t.Helper()
 	m := New(Options{Secret: testSecret, Dir: t.TempDir(), ExpectedWorkers: workers, StartLead: -1})
 	if err := m.Open(operator(), plan); err != nil {
@@ -102,17 +104,17 @@ func newFleet(t *testing.T, plan *planv0.Plan, workers int) *fleet {
 	return &fleet{t: t, m: m, sum: sum}
 }
 
-func (f *fleet) register(sub string) (*workerv0.RegisterResponse, error) {
-	return f.m.Register(incomingAuth(IssueToken(testSecret, RoleWorker, sub)), &workerv0.RegisterRequest{
+func (f *fleet) register(sub string) (*workerv1.RegisterWorkerResponse, error) {
+	return f.m.RegisterWorker(incomingAuth(IssueToken(testSecret, RoleWorker, sub)), &workerv1.RegisterWorkerRequest{
 		RunId: "demo", WorkerInstanceId: sub, PlanContentDigest: f.sum[:],
 	})
 }
 
-func (f *fleet) upload(sub string, token uint64, b fakeBundle) *workerv0.UploadEvidenceResponse {
+func (f *fleet) upload(sub string, token uint64, b fakeBundle) *workerv1.EvidenceReceipt {
 	f.t.Helper()
-	up, err := f.m.UploadEvidence(incomingAuth(IssueToken(testSecret, RoleWorker, sub)), &workerv0.UploadEvidenceRequest{
+	up, err := uploadBundle(incomingAuth(IssueToken(testSecret, RoleWorker, sub)), f.m, &testUpload{
 		RunId: "demo", WorkerId: sub, FencingToken: token,
-		Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: b.zip(f.t)},
+		Bundle: b.zip(f.t),
 	})
 	if err != nil {
 		f.t.Fatal(err)
@@ -123,7 +125,7 @@ func (f *fleet) upload(sub string, token uint64, b fakeBundle) *workerv0.UploadE
 // lapseAll makes every active lease run out an hour ago, well past the
 // fence margin, as if its worker died long before now on the manager's
 // real clock, and lets the manager notice. Expiring the leases at a future
-// instant instead would leave them unfenced for a Register that reads the
+// instant instead would leave them unfenced for a RegisterWorker that reads the
 // real clock.
 func lapseAll(m *Manager) {
 	past := time.Now().Add(-time.Hour)
@@ -167,7 +169,7 @@ func TestDeadWorkerSlotIsReassigned(t *testing.T) {
 	if err != nil {
 		t.Fatalf("replacement: %v", err)
 	}
-	if c.GetBinding().GetScenarioIndex() != a.GetBinding().GetScenarioIndex() || c.GetBinding().GetShardId() != a.GetBinding().GetShardId() {
+	if !slices.Equal(c.GetBinding().GetScenarioIndexes(), a.GetBinding().GetScenarioIndexes()) || c.GetBinding().GetShardIndex() != a.GetBinding().GetShardIndex() {
 		t.Fatalf("replacement got %+v, want a's %+v", c.GetBinding(), a.GetBinding())
 	}
 	if c.GetFencingToken() <= a.GetFencingToken() {
@@ -176,7 +178,7 @@ func TestDeadWorkerSlotIsReassigned(t *testing.T) {
 	// The replacement is told to start, with the run's original start and hard end.
 	if fr, ok := f.m.workers["c"].inbox.pop(); ok {
 		st := fr.GetScenarioCommand().GetStart()
-		if st == nil || st.GetHardEndUnixNano() != f.m.startAt.Add(time.Minute).UnixNano() {
+		if st == nil || pbtime.UnixNano(st.GetHardEndTime()) != f.m.startAt.Add(time.Minute).UnixNano() {
 			t.Fatalf("start frame %+v", fr)
 		}
 	} else {
@@ -241,14 +243,14 @@ func TestFinishPartial(t *testing.T) {
 	}
 }
 
-func thresholdPlan(limit float64) *planv0.Plan {
+func thresholdPlan(limit float64) *planv1.Plan {
 	p := testPlan("demo", int64(time.Minute), 1, 1)
-	p.Metrics = []*planv0.MetricDef{{Scenario: "s", Step: "get", Measure: "latency_nano"}}
-	p.Thresholds = []*planv0.Threshold{{MetricId: 0, Statistic: "p99", Comparison: "lte", Limit: limit}}
+	p.Metrics = []*planv1.MetricDef{{Scenario: "s", Step: "get", Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY}}
+	p.Thresholds = []*planv1.Threshold{{MetricIndex: 0, Statistic: planv1.Statistic_STATISTIC_P99, Comparison: planv1.Comparison_COMPARISON_LTE, Limit: limit}}
 	return p
 }
 
-func finishTwo(t *testing.T, plan *planv0.Plan, a, b fakeBundle) (*Manager, func() (int, bool)) {
+func finishTwo(t *testing.T, plan *planv1.Plan, a, b fakeBundle) (*Manager, func() (int, bool)) {
 	t.Helper()
 	f := newFleet(t, plan, 2)
 	ra, _ := f.register("a")
@@ -298,7 +300,7 @@ func TestFleetVerdict(t *testing.T) {
 	})
 	t.Run("failed journey is an objective failure", func(t *testing.T) {
 		a := fast
-		a.journeys = &evidencev0.JourneyOutcomes{JourneysStarted: 10, JourneysCompleted: 9, JourneysFailed: 1}
+		a.journeys = &evidencev1.JourneyOutcomes{JourneysStarted: 10, JourneysCompleted: 9, JourneysFailed: 1}
 		_, code := finishTwo(t, thresholdPlan(1e12), a, fast)
 		if c, _ := code(); c != 1 {
 			t.Fatalf("exit %d", c)
@@ -405,7 +407,7 @@ func TestRunWorkerPauseResume(t *testing.T) {
 	}
 }
 
-func hasFailed(recs []evidencev0.ValidityRecord, signal string) bool {
+func hasFailed(recs []evidencev1.ValidityRecord, signal string) bool {
 	for i := range recs {
 		if recs[i].Signal == signal && !recs[i].Passed {
 			return true

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/proto"
@@ -151,10 +151,10 @@ func TestAssignSlotsErrors(t *testing.T) {
 	}
 }
 
-func vuPlan(models ...string) *planv0.Plan {
-	p := &planv0.Plan{Header: &planv0.Header{Name: "demo", HardEndUnixNano: int64(time.Minute)}}
+func vuPlan(models ...string) *planv1.Plan {
+	p := &planv1.Plan{Header: &planv1.Header{Name: "demo", HardEndOffsetNano: int64(time.Minute)}}
 	for _, m := range models {
-		p.Scenarios = append(p.Scenarios, &planv0.Scenario{WorkloadModel: m, InFlightCeiling: 4})
+		p.Scenarios = append(p.Scenarios, &planv1.Scenario{WorkloadModel: m, InFlightCeiling: 4})
 	}
 	return p
 }
@@ -164,34 +164,34 @@ func vuPlan(models ...string) *planv0.Plan {
 func TestRegisterBindsClosedLoopShare(t *testing.T) {
 	cases := []struct {
 		name    string
-		plan    *planv0.Plan
+		plan    *planv1.Plan
 		workers int
-		want    []*workerv0.RunBinding
+		want    []*workerv1.RunBinding
 	}{
 		{
 			name:    "mixed",
 			plan:    vuPlan("constant:30/s", "vus:15"),
 			workers: 3,
-			want: []*workerv0.RunBinding{
-				{ScenarioIndex: 0, ShardId: 0, ShardCount: 3, ScenarioIndices: []uint32{0, 1}, VuShardId: 0, VuShardCount: 3, DataShardId: 0, DataShardCount: 3},
-				{ScenarioIndex: 0, ShardId: 1, ShardCount: 3, ScenarioIndices: []uint32{0, 1}, VuShardId: 1, VuShardCount: 3, DataShardId: 1, DataShardCount: 3},
-				{ScenarioIndex: 0, ShardId: 2, ShardCount: 3, ScenarioIndices: []uint32{0, 1}, VuShardId: 2, VuShardCount: 3, DataShardId: 2, DataShardCount: 3},
+			want: []*workerv1.RunBinding{
+				{ShardIndex: 0, ShardCount: 3, ScenarioIndexes: []uint32{0, 1}, VuShardIndex: 0, VuShardCount: 3, DataShardIndex: 0, DataShardCount: 3},
+				{ShardIndex: 1, ShardCount: 3, ScenarioIndexes: []uint32{0, 1}, VuShardIndex: 1, VuShardCount: 3, DataShardIndex: 1, DataShardCount: 3},
+				{ShardIndex: 2, ShardCount: 3, ScenarioIndexes: []uint32{0, 1}, VuShardIndex: 2, VuShardCount: 3, DataShardIndex: 2, DataShardCount: 3},
 			},
 		},
 		{
 			name:    "all vus",
 			plan:    vuPlan("vus:4", "vus:2,think=1s"),
 			workers: 2,
-			want: []*workerv0.RunBinding{
-				{ScenarioIndex: 0, ShardId: 0, ShardCount: 2, ScenarioIndices: []uint32{0, 1}, VuShardId: 0, VuShardCount: 2, DataShardId: 0, DataShardCount: 2},
-				{ScenarioIndex: 0, ShardId: 1, ShardCount: 2, ScenarioIndices: []uint32{0, 1}, VuShardId: 1, VuShardCount: 2, DataShardId: 1, DataShardCount: 2},
+			want: []*workerv1.RunBinding{
+				{ShardIndex: 0, ShardCount: 2, ScenarioIndexes: []uint32{0, 1}, VuShardIndex: 0, VuShardCount: 2, DataShardIndex: 0, DataShardCount: 2},
+				{ShardIndex: 1, ShardCount: 2, ScenarioIndexes: []uint32{0, 1}, VuShardIndex: 1, VuShardCount: 2, DataShardIndex: 1, DataShardCount: 2},
 			},
 		},
 		{
 			name:    "single worker runs the whole plan",
 			plan:    vuPlan("constant:30/s", "vus:15"),
 			workers: 1,
-			want:    []*workerv0.RunBinding{{ScenarioIndex: 0, ShardId: 0, ShardCount: 1}},
+			want:    []*workerv1.RunBinding{{ShardIndex: 0, ShardCount: 1}},
 		},
 	}
 	for _, tc := range cases {
@@ -204,15 +204,15 @@ func TestRegisterBindsClosedLoopShare(t *testing.T) {
 					t.Fatal(err)
 				}
 				got := proto.CloneOf(reg.GetBinding())
-				got.RunId, got.PlanContentDigest, got.HeartbeatIntervalNano, got.MaxUploadBytes, got.UploadStream, got.LiveStepLimit = "", nil, 0, 0, false, 0
+				got.RunId, got.PlanContentDigest, got.HeartbeatInterval, got.MaxUploadBytes, got.LiveStepLimit = "", nil, nil, 0, 0
 				if !proto.Equal(got, want) {
 					t.Fatalf("worker %s binding %v, want %v", sub, got, want)
 				}
 			}
 			st := f.m.Status(time.Now())
 			for i, ws := range st.GetWorkers() {
-				if ws.GetVuShardId() != tc.want[i].GetVuShardId() || ws.GetVuShardCount() != tc.want[i].GetVuShardCount() {
-					t.Fatalf("status %v, want vu shard %d/%d", ws, tc.want[i].GetVuShardId(), tc.want[i].GetVuShardCount())
+				if ws.GetVuShardIndex() != tc.want[i].GetVuShardIndex() || ws.GetVuShardCount() != tc.want[i].GetVuShardCount() {
+					t.Fatalf("status %v, want vu shard %d/%d", ws, tc.want[i].GetVuShardIndex(), tc.want[i].GetVuShardCount())
 				}
 			}
 		})
@@ -223,7 +223,7 @@ func TestRegisterBindsClosedLoopShare(t *testing.T) {
 // closed-loop share included.
 func TestFailoverKeepsClosedLoopShare(t *testing.T) {
 	f := newFleet(t, vuPlan("constant:10/s", "constant:10/s", "vus:9"), 3)
-	regs := map[string]*workerv0.RegisterResponse{}
+	regs := map[string]*workerv1.RegisterWorkerResponse{}
 	for _, sub := range []string{"a", "b", "c"} {
 		reg, err := f.register(sub)
 		if err != nil {
@@ -245,12 +245,12 @@ func TestFailoverKeepsClosedLoopShare(t *testing.T) {
 		t.Fatalf("replacement: %v", err)
 	}
 	old, got := regs["b"].GetBinding(), d.GetBinding()
-	if got.GetVuShardId() != 1 || got.GetVuShardCount() != 3 {
-		t.Fatalf("replacement vu shard %d/%d, want 1/3", got.GetVuShardId(), got.GetVuShardCount())
+	if got.GetVuShardIndex() != 1 || got.GetVuShardCount() != 3 {
+		t.Fatalf("replacement vu shard %d/%d, want 1/3", got.GetVuShardIndex(), got.GetVuShardCount())
 	}
-	if got.GetScenarioIndex() != old.GetScenarioIndex() || got.GetShardId() != old.GetShardId() || got.GetShardCount() != old.GetShardCount() ||
-		got.GetVuShardId() != old.GetVuShardId() || got.GetVuShardCount() != old.GetVuShardCount() ||
-		!reflect.DeepEqual(got.GetScenarioIndices(), old.GetScenarioIndices()) {
+	if got.GetShardIndex() != old.GetShardIndex() || got.GetShardCount() != old.GetShardCount() ||
+		got.GetVuShardIndex() != old.GetVuShardIndex() || got.GetVuShardCount() != old.GetVuShardCount() ||
+		!reflect.DeepEqual(got.GetScenarioIndexes(), old.GetScenarioIndexes()) {
 		t.Fatalf("replacement got %v, want b's %v", got, old)
 	}
 	if d.GetFencingToken() <= regs["b"].GetFencingToken() {

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/extadapter"
 )
 
@@ -91,7 +91,7 @@ func (b *builder) declareSidecars(doc *yNode) {
 
 // sidecarCapability returns name's capability, adding it when the plan's
 // capabilities do not list it.
-func (b *builder) sidecarCapability(name string) (*planv0.Capability, int) {
+func (b *builder) sidecarCapability(name string) (*planv1.Capability, int) {
 	for i, c := range b.plan.Capabilities {
 		if c.GetAdapter() == name {
 			return c, i
@@ -100,9 +100,9 @@ func (b *builder) sidecarCapability(name string) (*planv0.Capability, int) {
 	if len(b.plan.Capabilities) == 0 {
 		// op: http resolves to adapter 0 in a plan without capabilities;
 		// keep that true now that there are some.
-		b.plan.Capabilities = append(b.plan.Capabilities, &planv0.Capability{Adapter: "http"})
+		b.plan.Capabilities = append(b.plan.Capabilities, &planv1.Capability{Adapter: "http"})
 	}
-	c := &planv0.Capability{Adapter: name}
+	c := &planv1.Capability{Adapter: name}
 	b.plan.Capabilities = append(b.plan.Capabilities, c)
 	return c, len(b.plan.Capabilities) - 1
 }

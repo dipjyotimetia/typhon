@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 )
@@ -14,19 +14,19 @@ import (
 // through opmeta the way the in-process adapters do.
 type phaseAdapter struct {
 	fakeAdapter
-	out              *adapterv0.Outcome
+	out              *adapterv1.Outcome
 	metaSent, metaRx int64
 }
 
-func (p *phaseAdapter) Execute(ctx context.Context, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
+func (p *phaseAdapter) Execute(ctx context.Context, req port.ExecuteRequest) (*adapterv1.Outcome, error) {
 	opmeta.AddBytes(ctx, p.metaSent, p.metaRx)
 	return p.out, nil
 }
 
 func TestOpSampleCarriesPhasesAndBytes(t *testing.T) {
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_OP, Kind: "echo"},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "echo"},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
 	cases := []struct {
 		name             string
@@ -41,8 +41,8 @@ func TestOpSampleCarriesPhasesAndBytes(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			ad := &phaseAdapter{metaSent: c.metaSent, metaRx: c.metaRx, out: &adapterv0.Outcome{
-				Status:     adapterv0.Status_OK,
+			ad := &phaseAdapter{metaSent: c.metaSent, metaRx: c.metaRx, out: &adapterv1.Outcome{
+				Status:     adapterv1.OutcomeStatus_OUTCOME_STATUS_OK,
 				PhasesNano: map[string]int64{"dns": 1500, "waiting": 9000, "handshake": 700, "BAD": 1},
 				BytesSent:  c.outSent, BytesReceived: c.outRx,
 			}}
@@ -70,10 +70,10 @@ func TestOpSampleCarriesPhasesAndBytes(t *testing.T) {
 
 func TestOpSampleWithoutPhases(t *testing.T) {
 	plan := basePlan(
-		&planv0.Step{Opcode: planv0.Opcode_OP, Kind: "echo"},
-		&planv0.Step{Opcode: planv0.Opcode_END},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "echo"},
+		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
-	res := execOK(t, plan, Request{Clock: port.NewVirtual(1000), Adapter: &fakeAdapter{}, SessionKey: "s"})
+	res := execOK(t, plan, Request{Clock: port.NewVirtual(1000), Adapter: &fakeAdapter{status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK}, SessionKey: "s"})
 	if len(res.Ops) != 1 || !res.Ops[0].Phases.Empty() || res.Ops[0].BytesSent != 0 {
 		t.Fatalf("ops %+v", res.Ops)
 	}

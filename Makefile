@@ -4,7 +4,8 @@ export PATH := $(PATH):$(shell go env GOPATH)/bin
 
 # Buf drives proto generation, lint, format and breaking checks. The Go
 # plugins are pinned as Go tool dependencies in go.mod, so `make proto` needs
-# no network beyond the first module download.
+# no network beyond the first module download and one fetch of the
+# protovalidate module (buf.lock) from buf.build.
 BUF_VERSION ?= v1.76.0
 BUF ?= go run github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION)
 

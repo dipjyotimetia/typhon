@@ -12,18 +12,18 @@ import (
 	"testing"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"google.golang.org/protobuf/proto"
 )
 
 // strictBundle is a worker bundle as a strict worker writes it: counters,
 // the plan it ran and run.json naming the execution.
-func strictBundle(t *testing.T, plan *planv0.Plan, runID string, counters map[string]uint64) []byte {
+func strictBundle(t *testing.T, plan *planv1.Plan, runID string, counters map[string]uint64) []byte {
 	t.Helper()
-	raw, err := proto.Marshal(&evidencev0.Counters{Values: counters})
+	raw, err := proto.Marshal(&evidencev1.Counters{Values: counters})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ type strictRun struct {
 	m     *Manager
 	dir   string
 	id    string
-	plan  *planv0.Plan
+	plan  *planv1.Plan
 	sum   []byte
 	fence map[string]uint64
 }
@@ -82,7 +82,7 @@ func newStrictRun(t *testing.T, dir, id string, workers int) *strictRun {
 
 func (r *strictRun) register(sub string, unprepared ...bool) {
 	r.t.Helper()
-	resp, err := r.m.Register(incomingAuth(IssueToken(testSecret, RoleWorker, sub)), &workerv0.RegisterRequest{
+	resp, err := r.m.RegisterWorker(incomingAuth(IssueToken(testSecret, RoleWorker, sub)), &workerv1.RegisterWorkerRequest{
 		RunId: r.id, WorkerInstanceId: sub, PlanContentDigest: r.sum,
 	})
 	if err != nil {
@@ -93,17 +93,17 @@ func (r *strictRun) register(sub string, unprepared ...bool) {
 		// This in-memory fixture stands in for a prepared worker session.
 		r.m.mu.Lock()
 		w := r.m.workers[sub]
-		r.m.notePreparedLocked(w, w.sessGen, r.fence[sub], &workerv0.WorkerHeartbeat{
+		r.m.notePreparedLocked(w, w.sessGen, r.fence[sub], &workerv1.WorkerHeartbeat{
 			ClockMeasured: true, PreparedFencingToken: r.fence[sub],
 		})
 		r.m.mu.Unlock()
 	}
 }
 
-func (r *strictRun) upload(sub string, body []byte) (*workerv0.UploadEvidenceResponse, error) {
-	return r.m.UploadEvidence(incomingAuth(IssueToken(testSecret, RoleWorker, sub)), &workerv0.UploadEvidenceRequest{
+func (r *strictRun) upload(sub string, body []byte) (*workerv1.EvidenceReceipt, error) {
+	return uploadBundle(incomingAuth(IssueToken(testSecret, RoleWorker, sub)), r.m, &testUpload{
 		RunId: r.id, WorkerId: sub, FencingToken: r.fence[sub],
-		Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: body},
+		Bundle: body,
 	})
 }
 
@@ -144,7 +144,7 @@ func TestStrictSameScenarioDistinctExecutions(t *testing.T) {
 		t.Fatalf("strict runs wrote under the plan name: %v", err)
 	}
 	// The wire run id is the execution id: a worker naming the plan is refused.
-	_, err := b.m.Register(incomingAuth(IssueToken(testSecret, RoleWorker, "w")), &workerv0.RegisterRequest{
+	_, err := b.m.RegisterWorker(incomingAuth(IssueToken(testSecret, RoleWorker, "w")), &workerv1.RegisterWorkerRequest{
 		RunId: "demo", WorkerInstanceId: "w", PlanContentDigest: b.sum,
 	})
 	if err == nil {
@@ -226,7 +226,7 @@ func TestStrictStartIntentBeforeStart(t *testing.T) {
 	r.m.mu.Lock()
 	w := r.m.workers["w"]
 	queued := w.inbox.len()
-	var ack workerv0.HeartbeatAck
+	var ack workerv1.HeartbeatAck
 	r.m.desiredStateLocked(w, &ack)
 	r.m.mu.Unlock()
 	if queued != 0 || ack.GetStart() != nil {
@@ -260,7 +260,7 @@ func TestStrictUploadReceipts(t *testing.T) {
 		t.Fatalf("upload: %+v %v", up, err)
 	}
 	want := sha256.Sum256(first)
-	if !bytes.Equal(up.GetStoredManifestDigest(), want[:]) {
+	if !bytes.Equal(up.GetStoredBundleSha256(), want[:]) {
 		t.Fatal("receipt digest is not the bundle's sha256")
 	}
 	slot := r.slotOf("a")
@@ -276,7 +276,7 @@ func TestStrictUploadReceipts(t *testing.T) {
 	}
 	// Identical retry: same receipt, nothing rewritten.
 	again, err := r.upload("a", first)
-	if err != nil || !again.GetAccepted() || !bytes.Equal(again.GetStoredManifestDigest(), want[:]) {
+	if err != nil || !again.GetAccepted() || !bytes.Equal(again.GetStoredBundleSha256(), want[:]) {
 		t.Fatalf("identical retry: %+v %v", again, err)
 	}
 	// Different bytes for the committed slot are refused.
@@ -441,7 +441,7 @@ func TestStrictRegisterChecksBuildAndData(t *testing.T) {
 	}
 	sum, _ := canonical.Digest(plan)
 	reg := func(version string, digest []byte) error {
-		_, err := m.Register(incomingAuth(IssueToken(testSecret, RoleWorker, "w")), &workerv0.RegisterRequest{
+		_, err := m.RegisterWorker(incomingAuth(IssueToken(testSecret, RoleWorker, "w")), &workerv1.RegisterWorkerRequest{
 			RunId: "xdata", WorkerInstanceId: "w", PlanContentDigest: sum[:], EngineVersion: version, DataDigest: digest,
 		})
 		return err

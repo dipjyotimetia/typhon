@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// Watch streams, /api/status and /metrics share one snapshot per
+// WatchRun streams, /api/status and /metrics share one snapshot per
 // statusMaxAge, and an unchanged run keeps the same snapshot pointer.
 func TestStatusSnapshotIsShared(t *testing.T) {
 	m := New(Options{Secret: testSecret, ExpectedWorkers: 3})
@@ -30,7 +30,7 @@ func TestStatusSnapshotIsShared(t *testing.T) {
 	if err := m.Start(operator(), "demo"); err != nil {
 		t.Fatal(err)
 	}
-	if st := m.sharedStatus(now.Add(2 * time.Second)); st == first || st.GetPhase() != string(PhaseRunning) {
+	if st := m.sharedStatus(now.Add(2 * time.Second)); st == first || st.GetPhase() != PhaseRunning.proto() {
 		t.Fatalf("stale snapshot after a phase change: %s", st.GetPhase())
 	}
 }

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 func bhLoad(t *testing.T, name, body, format, mode, partition string) []string {
@@ -16,7 +16,7 @@ func bhLoad(t *testing.T, name, body, format, mode, partition string) []string {
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	plan := &planv0.Plan{DataSources: []*planv0.DataSource{{Location: name, Format: format, SelectionMode: mode, PartitionRule: partition}}}
+	plan := &planv1.Plan{DataSources: []*planv1.DataSource{{Location: name, Format: formatOf(t, format), SelectionMode: modeOf(t, mode), PartitionRule: partitionOf(t, partition)}}}
 	s, err := Load(plan, dir, 0, 1, 1)
 	if err != nil {
 		t.Fatalf("Load: %v", err)

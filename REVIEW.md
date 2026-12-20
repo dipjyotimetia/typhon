@@ -7,8 +7,10 @@ Anything that can cause one of those is Important.
 
 Also Important:
 
-- A wire or JSON change to the v0 protobuf contracts (contracts/), or to the
-  evidence bundle format, that an existing adapter or bundle would notice.
+- A wire or JSON change to the v1 protobuf contracts (proto/typhon/*/v1),
+  or to the evidence bundle format, that an existing adapter or bundle would
+  notice, unless it is a declared break: the `buf skip breaking` label, a
+  CHANGELOG upgrade note and, for plan or adapter, an ADR.
 - Coordinated omission: latency measured from the actual send time instead
   of the intended one, or arrivals dropped without being counted as missed.
 - Goroutine, connection or file leaks in the engine, controller or workers,

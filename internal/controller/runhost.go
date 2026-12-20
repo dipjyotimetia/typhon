@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -18,19 +19,21 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
-	"github.com/dipjyotimetia/typhon/contracts/worker/v0/workerv0connect"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
+	"github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1/workerv1connect"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 	"github.com/dipjyotimetia/typhon/internal/execid"
 	"github.com/dipjyotimetia/typhon/internal/logging"
+	"github.com/dipjyotimetia/typhon/internal/pbtime"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
@@ -44,12 +47,12 @@ import (
 // gets a random secret of its own at admission, and every token it hands
 // out (join, viewer, operator, and the worker tokens its Manager mints at
 // registration) is scoped to its run id and signed with that secret. A
-// WorkerControl call or a status read is routed by the run its token
+// WorkerControlService call or a status read is routed by the run its token
 // names, and that run's Manager checks the token against its own secret;
 // a token of run A presented to run B (by naming B in the token, or B in
 // the request) fails one of the two checks. The admin token, signed with
 // the Host's own secret, admits, lists and cancels runs, and is good on
-// no run's WorkerControl.
+// no run's WorkerControlService.
 //
 // Admission is fail-closed against the Host's limits: concurrent runs,
 // workers per run, two budgets that each run reserves in full while it
@@ -84,7 +87,7 @@ type Host struct {
 	queuedTotal, queueExpired, queueCancelled uint64
 	// notes are log events to write once mu is released (unlock).
 	notes []func()
-	// queuedMux answers WorkerControl calls for runs without a Manager.
+	// queuedMux answers WorkerControlService calls for runs without a Manager.
 	queuedMux http.Handler
 	servers   map[*http.Server]struct{}
 	drivers   sync.WaitGroup
@@ -147,7 +150,7 @@ type HostOptions struct {
 	// Compile turns the plan files under dir into a plan, and for a
 	// strict run (strict set) the digest of the data files they read.
 	// Required; the CLI passes the compiler.
-	Compile func(dir string, scenarios []string, strict bool) (*planv0.Plan, []byte, error)
+	Compile func(dir string, scenarios []string, strict bool) (*planv1.Plan, []byte, error)
 	// ParseGates parses CreateRunRequest.gates (controller --gate). Nil
 	// refuses any gate override.
 	ParseGates func([]string) (map[string]verdict.Gate, error)
@@ -229,7 +232,7 @@ type hostedRun struct {
 	// Guarded by Host.mu.
 	state         hostRunState
 	listed        bool
-	plan          *planv0.Plan
+	plan          *planv1.Plan
 	queuedAt      time.Time
 	queueDeadline time.Time
 	admittedAt    time.Time
@@ -326,7 +329,7 @@ func RunMemoryReservation(workers, uploads, maxUpload int) uint64 {
 	return uint64(uploads)*uint64(maxUpload) + hostRunBaseBytes + uint64(workers)*hostWorkerStateBytes
 }
 
-// CreateRun admits a run, or queues it. See RunAdmin.CreateRun.
+// CreateRun admits a run, or queues it. See RunAdminService.CreateRun.
 //
 // The request is validated, its plan staged and compiled; then, in one
 // critical section, the run is refused at once when it could never be
@@ -336,23 +339,23 @@ func RunMemoryReservation(workers, uploads, maxUpload int) uint64 {
 // queued (phase "queued") when queueing is on (HostOptions.MaxQueued),
 // the request allows it and the queue has room; else it is taken back out
 // and refused with what blocks it.
-func (h *Host) CreateRun(req *workerv0.CreateRunRequest) (*workerv0.CreateRunResponse, error) {
+func (h *Host) CreateRun(req *workerv1.CreateRunRequest) (*workerv1.CreateRunResponse, error) {
 	if req == nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, ("missing request"))
 	}
-	workers := int(req.GetWorkers())
+	workers := int(req.GetWorkerCount())
 	switch {
 	case workers < 1:
-		return nil, h.refuse("invalid", connect.CodeInvalidArgument, "workers must be at least 1")
+		return nil, h.refuse("invalid", connect.CodeInvalidArgument, "worker_count must be at least 1")
 	case workers > h.opts.MaxWorkersPerRun:
-		return nil, h.refuse("workers", connect.CodeResourceExhausted, fmt.Sprintf("workers %d exceed the per-run limit %d", workers, h.opts.MaxWorkersPerRun))
-	case int(req.GetMinWorkers()) > workers:
-		return nil, h.refuse("invalid", connect.CodeInvalidArgument, "min_workers exceeds workers")
+		return nil, h.refuse("workers", connect.CodeResourceExhausted, fmt.Sprintf("worker_count %d exceeds the per-run limit %d", workers, h.opts.MaxWorkersPerRun))
+	case int(req.GetMinWorkerCount()) > workers:
+		return nil, h.refuse("invalid", connect.CodeInvalidArgument, "min_worker_count exceeds worker_count")
 	case !(req.GetMaxLostShare() >= 0 && req.GetMaxLostShare() < 1):
 		return nil, h.refuse("invalid", connect.CodeInvalidArgument, "max_lost_share must be at least 0 and under 1")
 	case !validTeam(req.GetTeam()):
 		return nil, h.refuse("invalid", connect.CodeInvalidArgument, "team must be at most 64 characters of [A-Za-z0-9._-]")
-	case req.GetRegisterTimeoutNano() < 0 || req.GetFinishGraceNano() < 0 || req.GetTokenTtlNano() < 0 || req.GetPrepareTimeoutNano() < 0 || req.GetQueueTimeoutNano() < 0:
+	case pbtime.AsDuration(req.GetRegisterTimeout()) < 0 || pbtime.AsDuration(req.GetFinishGrace()) < 0 || pbtime.AsDuration(req.GetTokenTtl()) < 0 || pbtime.AsDuration(req.GetPrepareTimeout()) < 0 || pbtime.AsDuration(req.GetQueueTimeout()) < 0:
 		return nil, h.refuse("invalid", connect.CodeInvalidArgument, "durations must not be negative")
 	}
 	execID := req.GetExecutionId()
@@ -432,10 +435,10 @@ func (h *Host) CreateRun(req *workerv0.CreateRunRequest) (*workerv0.CreateRunRes
 		team:            req.GetTeam(),
 		execID:          execID,
 		workers:         workers,
-		minWorkers:      int(req.GetMinWorkers()),
-		registerTimeout: durOr(req.GetRegisterTimeoutNano(), 5*time.Minute),
-		prepareTimeout:  durOr(req.GetPrepareTimeoutNano(), DefaultPrepareTimeout),
-		finishGrace:     durOr(req.GetFinishGraceNano(), DefaultFinishGrace(2*time.Minute, workers)),
+		minWorkers:      int(req.GetMinWorkerCount()),
+		registerTimeout: durOr(pbtime.AsDuration(req.GetRegisterTimeout()), 5*time.Minute),
+		prepareTimeout:  durOr(pbtime.AsDuration(req.GetPrepareTimeout()), DefaultPrepareTimeout),
+		finishGrace:     durOr(pbtime.AsDuration(req.GetFinishGrace()), DefaultFinishGrace(2*time.Minute, workers)),
 		planDir:         planDir,
 		created:         now,
 		memRes:          memRes,
@@ -543,7 +546,7 @@ func (h *Host) CreateRun(req *workerv0.CreateRunRequest) (*workerv0.CreateRunRes
 	}
 	keep = true
 
-	ttl := time.Duration(req.GetTokenTtlNano())
+	ttl := pbtime.AsDuration(req.GetTokenTtl())
 	if ttl == 0 {
 		ttl = hardEndDuration(plan) + r.registerTimeout + 24*time.Hour
 	}
@@ -553,13 +556,13 @@ func (h *Host) CreateRun(req *workerv0.CreateRunRequest) (*workerv0.CreateRunRes
 		ttl += r.queueDeadline.Sub(now)
 	}
 	exp := now.Add(ttl)
-	res := &workerv0.CreateRunResponse{
-		RunId:                runID,
-		EvidenceId:           r.evidenceID,
-		JoinToken:            IssueJoinToken(secret, runID, nonce, exp),
-		ViewerToken:          IssueScopedToken(secret, RoleViewer, "viewer", runID, exp),
-		OperatorToken:        IssueScopedToken(secret, RoleOperator, "operator", runID, exp),
-		TokensExpiryUnixNano: exp.UnixNano(),
+	res := &workerv1.CreateRunResponse{
+		RunId:            runID,
+		EvidenceId:       r.evidenceID,
+		JoinToken:        IssueJoinToken(secret, runID, nonce, exp),
+		ViewerToken:      IssueScopedToken(secret, RoleViewer, "viewer", runID, exp),
+		OperatorToken:    IssueScopedToken(secret, RoleOperator, "operator", runID, exp),
+		TokensExpireTime: pbtime.Timestamp(exp.UnixNano()),
 	}
 	if mine {
 		go func() {
@@ -573,10 +576,15 @@ func (h *Host) CreateRun(req *workerv0.CreateRunRequest) (*workerv0.CreateRunRes
 
 // refuse counts a refused admission by reason and returns its error.
 func (h *Host) refuse(reason string, code connect.Code, msg string) error {
+	h.countRefused(reason)
+	return connect.NewError(code, msg)
+}
+
+// countRefused counts one refused admission under reason.
+func (h *Host) countRefused(reason string) {
 	h.mu.Lock()
 	h.refused[reason]++
 	h.unlock()
-	return connect.NewError(code, (msg))
 }
 
 // freeRunIDLocked is base when no run in progress has it, otherwise base
@@ -596,7 +604,7 @@ func (h *Host) freeRunIDLocked(base string) string {
 
 // stagePlan writes the submitted files under a new directory of the state
 // directory and returns it with the scenarios to compile.
-func (h *Host) stagePlan(req *workerv0.CreateRunRequest) (string, []string, error) {
+func (h *Host) stagePlan(req *workerv1.CreateRunRequest) (string, []string, error) {
 	files := req.GetFiles()
 	if len(files) == 0 {
 		return "", nil, h.refuse("plan", connect.CodeInvalidArgument, "no plan files")
@@ -624,7 +632,7 @@ func (h *Host) stagePlan(req *workerv0.CreateRunRequest) (string, []string, erro
 	if total > h.opts.MaxPlanBytes {
 		return "", nil, h.refuse("plan", connect.CodeInvalidArgument, fmt.Sprintf("plan files are %d bytes, over %d", total, h.opts.MaxPlanBytes))
 	}
-	scenarios := req.GetScenarios()
+	scenarios := req.GetScenarioPaths()
 	if len(scenarios) == 0 {
 		sort.Strings(yamls)
 		scenarios = yamls
@@ -715,9 +723,9 @@ func randomHex(n int) (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-func durOr(nanos int64, def time.Duration) time.Duration {
-	if nanos > 0 {
-		return time.Duration(nanos)
+func durOr(d, def time.Duration) time.Duration {
+	if d > 0 {
+		return d
 	}
 	return def
 }
@@ -799,7 +807,7 @@ func (h *Host) lifecycle(r *hostedRun) string {
 			}
 			_ = mgr.Abort(hostOperator, r.id)
 			if p.NeedsSeal {
-				return fmt.Sprintf("%d of %d workers registered within %s, under min_workers %d; the fleet was not sealed", p.Registered, p.Slots, r.registerTimeout, r.minWorkers)
+				return fmt.Sprintf("%d of %d workers registered within %s, under min_worker_count %d; the fleet was not sealed", p.Registered, p.Slots, r.registerTimeout, r.minWorkers)
 			}
 			if p.RequiresPrepare {
 				return fmt.Sprintf("%d of %d workers prepared within %s (%d registered)", p.Prepared, p.Slots, r.registerTimeout, p.Registered)
@@ -873,7 +881,7 @@ func (h *Host) cancelRunning(r *hostedRun, tick <-chan time.Time) string {
 	return "cancelled"
 }
 
-// CancelRun asks r's driver to stop it. See RunAdmin.CancelRun.
+// CancelRun asks r's driver to stop it. See RunAdminService.CancelRun.
 func (h *Host) cancelRun(r *hostedRun) {
 	r.cancelOnce.Do(func() { close(r.cancel) })
 }
@@ -929,7 +937,7 @@ func (h *Host) evictLocked(r *hostedRun) {
 }
 
 // summary is r's RunSummary.
-func (h *Host) summary(r *hostedRun) *workerv0.RunSummary {
+func (h *Host) summary(r *hostedRun) *workerv1.RunSummary {
 	h.mu.Lock()
 	finished, errMsg, state, mgr := r.finished, r.errMsg, r.state, r.mgr
 	evidenceID, admitted, finalPhase := r.evidenceID, r.admittedAt, r.finalPhase
@@ -939,42 +947,41 @@ func (h *Host) summary(r *hostedRun) *workerv0.RunSummary {
 		position = h.queuePositionsLocked()[r]
 	}
 	h.mu.Unlock()
-	s := &workerv0.RunSummary{
-		RunId:           r.id,
-		EvidenceId:      evidenceID,
-		Team:            r.team,
-		Workers:         uint32(r.workers),
-		CreatedUnixNano: r.created.UnixNano(),
-		Error:           errMsg,
-		ExecutionId:     r.execID,
+	s := &workerv1.RunSummary{
+		RunId:        r.id,
+		EvidenceId:   evidenceID,
+		Team:         r.team,
+		WorkerCount:  uint32(r.workers),
+		CreateTime:   pbtime.Timestamp(r.created.UnixNano()),
+		ErrorMessage: errMsg,
+		ExecutionId:  r.execID,
 	}
 	if !admitted.IsZero() {
-		s.AdmittedUnixNano = admitted.UnixNano()
+		s.AdmitTime = pbtime.Timestamp(admitted.UnixNano())
 	}
 	switch {
 	case mgr != nil:
 		p := mgr.Progress(h.now())
-		s.Phase = string(p.Phase)
-		s.Registered = uint32(p.Registered)
-		s.Uploaded = uint32(p.Uploaded)
+		s.Phase = p.Phase.proto()
+		s.RegisteredCount = uint32(p.Registered)
+		s.UploadedCount = uint32(p.Uploaded)
 		if rep, ok := mgr.Report(); ok {
-			s.VerdictReady = true
-			s.ExitCode = int32(rep.ExitCode)
+			s.ExitCode = new(int32(rep.ExitCode))
 		}
 	case state == runFinished:
-		s.Phase = string(finalPhase)
+		s.Phase = finalPhase.proto()
 	default:
 		// Queued, or leaving the queue while its Manager opens.
-		s.Phase = string(PhaseQueued)
+		s.Phase = PhaseQueued.proto()
 		if state == runQueued {
 			s.QueuePosition = uint32(position)
 			s.QueueReason = reason
-			s.QueueDeadlineUnixNano = deadline.UnixNano()
+			s.QueueExpireTime = pbtime.Timestamp(deadline.UnixNano())
 		}
 	}
 	switch {
 	case !finished.IsZero():
-		s.FinishedUnixNano = finished.UnixNano()
+		s.FinishTime = pbtime.Timestamp(finished.UnixNano())
 	case state != runQueued:
 		s.MemoryReservedBytes = r.memRes
 		s.EvidenceReservedBytes = r.evRes
@@ -1074,9 +1081,11 @@ func headerToken(h http.Header) string {
 
 // Handler serves, on one listener:
 //
-//	/typhon.worker.v0.RunAdmin/*        admission API (Connect, gRPC, gRPC-Web)
-//	/typhon.worker.v0.WorkerControl/*   each run's worker API, routed by the run
-//	                                    the caller's token is scoped to
+//	/typhon.worker.v1.RunAdminService/*       admission API (Connect, gRPC,
+//	                                          gRPC-Web)
+//	/typhon.worker.v1.WorkerControlService/*  each run's worker API, routed by
+//	                                          the run the caller's token is
+//	                                          scoped to
 //	GET /api/runs                       every run as JSON (admin token)
 //	GET /api/runs/{run}                 one run as JSON (admin or that run's token)
 //	GET /api/status                     the status of the run the token names
@@ -1090,32 +1099,38 @@ func headerToken(h http.Header) string {
 //	GET /                               the dashboard (asks for a run token)
 func (h *Host) Handler() http.Handler {
 	mux := http.NewServeMux()
-	srv := connect.NewServer()
-	workerv0connect.RegisterRunAdminHandler(srv, &runAdminService{h: h})
+	// CreateRun counts every refusal by reason; one the validator makes
+	// is an invalid request, as the handler would have counted it.
+	srv := connect.NewServer(validateRequests(func(procedure string) {
+		if procedure == workerv1connect.RunAdminServiceCreateRunProcedure {
+			h.countRefused("invalid")
+		}
+	}))
+	workerv1connect.RegisterRunAdminServiceHandler(srv, &runAdminService{h: h})
 	admin := http.NewServeMux()
 	connecthttp.Mount(admin, srv, connecthttp.WithReadMaxBytes(h.opts.MaxPlanBytes+(1<<20)))
-	mux.Handle("/typhon.worker.v0.RunAdmin/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("/"+workerv1connect.RunAdminServiceName+"/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Authenticate before the body is read: a CreateRun body may be
 		// large, and only an admin may send one.
-		if !h.adminOK(headerToken(r.Header)) && r.URL.Path != workerv0connect.RunAdminGetRunProcedure && r.URL.Path != workerv0connect.RunAdminCancelRunProcedure {
+		if !h.adminOK(headerToken(r.Header)) && r.URL.Path != workerv1connect.RunAdminServiceGetRunProcedure && r.URL.Path != workerv1connect.RunAdminServiceCancelRunProcedure {
 			writeConnectError(w, http.StatusUnauthorized, "unauthenticated", "admin token required")
 			return
 		}
 		limit := int64(smallRequestBytes)
-		if r.URL.Path == workerv0connect.RunAdminCreateRunProcedure {
+		if r.URL.Path == workerv1connect.RunAdminServiceCreateRunProcedure {
 			limit = int64(h.opts.MaxPlanBytes) + (1 << 20)
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		admin.ServeHTTP(w, r)
 	}))
 	reject := connect.NewServer()
-	workerv0connect.RegisterWorkerControlHandler(reject, rejectWorkerControl{})
+	workerv1connect.RegisterWorkerControlServiceHandler(reject, rejectWorkerControl{})
 	rejectMux := http.NewServeMux()
 	connecthttp.Mount(rejectMux, reject)
 	byToken := func(w http.ResponseWriter, req *http.Request) {
 		r := h.lookup(TokenRun(headerToken(req.Header)))
 		if r == nil {
-			if strings.HasPrefix(req.URL.Path, "/typhon.worker.v0.WorkerControl/") {
+			if strings.HasPrefix(req.URL.Path, "/"+workerv1connect.WorkerControlServiceName+"/") {
 				req.Body = http.MaxBytesReader(w, req.Body, smallRequestBytes)
 				rejectMux.ServeHTTP(w, req)
 				return
@@ -1130,7 +1145,7 @@ func (h *Host) Handler() http.Handler {
 		}
 		handler.ServeHTTP(w, req)
 	}
-	mux.HandleFunc("/typhon.worker.v0.WorkerControl/", byToken)
+	mux.HandleFunc("/"+workerv1connect.WorkerControlServiceName+"/", byToken)
 	mux.HandleFunc("GET /api/status", byToken)
 	mux.HandleFunc("GET /api/runs", h.serveRuns)
 	mux.HandleFunc("GET /api/runs/{run}", h.serveRun)
@@ -1195,11 +1210,11 @@ func writeConnectError(w http.ResponseWriter, status int, code, msg string) {
 	_, _ = fmt.Fprintf(w, `{"code":%q,"message":%q}`, code, msg)
 }
 
-// rejectWorkerControl answers a WorkerControl call whose token names no
+// rejectWorkerControl answers a WorkerControlService call whose token names no
 // run of the Host: Unauthenticated, in the caller's protocol. A worker does
 // not retry it.
 type rejectWorkerControl struct {
-	workerv0connect.UnimplementedWorkerControlHandler
+	workerv1connect.UnimplementedWorkerControlServiceHandler
 }
 
 // errNoRun is word for word what a run's own Manager answers a forged
@@ -1207,23 +1222,23 @@ type rejectWorkerControl struct {
 // caller without credentials which run ids are active.
 var errNoRun = connect.NewError(connect.CodeUnauthenticated, ErrBadToken.Error())
 
-func (rejectWorkerControl) Register(context.Context, *workerv0.RegisterRequest) (*workerv0.RegisterResponse, error) {
+func (rejectWorkerControl) RegisterWorker(context.Context, *workerv1.RegisterWorkerRequest) (*workerv1.RegisterWorkerResponse, error) {
 	return nil, errNoRun
 }
 
-func (rejectWorkerControl) Session(context.Context, workerv0connect.WorkerControlSessionServerStream) error {
+func (rejectWorkerControl) OpenSession(context.Context, workerv1connect.WorkerControlServiceOpenSessionServerStream) error {
 	return errNoRun
 }
 
-func (rejectWorkerControl) UploadEvidence(context.Context, *workerv0.UploadEvidenceRequest) (*workerv0.UploadEvidenceResponse, error) {
+func (rejectWorkerControl) UploadEvidence(context.Context, workerv1connect.WorkerControlServiceUploadEvidenceServerStream) (*workerv1.UploadEvidenceResponse, error) {
 	return nil, errNoRun
 }
 
-func (rejectWorkerControl) UploadEvidenceStream(context.Context, workerv0connect.WorkerControlUploadEvidenceStreamServerStream) (*workerv0.UploadEvidenceResponse, error) {
+func (rejectWorkerControl) ImportEvidence(context.Context, *workerv1.ImportEvidenceRequest) (*workerv1.ImportEvidenceResponse, error) {
 	return nil, errNoRun
 }
 
-func (rejectWorkerControl) Watch(context.Context, *workerv0.WatchRequest, workerv0connect.WorkerControlWatchServerStream) error {
+func (rejectWorkerControl) WatchRun(context.Context, *workerv1.WatchRunRequest, workerv1connect.WorkerControlServiceWatchRunServerStream) error {
 	return errNoRun
 }
 
@@ -1266,43 +1281,148 @@ func writeProtoJSON(w http.ResponseWriter, m proto.Message) {
 	_, _ = w.Write(raw)
 }
 
-func (h *Host) listRuns() *workerv0.ListRunsResponse {
-	out := &workerv0.ListRunsResponse{}
+// listRuns is every run, in the Host's order, as GET /api/runs serves
+// them.
+func (h *Host) listRuns() *workerv1.ListRunsResponse {
+	out := &workerv1.ListRunsResponse{}
 	for _, r := range h.list() {
 		out.Runs = append(out.Runs, h.summary(r))
 	}
 	return out
 }
 
-// runAdminService serves RunAdmin.
+const (
+	// defaultListRunsPageSize is the ListRuns page size when the request
+	// sets none.
+	defaultListRunsPageSize = 100
+	// maxListRunsPageSize is the largest ListRuns page.
+	maxListRunsPageSize = 1000
+)
+
+// listRunsPage is one ListRuns page (AIP-158). The runs are paged over a
+// stable order, newest create_time first and then run id, and page_token
+// carries the key of the previous page's last run, so a run that starts,
+// finishes or is admitted between pages neither repeats nor shifts the
+// rest: every run that existed for the whole listing is returned exactly
+// once. A run created while paging is returned only if it sorts after the
+// token's key; a run dropped from retention is not. page_size 0 takes
+// 100; one above 1000 is coerced to 1000; a negative one, or a token this
+// controller did not issue, is InvalidArgument.
+func (h *Host) listRunsPage(req *workerv1.ListRunsRequest) (*workerv1.ListRunsResponse, error) {
+	size := int(req.GetPageSize())
+	switch {
+	case size < 0:
+		return nil, connect.NewError(connect.CodeInvalidArgument, "page_size must not be negative")
+	case size == 0:
+		size = defaultListRunsPageSize
+	case size > maxListRunsPageSize:
+		size = maxListRunsPageSize
+	}
+	var after *runKey
+	if tok := req.GetPageToken(); tok != "" {
+		k, err := decodeRunKey(tok)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, "invalid page_token")
+		}
+		after = &k
+	}
+	h.mu.Lock()
+	runs := make([]*hostedRun, 0, len(h.runs))
+	for _, r := range h.runs {
+		if r.listed && (after == nil || after.before(keyOf(r))) {
+			runs = append(runs, r)
+		}
+	}
+	h.mu.Unlock()
+	sort.Slice(runs, func(i, j int) bool { return keyOf(runs[i]).before(keyOf(runs[j])) })
+	out := &workerv1.ListRunsResponse{}
+	end := min(size, len(runs))
+	for _, r := range runs[:end] {
+		out.Runs = append(out.Runs, h.summary(r))
+	}
+	if end < len(runs) {
+		out.NextPageToken = keyOf(runs[end-1]).encode()
+	}
+	return out, nil
+}
+
+// runKey is a run's place in the ListRuns order: newest created first,
+// then by run id. A run's key never changes, and run ids are unique among
+// the listed runs, so the order is total and stable.
+type runKey struct {
+	createdUnixNano int64
+	id              string
+}
+
+func keyOf(r *hostedRun) runKey { return runKey{createdUnixNano: r.created.UnixNano(), id: r.id} }
+
+// before reports whether k sorts before o.
+func (k runKey) before(o runKey) bool {
+	if k.createdUnixNano != o.createdUnixNano {
+		return k.createdUnixNano > o.createdUnixNano
+	}
+	return k.id < o.id
+}
+
+// runKeyTokenPrefix marks a ListRuns page token of this format.
+const runKeyTokenPrefix = "r1."
+
+// encode is k as an opaque page token: base64url of
+// "r1.<created unix nano>.<run id>".
+func (k runKey) encode() string {
+	return base64.RawURLEncoding.EncodeToString([]byte(runKeyTokenPrefix + strconv.FormatInt(k.createdUnixNano, 10) + "." + k.id))
+}
+
+// decodeRunKey is the inverse of runKey.encode.
+func decodeRunKey(tok string) (runKey, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(tok)
+	if err != nil {
+		return runKey{}, err
+	}
+	rest, ok := strings.CutPrefix(string(raw), runKeyTokenPrefix)
+	if !ok {
+		return runKey{}, errors.New("unknown page token format")
+	}
+	nano, id, ok := strings.Cut(rest, ".")
+	if !ok || id == "" {
+		return runKey{}, errors.New("page token has no run id")
+	}
+	n, err := strconv.ParseInt(nano, 10, 64)
+	if err != nil {
+		return runKey{}, err
+	}
+	return runKey{createdUnixNano: n, id: id}, nil
+}
+
+// runAdminService serves RunAdminService.
 type runAdminService struct {
-	workerv0connect.UnimplementedRunAdminHandler
+	workerv1connect.UnimplementedRunAdminServiceHandler
 	h *Host
 }
 
-func (s *runAdminService) CreateRun(ctx context.Context, req *workerv0.CreateRunRequest) (*workerv0.CreateRunResponse, error) {
+func (s *runAdminService) CreateRun(ctx context.Context, req *workerv1.CreateRunRequest) (*workerv1.CreateRunResponse, error) {
 	if !s.h.adminOK(callToken(ctx)) {
 		return nil, connect.NewError(connect.CodeUnauthenticated, ("admin token required"))
 	}
 	return s.h.CreateRun(req)
 }
 
-func (s *runAdminService) ListRuns(ctx context.Context, _ *workerv0.ListRunsRequest) (*workerv0.ListRunsResponse, error) {
+func (s *runAdminService) ListRuns(ctx context.Context, req *workerv1.ListRunsRequest) (*workerv1.ListRunsResponse, error) {
 	if !s.h.adminOK(callToken(ctx)) {
 		return nil, connect.NewError(connect.CodeUnauthenticated, ("admin token required"))
 	}
-	return s.h.listRuns(), nil
+	return s.h.listRunsPage(req)
 }
 
-func (s *runAdminService) GetRun(ctx context.Context, req *workerv0.GetRunRequest) (*workerv0.RunSummary, error) {
+func (s *runAdminService) GetRun(ctx context.Context, req *workerv1.GetRunRequest) (*workerv1.GetRunResponse, error) {
 	r, err := s.h.authorizedRun(callToken(ctx), req.GetRunId(), ActionRead)
 	if err != nil {
 		return nil, err
 	}
-	return s.h.summary(r), nil
+	return &workerv1.GetRunResponse{Run: s.h.summary(r)}, nil
 }
 
-func (s *runAdminService) CancelRun(ctx context.Context, req *workerv0.CancelRunRequest) (*workerv0.RunSummary, error) {
+func (s *runAdminService) CancelRun(ctx context.Context, req *workerv1.CancelRunRequest) (*workerv1.CancelRunResponse, error) {
 	r, err := s.h.authorizedRun(callToken(ctx), req.GetRunId(), ActionAbort)
 	if err != nil {
 		return nil, err
@@ -1312,7 +1432,7 @@ func (s *runAdminService) CancelRun(ctx context.Context, req *workerv0.CancelRun
 		s.h.cancelRun(r)
 	}
 	logging.Event(s.h.log, slog.LevelWarn, "serve.run_cancel", "run cancel requested", slog.String(logging.KeyRunID, r.id), slog.Bool("queued", queued))
-	return s.h.summary(r), nil
+	return &workerv1.CancelRunResponse{Run: s.h.summary(r)}, nil
 }
 
 // authorizedRun is the run named id when tok is the admin token or a

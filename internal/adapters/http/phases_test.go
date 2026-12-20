@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 )
 
@@ -30,7 +30,7 @@ var canonical = []string{phBlocked, phDNS, phConnect, phTLS, phSending, phWaitin
 
 // phaseSum checks the op's phases are the seven canonical ones and do not
 // add up to more than the op's own duration.
-func phaseSum(t *testing.T, out *adapterv0.Outcome) int64 {
+func phaseSum(t *testing.T, out *adapterv1.Outcome) int64 {
 	t.Helper()
 	ph := out.GetPhasesNano()
 	if len(ph) != len(canonical) {
@@ -44,7 +44,7 @@ func phaseSum(t *testing.T, out *adapterv0.Outcome) int64 {
 		}
 		sum += v
 	}
-	if total := out.GetCompletedMonoNano() - out.GetDispatchedMonoNano(); sum > total {
+	if total := out.GetCompleteTimeUnixNano() - out.GetDispatchTimeUnixNano(); sum > total {
 		t.Fatalf("phases sum %d > op duration %d: %v", sum, total, ph)
 	}
 	return sum
@@ -67,7 +67,7 @@ func TestPhasesNewThenReusedConnection(t *testing.T) {
 	u := strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)
 
 	first := mustExec(t, a, "", "get", map[string]any{"url": u})
-	if first.GetStatus() != adapterv0.Status_OK {
+	if first.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("status %s %s", first.GetStatus(), first.GetErrorMessage())
 	}
 	phaseSum(t, first)
@@ -106,7 +106,7 @@ func TestPhasesTLS(t *testing.T) {
 			a := New()
 			prep(t, a, map[string]string{"allow_hosts": "127.0.0.1", "tls.ca_file": pki.CAFile, "http2": h2})
 			out := mustExec(t, a, "", "get", map[string]any{"url": srv.URL})
-			if out.GetStatus() != adapterv0.Status_OK {
+			if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 				t.Fatalf("status %s %s", out.GetStatus(), out.GetErrorMessage())
 			}
 			phaseSum(t, out)
@@ -138,11 +138,11 @@ func TestPhasesAndBytesSummedOverRedirects(t *testing.T) {
 	a := New()
 	prep(t, a, map[string]string{"allow_hosts": "127.0.0.1"})
 
-	exec := func(path string) (*adapterv0.Outcome, int64, int64) {
+	exec := func(path string) (*adapterv1.Outcome, int64, int64) {
 		op := &opmeta.Op{}
 		raw, _ := json.Marshal(map[string]any{"url": srv.URL + path})
-		out, err := a.Execute(opmeta.With(t.Context(), op), "", &adapterv0.Operation{OpId: 1, Kind: "get", Payload: raw})
-		if err != nil || out.GetStatus() != adapterv0.Status_OK {
+		out, err := a.Execute(opmeta.With(t.Context(), op), "", &adapterv1.Operation{OpId: 1, Kind: "get", Payload: raw})
+		if err != nil || out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 			t.Fatalf("%s: %v %s", path, err, out.GetErrorMessage())
 		}
 		s, r := op.Bytes()
@@ -187,11 +187,11 @@ func TestPhasesOnFailure(t *testing.T) {
 	prep(t, a, map[string]string{"allow_hosts": "127.0.0.1"})
 	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
 	defer cancel()
-	out, err := a.Execute(ctx, "", &adapterv0.Operation{OpId: 1, Kind: "get", Payload: []byte(`{"url":"http://` + ln.Addr().String() + `/"}`)})
+	out, err := a.Execute(ctx, "", &adapterv1.Operation{OpId: 1, Kind: "get", Payload: []byte(`{"url":"http://` + ln.Addr().String() + `/"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_TIMEOUT {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT {
 		t.Fatalf("status %s %s", out.GetStatus(), out.GetErrorMessage())
 	}
 	phaseSum(t, out)
@@ -203,7 +203,7 @@ func TestPhasesOnFailure(t *testing.T) {
 	addr := ln.Addr().String()
 	_ = ln.Close()
 	out = mustExec(t, a, "", "get", map[string]any{"url": "http://" + addr + "/"})
-	if out.GetStatus() != adapterv0.Status_ERROR {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR {
 		t.Fatalf("refused: %s %s", out.GetStatus(), out.GetErrorMessage())
 	}
 	phaseSum(t, out)
@@ -225,7 +225,7 @@ func TestPhasesExpectContinue(t *testing.T) {
 	out := mustExec(t, a, "", "post", map[string]any{
 		"url": srv.URL, "body": strings.Repeat("b", 32), "headers": map[string]string{"Expect": "100-continue"},
 	})
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("status %s %s", out.GetStatus(), out.GetErrorMessage())
 	}
 	phaseSum(t, out)

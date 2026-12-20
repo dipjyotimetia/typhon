@@ -10,9 +10,10 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/slo"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 )
 
 // Gate is a validity limit on one counter signal.
@@ -23,7 +24,7 @@ type Gate struct {
 
 // Input is a finished run plus the gates and objective plan to judge.
 type Input struct {
-	Plan       *planv0.Plan
+	Plan       *planv1.Plan
 	Counters   map[string]uint64
 	Histograms map[string]*hdr.Histogram
 	Gates      map[string]Gate
@@ -38,8 +39,8 @@ type Input struct {
 // Report is the validity-then-objective verdict.
 // Exit codes: 0 pass, 1 objective fail, 2 invalid, 3 tool error.
 type Report struct {
-	Validity   []evidencev0.ValidityRecord
-	Objectives []evidencev0.ObjectiveRecord
+	Validity   []evidencev1.ValidityRecord
+	Objectives []evidencev1.ObjectiveRecord
 	ExitCode   int
 	Invalid    bool
 	// ObjectiveFail is true when an objective (a threshold, an enforced
@@ -96,7 +97,7 @@ func CIGates() map[string]Gate {
 // A failed validity gate forces exit code 2 even when an objective also fails.
 // An unknown objective statistic forces exit code 3 when validity passed.
 func Evaluate(in Input) Report {
-	validity := make([]evidencev0.ValidityRecord, 0)
+	validity := make([]evidencev1.ValidityRecord, 0)
 	signals := make([]string, 0, len(in.Gates))
 	for sig := range in.Gates {
 		signals = append(signals, sig)
@@ -112,7 +113,7 @@ func Evaluate(in Input) Report {
 		if !passed {
 			invalid = true
 		}
-		validity = append(validity, evidencev0.ValidityRecord{
+		validity = append(validity, evidencev1.ValidityRecord{
 			Signal:     sig,
 			Observed:   observed,
 			Limit:      g.Limit,
@@ -121,10 +122,10 @@ func Evaluate(in Input) Report {
 		})
 	}
 
-	objectives := make([]evidencev0.ObjectiveRecord, 0)
+	objectives := make([]evidencev1.ObjectiveRecord, 0)
 	objectiveFail := false
 	toolError := false
-	var thresholds []*planv0.Threshold
+	var thresholds []*planv1.Threshold
 	if in.Plan != nil {
 		thresholds = in.Plan.GetThresholds()
 	}
@@ -134,12 +135,12 @@ func Evaluate(in Input) Report {
 			toolError = true
 			continue
 		}
-		key, keyOK := metricKey(in.Plan, th.GetMetricId())
-		cmp := normalizeComparison(th.GetComparison())
-		stat := th.GetStatistic()
+		key, keyOK := metricKey(in.Plan, th.GetMetricIndex())
+		cmp := normalizeComparison(plantoken.ComparisonToken(th.GetComparison()))
+		stat := plantoken.ThresholdStatistic(th)
 		if !keyOK {
 			toolError = true
-			objectives = append(objectives, evidencev0.ObjectiveRecord{
+			objectives = append(objectives, evidencev1.ObjectiveRecord{
 				ThresholdId: uint32(i),
 				Statistic:   stat,
 				Limit:       th.GetLimit(),
@@ -150,7 +151,7 @@ func Evaluate(in Input) Report {
 		}
 		series := SeriesName(key, th.GetWindow())
 		counter := series
-		if m := in.Plan.Metrics[th.GetMetricId()]; m.GetMeasure() == "checks" {
+		if m := in.Plan.Metrics[th.GetMetricIndex()]; m.GetMeasure() == planv1.Measure_MEASURE_CHECKS {
 			series = CheckSeries(m.GetStep(), th.GetWindow())
 			counter = series
 			if stat == "count" {
@@ -170,7 +171,7 @@ func Evaluate(in Input) Report {
 		}
 		if !known || !KnownComparison(cmp) {
 			toolError = true
-			objectives = append(objectives, evidencev0.ObjectiveRecord{
+			objectives = append(objectives, evidencev1.ObjectiveRecord{
 				ThresholdId: uint32(i),
 				MetricKey:   series,
 				Statistic:   stat,
@@ -181,7 +182,7 @@ func Evaluate(in Input) Report {
 			continue
 		}
 		if empty && reportOnly {
-			objectives = append(objectives, evidencev0.ObjectiveRecord{
+			objectives = append(objectives, evidencev1.ObjectiveRecord{
 				ThresholdId: uint32(i),
 				MetricKey:   series,
 				Statistic:   stat,
@@ -194,7 +195,7 @@ func Evaluate(in Input) Report {
 		if empty {
 			// No samples: a latency objective cannot pass on nothing.
 			objectiveFail = true
-			objectives = append(objectives, evidencev0.ObjectiveRecord{
+			objectives = append(objectives, evidencev1.ObjectiveRecord{
 				ThresholdId: uint32(i),
 				MetricKey:   series,
 				Statistic:   stat,
@@ -215,7 +216,7 @@ func Evaluate(in Input) Report {
 		if !passed {
 			objectiveFail = true
 		}
-		objectives = append(objectives, evidencev0.ObjectiveRecord{
+		objectives = append(objectives, evidencev1.ObjectiveRecord{
 			ThresholdId: uint32(i),
 			MetricKey:   series,
 			Statistic:   stat,
@@ -572,7 +573,7 @@ func gateObserved(sig string, in Input) float64 {
 	}
 }
 
-func metricKey(plan *planv0.Plan, id uint32) (string, bool) {
+func metricKey(plan *planv1.Plan, id uint32) (string, bool) {
 	if plan == nil || int(id) >= len(plan.GetMetrics()) {
 		return "", false
 	}
@@ -580,18 +581,19 @@ func metricKey(plan *planv0.Plan, id uint32) (string, bool) {
 	if m == nil {
 		return "", false
 	}
-	if m.GetMeasure() == JourneyMeasure {
+	measure := plantoken.MeasureToken(m.GetMeasure())
+	if measure == JourneyMeasure {
 		// A scenario-scoped SLO: the scenario's journeys.
 		return slo.JourneyPrefix + m.GetScenario(), true
 	}
-	if m.GetMeasure() == "checks" {
+	if measure == "checks" {
 		// Soft checks: "checks" for all of them, "checks.<name>" for one.
 		if m.GetStep() == "" {
 			return "checks", true
 		}
 		return "checks." + m.GetStep(), true
 	}
-	return m.GetScenario() + "." + m.GetStep() + "." + m.GetMeasure(), true
+	return m.GetScenario() + "." + m.GetStep() + "." + measure, true
 }
 
 func normalizeComparison(s string) string {
@@ -658,7 +660,7 @@ type ObjectiveJSON struct {
 }
 
 // ValidityRecords converts records for JSON output; never nil.
-func ValidityRecords(in []evidencev0.ValidityRecord) []ValidityJSON {
+func ValidityRecords(in []evidencev1.ValidityRecord) []ValidityJSON {
 	out := make([]ValidityJSON, 0, len(in))
 	for i := range in {
 		v := &in[i]
@@ -668,7 +670,7 @@ func ValidityRecords(in []evidencev0.ValidityRecord) []ValidityJSON {
 }
 
 // ObjectiveRecords converts records for JSON output; never nil.
-func ObjectiveRecords(in []evidencev0.ObjectiveRecord) []ObjectiveJSON {
+func ObjectiveRecords(in []evidencev1.ObjectiveRecord) []ObjectiveJSON {
 	out := make([]ObjectiveJSON, 0, len(in))
 	for i := range in {
 		o := &in[i]

@@ -4,17 +4,18 @@ import (
 	"slices"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/interp"
 	"github.com/dipjyotimetia/typhon/internal/engine/record"
 	"github.com/dipjyotimetia/typhon/internal/engine/slo"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 )
 
 // metricRouter maps an operation to the metric series it feeds.
 //
 // The compiler binds each metric to the step it names through the step's
-// 1-based metric_id. An op feeds every metric that names the same scenario
+// metric_index, read here as a 1-based id (plantoken.StepMetricID). An op feeds every metric that names the same scenario
 // and step as its step's metric (one step can carry several measures).
 // Plans with metrics but no bound step (compiled before binding existed, or
 // built by hand) fall back to recording every op into every metric, which
@@ -118,26 +119,26 @@ func (m *metricSeries) count(tx record.Tx, keys countKeys, ok bool) {
 	}
 }
 
-func newMetricRouter(plan *planv0.Plan) metricRouter {
+func newMetricRouter(plan *planv1.Plan) metricRouter {
 	r := metricRouter{byStep: map[uint32][]*metricSeries{}}
 	metrics := plan.GetMetrics()
 	series := make([]*metricSeries, len(metrics))
 	for i, m := range metrics {
-		if m == nil || m.GetMeasure() == CheckMeasure || m.GetMeasure() == verdict.JourneyMeasure {
+		if m == nil || plantoken.MeasureToken(m.GetMeasure()) == CheckMeasure || plantoken.MeasureToken(m.GetMeasure()) == verdict.JourneyMeasure {
 			// Check metrics are fed by recordChecks, journey metrics by
 			// the journey counters, not by ops.
 			continue
 		}
-		series[i] = &metricSeries{key: metricKey(m), keys: countKeysFor(metricKey(m)), measure: m.GetMeasure()}
-		if m.GetMeasure() == "latency_nano" {
+		series[i] = &metricSeries{key: metricKey(m), keys: countKeysFor(metricKey(m)), measure: plantoken.MeasureToken(m.GetMeasure())}
+		if m.GetMeasure() == planv1.Measure_MEASURE_ARRIVAL_LATENCY {
 			series[i].okKey = record.OKPrefix + metricKey(m)
 		}
 		r.all = append(r.all, series[i])
 	}
 	for _, th := range plan.GetThresholds() {
-		id := th.GetMetricId()
+		id := th.GetMetricIndex()
 		if int(id) < len(series) && series[id] != nil {
-			if spec, ok := slo.Parse(th.GetStatistic()); ok && spec.SLI == slo.Latency && th.GetWindow() == "" {
+			if spec, ok := slo.Parse(plantoken.ThresholdStatistic(th)); ok && spec.SLI == slo.Latency && th.GetWindow() == "" {
 				series[id].keys.addSLO(series[id].key, int64(spec.Threshold))
 			}
 		}
@@ -149,7 +150,7 @@ func newMetricRouter(plan *planv0.Plan) metricRouter {
 			continue
 		}
 		if series[id] == nil {
-			if metrics[id].GetMeasure() != CheckMeasure {
+			if plantoken.MeasureToken(metrics[id].GetMeasure()) != CheckMeasure {
 				continue
 			}
 			if r.checkWindows == nil {
@@ -171,7 +172,7 @@ func newMetricRouter(plan *planv0.Plan) metricRouter {
 		if !dup {
 			ms.windows = append(ms.windows, windowSeries{series: name, keys: countKeysFor(name), win: w})
 		}
-		if spec, ok := slo.Parse(th.GetStatistic()); ok && spec.SLI == slo.Latency {
+		if spec, ok := slo.Parse(plantoken.ThresholdStatistic(th)); ok && spec.SLI == slo.Latency {
 			for i := range ms.windows {
 				if ms.windows[i].series == name {
 					ms.windows[i].keys.addSLO(name, int64(spec.Threshold))
@@ -181,7 +182,7 @@ func newMetricRouter(plan *planv0.Plan) metricRouter {
 	}
 	bound := false
 	for _, st := range plan.GetSteps() {
-		id := st.GetMetricId()
+		id := plantoken.StepMetricID(st)
 		if id == 0 || int(id) > len(metrics) || metrics[id-1] == nil {
 			continue
 		}
@@ -207,6 +208,6 @@ func (r metricRouter) forOp(metricID uint32) []*metricSeries {
 	return r.byStep[metricID]
 }
 
-func metricKey(m *planv0.MetricDef) string {
-	return m.GetScenario() + "." + m.GetStep() + "." + m.GetMeasure()
+func metricKey(m *planv1.MetricDef) string {
+	return m.GetScenario() + "." + m.GetStep() + "." + plantoken.MeasureToken(m.GetMeasure())
 }

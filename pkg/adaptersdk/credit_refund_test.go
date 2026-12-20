@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 )
 
 // recordingBlock blocks every op until its context ends and records which
@@ -17,7 +17,7 @@ type recordingBlock struct {
 	calls map[uint64]bool
 }
 
-func (h *recordingBlock) Execute(ctx context.Context, op *adapterv0.Operation) (*adapterv0.Outcome, error) {
+func (h *recordingBlock) Execute(ctx context.Context, op *adapterv1.Operation) (*adapterv1.Outcome, error) {
 	h.mu.Lock()
 	h.calls[op.GetOpId()] = true
 	h.mu.Unlock()
@@ -36,24 +36,24 @@ func TestCancelledQueuedOpDoesNotInflateCreditWindow(t *testing.T) {
 	conn := serveBuf(t, h)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	stream, err := adapterv0.NewAdapterClient(conn).Execute(ctx)
+	stream, err := adapterv1.NewAdapterServiceClient(conn).Execute(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	send := func(f *adapterv0.ExecuteFrame) {
+	send := func(f *adapterv1.ExecuteRequest) {
 		t.Helper()
 		if err := stream.Send(f); err != nil {
 			t.Fatal(err)
 		}
 	}
-	op := func(id uint64) *adapterv0.ExecuteFrame {
-		return &adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Op{Op: &adapterv0.Operation{OpId: id, Kind: "echo"}}}
+	op := func(id uint64) *adapterv1.ExecuteRequest {
+		return &adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Operation{Operation: &adapterv1.Operation{OpId: id, Kind: "echo"}}}
 	}
-	cancelOp := func(id uint64) *adapterv0.ExecuteFrame {
-		return &adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Cancel{Cancel: &adapterv0.Cancel{OpId: id}}}
+	cancelOp := func(id uint64) *adapterv1.ExecuteRequest {
+		return &adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Cancel{Cancel: &adapterv1.Cancel{Target: &adapterv1.Cancel_OpId{OpId: id}}}}
 	}
-	credit := func(n uint32) *adapterv0.ExecuteFrame {
-		return &adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Credit{Credit: &adapterv0.Credit{WindowOps: n}}}
+	credit := func(n uint32) *adapterv1.ExecuteRequest {
+		return &adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{OpCount: n}}}
 	}
 	waitOutcome := func(id uint64) {
 		t.Helper()

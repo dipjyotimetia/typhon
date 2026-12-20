@@ -1,0 +1,391 @@
+syntax = "proto3";
+
+// Package typhon.worker.v1 is the control plane between a distributed
+// run's controller and its load workers, and the admin API of a multi-run
+// controller.
+//
+// A controller and its workers run the same release. A field that is not
+// set reads as its zero value; every field documents what that means.
+//
+// Units: wall-clock instants are google.protobuf.Timestamp and configured
+// durations google.protobuf.Duration. Measured quantities stay integers:
+// *_nano is a duration in nanoseconds. *_digest and *_sha256 are a raw
+// SHA-256 (32 bytes) unless a field says otherwise.
+package typhon.worker.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+import "typhon/worker/v1/run_status.proto";
+
+// WorkerControlService connects load workers to the controller for a run.
+// The controller serves it over Connect, gRPC and gRPC-Web on one port.
+// Every call carries a bearer token: a worker or join token for
+// RegisterWorker, OpenSession, UploadEvidence and ImportEvidence, and a
+// token with read access for WatchRun.
+service WorkerControlService {
+  // RegisterWorker binds a worker to the run and grants it a lease. The
+  // worker calls it once at start and again after any lost session; a
+  // worker that registers again with the same instance id keeps its slot
+  // while its lease is live. The controller refuses a worker whose plan
+  // digest, engine version or data digest differs from the fleet's.
+  rpc RegisterWorker(RegisterWorkerRequest) returns (RegisterWorkerResponse);
+  // OpenSession is the worker's live control stream. The worker sends
+  // heartbeats; the controller answers each with a HeartbeatAck that renews
+  // the lease and repeats the run state, and pushes scenario commands and
+  // stop frames as they happen.
+  rpc OpenSession(stream OpenSessionRequest) returns (stream OpenSessionResponse);
+  // UploadEvidence stores a worker's evidence bundle once its scenarios
+  // have finished, in chunks, each with its own SHA-256, and the whole
+  // bundle's SHA-256 on the last chunk, so a bundle is not one large
+  // message. The upload must carry the worker's current fencing token, so
+  // a worker whose lease expired or was replaced cannot overwrite the
+  // replacement's results. The controller checks every chunk and the
+  // whole before it stores the bundle.
+  rpc UploadEvidence(stream UploadEvidenceRequest) returns (UploadEvidenceResponse);
+  // ImportEvidence stores a worker's evidence bundle that the worker wrote
+  // into the controller's shared upload directory
+  // (RunBinding.shared_upload_dir), with the same fencing rules as
+  // UploadEvidence.
+  rpc ImportEvidence(ImportEvidenceRequest) returns (ImportEvidenceResponse);
+  // WatchRun streams the run's status to an operator: once straight away,
+  // then at most every interval while it changes, until the run ends.
+  rpc WatchRun(WatchRunRequest) returns (stream WatchRunResponse);
+}
+
+// RegisterWorkerRequest asks to join the run.
+message RegisterWorkerRequest {
+  // The run to join. Must match the controller's run.
+  string run_id = 1;
+  // A stable name for this worker process, such as the pod name. It becomes
+  // the worker id. Empty uses the token's subject. With a join token it is
+  // required, and a live worker of the same id cannot be taken over.
+  string worker_instance_id = 2;
+  // Header.content_digest of the plan the worker compiled. Must match the
+  // controller's.
+  bytes plan_content_digest = 3;
+  // The worker's build version. Every worker must report the same one as
+  // the first worker to register. Empty is not checked.
+  string engine_version = 4;
+  // What the worker host offers. Recorded only: the controller does not
+  // schedule by it.
+  WorkerResources resources = 5;
+  // data_digest is a SHA-256 over the plan's data files as this worker
+  // loaded them. Workers whose files differ would merge different inputs,
+  // so the controller refuses one that does not match the fleet. Empty is
+  // not checked.
+  bytes data_digest = 6;
+}
+
+// RegisterWorkerResponse grants the worker its id, lease and work.
+message RegisterWorkerResponse {
+  // The id to use on OpenSession, UploadEvidence and ImportEvidence.
+  string worker_id = 1;
+  // Identifies this lease. Uploads must echo it; it changes on every new
+  // grant, so a replaced worker's token goes stale.
+  uint64 fencing_token = 2;
+  // When the lease runs out unless a heartbeat renews it.
+  google.protobuf.Timestamp lease_expire_time = 3;
+  // What this worker runs.
+  RunBinding binding = 4;
+  // session_token is set when the caller registered with a join token: a
+  // worker token for worker_id that the worker uses for OpenSession and
+  // its upload. It is empty for callers that already hold one.
+  string session_token = 5;
+  // Strict execution: prepare the engine before waiting for StartScenario.
+  bool prepare_before_start = 6;
+  // The same arrival cap StartScenario must carry, available before setup.
+  uint64 preparation_max_arrivals = 7;
+  // The controller's full scheduled window, used for pre-start budget
+  // checks.
+  google.protobuf.Duration preparation_duration = 8;
+  // Once the run has started, keep generating load until the hard end
+  // even when the controller cannot be reached or the lease cannot be
+  // renewed, keep reopening the session, and keep retrying the evidence
+  // upload until the hard end plus the graceful stop plus
+  // autonomous_upload_window. The controller grants it only when it can
+  // resume the run after a restart and never hands a started slot to
+  // another worker (a strict execution with resume), so a slot is never
+  // run twice. False (the default): a worker stops its load when its lease
+  // runs out.
+  bool autonomous_until_hard_end = 9;
+  // With autonomous_until_hard_end: how long after the hard end and the
+  // graceful stop the worker keeps trying to reach the controller to
+  // upload. Unset uses ten minutes.
+  google.protobuf.Duration autonomous_upload_window = 10;
+  // Strict quorum (ADR-031): do not prepare for the binding above. Wait
+  // for a PrepareScenario (command frame or heartbeat ack), which carries
+  // the sealed binding and fencing token, and prepare once, for it. Only
+  // set with prepare_before_start. False (the default): prepare for the
+  // register binding.
+  bool prepare_on_seal = 11;
+}
+
+// OpenSessionRequest is one worker-to-controller message on OpenSession.
+message OpenSessionRequest {
+  // The frame's content.
+  oneof frame {
+    // Liveness, lease renewal and progress.
+    WorkerHeartbeat heartbeat = 1;
+  }
+}
+
+// OpenSessionResponse is one controller-to-worker message on OpenSession.
+message OpenSessionResponse {
+  // The frame's content.
+  oneof frame {
+    // The answer to each heartbeat.
+    HeartbeatAck heartbeat_ack = 1;
+    // Start, pause, resume, abort or prepare.
+    ScenarioCommand scenario_command = 2;
+    // The run is over; stop and upload.
+    StopWorker stop = 3;
+  }
+}
+
+// UploadEvidenceRequest is one chunk of an UploadEvidence stream.
+message UploadEvidenceRequest {
+  // The run the bundle belongs to. Read from the first chunk.
+  string run_id = 1;
+  // RegisterWorkerResponse.worker_id. Read from the first chunk.
+  string worker_id = 2;
+  // The worker's current fencing token. Read from the first chunk.
+  uint64 fencing_token = 3;
+  // The bundle's size in bytes, at most RunBinding.max_upload_bytes.
+  // Read from the first chunk.
+  uint64 total_size = 4;
+  // Where data starts in the bundle. Chunks come in order, without gaps.
+  uint64 offset = 5;
+  // Part of the bundle (a zip archive of the bundle directory): at most
+  // 4 MiB, and non-empty except on a last chunk that only carries
+  // bundle_sha256.
+  bytes data = 6;
+  // SHA-256 of data.
+  bytes data_sha256 = 7;
+  // SHA-256 of the whole bundle. Set on the last chunk only, which ends
+  // the bundle: offset plus the size of data must then be total_size.
+  bytes bundle_sha256 = 8;
+}
+
+// UploadEvidenceResponse says whether the bundle was stored.
+message UploadEvidenceResponse {
+  // The controller's answer.
+  EvidenceReceipt receipt = 1;
+}
+
+// ImportEvidenceRequest names a bundle in the controller's shared upload
+// directory.
+message ImportEvidenceRequest {
+  // The run the bundle belongs to.
+  string run_id = 1;
+  // RegisterWorkerResponse.worker_id.
+  string worker_id = 2;
+  // fencing_token must match the worker's active lease. A stale token is
+  // rejected.
+  uint64 fencing_token = 3;
+  // A file:// URI of the bundle (a zip archive) inside the controller's
+  // shared upload directory (RunBinding.shared_upload_dir), at most
+  // RunBinding.max_upload_bytes. The controller refuses any other scheme,
+  // a path outside that directory (symbolic links included), a file that
+  // is not regular, and a file whose SHA-256 differs from bundle_sha256.
+  // Controllers without a shared upload directory refuse every import.
+  string bundle_uri = 4;
+  // SHA-256 of the bundle at bundle_uri. Required. The fencing checks come
+  // first: a request with a stale token is answered with a refused receipt
+  // whatever its URI and digest are.
+  bytes bundle_sha256 = 5;
+}
+
+// ImportEvidenceResponse says whether the bundle was stored.
+message ImportEvidenceResponse {
+  // The controller's answer.
+  EvidenceReceipt receipt = 1;
+}
+
+// WatchRunRequest opens a WatchRun stream.
+message WatchRunRequest {
+  // The run to watch. Empty watches the run the controller (or, on a
+  // multi-run controller, the caller's run-scoped token) names. A run id
+  // that differs from that run is refused (NotFound), so a token for one
+  // run never reads another.
+  string run_id = 1;
+  // Minimum gap between updates. Unset, zero or negative uses one second;
+  // values under 50ms are raised to 50ms.
+  google.protobuf.Duration interval = 2;
+}
+
+// WatchRunResponse is one status update on a WatchRun stream.
+message WatchRunResponse {
+  // The run's status.
+  RunStatus status = 1;
+}
+
+// WorkerResources describes the worker's host.
+message WorkerResources {
+  // CPU cores available to the worker.
+  uint32 cpu_core_count = 1;
+  // Memory available to the worker, in bytes.
+  uint64 memory_bytes = 2;
+  // The most closed-loop users the worker will run. Zero means no limit.
+  uint32 max_virtual_users = 3;
+}
+
+// WorkerHeartbeat proves the worker is alive and renews its lease.
+message WorkerHeartbeat {
+  // The worker's wall clock at send; the ack echoes it for clock-offset
+  // estimation.
+  google.protobuf.Timestamp send_time = 1;
+  // Operations in flight now.
+  uint32 in_flight_op_count = 2;
+  // Process CPU use as a fraction of one core.
+  double cpu_utilization = 3;
+  // Process memory in use, in bytes. Zero when not measured.
+  uint64 memory_bytes = 4;
+  // The worker's estimate of the controller's wall clock minus its own in
+  // nanoseconds, from the heartbeat round trip with the shortest delay so
+  // far. Zero until the first acknowledgement arrives.
+  int64 clock_offset_nano = 5;
+  // The round trip of the sample clock_offset_nano came from, in
+  // nanoseconds. The true offset lies within half of it.
+  int64 clock_rtt_nano = 6;
+  // True once clock_offset_nano holds a measurement.
+  bool clock_measured = 7;
+  // Live load while the worker runs; absent before its run starts.
+  ProgressUpdate progress = 8;
+  // Zero while unprepared. After setup, the fence of this exact grant.
+  // Registration binds the grant to the run, plan, data and slot.
+  uint64 prepared_fencing_token = 9;
+}
+
+// HeartbeatAck answers one heartbeat.
+message HeartbeatAck {
+  // Echo of WorkerHeartbeat.send_time: the worker's wall clock at send.
+  google.protobuf.Timestamp worker_send_time = 1;
+  // The renewed lease's expiry.
+  google.protobuf.Timestamp lease_expire_time = 2;
+  // The controller's wall clock when the heartbeat arrived, for clock
+  // offset estimation.
+  google.protobuf.Timestamp controller_receive_time = 3;
+  // The run state the worker should be in, repeated on every ack so a
+  // command frame lost with a broken stream is still carried out within
+  // one heartbeat. state_version orders it against ScenarioCommand frames:
+  // the worker ignores state older than what it already applied. Zero
+  // means the controller sends no state.
+  uint64 state_version = 4;
+  // Set once the run has started: the same StartScenario the worker's
+  // command frame carried.
+  StartScenario start = 5;
+  // The run is paused: send no new arrivals until it resumes.
+  bool paused = 6;
+  // The run was aborted or failed: stop now.
+  bool stop = 7;
+  // Set while a strict quorum's fleet is sealed and not yet started, for a
+  // worker of the sealed roster: the same PrepareScenario its command
+  // frame carried, repeated so a lost frame still takes effect (ADR-031).
+  // Unset otherwise.
+  PrepareScenario prepare = 8;
+}
+
+// ScenarioCommand changes the run state on the worker.
+message ScenarioCommand {
+  // The command.
+  oneof command {
+    // Start load at the shared start time.
+    StartScenario start = 1;
+    // Stop sending new arrivals; journeys in flight finish.
+    PauseScenario pause = 2;
+    // Send arrivals again. The hard end does not move.
+    ResumeScenario resume = 3;
+    // Stop load now. The worker still uploads what it recorded.
+    AbortScenario abort = 4;
+    // Prepare for the sealed binding of a strict quorum (ADR-031).
+    PrepareScenario prepare = 5;
+  }
+  // The controller's state version after this command; see
+  // HeartbeatAck.state_version.
+  uint64 state_version = 6;
+}
+
+// StartScenario starts the worker's scenarios: every scenario in its
+// RunBinding.scenario_indexes.
+message StartScenario {
+  // Wall-clock start shared by every worker, on the controller's clock.
+  // Workers shift it by their measured clock offset.
+  google.protobuf.Timestamp scheduled_start_time = 1;
+  // Absolute wall-clock barrier shared by every worker.
+  google.protobuf.Timestamp hard_end_time = 2;
+  // Per-scenario arrival budget for the whole fleet. The operator set it on
+  // the controller, so it lifts the worker's local safety cap. Zero keeps
+  // the worker's default cap.
+  uint64 max_arrivals = 3;
+  // The binding the worker runs, replacing the scenario filter and the
+  // open-loop, closed-loop and data shards of
+  // RegisterWorkerResponse.binding: a quorum start (controller
+  // --min-workers) re-shards the plan over the workers that registered, so
+  // shard_count is the started fleet's size and the shard indexes this
+  // worker's index in it. Its run id, plan digest, heartbeat interval and
+  // upload limit are those of the register binding. Unset: the register
+  // binding stands.
+  RunBinding binding = 4;
+}
+
+// PrepareScenario tells a worker that registered with
+// RegisterWorkerResponse.prepare_on_seal what to prepare for, once the
+// controller has sealed the fleet of a strict quorum (ADR-031): the
+// started slot count is fixed, and every worker of the sealed roster
+// prepares once, for its sealed binding, and acknowledges the sealed
+// fencing token.
+message PrepareScenario {
+  // The worker's share of the sealed fleet: scenario filter, open-loop
+  // shard, closed-loop user share and data-row shard. Fields other than
+  // those (heartbeat, upload limits) are left as the register binding set
+  // them.
+  RunBinding binding = 1;
+  // The worker's fencing token from the seal on. It is greater than the
+  // token granted at RegisterWorker; the worker acknowledges it as
+  // WorkerHeartbeat.prepared_fencing_token and uploads with it.
+  uint64 fencing_token = 2;
+  // How long, from this command on, the worker may wait for a Start whose
+  // barrier it passes before it gives up and releases its prepared
+  // adapters: the controller's --prepare-timeout plus the start lead and a
+  // margin. The worker uses the larger of this and its own default (five
+  // minutes). Unset keeps the default.
+  google.protobuf.Duration preparation_timeout = 3;
+}
+
+// PauseScenario pauses arrivals. Arrivals due while paused are skipped and
+// counted as paused, not missed.
+message PauseScenario {
+  // Why, for logs.
+  string reason = 1;
+}
+
+// ResumeScenario resumes arrivals after a pause.
+message ResumeScenario {}
+
+// AbortScenario stops load before the hard end.
+message AbortScenario {
+  // Why, for logs: abort or interrupted.
+  string reason = 1;
+}
+
+// StopWorker ends the worker's part in the run. The worker stops load,
+// writes its bundle and uploads it.
+message StopWorker {
+  // Why, for logs.
+  string reason = 1;
+  // How long the worker may take to wind down before it must exit.
+  google.protobuf.Duration grace = 2;
+}
+
+// EvidenceReceipt is the controller's answer to an upload or import.
+// Refusal is in-band: a refused bundle is a final, fenced outcome, not an
+// RPC error. A malformed upload is an InvalidArgument error instead.
+message EvidenceReceipt {
+  // The bundle was stored and counts toward its slot.
+  bool accepted = 1;
+  // SHA-256 of the stored bundle bytes. Set when accepted.
+  bytes stored_bundle_sha256 = 2;
+  // Why the bundle was refused, such as expired, released or stale fencing
+  // token. Set when not accepted. An open set of reasons.
+  string rejection_reason = 3;
+}

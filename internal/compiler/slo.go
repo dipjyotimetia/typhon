@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/slo"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 )
@@ -61,7 +61,7 @@ func (b *builder) buildSLOs(doc *yNode) {
 	}
 }
 
-func (b *builder) lowerSLO(item *yNode, field string, seen map[string]bool) (*planv0.Threshold, bool) {
+func (b *builder) lowerSLO(item *yNode, field string, seen map[string]bool) (*planv1.Threshold, bool) {
 	var name, scen, step, sli, window string
 	if !b.takeString(item, "name", field, &name) ||
 		!b.takeString(item, "scenario", field, &scen) ||
@@ -128,7 +128,7 @@ func (b *builder) lowerSLO(item *yNode, field string, seen map[string]bool) (*pl
 	} else {
 		found := false
 		for i, m := range b.plan.Metrics {
-			if m.GetScenario() == scen && m.GetStep() == step && m.GetMeasure() == "latency_nano" {
+			if m.GetScenario() == scen && m.GetStep() == step && m.GetMeasure() == planv1.Measure_MEASURE_ARRIVAL_LATENCY {
 				id, found = uint32(i), true
 				break
 			}
@@ -138,12 +138,12 @@ func (b *builder) lowerSLO(item *yNode, field string, seen map[string]bool) (*pl
 			return nil, false
 		}
 	}
-	return &planv0.Threshold{
-		MetricId:   id,
-		Statistic:  spec.Statistic(),
-		Comparison: "gte",
-		Limit:      objective,
-		Window:     window,
+	return &planv1.Threshold{
+		MetricIndex: id,
+		Slo:         spec.Statistic(),
+		Comparison:  planv1.Comparison_COMPARISON_GTE,
+		Limit:       objective,
+		Window:      window,
 	}, true
 }
 
@@ -177,11 +177,11 @@ func (b *builder) scenarioDeclared(name string) bool {
 // journeyMetric returns the index of scen's journeys metric, adding it.
 func (b *builder) journeyMetric(scen string) uint32 {
 	for i, m := range b.plan.Metrics {
-		if m.GetScenario() == scen && m.GetMeasure() == verdict.JourneyMeasure {
+		if m.GetScenario() == scen && m.GetMeasure() == planv1.Measure_MEASURE_JOURNEYS {
 			return uint32(i)
 		}
 	}
-	b.plan.Metrics = append(b.plan.Metrics, &planv0.MetricDef{Scenario: scen, Measure: verdict.JourneyMeasure})
+	b.plan.Metrics = append(b.plan.Metrics, &planv1.MetricDef{Scenario: scen, Measure: planv1.Measure_MEASURE_JOURNEYS})
 	return uint32(len(b.plan.Metrics) - 1)
 }
 

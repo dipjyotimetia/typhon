@@ -4,7 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 )
 
 // Soft checks record pass or fail without failing the journey:
@@ -26,7 +27,8 @@ import (
 // checkKindPrefix mirrors interp.CheckKindPrefix.
 const checkKindPrefix = "check:"
 
-// checkMeasure mirrors run.CheckMeasure.
+// checkMeasure mirrors run.CheckMeasure: the token of
+// planv1.Measure_MEASURE_CHECKS, and the name a threshold uses for checks.
 const checkMeasure = "checks"
 
 func (b *builder) emitCheck(n *yNode, field, name string, slots uint32) {
@@ -86,9 +88,9 @@ func (b *builder) emitOpChecks(n *yNode, field string, slots uint32) {
 }
 
 func (b *builder) addCheckStep(expr, checkName string, n *yNode, field, stepName string, slots uint32) {
-	st := &planv0.Step{Opcode: planv0.Opcode_ASSERT, Kind: checkKindPrefix + checkName}
+	st := &planv1.Step{Opcode: planv1.Opcode_OPCODE_ASSERT, Kind: checkKindPrefix + checkName}
 	if id, ok := b.compileExpr(expr, slots, n, field); ok {
-		st.ExprId = id
+		plantoken.SetStepExprID(st, id)
 	}
 	if b.checkNames == nil {
 		b.checkNames = map[string]bool{}
@@ -119,18 +121,18 @@ func (b *builder) checkThresholdMetric(mn *yNode, field string) (uint32, bool) {
 		return 0, false
 	}
 	for i, m := range b.plan.Metrics {
-		if m.GetMeasure() == checkMeasure && m.GetStep() == name && m.GetScenario() == "" {
+		if m.GetMeasure() == planv1.Measure_MEASURE_CHECKS && m.GetStep() == name && m.GetScenario() == "" {
 			return uint32(i), true
 		}
 	}
-	b.plan.Metrics = append(b.plan.Metrics, &planv0.MetricDef{Step: name, Measure: checkMeasure})
+	b.plan.Metrics = append(b.plan.Metrics, &planv1.MetricDef{Step: name, Measure: planv1.Measure_MEASURE_CHECKS})
 	return uint32(len(b.plan.Metrics) - 1), true
 }
 
 // checkThresholdStatistic refuses statistics that mean nothing for the
 // metric: rate is only for checks, and checks have only rate and count.
 func (b *builder) checkThresholdStatistic(item *yNode, field string, metricID uint32, stat string) bool {
-	isCheck := int(metricID) < len(b.plan.Metrics) && b.plan.Metrics[metricID].GetMeasure() == checkMeasure
+	isCheck := int(metricID) < len(b.plan.Metrics) && b.plan.Metrics[metricID].GetMeasure() == planv1.Measure_MEASURE_CHECKS
 	switch {
 	case isCheck && stat != "rate" && stat != "count":
 		b.diagf(item.get("statistic"), "PF009", field+".statistic", "statistic %q does not apply to checks (want rate or count)", stat)

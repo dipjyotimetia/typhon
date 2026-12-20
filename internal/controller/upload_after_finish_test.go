@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 )
 
@@ -31,7 +31,7 @@ func TestUploadAfterFinishIsNotAccepted(t *testing.T) {
 	fence := map[string]uint64{}
 	for _, sub := range []string{"a", "b"} {
 		tok := IssueToken(testSecret, RoleWorker, sub)
-		resp, err := m.Register(incomingAuth(tok), &workerv0.RegisterRequest{
+		resp, err := m.RegisterWorker(incomingAuth(tok), &workerv1.RegisterWorkerRequest{
 			RunId: "demo", WorkerInstanceId: sub, PlanContentDigest: sum[:],
 		})
 		if err != nil {
@@ -39,12 +39,12 @@ func TestUploadAfterFinishIsNotAccepted(t *testing.T) {
 		}
 		fence[sub] = resp.GetFencingToken()
 	}
-	upload := func(sub string, n uint64) *workerv0.UploadEvidenceResponse {
+	upload := func(sub string, n uint64) *workerv1.EvidenceReceipt {
 		t.Helper()
 		tok := IssueToken(testSecret, RoleWorker, sub)
-		up, err := m.UploadEvidence(incomingAuth(tok), &workerv0.UploadEvidenceRequest{
+		up, err := uploadBundle(incomingAuth(tok), m, &testUpload{
 			RunId: "demo", WorkerId: sub, FencingToken: fence[sub],
-			Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: zipBundle(t, map[string]uint64{"ops.completed": n}, []byte("p"))},
+			Bundle: zipBundle(t, map[string]uint64{"ops.completed": n}, []byte("p")),
 		})
 		if err != nil {
 			t.Fatalf("upload %s: %v", sub, err)

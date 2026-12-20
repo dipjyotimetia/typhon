@@ -14,7 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 )
@@ -240,7 +240,7 @@ func digestScenario(src string) (string, bool) {
 	return digestHex(plan), false
 }
 
-func digestHex(plan *planv0.Plan) string {
+func digestHex(plan *planv1.Plan) string {
 	if plan != nil && plan.Header != nil && len(plan.Header.ContentDigest) > 0 {
 		return hex.EncodeToString(plan.Header.ContentDigest)
 	}
@@ -284,7 +284,7 @@ func writeScenario(src string) (string, func(), error) {
 }
 
 // compileSource writes src to a private temp file and compiles it.
-func compileSource(src string) (*planv0.Plan, []compiler.Diagnostic, error) {
+func compileSource(src string) (*planv1.Plan, []compiler.Diagnostic, error) {
 	path, cleanup, err := writeScenario(src)
 	if err != nil {
 		return nil, nil, err

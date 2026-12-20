@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 )
 
@@ -50,7 +50,7 @@ func TestTransportShardsBySession(t *testing.T) {
 		t.Fatalf("%d shards, want 4", n)
 	}
 	for i := range 40 {
-		if out := mustExec(t, a, fmt.Sprintf("s-%d", i), "get", map[string]any{"url": srv.URL}); out.GetStatus() != adapterv0.Status_OK {
+		if out := mustExec(t, a, fmt.Sprintf("s-%d", i), "get", map[string]any{"url": srv.URL}); out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 			t.Fatalf("status %s", out.GetStatus())
 		}
 	}
@@ -80,7 +80,7 @@ func TestDefaultShardsFollowConcurrency(t *testing.T) {
 	tr := a.transport()
 	tr.shards = append(tr.shards, tr.mk(""), tr.mk(""), tr.mk("")) // as if on a many-core box
 	for i := range 40 {
-		if out := mustExec(t, a, fmt.Sprintf("s-%d", i), "get", map[string]any{"url": srv.URL}); out.GetStatus() != adapterv0.Status_OK {
+		if out := mustExec(t, a, fmt.Sprintf("s-%d", i), "get", map[string]any{"url": srv.URL}); out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 			t.Fatalf("status %s", out.GetStatus())
 		}
 	}
@@ -115,8 +115,8 @@ func TestConnectionModePerUser(t *testing.T) {
 	for u := range 3 {
 		ctx := opmeta.WithConnGroup(context.Background(), fmt.Sprintf("u-%d", u))
 		for range 3 {
-			out, err := a.Execute(ctx, fmt.Sprintf("journey-%d", u), &adapterv0.Operation{OpId: 1, Kind: "get", Payload: []byte(`{"url":"` + srv.URL + `"}`)})
-			if err != nil || out.GetStatus() != adapterv0.Status_OK {
+			out, err := a.Execute(ctx, fmt.Sprintf("journey-%d", u), &adapterv1.Operation{OpId: 1, Kind: "get", Payload: []byte(`{"url":"` + srv.URL + `"}`)})
+			if err != nil || out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 				t.Fatalf("out %v err %v", out, err)
 			}
 		}

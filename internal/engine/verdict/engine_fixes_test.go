@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 )
 
@@ -80,9 +80,9 @@ func TestInterruptedJourneyGate(t *testing.T) {
 
 // errors on a step that ran nothing fails, like every other statistic.
 func TestErrorsThresholdOnZeroOpsFails(t *testing.T) {
-	plan := &planv0.Plan{
-		Metrics:    []*planv0.MetricDef{{Scenario: "s", Step: "get", Measure: "latency_nano"}},
-		Thresholds: []*planv0.Threshold{{MetricId: 0, Statistic: "errors", Comparison: "lte", Limit: 0}},
+	plan := &planv1.Plan{
+		Metrics:    []*planv1.MetricDef{{Scenario: "s", Step: "get", Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY}},
+		Thresholds: []*planv1.Threshold{{MetricIndex: 0, Statistic: planv1.Statistic_STATISTIC_ERRORS, Comparison: planv1.Comparison_COMPARISON_LTE, Limit: 0}},
 	}
 	rep := Evaluate(Input{Plan: plan, Counters: map[string]uint64{}})
 	if rep.ExitCode != 1 || rep.Objectives[0].Passed {

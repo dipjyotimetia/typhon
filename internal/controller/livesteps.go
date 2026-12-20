@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 )
 
 // Live per-step fleet percentiles (ADR-027, slice 6). Workers send, with
@@ -41,7 +41,7 @@ type liveSteps struct {
 	steps   map[uint32]*liveStep
 	tracked int
 	// partial holds, per one-second slot, the second in which some worker
-	// left steps out of its heartbeat (step_latency_omitted).
+	// left steps out of its heartbeat (omitted_step_count).
 	partial [liveSlots]int64
 }
 
@@ -53,7 +53,7 @@ type liveStep struct {
 }
 
 // bucketsTotal is the op count of b, zero when b is malformed.
-func bucketsTotal(b *workerv0.LatencyBuckets) uint64 {
+func bucketsTotal(b *workerv1.LatencyBuckets) uint64 {
 	if len(b.GetIndexDeltas()) != len(b.GetCounts()) {
 		return 0
 	}
@@ -65,14 +65,15 @@ func bucketsTotal(b *workerv0.LatencyBuckets) uint64 {
 }
 
 // add folds one heartbeat's per-step windows in at controller time now.
-// Metric ids outside the plan are ignored.
-func (l *liveSteps) add(steps []*workerv0.StepLatency, omitted uint32, metrics, maxTracked int, now time.Time) {
+// Metric indexes outside the plan are ignored. Steps are keyed by the
+// engine's 1-based metric id, metric_index + 1.
+func (l *liveSteps) add(steps []*workerv1.StepLatency, omitted uint32, metrics, maxTracked int, now time.Time) {
 	if omitted > 0 {
 		sec := now.Unix()
 		l.partial[int(sec%int64(liveSlots))] = sec
 	}
 	for _, st := range steps {
-		id := st.GetMetricId()
+		id := st.GetMetricIndex() + 1
 		if id == 0 || int(id) > metrics || st.GetLatency() == nil {
 			continue
 		}
@@ -129,7 +130,7 @@ func (l *liveSteps) partialAt(now time.Time) bool {
 
 // fleetStepsLocked is the live per-step view: the limit steps with the
 // most ops since the start, most first. The caller holds m.mu.
-func (m *Manager) fleetStepsLocked(now time.Time) []*workerv0.FleetStepLatency {
+func (m *Manager) fleetStepsLocked(now time.Time) []*workerv1.FleetStepLatency {
 	if m.liveStepsN <= 0 || len(m.liveSteps.steps) == 0 || m.plan == nil {
 		return nil
 	}
@@ -151,15 +152,15 @@ func (m *Manager) fleetStepsLocked(now time.Time) []*workerv0.FleetStepLatency {
 	}
 	partial := m.liveSteps.partialAt(now)
 	metrics := m.plan.GetMetrics()
-	out := make([]*workerv0.FleetStepLatency, 0, len(ids))
+	out := make([]*workerv1.FleetStepLatency, 0, len(ids))
 	for _, id := range ids {
 		s := m.liveSteps.steps[id]
 		def := metrics[id-1]
 		p50, p95, p99, n := s.lat.percentiles(now)
-		out = append(out, &workerv0.FleetStepLatency{
+		out = append(out, &workerv1.FleetStepLatency{
 			Scenario: def.GetScenario(), Step: def.GetStep(),
-			P50Nano: p50, P95Nano: p95, P99Nano: p99, Samples: n,
-			Partial: partial, TotalSamples: s.total,
+			P50Nano: p50, P95Nano: p95, P99Nano: p99, SampleCount: n,
+			Partial: partial, TotalSampleCount: s.total,
 		})
 	}
 	return out

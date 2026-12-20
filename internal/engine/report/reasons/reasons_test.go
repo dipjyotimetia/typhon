@@ -4,18 +4,18 @@ import (
 	"strings"
 	"testing"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 )
 
 func TestCompute(t *testing.T) {
-	lag := func() evidencev0.ValidityRecord {
-		return evidencev0.ValidityRecord{Signal: "p99_scheduler_lag", Observed: 3_244_031, Limit: 2_000_000, Comparison: "lte"}
+	lag := func() evidencev1.ValidityRecord {
+		return evidencev1.ValidityRecord{Signal: "p99_scheduler_lag", Observed: 3_244_031, Limit: 2_000_000, Comparison: "lte"}
 	}
-	okSignal := func() evidencev0.ValidityRecord {
-		return evidencev0.ValidityRecord{Signal: "missed_arrival_rate", Observed: 0, Limit: 0.001, Comparison: "lte", Passed: true}
+	okSignal := func() evidencev1.ValidityRecord {
+		return evidencev1.ValidityRecord{Signal: "missed_arrival_rate", Observed: 0, Limit: 0.001, Comparison: "lte", Passed: true}
 	}
-	p95 := func() evidencev0.ObjectiveRecord {
-		return evidencev0.ObjectiveRecord{MetricKey: "browse.home.latency_nano", Statistic: "p95", Observed: 78_700_000, Limit: 50_000_000, Comparison: "lte"}
+	p95 := func() evidencev1.ObjectiveRecord {
+		return evidencev1.ObjectiveRecord{MetricKey: "browse.home.latency_nano", Statistic: "p95", Observed: 78_700_000, Limit: 50_000_000, Comparison: "lte"}
 	}
 	journeys := map[string]uint64{
 		"journeys.browse.completed": 8157, "journeys.browse.failed": 415,
@@ -28,7 +28,7 @@ func TestCompute(t *testing.T) {
 		sev   []Severity
 		text  []string
 	}{
-		{name: "pass", in: Input{Validity: []evidencev0.ValidityRecord{okSignal()}}},
+		{name: "pass", in: Input{Validity: []evidencev1.ValidityRecord{okSignal()}}},
 		{
 			// The case that motivated this: every threshold passed, the
 			// run failed on journeys, and the report must say so.
@@ -37,12 +37,12 @@ func TestCompute(t *testing.T) {
 			text: []string{"415 journeys failed (4.84% of 8,572); most often op_failed at pay (demo.yaml:31) (300)."},
 		},
 		{
-			name: "objective then journeys", in: Input{ExitCode: 1, Objectives: []evidencev0.ObjectiveRecord{p95()}, Counters: journeys},
+			name: "objective then journeys", in: Input{ExitCode: 1, Objectives: []evidencev1.ObjectiveRecord{p95()}, Counters: journeys},
 			kinds: []string{KindObjective, KindJourneys}, sev: []Severity{Fail, Fail},
 			text: []string{"browse / home p95 was 78.7 ms, limit ≤ 50 ms."},
 		},
 		{
-			name: "invalid first", in: Input{ExitCode: 2, Validity: []evidencev0.ValidityRecord{okSignal(), lag()}, Objectives: []evidencev0.ObjectiveRecord{p95()}},
+			name: "invalid first", in: Input{ExitCode: 2, Validity: []evidencev1.ValidityRecord{okSignal(), lag()}, Objectives: []evidencev1.ObjectiveRecord{p95()}},
 			kinds: []string{KindValidity, KindObjective}, sev: []Severity{Invalid, Fail},
 			text: []string{"Scheduler lag p99 was 3.24 ms, limit ≤ 2 ms"},
 		},
@@ -89,7 +89,7 @@ func TestCompute(t *testing.T) {
 }
 
 func TestObservedAndLimitCarried(t *testing.T) {
-	rs := Compute(Input{ExitCode: 1, Objectives: []evidencev0.ObjectiveRecord{{MetricKey: "a.b.latency_nano", Statistic: "p99", Observed: 3, Limit: 2, Comparison: "lte"}}})
+	rs := Compute(Input{ExitCode: 1, Objectives: []evidencev1.ObjectiveRecord{{MetricKey: "a.b.latency_nano", Statistic: "p99", Observed: 3, Limit: 2, Comparison: "lte"}}})
 	if len(rs) != 1 || rs[0].Observed == nil || *rs[0].Observed != 3 || *rs[0].Limit != 2 || rs[0].Subject != "a.b.latency_nano" || rs[0].Statistic != "p99" {
 		t.Fatalf("%+v", rs)
 	}
@@ -114,8 +114,8 @@ func TestTopFailure(t *testing.T) {
 func TestReasonTextNamesTheCause(t *testing.T) {
 	key := "s.get.latency_nano"
 	rs := Compute(Input{ExitCode: 2,
-		Validity:   []evidencev0.ValidityRecord{{Signal: "p99_queue_wait", Observed: 3e9, Limit: 2e6, Comparison: "lte"}},
-		Objectives: []evidencev0.ObjectiveRecord{{MetricKey: key, Statistic: "p95", Observed: 400_000, Limit: 50e6, Comparison: "lt"}},
+		Validity:   []evidencev1.ValidityRecord{{Signal: "p99_queue_wait", Observed: 3e9, Limit: 2e6, Comparison: "lte"}},
+		Objectives: []evidencev1.ObjectiveRecord{{MetricKey: key, Statistic: "p95", Observed: 400_000, Limit: 50e6, Comparison: "lt"}},
 		Counters:   map[string]uint64{key + ".total": 10, key + ".errors": 10},
 	})
 	if len(rs) != 2 {

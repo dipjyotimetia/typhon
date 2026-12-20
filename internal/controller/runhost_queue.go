@@ -14,12 +14,13 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
-	"github.com/dipjyotimetia/typhon/contracts/worker/v0/workerv0connect"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
+	"github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1/workerv1connect"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 	"github.com/dipjyotimetia/typhon/internal/logging"
+	"github.com/dipjyotimetia/typhon/internal/pbtime"
 )
 
 // The queue and quotas of a multi-run controller (ADR-033).
@@ -86,14 +87,14 @@ func (h *Host) unlock() {
 func (h *Host) note(f func()) { h.notes = append(h.notes, f) }
 
 // mayQueue reports whether req's run may wait in the queue.
-func (h *Host) mayQueue(req *workerv0.CreateRunRequest) bool {
+func (h *Host) mayQueue(req *workerv1.CreateRunRequest) bool {
 	return h.opts.MaxQueued > 0 && !req.GetNoQueue()
 }
 
 // queueTimeout is the longest req's run may wait in the queue.
-func (h *Host) queueTimeout(req *workerv0.CreateRunRequest) time.Duration {
+func (h *Host) queueTimeout(req *workerv1.CreateRunRequest) time.Duration {
 	d := h.opts.QueueTimeout
-	if q := time.Duration(req.GetQueueTimeoutNano()); q > 0 && q < d {
+	if q := pbtime.AsDuration(req.GetQueueTimeout()); q > 0 && q < d {
 		d = q
 	}
 	return d
@@ -209,7 +210,7 @@ func (h *Host) precheck(team string, workers, mem, ev uint64, mayQueue bool) err
 
 // precheckPlan refuses what Manager.Open would refuse about plan alone,
 // so a queued run does not wait only to fail when it is opened.
-func precheckPlan(plan *planv0.Plan, workers int, limits Limits) error {
+func precheckPlan(plan *planv1.Plan, workers int, limits Limits) error {
 	if plan == nil {
 		return errors.New("controller: nil plan")
 	}
@@ -662,17 +663,17 @@ func (h *Host) view(r *hostedRun) (*Manager, http.Handler) {
 	return r.mgr, r.handler
 }
 
-// hostRunKey carries the run of a request to the WorkerControl answers of
+// hostRunKey carries the run of a request to the WorkerControlService answers of
 // a run without a Manager.
 type hostRunKey struct{}
 
 // serveWithoutManager answers a request for r, which has no Manager (it
-// is queued, being opened, or ended before it was opened). WorkerControl
-// calls get queuedWorkerControl's answers; anything else needs a token of
+// is queued, being opened, or ended before it was opened).
+// WorkerControlService calls get queuedWorkerControl's answers; anything else needs a token of
 // the run (else the same 401 as an unknown run) and is told the run is
 // queued (503) or ended (410).
 func (h *Host) serveWithoutManager(w http.ResponseWriter, req *http.Request, r *hostedRun, prefix string) {
-	if strings.HasPrefix(strings.TrimPrefix(req.URL.Path, prefix), "/typhon.worker.v0.WorkerControl/") {
+	if strings.HasPrefix(strings.TrimPrefix(req.URL.Path, prefix), "/"+workerv1connect.WorkerControlServiceName+"/") {
 		req.Body = http.MaxBytesReader(w, req.Body, smallRequestBytes)
 		req = req.WithContext(context.WithValue(req.Context(), hostRunKey{}, r))
 		h.queuedMux.ServeHTTP(w, req)
@@ -693,14 +694,14 @@ func (h *Host) serveWithoutManager(w http.ResponseWriter, req *http.Request, r *
 	http.Error(w, "run is queued", http.StatusServiceUnavailable)
 }
 
-// queuedWorkerControl answers the WorkerControl calls of a run that has
+// queuedWorkerControl answers the WorkerControlService calls of a run that has
 // no Manager. A token not signed with the run's secret gets the answer of
-// a token that names no run. With a good token, Register is Unavailable
+// a token that names no run. With a good token, RegisterWorker is Unavailable
 // ("run is queued", so a worker keeps retrying) while the run waits, and
 // FailedPrecondition ("run is aborted: ...", so a spare exits 0) once it
 // ended without being opened; every other call is FailedPrecondition.
 type queuedWorkerControl struct {
-	workerv0connect.UnimplementedWorkerControlHandler
+	workerv1connect.UnimplementedWorkerControlServiceHandler
 	h *Host
 }
 
@@ -731,7 +732,7 @@ func (q queuedWorkerControl) notOpen(r *hostedRun) error {
 	return connect.NewError(connect.CodeUnavailable, "run is queued: it waits for capacity on the controller; registration is retried")
 }
 
-func (q queuedWorkerControl) Register(ctx context.Context, req *workerv0.RegisterRequest) (*workerv0.RegisterResponse, error) {
+func (q queuedWorkerControl) RegisterWorker(ctx context.Context, req *workerv1.RegisterWorkerRequest) (*workerv1.RegisterWorkerResponse, error) {
 	r, id, err := q.check(ctx, ActionRegister)
 	if err != nil {
 		return nil, err
@@ -748,7 +749,7 @@ func (q queuedWorkerControl) Register(ctx context.Context, req *workerv0.Registe
 	return nil, q.notOpen(r)
 }
 
-func (q queuedWorkerControl) Session(ctx context.Context, _ workerv0connect.WorkerControlSessionServerStream) error {
+func (q queuedWorkerControl) OpenSession(ctx context.Context, _ workerv1connect.WorkerControlServiceOpenSessionServerStream) error {
 	r, _, err := q.check(ctx, ActionHeartbeat)
 	if err != nil {
 		return err
@@ -756,7 +757,7 @@ func (q queuedWorkerControl) Session(ctx context.Context, _ workerv0connect.Work
 	return q.notStarted(r)
 }
 
-func (q queuedWorkerControl) UploadEvidence(ctx context.Context, _ *workerv0.UploadEvidenceRequest) (*workerv0.UploadEvidenceResponse, error) {
+func (q queuedWorkerControl) UploadEvidence(ctx context.Context, _ workerv1connect.WorkerControlServiceUploadEvidenceServerStream) (*workerv1.UploadEvidenceResponse, error) {
 	r, _, err := q.check(ctx, ActionUpload)
 	if err != nil {
 		return nil, err
@@ -764,7 +765,7 @@ func (q queuedWorkerControl) UploadEvidence(ctx context.Context, _ *workerv0.Upl
 	return nil, q.notStarted(r)
 }
 
-func (q queuedWorkerControl) UploadEvidenceStream(ctx context.Context, _ workerv0connect.WorkerControlUploadEvidenceStreamServerStream) (*workerv0.UploadEvidenceResponse, error) {
+func (q queuedWorkerControl) ImportEvidence(ctx context.Context, _ *workerv1.ImportEvidenceRequest) (*workerv1.ImportEvidenceResponse, error) {
 	r, _, err := q.check(ctx, ActionUpload)
 	if err != nil {
 		return nil, err
@@ -772,7 +773,7 @@ func (q queuedWorkerControl) UploadEvidenceStream(ctx context.Context, _ workerv
 	return nil, q.notStarted(r)
 }
 
-func (q queuedWorkerControl) Watch(ctx context.Context, _ *workerv0.WatchRequest, _ workerv0connect.WorkerControlWatchServerStream) error {
+func (q queuedWorkerControl) WatchRun(ctx context.Context, _ *workerv1.WatchRunRequest, _ workerv1connect.WorkerControlServiceWatchRunServerStream) error {
 	r, _, err := q.check(ctx, ActionRead)
 	if err != nil {
 		return err
@@ -780,7 +781,7 @@ func (q queuedWorkerControl) Watch(ctx context.Context, _ *workerv0.WatchRequest
 	return q.notStarted(r)
 }
 
-// notStarted answers a call other than Register: a run without a Manager
+// notStarted answers a call other than RegisterWorker: a run without a Manager
 // has no worker, session or evidence yet.
 func (q queuedWorkerControl) notStarted(r *hostedRun) error {
 	q.h.mu.Lock()
@@ -792,10 +793,11 @@ func (q queuedWorkerControl) notStarted(r *hostedRun) error {
 	return connect.NewError(connect.CodeFailedPrecondition, "run is queued: it has no workers yet")
 }
 
-// newQueuedMux serves queuedWorkerControl.
+// newQueuedMux serves queuedWorkerControl, behind the same request
+// validation as a running run's worker API.
 func newQueuedMux(h *Host) *http.ServeMux {
-	srv := connect.NewServer()
-	workerv0connect.RegisterWorkerControlHandler(srv, queuedWorkerControl{h: h})
+	srv := connect.NewServer(validateRequests(nil))
+	workerv1connect.RegisterWorkerControlServiceHandler(srv, queuedWorkerControl{h: h})
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, srv)
 	return mux

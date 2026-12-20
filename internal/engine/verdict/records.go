@@ -1,8 +1,8 @@
 package verdict
 
 import (
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
 // ThresholdAbortSignal is the informational validity record of a run an
@@ -17,7 +17,7 @@ func AbortExcused(signal string) bool {
 }
 
 // HasThresholdAbort reports whether the records hold a threshold_abort.
-func HasThresholdAbort(val []evidencev0.ValidityRecord) bool {
+func HasThresholdAbort(val []evidencev1.ValidityRecord) bool {
 	for i := range val {
 		if val[i].GetSignal() == ThresholdAbortSignal {
 			return true
@@ -39,7 +39,7 @@ func HasThresholdAbort(val []evidencev0.ValidityRecord) bool {
 //   - the recorded exit code is authoritative and records can only make
 //     it worse; exit 1 with no objective failure is failed journeys
 //     (JourneyFail).
-func FromRecords(val []evidencev0.ValidityRecord, obj []evidencev0.ObjectiveRecord, recorded *int) Report {
+func FromRecords(val []evidencev1.ValidityRecord, obj []evidencev1.ObjectiveRecord, recorded *int) Report {
 	rep := Report{Validity: val, Objectives: obj}
 	abort := HasThresholdAbort(val)
 	for i := range val {
@@ -81,7 +81,7 @@ func FromRecords(val []evidencev0.ValidityRecord, obj []evidencev0.ObjectiveReco
 // Input.Histograms for plan and gates: a threshold's series (or its
 // windowed series) or a gate's (scheduler lag, queue wait). Callers that
 // hold sparse histograms build dense copies of only these.
-func HistogramSeries(plan *planv0.Plan, gates map[string]Gate) func(string) bool {
+func HistogramSeries(plan *planv1.Plan, gates map[string]Gate) func(string) bool {
 	need := map[string]bool{}
 	if _, ok := gates["p99_scheduler_lag"]; ok {
 		need["scheduler_lag_nano"] = true
@@ -93,7 +93,7 @@ func HistogramSeries(plan *planv0.Plan, gates map[string]Gate) func(string) bool
 		if th == nil {
 			continue
 		}
-		if key, ok := metricKey(plan, th.GetMetricId()); ok {
+		if key, ok := metricKey(plan, th.GetMetricIndex()); ok {
 			need[SeriesName(key, th.GetWindow())] = true
 		}
 	}

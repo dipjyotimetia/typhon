@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 )
 
@@ -93,7 +93,7 @@ func TestExecuteProbeNilPlan(t *testing.T) {
 }
 
 func TestAtRateOverridesEveryScenario(t *testing.T) {
-	plan := &planv0.Plan{Scenarios: []*planv0.Scenario{{WorkloadModel: "constant:5/s"}, {WorkloadModel: "poisson:2/s"}}}
+	plan := &planv1.Plan{Scenarios: []*planv1.Scenario{{WorkloadModel: "constant:5/s"}, {WorkloadModel: "poisson:2/s"}}}
 	got := atRate(plan, 37.5)
 	for i, sc := range got.GetScenarios() {
 		if sc.GetWorkloadModel() != "constant:37.5/s" {

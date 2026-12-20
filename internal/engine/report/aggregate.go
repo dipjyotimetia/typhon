@@ -9,9 +9,11 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/report/humanize"
 	"github.com/dipjyotimetia/typhon/internal/engine/report/reasons"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 )
 
 // Aggregates are typed numbers computed from Evidence; the HTML view and
@@ -62,7 +64,8 @@ func stepKeys(ev *Evidence) []stepSeries {
 			if m == nil {
 				continue
 			}
-			add(m.GetScenario()+"."+m.GetStep()+"."+m.GetMeasure(), m.GetScenario(), m.GetStep(), m.GetMeasure())
+			measure := plantoken.MeasureToken(m.GetMeasure())
+			add(m.GetScenario()+"."+m.GetStep()+"."+measure, m.GetScenario(), m.GetStep(), measure)
 		}
 	}
 	keys := make([]string, 0, len(ev.Histograms))
@@ -97,17 +100,18 @@ func stepKeys(ev *Evidence) []stepSeries {
 			have[[2]string{s.scenario, s.step}] = true
 		}
 		for _, m := range ev.Plan.GetMetrics() {
-			if m == nil || m.GetMeasure() != "latency_nano" || m.GetStep() == "" {
+			if m == nil || m.GetMeasure() != planv1.Measure_MEASURE_ARRIVAL_LATENCY || m.GetStep() == "" {
 				continue
 			}
+			measure := plantoken.MeasureToken(m.GetMeasure())
 			id := [2]string{m.GetScenario(), m.GetStep()}
-			key := m.GetScenario() + "." + m.GetStep() + "." + m.GetMeasure()
+			key := m.GetScenario() + "." + m.GetStep() + "." + measure
 			if have[id] || !isStepKey(key) {
 				continue
 			}
 			have[id] = true
 			seen[key] = true
-			out = append(out, stepSeries{key, m.GetScenario(), m.GetStep(), m.GetMeasure()})
+			out = append(out, stepSeries{key, m.GetScenario(), m.GetStep(), measure})
 		}
 	}
 	return out

@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
@@ -38,7 +38,7 @@ func resumableOpts(dir string, clk *fakeClock, n int, mod func(*Options)) Option
 }
 
 // openResumable opens a resumable legacy run (or resumes it).
-func openResumable(t *testing.T, plan *planv0.Plan, opts Options) (*fleet, error) {
+func openResumable(t *testing.T, plan *planv1.Plan, opts Options) (*fleet, error) {
 	t.Helper()
 	m := New(opts)
 	if err := m.Open(operator(), plan); err != nil {
@@ -53,7 +53,7 @@ func openResumable(t *testing.T, plan *planv0.Plan, opts Options) (*fleet, error
 
 // startResumable opens a resumable run of n workers w0..w(n-1), registers
 // them and starts it. It returns the fleet and each worker's fence.
-func startResumable(t *testing.T, plan *planv0.Plan, opts Options) (*fleet, map[string]uint64) {
+func startResumable(t *testing.T, plan *planv1.Plan, opts Options) (*fleet, map[string]uint64) {
 	t.Helper()
 	f, err := openResumable(t, plan, opts)
 	if err != nil {
@@ -89,13 +89,13 @@ func readFleetJSON(t *testing.T, m *Manager) map[string]any {
 	return doc
 }
 
-func validityOf(rep *verdict.Report, sig string) (*evidencev0.ValidityRecord, bool) {
+func validityOf(rep *verdict.Report, sig string) (*evidencev1.ValidityRecord, bool) {
 	for i := range rep.Validity {
 		if v := &rep.Validity[i]; v.Signal == sig {
 			return v, true
 		}
 	}
-	return &evidencev0.ValidityRecord{}, false
+	return &evidencev1.ValidityRecord{}, false
 }
 
 // A resumable legacy run whose controller is replaced mid-run: the new
@@ -241,7 +241,7 @@ func TestResumableRunRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		mod  func(*Options)
-		plan *planv0.Plan
+		plan *planv1.Plan
 		want string
 	}{
 		{"secret", func(o *Options) { o.Secret = strings.Repeat("x", 32) }, nil, "auth secret"},
@@ -447,8 +447,8 @@ func TestResumableRunQuorum(t *testing.T) {
 	}
 	tokens := map[string]uint64{}
 	for _, id := range []string{"w0", "w1"} {
-		r, err := f.m.Register(incomingAuth(IssueToken(testSecret, RoleWorker, id)), &workerv0.RegisterRequest{
-			RunId: "demo", WorkerInstanceId: id, PlanContentDigest: f.sum[:], AcceptsStartBinding: true,
+		r, err := f.m.RegisterWorker(incomingAuth(IssueToken(testSecret, RoleWorker, id)), &workerv1.RegisterWorkerRequest{
+			RunId: "demo", WorkerInstanceId: id, PlanContentDigest: f.sum[:],
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -562,7 +562,7 @@ func legacyBundleExec(t *testing.T, cut *atomic.Int32) ExecFunc {
 			cut.Add(1)
 		}
 		out := t.TempDir()
-		counters, _ := proto.Marshal(&evidencev0.Counters{Values: map[string]uint64{"ops.completed": 1, "scheduled": 1, "started": 1}})
+		counters, _ := proto.Marshal(&evidencev1.Counters{Values: map[string]uint64{"ops.completed": 1, "scheduled": 1, "started": 1}})
 		pb, _ := proto.Marshal(cfg.Plan)
 		for name, b := range map[string][]byte{"counters.pb": counters, "plan.pb": pb} {
 			if err := os.WriteFile(filepath.Join(out, name), b, 0o644); err != nil {

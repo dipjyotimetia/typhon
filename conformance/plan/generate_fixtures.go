@@ -9,9 +9,11 @@ import (
 	"os"
 	"path/filepath"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	"github.com/dipjyotimetia/typhon/contracts"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 )
 
 func main() {
@@ -54,13 +56,13 @@ type manifestEntry struct {
 
 type fixture struct {
 	slug string
-	plan *planv0.Plan
+	plan *planv1.Plan
 }
 
-func basePlan(name string, seed uint64) *planv0.Plan {
-	return &planv0.Plan{
-		Header: &planv0.Header{
-			ContractVersion: "0.1.0",
+func basePlan(name string, seed uint64) *planv1.Plan {
+	return &planv1.Plan{
+		Header: &planv1.Header{
+			ContractVersion: contracts.Version,
 			Name:            name,
 			Seed:            seed,
 		},
@@ -69,7 +71,7 @@ func basePlan(name string, seed uint64) *planv0.Plan {
 
 var fixtures = func() []fixture {
 	var out []fixture
-	add := func(slug string, p *planv0.Plan) {
+	add := func(slug string, p *planv1.Plan) {
 		out = append(out, fixture{slug: slug, plan: p})
 	}
 
@@ -77,36 +79,40 @@ var fixtures = func() []fixture {
 
 	for i := 0; i < 5; i++ {
 		p := basePlan(fmt.Sprintf("http_smoke_%d", i), uint64(i+10))
-		p.Capabilities = []*planv0.Capability{{
+		p.Capabilities = []*planv1.Capability{{
 			Adapter:            "http",
 			MinContractVersion: "0.1.0",
 			OperationKinds:     []string{"GET", "POST"},
 			ImageDigest:        "sha256:deadbeef",
 		}}
-		p.Scenarios = []*planv0.Scenario{{
-			EntryStep:         0,
-			WorkloadModel:     "constant:10/s",
-			OverloadPolicy:    []string{"Drop", "Queue", "Abort"}[i%3],
+		p.Scenarios = []*planv1.Scenario{{
+			EntryStepIndex: 0,
+			WorkloadModel:  "constant:10/s",
+			OverloadPolicy: []planv1.OverloadPolicy{
+				planv1.OverloadPolicy_OVERLOAD_POLICY_DROP,
+				planv1.OverloadPolicy_OVERLOAD_POLICY_QUEUE,
+				planv1.OverloadPolicy_OVERLOAD_POLICY_ABORT,
+			}[i%3],
 			VariableSlotCount: uint32(i + 1),
 			InFlightCeiling:   uint32(64 << i),
 			Phases:            []string{"warmup", "steady"},
 		}}
-		p.Steps = []*planv0.Step{
-			{Opcode: planv0.Opcode_OP, AdapterId: 0, Kind: "GET", TimeoutNano: int64(3e9)},
-			{Opcode: planv0.Opcode_END},
+		p.Steps = []*planv1.Step{
+			{Opcode: planv1.Opcode_OPCODE_OP, CapabilityIndex: 0, Kind: "GET", TimeoutNano: int64(3e9)},
+			{Opcode: planv1.Opcode_OPCODE_END},
 		}
 		add(fmt.Sprintf("http_%d", i), p)
 	}
 
 	for i := 0; i < 8; i++ {
 		p := basePlan(fmt.Sprintf("grpc_stream_%d", i), uint64(100+i))
-		p.Steps = []*planv0.Step{
-			{Opcode: planv0.Opcode_STREAM_OPEN, AdapterId: 1, Kind: "Subscribe"},
-			{Opcode: planv0.Opcode_STREAM_RECV, HandleSlot: uint32(i)},
-			{Opcode: planv0.Opcode_STREAM_CLOSE, HandleSlot: uint32(i)},
-			{Opcode: planv0.Opcode_END},
+		p.Steps = []*planv1.Step{
+			{Opcode: planv1.Opcode_OPCODE_STREAM_OPEN, CapabilityIndex: 1, Kind: "Subscribe"},
+			{Opcode: planv1.Opcode_OPCODE_STREAM_RECV, HandleSlot: uint32(i)},
+			{Opcode: planv1.Opcode_OPCODE_STREAM_CLOSE, HandleSlot: uint32(i)},
+			{Opcode: planv1.Opcode_OPCODE_END},
 		}
-		p.Expressions = []*planv0.Expression{{
+		p.Expressions = []*planv1.Expression{{
 			Cel:        fmt.Sprintf(`"key-" + string(shard) + "-" + string(%d)`, i),
 			ResultType: "string",
 		}}
@@ -115,42 +121,42 @@ var fixtures = func() []fixture {
 
 	for i := 0; i < 6; i++ {
 		p := basePlan(fmt.Sprintf("control_flow_%d", i), uint64(200+i))
-		p.Steps = []*planv0.Step{
-			{Opcode: planv0.Opcode_SET, HandleSlot: 1, ExprId: 0},
-			{Opcode: planv0.Opcode_JUMP_IF, ExprId: 0, TargetStep: 4},
-			{Opcode: planv0.Opcode_OP, Kind: "POST"},
-			{Opcode: planv0.Opcode_JUMP, TargetStep: 5},
-			{Opcode: planv0.Opcode_PAUSE, TimeoutNano: int64(i) * 1e6},
-			{Opcode: planv0.Opcode_LOOP, BodyStart: 1, BodyEnd: 4, LoopBound: uint32(i + 1)},
-			{Opcode: planv0.Opcode_FORK, BodyStart: 1, BodyEnd: 2},
-			{Opcode: planv0.Opcode_JOIN, JoinPolicy: 1},
-			{Opcode: planv0.Opcode_ASSERT, ExprId: 0},
-			{Opcode: planv0.Opcode_TXN_BEGIN, TxnMetricId: 1},
-			{Opcode: planv0.Opcode_TXN_END},
-			{Opcode: planv0.Opcode_END},
+		p.Steps = []*planv1.Step{
+			{Opcode: planv1.Opcode_OPCODE_SET, HandleSlot: 1},
+			{Opcode: planv1.Opcode_OPCODE_JUMP_IF, TargetStepIndex: 4},
+			{Opcode: planv1.Opcode_OPCODE_OP, Kind: "POST"},
+			{Opcode: planv1.Opcode_OPCODE_JUMP, TargetStepIndex: 5},
+			{Opcode: planv1.Opcode_OPCODE_PAUSE, TimeoutNano: int64(i) * 1e6},
+			{Opcode: planv1.Opcode_OPCODE_LOOP, BodyStartIndex: 1, BodyEndIndex: 4, LoopBound: uint32(i + 1)},
+			{Opcode: planv1.Opcode_OPCODE_FORK, BodyStartIndex: 1, BodyEndIndex: 2},
+			{Opcode: planv1.Opcode_OPCODE_JOIN, FailOnBranchFailure: true},
+			{Opcode: planv1.Opcode_OPCODE_ASSERT},
+			{Opcode: planv1.Opcode_OPCODE_TXN_BEGIN},
+			{Opcode: planv1.Opcode_OPCODE_TXN_END},
+			{Opcode: planv1.Opcode_OPCODE_END},
 		}
-		p.Expressions = []*planv0.Expression{{Cel: "arrival_index > 0", ResultType: "bool"}}
+		p.Expressions = []*planv1.Expression{{Cel: "arrival_index > 0", ResultType: "bool"}}
 		add(fmt.Sprintf("control_%d", i), p)
 	}
 
 	for i := 0; i < 6; i++ {
 		p := basePlan(fmt.Sprintf("rich_%d", i), uint64(300+i))
 		setHardEnd(p, i)
-		p.Templates = []*planv0.Template{{Segments: []*planv0.TemplateSegment{
-			{Part: &planv0.TemplateSegment_Literal{Literal: []byte("hello")}},
-			{Part: &planv0.TemplateSegment_Slot{Slot: uint32(i)}},
+		p.Templates = []*planv1.Template{{Segments: []*planv1.TemplateSegment{
+			{Part: &planv1.TemplateSegment_Literal{Literal: []byte("hello")}},
+			{Part: &planv1.TemplateSegment_Slot{Slot: uint32(i)}},
 		}}}
-		p.Captures = []*planv0.Capture{{RuleType: "jsonpath", Rule: "$.id", TargetSlot: 1}}
-		p.Metrics = []*planv0.MetricDef{{Scenario: "s1", Step: "op", Measure: "arrival_latency"}}
-		p.DataSources = []*planv0.DataSource{{Location: "file:///data.csv", Format: "csv", SelectionMode: "round_robin"}}
-		p.Thresholds = []*planv0.Threshold{{
-			MetricId:   1,
-			Statistic:  "p99",
-			Comparison: "lte",
-			Limit:      float64(100 + i),
-			Window:     "steady",
+		p.Captures = []*planv1.Capture{{Source: planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER, Rule: "/id", TargetSlot: 1}}
+		p.Metrics = []*planv1.MetricDef{{Scenario: "s1", Step: "op", Measure: planv1.Measure_MEASURE_ARRIVAL_LATENCY}}
+		p.DataSources = []*planv1.DataSource{{Location: "file:///data.csv", Format: planv1.DataFormat_DATA_FORMAT_CSV, SelectionMode: planv1.SelectionMode_SELECTION_MODE_CYCLE}}
+		p.Thresholds = []*planv1.Threshold{{
+			MetricIndex: 1,
+			Statistic:   planv1.Statistic_STATISTIC_P99,
+			Comparison:  planv1.Comparison_COMPARISON_LTE,
+			Limit:       float64(100 + i),
+			Window:      "steady",
 		}}
-		p.SourceMap = []*planv0.SourceMapEntry{{StepId: 0, File: "journey.yaml", Line: uint32(10 + i), Column: 2}}
+		p.SourceMap = []*planv1.SourceMapEntry{{StepIndex: 0, File: "journey.yaml", Line: uint32(10 + i), Column: 2}}
 		add(fmt.Sprintf("rich_%d", i), p)
 	}
 
@@ -158,12 +164,12 @@ var fixtures = func() []fixture {
 	for len(out) < 30 {
 		n := len(out)
 		p := basePlan(fmt.Sprintf("pad_%d", n), uint64(900+n))
-		p.Steps = []*planv0.Step{
-			{Opcode: planv0.Opcode_AWAIT_REG, KeyExprId: uint32(n)},
-			{Opcode: planv0.Opcode_BIND, HandleSlot: uint32(n % 5)},
-			{Opcode: planv0.Opcode_AWAIT, SubscriptionId: uint32(n)},
-			{Opcode: planv0.Opcode_STREAM_SEND, HandleSlot: 1},
-			{Opcode: planv0.Opcode_END},
+		p.Steps = []*planv1.Step{
+			{Opcode: planv1.Opcode_OPCODE_AWAIT_REG, KeyExpressionIndex: proto.Uint32(uint32(n) - 1)},
+			{Opcode: planv1.Opcode_OPCODE_BIND, HandleSlot: uint32(n % 5)},
+			{Opcode: planv1.Opcode_OPCODE_AWAIT},
+			{Opcode: planv1.Opcode_OPCODE_STREAM_SEND, HandleSlot: 1},
+			{Opcode: planv1.Opcode_OPCODE_END},
 		}
 		add(fmt.Sprintf("pad_%d", n), p)
 	}
@@ -171,9 +177,9 @@ var fixtures = func() []fixture {
 	return out
 }()
 
-func setHardEnd(p *planv0.Plan, i int) {
+func setHardEnd(p *planv1.Plan, i int) {
 	if p.Header == nil {
-		p.Header = &planv0.Header{}
+		p.Header = &planv1.Header{}
 	}
 	p.Header.HardEndUnixNano = int64(1_700_000_000_000_000_000 + int64(i)*int64(1e9))
 }

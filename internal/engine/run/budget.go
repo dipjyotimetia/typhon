@@ -5,8 +5,9 @@ import (
 	"io"
 	"time"
 
-	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 )
 
 // withDefaults fills the Config fields Execute derives when they are unset.
@@ -34,13 +35,13 @@ func withDefaults(cfg Config) Config {
 // the time left), else defaultHardEnd.
 func planHardEnd(cfg Config, now time.Time) time.Duration {
 	hard := cfg.HardEnd
-	if raw := cfg.Plan.GetHeader().GetHardEndUnixNano(); hard <= 0 && raw > 0 {
+	if offset, abs := plantoken.HardEnd(cfg.Plan); hard <= 0 {
 		// The plan's hard end is either a duration or an absolute Unix
 		// deadline; an absolute one sizes the budget by the time left.
-		if raw >= unixDeadlineFloor {
-			hard = time.Unix(0, raw).Sub(now)
-		} else {
-			hard = time.Duration(raw)
+		if abs > 0 {
+			hard = time.Unix(0, abs).Sub(now)
+		} else if offset > 0 {
+			hard = offset
 		}
 	}
 	if hard <= 0 {
@@ -112,7 +113,7 @@ type profileCut struct {
 // profileCuts lists the selected scenarios whose shape lasts longer than
 // window: a user ramp, or a stages: profile that still designs arrivals
 // after window.
-func profileCuts(plan *planv0.Plan, window time.Duration, only []uint32) ([]profileCut, error) {
+func profileCuts(plan *planv1.Plan, window time.Duration, only []uint32) ([]profileCut, error) {
 	var cuts []profileCut
 	names := scenarioNames(plan)
 	for i, sc := range plan.GetScenarios() {
@@ -142,7 +143,7 @@ func profileCuts(plan *planv0.Plan, window time.Duration, only []uint32) ([]prof
 
 // beyondEnd is how many designed arrivals of the selected stages:
 // scenarios that shard id of count owns fall after window.
-func beyondEnd(plan *planv0.Plan, window time.Duration, only []uint32, id, count uint32) (uint64, error) {
+func beyondEnd(plan *planv1.Plan, window time.Duration, only []uint32, id, count uint32) (uint64, error) {
 	var total uint64
 	for i, sc := range plan.GetScenarios() {
 		if sc == nil || !scenarioSelected(only, uint32(i)) {
@@ -171,7 +172,7 @@ func hardEndSource(cfg Config) string {
 	switch {
 	case cfg.HardEnd > 0:
 		return "--duration"
-	case cfg.Plan.GetHeader().GetHardEndUnixNano() > 0:
+	case planHasHardEnd(cfg.Plan):
 		return "the plan's hardEnd"
 	default:
 		return fmt.Sprintf("no hardEnd is set, so the %s default applies", defaultHardEnd)
@@ -181,12 +182,12 @@ func hardEndSource(cfg Config) string {
 // PlanRunLength is how long a run of plan lasts from now with no override:
 // the plan's hard end (an absolute one counted as the time left), else the
 // default.
-func PlanRunLength(plan *planv0.Plan, now time.Time) time.Duration {
+func PlanRunLength(plan *planv1.Plan, now time.Time) time.Duration {
 	return planHardEnd(Config{Plan: plan}, now)
 }
 
 // PlanRunLengthSource says where PlanRunLength came from, for a warning.
-func PlanRunLengthSource(plan *planv0.Plan) string {
+func PlanRunLengthSource(plan *planv1.Plan) string {
 	return hardEndSource(Config{Plan: plan})
 }
 
@@ -194,7 +195,7 @@ func PlanRunLengthSource(plan *planv0.Plan) string {
 // or user ramp last longer than a run of length hard, where source says
 // where hard came from. A fleet's coordinator prints these once; its
 // workers do not.
-func ProfileWarnings(plan *planv0.Plan, hard time.Duration, only []uint32, source string) ([]string, error) {
+func ProfileWarnings(plan *planv1.Plan, hard time.Duration, only []uint32, source string) ([]string, error) {
 	cuts, err := profileCuts(plan, hard, only)
 	if err != nil {
 		return nil, err
@@ -254,7 +255,7 @@ func truncatedShare(cfg Config, window time.Duration, limit uint64) uint64 {
 		if sc == nil || !scenarioSelected(cfg.Scenarios, uint32(i)) {
 			continue
 		}
-		_, n, err := scheduler.ExpectedArrivals(&planv0.Plan{Scenarios: []*planv0.Scenario{sc}}, window, nil)
+		_, n, err := scheduler.ExpectedArrivals(&planv1.Plan{Scenarios: []*planv1.Scenario{sc}}, window, nil)
 		if err != nil || n <= limit {
 			continue
 		}
@@ -304,9 +305,9 @@ func runDeadline(cfg Config, hard time.Duration, wallStart time.Time) (time.Dura
 		if remain := time.Unix(0, hardEndUnix).Sub(wallStart); remain < hard {
 			hard = remain
 		}
-	} else if raw := cfg.Plan.GetHeader().GetHardEndUnixNano(); raw >= unixDeadlineFloor {
-		hardEndUnix = raw
-		hard = time.Unix(0, raw).Sub(wallStart)
+	} else if _, abs := plantoken.HardEnd(cfg.Plan); abs > 0 {
+		hardEndUnix = abs
+		hard = time.Unix(0, abs).Sub(wallStart)
 	} else {
 		hardEndUnix = wallStart.Add(hard).UnixNano()
 	}
@@ -331,8 +332,15 @@ func graceFor(cfg Config) time.Duration {
 
 // PlanHasAbsoluteHardEnd reports whether the plan uses a fixed wall-clock
 // deadline instead of a duration from the start.
-func PlanHasAbsoluteHardEnd(plan *planv0.Plan) bool {
-	return plan.GetHeader().GetHardEndUnixNano() >= unixDeadlineFloor
+func PlanHasAbsoluteHardEnd(plan *planv1.Plan) bool {
+	_, abs := plantoken.HardEnd(plan)
+	return abs > 0
+}
+
+// planHasHardEnd reports whether the plan sets a hard end of either kind.
+func planHasHardEnd(plan *planv1.Plan) bool {
+	offset, abs := plantoken.HardEnd(plan)
+	return offset > 0 || abs > 0
 }
 
 // PlanGracefulStop is the graceful stop a run of plan gets with no config
@@ -340,7 +348,7 @@ func PlanHasAbsoluteHardEnd(plan *planv0.Plan) bool {
 // DefaultGracefulStop. It is zero for a plan with an absolute hard end.
 // The controller allows this long after the fleet's hard end for journeys
 // in flight to finish.
-func PlanGracefulStop(plan *planv0.Plan) time.Duration {
+func PlanGracefulStop(plan *planv1.Plan) time.Duration {
 	if PlanHasAbsoluteHardEnd(plan) {
 		return 0
 	}

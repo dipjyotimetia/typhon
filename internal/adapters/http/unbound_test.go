@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 )
 
@@ -23,11 +23,11 @@ func TestUnboundOpSkipsCapture(t *testing.T) {
 	a := New()
 	prep(t, a, map[string]string{"allow_hosts": hostOf(t, srv.URL)})
 	raw, _ := json.Marshal(map[string]any{"url": srv.URL})
-	exec := func(unbound bool, rules []*adapterv0.CaptureRule) *adapterv0.Outcome {
+	exec := func(unbound bool, rules []*adapterv1.CaptureRule) *adapterv1.Outcome {
 		t.Helper()
 		ctx := opmeta.With(context.Background(), &opmeta.Op{Unbound: unbound})
-		out, err := a.Execute(ctx, "", &adapterv0.Operation{OpId: 1, Kind: "get", Payload: raw, Captures: rules})
-		if err != nil || out.GetStatus() != adapterv0.Status_OK {
+		out, err := a.Execute(ctx, "", &adapterv1.Operation{OpId: 1, Kind: "get", Payload: raw, Captures: rules})
+		if err != nil || out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 			t.Fatalf("execute: %v %v", out, err)
 		}
 		return out
@@ -42,7 +42,7 @@ func TestUnboundOpSkipsCapture(t *testing.T) {
 	if out.GetNativeCode() != 200 {
 		t.Fatalf("unbound op lost its status: %d", out.GetNativeCode())
 	}
-	rules := []*adapterv0.CaptureRule{{RuleType: "header", Rule: "X-Token"}}
+	rules := []*adapterv1.CaptureRule{{Source: adapterv1.CaptureSource_CAPTURE_SOURCE_HEADER, Rule: "X-Token"}}
 	if out := exec(true, rules); len(out.GetCapturesJson()) == 0 {
 		t.Fatal("op with capture rules not captured")
 	}
