@@ -277,7 +277,7 @@ printed at the start.`,
 			cores := usableCores()
 			workerProcs := workerGOMAXPROCS(cores, processes)
 			if processes > cores {
-				fmt.Fprintf(errOut, "warning: typhon local: %d worker processes on %d usable CPU core(s): they compete for the cores, which shows as scheduler lag and longer GC pauses and can make the run invalid; use --processes %d or fewer\n", processes, cores, cores)
+				fmt.Fprintf(errOut, "warning: typhon local: %d worker processes on %d usable CPU core(s): they compete for the cores, which shows as scheduler lag and longer GC pauses and can make the run invalid; use at most --processes %d\n", processes, cores, cores)
 			}
 			fmt.Fprintf(errOut, "typhon local: run %s, %d worker process(es)", runID, processes)
 			if spares > 0 {
