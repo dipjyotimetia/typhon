@@ -33,6 +33,8 @@ type Server struct {
 	temporal *temporalState
 	// conns counts the shop HTTP listener's connections (nil until Start).
 	conns *connTracker
+	// grpcConns counts gRPC connections when the grpc section is set.
+	grpcConns *grpcConns
 	// catalog draws product descriptions; nil keeps the fixed text.
 	catalog *catalog
 	// clock is the timeline pauses, bursts and warm-up run on; reset
@@ -85,14 +87,23 @@ func (s *Server) Reset() {
 	if s.conns != nil {
 		s.conns.reset()
 	}
+	if s.grpcConns != nil {
+		s.grpcConns.reset()
+	}
 }
 
 // Snapshot is the server's record: /mock/stats.
 func (s *Server) Snapshot() Snapshot {
 	snap := s.stats.Snapshot()
 	snap.Events = s.clock.Load().events()
+	if s.conns != nil || s.grpcConns != nil {
+		snap.Connections = &Connections{}
+	}
 	if s.conns != nil {
-		snap.Connections = &Connections{HTTP: s.conns.snapshot()}
+		snap.Connections.HTTP = s.conns.snapshot()
+	}
+	if s.grpcConns != nil {
+		snap.Connections.GRPC = s.grpcConns.snapshot()
 	}
 	return snap
 }

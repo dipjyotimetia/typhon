@@ -116,7 +116,9 @@ func (s *Server) talkDesc() *grpc.ServiceDesc {
 }
 
 func (s *Server) newGRPC() *grpc.Server {
-	g := grpc.NewServer()
+	opts, conns := grpcOptions(s.cfg.GRPC)
+	s.grpcConns = conns
+	g := grpc.NewServer(opts...)
 	refserverv1.RegisterEchoServiceServer(g, &echoGRPC{s: s})
 	// A nil implementation skips the handler type check: talkDesc's handler
 	// needs none.

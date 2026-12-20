@@ -525,3 +525,45 @@ func TestHTTPConnectionBehaviour(t *testing.T) {
 		t.Fatalf("after reset %+v", got)
 	}
 }
+
+// M6: the stream limit holds a second stream back; MaxConnectionAge ends
+// a connection, and the client opens another.
+func TestGRPCLimits(t *testing.T) {
+	s := start(t, Config{
+		Endpoints: map[string]Endpoint{EPGRPCEcho: {Latency: fixedMS(0)}, EPGRPCTalk: {Latency: fixedMS(0)}},
+		GRPC:      &GRPCConn{MaxConcurrentStreams: 1, MaxConnectionAge: Duration(300 * time.Millisecond), MaxConnectionAgeGrace: Duration(100 * time.Millisecond)},
+	})
+	conn, err := grpc.NewClient(s.GRPCAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	held, err := conn.NewStream(ctx, &grpc.StreamDesc{ServerStreams: true, ClientStreams: true}, TalkMethod, grpc.CallContentSubtype(rawstream.CodecName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := []byte("x")
+	if err := held.SendMsg(&frame); err != nil {
+		t.Fatal(err)
+	}
+	if err := held.RecvMsg(&frame); err != nil {
+		t.Fatal(err)
+	}
+	short, cancelShort := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancelShort()
+	echo := refserverv1.NewEchoServiceClient(conn)
+	if _, err := echo.Echo(short, &refserverv1.EchoRequest{}); status.Code(err) != codes.DeadlineExceeded {
+		t.Fatalf("second stream past the limit: %v, want DEADLINE_EXCEEDED", err)
+	}
+	_ = held.CloseSend()
+	_ = held.RecvMsg(&frame)
+	waitFor(t, "the aged connection to close", func() bool { return s.Snapshot().Connections.GRPC.Closed >= 1 })
+	if _, err := echo.Echo(ctx, &refserverv1.EchoRequest{}); err != nil {
+		t.Fatalf("echo after the connection aged out: %v", err)
+	}
+	if g := s.Snapshot().Connections.GRPC; g.Accepted < 2 || g.Peak != 1 {
+		t.Fatalf("grpc connections %+v, want a second accepted, peak 1", g)
+	}
+}
