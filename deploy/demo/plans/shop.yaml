@@ -125,7 +125,7 @@ scenarios:
       - name: echo
         op: grpc
         kind: unary
-        url: '{"target":"mocks:50051","method":"/typhon.refserver.v0.Echo/Echo","json":{"body":"cGluZw=="}}'
+        url: '{"target":"mocks:50051","method":"/typhon.refserver.v1.EchoService/Echo","json":{"body":"cGluZw=="}}'
         timeout: 2s
       - name: talk
         op: grpcstream

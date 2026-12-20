@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	refserverv0 "github.com/dipjyotimetia/typhon/refserver/gen/v0"
+	refserverv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/refserver/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -122,7 +122,7 @@ func TestGRPCEcho(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			s, _ := newTestServer(t, tt.script)
 			e := &echoGRPC{srv: s}
-			resp, err := e.Echo(t.Context(), &refserverv0.EchoRequest{Body: tt.body})
+			resp, err := e.Echo(t.Context(), &refserverv1.EchoRequest{Body: tt.body})
 			if status.Code(err) != tt.wantCode {
 				t.Fatalf("code = %v, want %v", status.Code(err), tt.wantCode)
 			}

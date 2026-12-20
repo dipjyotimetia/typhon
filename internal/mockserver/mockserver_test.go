@@ -17,7 +17,7 @@ import (
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
 	"github.com/coder/websocket"
-	refserverv0 "github.com/dipjyotimetia/typhon/refserver/gen/v0"
+	refserverv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/refserver/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -258,7 +258,7 @@ func TestGRPC(t *testing.T) {
 	defer conn.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	resp, err := refserverv0.NewEchoClient(conn).Echo(ctx, &refserverv0.EchoRequest{Body: []byte("ping")})
+	resp, err := refserverv1.NewEchoServiceClient(conn).Echo(ctx, &refserverv1.EchoRequest{Body: []byte("ping")})
 	if err != nil || string(resp.GetBody()) != "ping" {
 		t.Fatalf("echo %v %v", resp, err)
 	}
@@ -278,7 +278,7 @@ func TestGRPCScriptedError(t *testing.T) {
 	defer s.Close()
 	conn, _ := grpc.NewClient(s.GRPCAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	defer conn.Close()
-	_, err = refserverv0.NewEchoClient(conn).Echo(context.Background(), &refserverv0.EchoRequest{})
+	_, err = refserverv1.NewEchoServiceClient(conn).Echo(context.Background(), &refserverv1.EchoRequest{})
 	if status.Code(err) != codes.Unavailable {
 		t.Fatalf("err %v", err)
 	}
