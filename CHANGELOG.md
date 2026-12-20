@@ -9,6 +9,18 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Upgrade notes
 
+- **A run whose generator was short of CPU is now INVALID (exit 2)**:
+  `p99_wake_delay` is a default validity gate (5 ms; 10 ms with `--gate
+  ci`; [ADR-037](docs/adr/ADR-037.md)). A run that passed before, with
+  every other gate green, fails it when the generator's goroutines ran
+  more than 5 ms late at p99, which puts up to that much of the
+  generator's own delay into the reported latency tail (a saturated
+  generator reads 37 ms and more). Give the generator spare cores, run
+  fewer processes beside it, or spread the load over more workers;
+  `--gate p99_wake_delay=off` restores the old verdict. Runs on other
+  platforms than Linux, which cannot measure it, are not affected: the
+  gate reads "not measured" and passes. `validity.json` and
+  `summary.json` gain a `p99_wake_delay` record on every run.
 - **`typhon mock-server verify` compares an endpoint whose capacity made
   requests wait, or rejected them, with the server's total time** (queue
   and service, `total` in `/mock/stats`) instead of its service time, or
@@ -246,13 +258,17 @@ All notable changes to Typhon are listed here. The format follows
   read 37-55 ms there and 0.1-0.7 ms on healthy runs. It is a lower bound
   (on 2 cores at 15,000 req/s it read 0.7-1.9 ms with the reported p99
   3.4-9.5 ms above the server's).
-- Opt-in validity gate `p99_wake_delay` (`--gate
-  p99_wake_delay=lte:2000000`), judged per worker in a fleet like
-  scheduler lag. Where nothing was measured (not Linux, or the probe's
-  timer could not be created) the gate fails as not measured rather than
-  passing on no samples. It is not a default: it also crosses 2 ms whenever other
-  processes take the CPU, and in Typhon's own test suite run in parallel it
-  made eight valid runs invalid, the quick start among them.
+- Default validity gate `p99_wake_delay`: p99 wake delay at most 5 ms
+  (`--gate ci`: 10 ms), judged per worker in a fleet like scheduler lag
+  ([ADR-037](docs/adr/ADR-037.md); it was opt-in in ADR-036). A p99
+  between 2 ms and the gate is a warning. Where nothing was measured (not
+  Linux, or the probe's timer could not be created) the record has
+  observed -1 and reads "not measured": the default gate passes on it,
+  one set with `--gate p99_wake_delay=...` fails rather than passing on no
+  samples. 2 ms, the scheduler lag's limit, was too tight a default:
+  other processes on the machine push a healthy generator's wake delay
+  past it, and in Typhon's own test suite run in parallel it made eight
+  valid runs invalid.
 - The REQUEST PHASES table of the text summary has a p99 column.
 - Counters `ops.ok` (requests that succeeded) and `journey.failed`
   (journeys that failed), so every count says what it counts. Both can be

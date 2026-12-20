@@ -26,9 +26,13 @@ func HTML(r Report) []byte {
 	for i := range r.Validity {
 		rec := &r.Validity[i]
 		u := signalUnitOf(rec.GetSignal())
+		obs := fmtValue(u, rec.GetObserved())
+		if NotMeasured(rec) {
+			obs = "not measured"
+		}
 		v.Validity = append(v.Validity, htmlRow{
 			Name:     rec.GetSignal(),
-			Observed: fmtValue(u, rec.GetObserved()),
+			Observed: obs,
 			Limit:    cmpSym(rec.GetComparison()) + " " + fmtValue(u, rec.GetLimit()),
 			Passed:   rec.GetPassed(),
 		})

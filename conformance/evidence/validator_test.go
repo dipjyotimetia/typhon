@@ -9,6 +9,7 @@ import (
 
 	ce "github.com/dipjyotimetia/typhon/conformance/evidence"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -119,5 +120,73 @@ func TestOtherContractMajorRefused(t *testing.T) {
 	err = ce.ValidateBundleDir(dst)
 	if err == nil || !strings.Contains(err.Error(), "bundle was written with contract 99.0.0") {
 		t.Fatalf("err %v", err)
+	}
+}
+
+// p99_wake_delay without wake_delay_nano samples (no probe on the
+// platform) is recorded as not measured, observed -1, whether the gate
+// passed (a default gate) or failed (one set with --gate). Recorded as 0
+// it is a mismatch: 0 is a value the run never measured.
+func TestWakeDelayNotMeasured(t *testing.T) {
+	for _, tc := range []struct {
+		records string
+		ok      bool
+	}{
+		{`{"signal":"p99_wake_delay","observed":-1,"limit":5000000,"comparison":"lte","passed":true}`, true},
+		{`{"signal":"p99_wake_delay","observed":-1,"limit":5000000,"comparison":"lte","passed":false}`, true},
+		{`{"signal":"p99_wake_delay","observed":0,"limit":5000000,"comparison":"lte","passed":true}`, false},
+	} {
+		dst := t.TempDir()
+		copyDir(t, "sample_bundle", dst)
+		raw, err := os.ReadFile(filepath.Join(dst, "validity.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		edited := strings.Replace(string(raw), "[", "["+tc.records+",", 1)
+		if err := os.WriteFile(filepath.Join(dst, "validity.json"), []byte(edited), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		resealManifest(t, dst)
+		err = ce.ValidateBundleDir(dst)
+		if (err == nil) != tc.ok {
+			t.Fatalf("%s: err %v", tc.records, err)
+		}
+	}
+}
+
+// resealManifest recomputes the manifest's digests after a test edited a
+// member.
+func resealManifest(t *testing.T, dir string) {
+	t.Helper()
+	path := filepath.Join(dir, "manifest.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	digests := map[string][]byte{}
+	for _, f := range m["files"].([]any) {
+		f := f.(map[string]any)
+		p := f["path"].(string)
+		if p == "manifest.json" {
+			continue
+		}
+		d, size, err := iev.FileDigest(filepath.Join(dir, filepath.FromSlash(p)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f["content_digest"], f["size_bytes"] = iev.HexDigest(d), size
+		digests[p] = d
+	}
+	m["bundle_digest"] = iev.HexDigest(iev.BundleDigest(digests))
+	out, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, out, 0o644); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -182,5 +182,6 @@ func sloTestGates() map[string]verdict.Gate {
 	g := verdict.DefaultGates()
 	delete(g, "p99_scheduler_lag")
 	delete(g, "p99_queue_wait")
+	delete(g, "p99_wake_delay")
 	return g
 }

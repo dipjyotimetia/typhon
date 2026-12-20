@@ -28,6 +28,9 @@ both runs, the `mock-server verify` table and the 30-minute run's
 > figures you get are close to these, a little higher where requests wait
 > (checkout most), and `mock-server verify` compares such an endpoint with
 > the server's total time (queue and service) rather than its service time.
+> They also predate `p99_wake_delay` as a default validity gate, so the
+> summaries count 7 (and 8 in the fleet) validity gates where a run now
+> has one more; the runs' wake delay (0.26 and 0.30 ms p99) passes it.
 
 ## What ran
 

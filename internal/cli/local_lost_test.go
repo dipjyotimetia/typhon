@@ -48,7 +48,7 @@ func TestLocalLostWorkerTolerance(t *testing.T) {
 		evidence := filepath.Join(dir, "evidence-"+tc.share)
 		code := cli.Execute([]string{"local", "--processes", "3", "--quiet", "--max-lost-share", tc.share,
 			// Lost-load tolerance, not generator timing: timing gates off.
-			"--gate", "p99_scheduler_lag=off", "--gate", "p99_queue_wait=off", "--gate", "missed_arrival_rate=off",
+			"--gate", "p99_scheduler_lag=off", "--gate", "p99_queue_wait=off", "--gate", "p99_wake_delay=off", "--gate", "missed_arrival_rate=off",
 			"--evidence-dir", evidence, scenario})
 		if code != tc.want {
 			t.Fatalf("--max-lost-share %s: exit %d, want %d", tc.share, code, tc.want)

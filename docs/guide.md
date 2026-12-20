@@ -187,8 +187,8 @@ typhon run scenario.yaml --html report.html
 ```
 
 The run takes 30 seconds. On a quiet machine it exits 0; if it exits 2,
-read the validity reasons (a busy laptop can fail `p99_scheduler_lag`;
-`--gate ci` loosens the timing gates). The mock server records every
+read the validity reasons (a busy laptop can fail `p99_scheduler_lag` or
+`p99_wake_delay`; `--gate ci` loosens the timing gates). The mock server records every
 request's service time (`/mock/stats`, `/metrics`), and
 `typhon mock-server verify` checks a run's `summary.json` against that
 record. [deploy/demo](../deploy/demo/README.md) runs it in Docker with a
@@ -928,12 +928,13 @@ The default validity gates are:
 | `missed_arrival_rate` | 0.1% (`--gate ci`: 1%) | arrivals due inside the window that never started |
 | `p99_scheduler_lag` | 2 ms (`--gate ci`: 10 ms) | the scheduler handed arrivals over late |
 | `p99_queue_wait` | 5 ms (`--gate ci`: 20 ms) | handed-over arrivals waited for a free executor |
+| `p99_wake_delay` | 5 ms (`--gate ci`: 10 ms) | the generator was too short of CPU to see responses when they arrived (below) |
 | `in_flight_ceiling_hit` | 0 | an arrival met a scenario's `inFlight` ceiling |
 | `adapter_backpressure_time_fraction` | 1% | the generator waited for sidecar adapter credits |
 | `interrupted_journey_rate` | 5% | journeys were cut off at the hard end with a request the target left unanswered |
 | `generator_resource_faults` | 0 | a request failed because this machine ran out of open files or local ports (error class `generator_fault`) |
 
-and one opt-in gate, `p99_wake_delay` (below). Beyond the gates there is
+Beyond the gates there is
 `no_load_offered` (the plan meant to send load and
 nothing was scheduled or started; check that setup does not take the whole
 run) and, in a fleet, the worker records below. Those are not gates: a run
@@ -969,19 +970,25 @@ the server's own. On an otherwise idle machine it stayed at 0.1-0.7 ms
 from 1,000 to 15,000 req/s; with the generator saturated it reached
 37-55 ms.
 
-Over 2 ms the summary warns ("Generator wake delay p99 was ..."); in a
-fleet the warning reads each worker's own p99 and names the worst worker,
-since one saturated worker is diluted in the merged series. It is
-not a default gate, because it also crosses 2 ms whenever other processes
-take the CPU, where the other gates pass (in Typhon's own test suite run
-in parallel it made eight valid runs invalid). Add `--gate
-p99_wake_delay=lte:2000000` to make such a run invalid; in a fleet it is
-then judged per worker like scheduler lag. It is Linux only: elsewhere
-(or where the probe's kernel timer cannot be created) the series is
-absent, and a `p99_wake_delay` gate you set fails as not measured, which
-makes the run invalid with a reason that says so, rather than passing on
-no samples. In a fleet, a worker that measured nothing fails it the same
-way.
+A p99 over 5 ms makes the run invalid (`p99_wake_delay`, [ADR-037](adr/ADR-037.md));
+`--gate ci` allows 10 ms. Between 2 and 5 ms the run stays valid and the
+summary warns ("Generator wake delay p99 was ..."): the tail carries a
+little of the generator's own delay. The gate sits above the scheduler
+lag's 2 ms because other processes on the machine move the wake delay
+more: a healthy generator on a busy machine (Typhon's own test suite
+running beside it) read up to about 3 ms, where a 2 ms gate made eight
+valid runs invalid, while a saturated generator reads 37 ms and more. In
+a fleet the gate is judged per worker like scheduler lag, and the warning
+reads each worker's own p99 and names the worst worker, since one
+saturated worker is diluted in the merged series.
+
+It is Linux only: elsewhere (or where the probe's kernel timer cannot be
+created) the series is absent. The default gate then passes and the
+validity table says "not measured"; a gate you set with `--gate
+p99_wake_delay=lte:LIMIT` fails as not measured instead, which makes the
+run invalid with a reason that says so rather than passing on no
+samples. In a fleet a worker that measured nothing is judged the same
+way. `--gate p99_wake_delay=off` drops the gate.
 
 A failed request whose cause is the generator (`EMFILE`, `ENFILE`,
 `EADDRNOTAVAIL` or `EADDRINUSE` from Typhon's own dial, socket or file
@@ -1150,8 +1157,8 @@ and `journey.failed` instead.
 | Flag | Effect |
 | --- | --- |
 | `--duration 2m` | Override the plan's `hardEnd`. |
-| `--gate ci` | Loosen the timing gates for shared CI runners: p99 scheduler lag 10 ms, p99 queue wait 20 ms, missed arrivals 1%. |
-| `--gate signal=lte:LIMIT` / `--gate signal=off` | Change or drop one validity gate (`missed_arrival_rate`, `p99_scheduler_lag` and `p99_queue_wait` in ns, `in_flight_ceiling_hit`, `adapter_backpressure_time_fraction`, `interrupted_journey_rate`, `generator_resource_faults`), add the opt-in `p99_wake_delay` (ns), or add one on a counter such as `arrivals.truncated`, `arrivals.beyond_end`, `vu_iterations_not_run`, `ops.cut_off` or `ops.failed.cut_off`; the others keep their defaults. `no_load_offered` and the fleet records (`missing_worker_evidence`, `worker_failover`, `late_worker_start_seconds` and so on) are not gates and cannot be changed this way. |
+| `--gate ci` | Loosen the timing gates for shared CI runners: p99 scheduler lag 10 ms, p99 queue wait 20 ms, p99 wake delay 10 ms, missed arrivals 1%. |
+| `--gate signal=lte:LIMIT` / `--gate signal=off` | Change or drop one validity gate (`missed_arrival_rate`, `p99_scheduler_lag`, `p99_queue_wait` and `p99_wake_delay` in ns, `in_flight_ceiling_hit`, `adapter_backpressure_time_fraction`, `interrupted_journey_rate`, `generator_resource_faults`), or add one on a counter such as `arrivals.truncated`, `arrivals.beyond_end`, `vu_iterations_not_run`, `ops.cut_off` or `ops.failed.cut_off`; the others keep their defaults. `no_load_offered` and the fleet records (`missing_worker_evidence`, `worker_failover`, `late_worker_start_seconds` and so on) are not gates and cannot be changed this way. |
 | `--executors N` | Fix the executor pool at N journeys instead of the elastic default. |
 | `--allow-high-load` | Run past the 100,000,000-arrival typo guard. |
 | `--allow-low-fd-limit` | Run even when the journeys that each hold a connection do not fit under the open-files limit (see [Running at enterprise scale](#running-at-enterprise-scale)). |

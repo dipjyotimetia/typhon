@@ -154,46 +154,55 @@ func TestTimingHintsSayLateNotFewer(t *testing.T) {
 	}
 }
 
-// A wake delay p99 over the limit is a warning when no p99_wake_delay
-// gate was set, and nothing more: the opted-in gate's own record speaks
-// for it, and a delay under the limit says nothing.
+// A wake delay p99 over 2 ms is a warning while the p99_wake_delay gate
+// did not fail the run: under the gate's limit, or with the gate off. A
+// failed gate's own record speaks for it, and a delay under 2 ms says
+// nothing.
 func TestWakeDelayWarning(t *testing.T) {
-	over := float64(5_000_000)
-	rs := Compute(Input{WakeDelayP99: over})
+	over := float64(3_000_000)
+	gated := []evidencev1.ValidityRecord{{Signal: "p99_wake_delay", Observed: over, Limit: 5_000_000, Comparison: "lte", Passed: true}}
+	rs := Compute(Input{WakeDelayP99: over, Validity: gated})
 	if len(rs) != 1 || rs[0].Kind != KindWakeDelay || rs[0].Severity != Warn {
 		t.Fatalf("reasons %+v", rs)
 	}
-	for _, want := range []string{"5 ms", "over 2 ms", "--gate p99_wake_delay=lte:2000000", "spare cores"} {
+	for _, want := range []string{"3 ms", "over 2 ms", "valid up to the p99_wake_delay gate (5 ms)", "spare cores"} {
 		if !strings.Contains(rs[0].Message, want) {
 			t.Errorf("warning lacks %q: %s", want, rs[0].Message)
 		}
 	}
-	if rs := Compute(Input{WakeDelayP99: 1_000_000}); len(rs) != 0 {
-		t.Fatalf("under the limit: %+v", rs)
+	rs = Compute(Input{WakeDelayP99: over})
+	if len(rs) != 1 || !strings.Contains(rs[0].Message, "gate, off here") {
+		t.Fatalf("gate off: %+v", rs)
 	}
-	gated := []evidencev1.ValidityRecord{{Signal: "p99_wake_delay", Observed: over, Limit: 10_000_000, Comparison: "lte", Passed: true}}
-	if rs := Compute(Input{WakeDelayP99: over, Validity: gated}); len(rs) != 0 {
-		t.Fatalf("gate set and passed: %+v", rs)
+	if rs := Compute(Input{WakeDelayP99: 1_000_000, Validity: gated}); len(rs) != 0 {
+		t.Fatalf("under 2 ms: %+v", rs)
 	}
-	gated[0].Limit, gated[0].Passed = 2_000_000, false
-	rs = Compute(Input{ExitCode: 2, WakeDelayP99: over, Validity: gated})
+	gated[0].Observed, gated[0].Passed = 8_000_000, false
+	rs = Compute(Input{ExitCode: 2, WakeDelayP99: 8_000_000, Validity: gated})
 	if len(rs) != 1 || rs[0].Severity != Invalid || !strings.Contains(rs[0].Message, "Generator wake delay p99") || !strings.Contains(rs[0].Message, "its own delay") {
 		t.Fatalf("gate failed: %+v", rs)
 	}
 }
 
-// A p99_wake_delay gate that failed because nothing was measured says so,
-// instead of "was 0 ms, limit <= 2 ms".
+// A p99_wake_delay gate set with --gate that failed because nothing was
+// measured says so, instead of "was -1 ns, limit <= 5 ms". The default
+// gate passes then, and gives no reason.
 func TestWakeDelayNotMeasured(t *testing.T) {
-	v := []evidencev1.ValidityRecord{{Signal: "p99_wake_delay", Observed: 0, Limit: 2_000_000, Comparison: "lte", Passed: false}}
-	rs := Compute(Input{ExitCode: 2, Validity: v})
-	if len(rs) != 1 || rs[0].Severity != Invalid || rs[0].Observed != nil {
-		t.Fatalf("reasons %+v", rs)
-	}
-	for _, want := range []string{"not measured", "Linux", "--gate p99_wake_delay"} {
-		if !strings.Contains(rs[0].Message, want) {
-			t.Errorf("reason lacks %q: %s", want, rs[0].Message)
+	for _, obs := range []float64{-1, 0} { // 0: bundles from before the marker
+		v := []evidencev1.ValidityRecord{{Signal: "p99_wake_delay", Observed: obs, Limit: 5_000_000, Comparison: "lte", Passed: false}}
+		rs := Compute(Input{ExitCode: 2, Validity: v})
+		if len(rs) != 1 || rs[0].Severity != Invalid || rs[0].Observed != nil {
+			t.Fatalf("reasons %+v", rs)
 		}
+		for _, want := range []string{"not measured", "Linux", "the gate set for it"} {
+			if !strings.Contains(rs[0].Message, want) {
+				t.Errorf("reason lacks %q: %s", want, rs[0].Message)
+			}
+		}
+	}
+	v := []evidencev1.ValidityRecord{{Signal: "p99_wake_delay", Observed: -1, Limit: 5_000_000, Comparison: "lte", Passed: true}}
+	if rs := Compute(Input{Validity: v}); len(rs) != 0 {
+		t.Fatalf("default gate, not measured: %+v", rs)
 	}
 }
 

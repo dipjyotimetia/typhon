@@ -13,7 +13,7 @@ import (
 )
 
 // A closed-loop run, which has no scheduler lag or queue wait, still
-// records the generator's wake delay, and the opt-in gate judges it.
+// records the generator's wake delay, and the gate judges it.
 func TestWakeDelayRecordedForClosedLoop(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the wake probe is Linux only")

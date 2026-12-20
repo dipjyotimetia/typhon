@@ -217,6 +217,12 @@ func rederviveValidity(dir string, counters map[string]uint64, records []evidenc
 		if r.Observed != observed {
 			return fmt.Errorf("validity %s observed %.4f != recomputed %.4f", r.Signal, r.Observed, observed)
 		}
+		if observed == notMeasured {
+			// Whether it passed depends on how the gate was set, which the
+			// bundle does not record: a default gate passes on a signal
+			// that was not measured, one set with --gate fails.
+			continue
+		}
 		pass := compare(r.Comparison, observed, r.Limit)
 		if pass != r.Passed {
 			return fmt.Errorf("validity %s passed %v != recomputed %v", r.Signal, r.Passed, pass)
@@ -224,6 +230,11 @@ func rederviveValidity(dir string, counters map[string]uint64, records []evidenc
 	}
 	return nil
 }
+
+// notMeasured is the observed value of a validity record whose signal the
+// run could not measure (verdict.NotMeasuredValue): p99_wake_delay without
+// wake_delay_nano samples.
+const notMeasured = -1
 
 func validityObserved(dir, signal string, counters map[string]uint64) (float64, error) {
 	switch signal {
@@ -236,11 +247,15 @@ func validityObserved(dir, signal string, counters map[string]uint64) (float64, 
 	case "p99_scheduler_lag", "p99_queue_wait", "p99_wake_delay":
 		series := map[string]string{"p99_scheduler_lag": "scheduler_lag_nano", "p99_queue_wait": "queue_wait_nano", "p99_wake_delay": "wake_delay_nano"}[signal]
 		h, err := loadHistogram(dir, series)
-		if err != nil {
-			if os.IsNotExist(err) {
-				return 0, nil
-			}
+		if err != nil && !os.IsNotExist(err) {
 			return 0, err
+		}
+		if signal == "p99_wake_delay" && (h == nil || h.TotalCount() == 0) {
+			// No probe on this platform, or it could not start.
+			return notMeasured, nil
+		}
+		if h == nil {
+			return 0, nil
 		}
 		return float64(iev.Percentile(h, 99)), nil
 	case "adapter_backpressure_time_fraction":

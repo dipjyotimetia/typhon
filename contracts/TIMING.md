@@ -142,19 +142,20 @@ On overload breach (queue full, in-flight ceiling, or explicit saturation signal
 
 ## Validity signals (default limits)
 
-A run is **valid** only if every validity gate is within its limit. The gates are judged over the whole run. These are the implemented defaults (`DefaultGates` in `internal/engine/verdict/verdict.go`). `--gate ci` loosens three of them for shared CI runners. `--gate signal=lte:LIMIT` or `--gate signal=off` changes or drops one gate; a plan cannot change them.
+A run is **valid** only if every validity gate is within its limit. The gates are judged over the whole run. These are the implemented defaults (`DefaultGates` in `internal/engine/verdict/verdict.go`). `--gate ci` loosens four of them for shared CI runners. `--gate signal=lte:LIMIT` or `--gate signal=off` changes or drops one gate; a plan cannot change them.
 
 | Signal | Default limit | `--gate ci` | Observed value |
 | --- | --- | --- | --- |
 | `missed_arrival_rate` | **0.1%** | 1% | `missed / scheduled`: arrivals due inside the run that never started (dropped, refused at an in-flight ceiling, still queued at the hard end, and so on). A late arrival is not missed; it counts in scheduler lag |
 | `p99_scheduler_lag` | **2 ms** | 10 ms | p99 of `scheduler_lag_nano` (intended time to hand-over) |
 | `p99_queue_wait` | **5 ms** | 20 ms | p99 of `queue_wait_nano` (hand-over to executor pick-up) |
+| `p99_wake_delay` | **5 ms** | 10 ms | p99 of `wake_delay_nano` (how late a goroutine ran after a kernel timer in the network poller expired, as a response waits for its executor; Linux only, ADR-036, ADR-037) |
 | `in_flight_ceiling_hit` | **0** | 0 | Count of arrivals that met a scenario's `inFlight` ceiling: refused under Drop or Abort, or made to wait under Queue |
 | `adapter_backpressure_time_fraction` | **1%** | 1% | Time the generator waited for sidecar adapter credits, over the worker's run time (`credit_wait_nano / credit_window_nano`) |
 | `interrupted_journey_rate` | **5%** | 5% | The larger of interrupted over started journeys for the whole run and, with a graceful stop, journeys cut with a request left unanswered over those started in the final window |
 | `generator_resource_faults` | **0** | 0 | Count of operations that failed with error class `generator_fault` (the generator ran out of open files or local ports) |
 
-One gate is opt-in (`--gate p99_wake_delay=lte:LIMIT`, ADR-036): `p99_wake_delay`, the p99 of `wake_delay_nano`, with 2 ms suggested. Without it a p99 over 2 ms is a warning in the verdict's reasons, not a validity failure. Set, it fails when the run (or, in a fleet, a worker) recorded no `wake_delay_nano` samples, since there is nothing to judge: the reason says it was not measured.
+`p99_wake_delay` became a default gate in ADR-037 (ADR-036 made it opt-in). A p99 between 2 ms and the gate is a warning in the verdict's reasons, not a validity failure. Where the run (or, in a fleet, a worker) recorded no `wake_delay_nano` samples (not Linux, or the probe's timerfd could not be created), its record has observed **-1**, "not measured": the default gate passes on it, as a default gate passes where a run has no data, while a gate set with `--gate p99_wake_delay=...` fails, since there is nothing to judge, and the reason says it was not measured.
 
 Small samples: with fewer than 100 samples the p99 gates pass when at most one sample is over the limit, and `interrupted_journey_rate` ignores a single interrupted journey. The reported value is always the true statistic.
 

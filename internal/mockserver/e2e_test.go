@@ -112,7 +112,7 @@ scenarios:
 	// package's tests at once) the generator's own timing gates, scheduler
 	// lag and executor queue wait, can trip; latency is measured from the
 	// intended send time either way.
-	if code := cli.Execute([]string{"run", path, "--out", out, "--quiet", "--gate", "p99_scheduler_lag=off", "--gate", "p99_queue_wait=off"}); code != 0 && code != 1 {
+	if code := cli.Execute([]string{"run", path, "--out", out, "--quiet", "--gate", "p99_scheduler_lag=off", "--gate", "p99_queue_wait=off", "--gate", "p99_wake_delay=off"}); code != 0 && code != 1 {
 		t.Fatalf("run exited %d", code)
 	}
 	f, err := os.Open(filepath.Join(out, "summary.json"))

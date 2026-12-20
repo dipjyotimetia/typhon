@@ -138,7 +138,7 @@ It holds:
   coordinated omission), scheduled vs dispatched vs missed vs dropped
   arrivals, scheduler lag against its gate, queue wait against its gate,
   the generator's wake delay (the measurement floor of the latency tail,
-  against its gate when `--gate p99_wake_delay` sets one), missed-arrival
+  against its gate), missed-arrival
   causes, and their charts over time.
 - **Workers** (distributed runs): load balance bar, per-worker requests,
   share, errors, p99, clock offset and RTT, state, and throughput by worker

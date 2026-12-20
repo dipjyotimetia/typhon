@@ -68,6 +68,7 @@ func ExampleNewPlan() {
 	defer os.RemoveAll(dir)
 	gates := verdict.DefaultGates()
 	delete(gates, "p99_scheduler_lag")
+	delete(gates, "p99_wake_delay")
 	sum, err := run.Execute(context.Background(), run.Config{Plan: built, OutDir: filepath.Join(dir, "evidence"), Gates: gates})
 	if err != nil {
 		fmt.Println(err)
