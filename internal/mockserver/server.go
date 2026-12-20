@@ -31,6 +31,8 @@ type Server struct {
 
 	pubsub   *pubsubState
 	temporal *temporalState
+	// conns counts the shop HTTP listener's connections (nil until Start).
+	conns *connTracker
 	// catalog draws product descriptions; nil keeps the fixed text.
 	catalog *catalog
 	// clock is the timeline pauses, bursts and warm-up run on; reset
@@ -80,12 +82,18 @@ func New(cfg Config) (*Server, error) {
 func (s *Server) Reset() {
 	s.stats.Reset()
 	s.clock.Store(newTimeline(s.cfg, s.beh.seed))
+	if s.conns != nil {
+		s.conns.reset()
+	}
 }
 
 // Snapshot is the server's record: /mock/stats.
 func (s *Server) Snapshot() Snapshot {
 	snap := s.stats.Snapshot()
 	snap.Events = s.clock.Load().events()
+	if s.conns != nil {
+		snap.Connections = &Connections{HTTP: s.conns.snapshot()}
+	}
 	return snap
 }
 
@@ -130,6 +138,20 @@ func (s *Server) Start(ctx context.Context) error {
 		lns = append(lns, ln)
 		*l.addr = ln.Addr().String()
 		hs := &http.Server{Handler: l.h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+		if i == 0 {
+			// The shop listener: its connections are counted, and the
+			// http section shapes them.
+			if c := s.cfg.HTTP; c != nil && c.IdleTimeout > 0 {
+				hs.IdleTimeout = c.IdleTimeout.d()
+			}
+			s.conns = newConnTracker(s.cfg.HTTP, hs.IdleTimeout)
+			ln = &trackedListener{Listener: ln, t: s.conns}
+			hs.ConnState = connState
+			if c := s.cfg.HTTP; c != nil && c.MaxRequestsPerConn > 0 {
+				hs.ConnContext = connContext
+				hs.Handler = limitRequests(hs.Handler, int64(c.MaxRequestsPerConn))
+			}
+		}
 		s.httpSrvs = append(s.httpSrvs, hs)
 		serve = append(serve, func() { _ = hs.Serve(ln) })
 	}

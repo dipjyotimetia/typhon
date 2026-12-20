@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"slices"
 	"strconv"
@@ -448,5 +449,79 @@ func TestPayloadAndPagination(t *testing.T) {
 	old, _ := getJSON(t, "http://"+plain.HTTPAddr+"/api/products?page=2")
 	if _, ok := old["next"]; ok || len(old["items"].([]any)) != 20 {
 		t.Errorf("default listing changed: %v", old["next"])
+	}
+}
+
+// waitFor polls cond for up to a second.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if cond() {
+			return
+		}
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+// M5: idle timeout, Connection: close after N requests, a connection cap,
+// and their counts.
+func TestHTTPConnectionBehaviour(t *testing.T) {
+	s := start(t, Config{
+		Endpoints: map[string]Endpoint{EPProduct: {Latency: fixedMS(0)}},
+		HTTP:      &HTTPConn{IdleTimeout: Duration(80 * time.Millisecond), MaxRequestsPerConn: 3, MaxConns: 2},
+	})
+	url := "http://" + s.HTTPAddr + "/api/products/1"
+	tr := &http.Transport{}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Transport: tr}
+	var closes []bool
+	for range 3 {
+		res, err := client.Get(url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, res.Body)
+		_ = res.Body.Close()
+		closes = append(closes, res.Close)
+	}
+	if !slices.Equal(closes, []bool{false, false, true}) {
+		t.Fatalf("Connection: close on %v, want the third", closes)
+	}
+	conns := func() HTTPConnStats { return *s.Snapshot().Connections.HTTP }
+	waitFor(t, "the closed connection", func() bool { return conns().ClosedMaxRequests == 1 })
+	// One request, then idle past the timeout: the server closes it.
+	res, err := client.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	waitFor(t, "the idle close", func() bool { return conns().ClosedIdle == 1 })
+	// Two connections held open; a third is refused.
+	var held []net.Conn
+	for range 2 {
+		c, err := net.Dial("tcp", s.HTTPAddr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		held = append(held, c)
+	}
+	waitFor(t, "two active", func() bool { return conns().Active == 2 })
+	c, err := net.Dial("tcp", s.HTTPAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := c.Read(make([]byte, 1)); err == nil {
+		t.Fatal("the third connection was served")
+	}
+	got := conns()
+	if got.Refused != 1 || got.Accepted != 4 || got.Peak != 2 {
+		t.Fatalf("connections %+v, want refused 1, accepted 4, peak 2", got)
+	}
+	s.Reset()
+	if got := conns(); got.Accepted != 0 || got.Peak != 2 || got.Active != 2 {
+		t.Fatalf("after reset %+v", got)
 	}
 }
