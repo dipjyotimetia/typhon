@@ -411,7 +411,7 @@ func KnownSignal(sig string) bool {
 // gateCounters are counters a validity gate may name.
 var gateCounters = []string{
 	"in_flight_ceiling_hit", "credit_starvation", "socket_errors", "missed", "missed_arrival",
-	"dropped", "paused", "interrupted", "started", "arrivals.truncated", "arrivals.beyond_end", "vu_iterations_not_run", "ops.failed", "ops.errors",
+	"dropped", "paused", "interrupted", "started", "arrivals.truncated", "arrivals.beyond_end", "vu_iterations_not_run", "ops.failed", "ops.errors", "ops.ok", "journey.failed",
 	"scheduled", "dispatched", "completed", "ops.cut_off",
 }
 
@@ -534,7 +534,11 @@ func journeysStarted(c map[string]uint64) uint64 {
 	if n := c["started"]; n > 0 {
 		return n
 	}
-	return c["completed"] + c["interrupted"] + c["ops.errors"]
+	failed, ok := c["journey.failed"]
+	if !ok {
+		failed = c["ops.errors"] // bundles before journey.failed
+	}
+	return c["completed"] + c["interrupted"] + failed
 }
 
 func gateObserved(sig string, in Input) float64 {

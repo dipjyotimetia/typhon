@@ -154,6 +154,16 @@ func (r *runner) outcomeKey(scenario uint32, ok, interrupted bool) string {
 	return k.failed
 }
 
+// Journey counts under their summary/v1 names. Despite the ops. prefix
+// they count journeys, once each (completed and journey.failed are the
+// names that say so); they are kept because summary.json's existing keys
+// keep their meaning within summary/v1. ops.total, ops.ok and ops.failed
+// count requests.
+const (
+	legacyJourneysCompleted = "ops.completed"
+	legacyJourneysFailed    = "ops.errors"
+)
+
 // dataExhausted records a journey that could not start because a
 // sequential or unique data source ran out: it cannot run with the data it
 // was written for, so it counts as failed rather than send empty values.
@@ -162,7 +172,8 @@ func (r *runner) dataExhausted(rec *record.Recorder, scenario uint32) {
 	r.failed.Add(1)
 	rec.Update(func(tx record.Tx) {
 		tx.Add("started", 1)
-		tx.Add("ops.errors", 1)
+		tx.Add("journey.failed", 1)
+		tx.Add(legacyJourneysFailed, 1)
 		tx.Add("data_exhausted", 1)
 		tx.Add(FailureCounter("data_exhausted", ""), 1)
 		tx.Add(r.outcomeKey(scenario, false, false), 1)
@@ -260,12 +271,13 @@ func (r *runner) recordJourney(rec *record.Recorder, ctx context.Context, scenar
 		tx.Add("started", 1)
 		switch {
 		case ok:
-			tx.Add("ops.completed", 1)
+			tx.Add(legacyJourneysCompleted, 1)
 			tx.Add("completed", 1)
 		case interrupted:
 			tx.Add("interrupted", 1)
 		default:
-			tx.Add("ops.errors", 1)
+			tx.Add("journey.failed", 1)
+			tx.Add(legacyJourneysFailed, 1)
 			recordFailure(tx, r.cfg.Plan, res, err)
 		}
 		tx.Add(r.outcomeKey(scenario, ok, interrupted), 1)
@@ -415,6 +427,9 @@ func (r *runner) countOpTx(tx record.Tx, scenario uint32, op *interp.OpSample) {
 	keys := r.opKeys.forOp(scenario, op.PlanStep)
 	{
 		tx.Add("ops.total", 1)
+		if op.OK {
+			tx.Add("ops.ok", 1)
+		}
 		if op.BytesSent > 0 {
 			tx.Add("bytes.sent", uint64(op.BytesSent))
 		}

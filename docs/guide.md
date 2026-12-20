@@ -978,6 +978,13 @@ counters are `journey.failed.<reason>[@<step>]` and `checks.*`. `op errors`
 counts failed requests, including ones a step allowed with
 `onError: continue`.
 
+In the evidence counters (and `summary.json`'s `counters`), `ops.total`,
+`ops.ok` and `ops.failed` count requests; `started`, `completed`,
+`interrupted` and `journey.failed` count journeys. `ops.completed` and
+`ops.errors` are older names that, despite the prefix, count completed and
+failed journeys. They keep that meaning in `summary/v1`; use `completed`
+and `journey.failed` instead.
+
 ### Run options
 
 | Flag | Effect |

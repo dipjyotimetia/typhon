@@ -9,6 +9,12 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Upgrade notes
 
+- **`ops.completed` and `ops.errors` count journeys, not requests**, as
+  they always have; the names were misleading (a run of 130,001 requests
+  showed `ops.completed` 30,000). They keep that meaning in `summary/v1`
+  and are deprecated: read `completed` and the new `journey.failed` for
+  journeys, and `ops.total`, the new `ops.ok` and `ops.failed` for
+  requests.
 - **The protobuf contracts are v1** ([ADR-034](docs/adr/ADR-034.md)):
   `typhon.worker.v1`, `typhon.adapter.v1`, `typhon.plan.v1`,
   `typhon.evidence.v1` and `typhon.refserver.v1`, under
@@ -180,6 +186,9 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Added
 
+- Counters `ops.ok` (requests that succeeded) and `journey.failed`
+  (journeys that failed), so every count says what it counts. Both can be
+  named in `--gate`.
 - `typhon mock-server`: an endpoint can have a finite `capacity`
   (`workers`, `queue`, `overflowStatus`, `queueTimeout`): at most
   `workers` requests are served at once, up to `queue` more wait, and the
