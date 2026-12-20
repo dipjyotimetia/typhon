@@ -495,6 +495,17 @@ Expressions can use CEL's standard operators and string functions plus
 `seeded_random(a, b, c)`, and the variables `seed`, `shard` and
 `arrival_index`.
 
+Each evaluation has a cost budget: 256 plus 2 per byte of the longest
+variable it can read, which is about 20 passes over it (`contains`,
+`startsWith`, `matches`, `size`, comparisons, `sha256` and the encoders
+each cost one pass over what they read and write, at 0.1 per byte). So a
+check such as `assert: 'page.contains("next")'` on a captured 64 KB body
+runs, and a loop or an expression that builds strings faster than its
+input grows is stopped. `typhon validate` checks every expression against
+that budget for variables up to 1 MiB and reports one that could exceed
+it (PF010, "cost limit"), so an expression it accepts does not fail on
+its budget at run time.
+
 **Captures** copy part of a response into a variable (`as: name`): `json_pointer` (`/token`),
 `header` (`X-Request-Id`), `regex` (first group) or `body`. A capture that
 does not match fails the journey as `capture_missing`.

@@ -503,6 +503,17 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Fixed
 
+- A CEL expression that reads a captured body (`contains()`, `sha256`,
+  comparisons) no longer fails at run time once the body passes a few
+  kilobytes (about 6 KB for a bare `contains`, 2.5 KB in a larger
+  expression) while `typhon validate` accepted it. The cost budget is now
+  256 plus 2 per byte of the longest variable, `contains` is priced as one
+  pass over both strings instead of their product, and validate checks
+  each expression against that budget for variables up to 1 MiB, so what
+  validate accepts runs, and what would exceed the budget (deep
+  `hex_encode` nesting, nested loops over the variables) is reported at
+  validate.
+
 - The advice for a large `blocked` phase no longer says to lower the
   in-flight ceiling: the HTTP adapter caps its connections at the run's
   concurrency, so waiting at the cap means the run's journeys held every

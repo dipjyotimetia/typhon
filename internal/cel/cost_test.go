@@ -34,16 +34,17 @@ func TestCompileRejectsCostlyConstantExpression(t *testing.T) {
 	}
 }
 
-// Expressions whose size depends on run-time input pass compile but are
-// bounded by the size-aware runtime tracker before memory grows.
+// An expression whose cost outgrows its input is rejected at compile time
+// (validate and run agree), and the runtime tracker still stops it before
+// memory grows.
 func TestRuntimeCostIsSizeAware(t *testing.T) {
 	env, err := tycel.NewEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
 	expr := nestHex(31, "slots[0]")
-	if _, err := env.Compile(expr); err != nil {
-		t.Fatalf("compile: %v", err)
+	if _, err := env.Compile(expr); err == nil || !strings.Contains(err.Error(), "cost limit") {
+		t.Fatalf("compile: want cost limit, got %v", err)
 	}
 	var before runtime.MemStats
 	runtime.ReadMemStats(&before)
@@ -56,13 +57,56 @@ func TestRuntimeCostIsSizeAware(t *testing.T) {
 	if grew := after.TotalAlloc - before.TotalAlloc; grew > 8<<20 {
 		t.Fatalf("evaluation allocated %d bytes before stopping", grew)
 	}
-	// A single large input is charged by size too.
+	// The budget grows with the input: reading a 64 KiB input is fine,
+	// and a fixed budget still bounds it.
 	big := strings.Repeat("x", 64<<10)
-	if _, err := tycel.Eval(env, "sha256(slots[0])", map[string]any{"slots": []string{big}}); err == nil || !strings.Contains(err.Error(), "cost limit") {
-		t.Fatalf("want cost limit for 64 KiB input under default budget, got %v", err)
+	if _, err := tycel.Eval(env, "sha256(slots[0])", map[string]any{"slots": []string{big}}); err != nil {
+		t.Fatalf("sha256 of 64 KiB under the default budget: %v", err)
 	}
-	if _, err := env.EvalWithBudget("sha256(slots[0])", map[string]any{"slots": []string{big}}, 1<<20); err != nil {
-		t.Fatalf("large budget: %v", err)
+}
+
+// Regression (campaign finding 9): contains() on a captured body failed at
+// run time above about 6 KB while validate accepted it. Checks on 64 KiB
+// bodies now compile and evaluate, and whatever Compile accepts evaluates
+// within its budget at every input size up to MaxCheckedInputBytes.
+func TestBodyChecksScaleWithInput(t *testing.T) {
+	env, err := tycel.NewEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := strings.Repeat(`{"id":"p-00001","name":"widget","price":9.99},`, (64<<10)/47) + `{"next":"/api/products?page=3"}`
+	exprs := []string{
+		`slots[0].contains("next")`,
+		`slots[0].contains("next") && slots[0].contains("items") == false && size(slots[0]) > 1000`,
+		`slots[0].contains(slots[1])`,
+		`slots[0].startsWith("{") && slots[0].endsWith("}")`,
+		`slots[0].matches("page=[0-9]+")`,
+		`sha256(slots[0]) != "" && hex_encode(slots[1]) != ""`,
+		`slots[0] + slots[1] == slots[1] + slots[0]`,
+		`slots.exists(s, s.contains("next"))`,
+	}
+	for _, expr := range exprs {
+		if _, err := env.CompileSlots(expr, 4); err != nil {
+			t.Errorf("%s: compile: %v", expr, err)
+			continue
+		}
+		for _, size := range []int{0, 100, 6 << 10, 64 << 10, len(body)} {
+			in := body[len(body)-min(size, len(body)):]
+			if _, err := tycel.Eval(env, expr, map[string]any{"slots": []string{in, "page=3", in, in}}); err != nil {
+				t.Errorf("%s with a %d-byte body: %v", expr, size, err)
+			}
+		}
+	}
+	// Pathological expressions are still refused at compile time, so
+	// they do not fail at run time instead.
+	for _, expr := range []string{
+		nestHex(12, "slots[0]"),
+		`slots.all(a, slots.all(b, slots.all(c, (a + b + c).contains(a))))`,
+		`[1,2,3,4,5,6,7,8,9,10].all(i, [1,2,3,4,5,6,7,8,9,10].all(j, [1,2,3,4,5,6,7,8,9,10].all(k, slots[0].contains(slots[1]))))`,
+	} {
+		if _, err := env.CompileSlots(expr, 4); err == nil || !strings.Contains(err.Error(), "cost limit") {
+			t.Errorf("%s: want a cost-limit compile error, got %v", expr, err)
+		}
 	}
 }
 
