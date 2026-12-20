@@ -63,8 +63,12 @@ Besides the four timestamps, an adapter may report where an operation's time wen
 
 Rules:
 
-- An adapter reports every canonical phase that applies to its protocol, **zeros included**, so a phase's mean is
-  over all requests (k6 parity). Phases that do not apply to a protocol are left out, not sent as 0.
+- An adapter reports every canonical phase that applies to its protocol, **zeros included**. Phases that do not
+  apply to a protocol are left out, not sent as 0. The Prometheus and OTLP phase histograms count the zeros, so
+  their mean is over all requests (k6 parity). The evidence does not sample a `dns`, `connect` or `tls` of 0: on a
+  reused connection that phase did not happen, and recording it at the 1 µs floor made a run of reused connections
+  read as connect 0.001 ms. Its evidence histogram covers the requests that opened a connection, and its count says
+  how many.
 - Protocol-specific extra names are allowed when they match `^[a-z][a-z0-9_]{0,31}$` (for example WebSocket
   `handshake`). Other names are dropped. A negative duration is recorded as 0.
 - The engine keeps at most **16 distinct phase names per run** (`opmeta.MaxPhaseNames`): the 7 canonical names
@@ -80,7 +84,7 @@ Evidence (nanosecond HDR histograms; values below the 1 µs floor are recorded a
 
 | Series | Population |
 | --- | --- |
-| `phase_nano:<phase>` | Every operation of the run |
+| `phase_nano:<phase>` | Every operation of the run (for `dns`, `connect` and `tls`, those where it was not 0) |
 | `phase_nano:<phase>:<scenario>.<step>` | Operations of one step, named like the metric labels (`step_<index>` / `scenario_<index>` when the plan has no metric for them) |
 
 The per-step key joins scenario and step with `.`, like plan metric keys: a run-total histogram is stored as

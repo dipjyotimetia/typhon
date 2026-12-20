@@ -252,11 +252,15 @@ func WriteText(ev *Evidence, w io.Writer, opts TextOptions) error {
 
 	// Request phases, k6-style.
 	if pb := phaseBreakdown(ev, steps); len(pb.Run) > 0 {
-		p.section("REQUEST PHASES  " + p.dim("over all requests; values under 1 µs show as 0"))
+		p.section("REQUEST PHASES  " + p.dim("over the requests each phase happened in; values under 1 µs show as 0"))
 		var rows [][]string
 		for _, st := range pb.Run {
-			rows = append(rows, []string{st.Phase, "avg " + fmtMs(st.Avg), "min " + fmtMs(float64(st.Min)), "med " + fmtMs(float64(st.Med)),
-				"max " + fmtMs(float64(st.Max)), "p90 " + fmtMs(float64(st.P90)), "p95 " + fmtMs(float64(st.P95))})
+			r := []string{st.Phase, "avg " + fmtMs(st.Avg), "min " + fmtMs(float64(st.Min)), "med " + fmtMs(float64(st.Med)),
+				"max " + fmtMs(float64(st.Max)), "p90 " + fmtMs(float64(st.P90)), "p95 " + fmtMs(float64(st.P95))}
+			if st.Partial() {
+				r = append(r, "in "+phaseCount(st))
+			}
+			rows = append(rows, r)
 		}
 		p.dotted(rows)
 		for _, h := range phaseHints(pb) {

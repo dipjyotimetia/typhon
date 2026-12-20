@@ -167,6 +167,21 @@ func (t *opKeyTable) forOp(scenario uint32, st *planv1.Step) *opKeys {
 	return k
 }
 
+// skippedPhase reports a connection phase that did not happen: dns,
+// connect and tls are 0 on a reused connection (contracts/TIMING.md). Such
+// a phase is not sampled, so its histogram covers only the requests that
+// opened a connection; recorded, the histogram's 1us floor showed 70,000
+// reused connections as connect 0.001 ms each.
+func skippedPhase(i int, nanos int64) bool {
+	return nanos <= 0 && (i == phaseDNS || i == phaseConnect || i == phaseTLS)
+}
+
+var (
+	phaseDNS     = opmeta.PhaseIndex(opmeta.PhaseDNS)
+	phaseConnect = opmeta.PhaseIndex(opmeta.PhaseConnect)
+	phaseTLS     = opmeta.PhaseIndex(opmeta.PhaseTLS)
+)
+
 // recordPhasesAndBytes adds an op's phase samples and its scenario's
 // bytes inside the op's recorder transaction. Values are nanoseconds; the
 // evidence histograms floor them at 1us.
@@ -179,7 +194,7 @@ func recordPhasesAndBytes(tx record.Tx, k *opKeys, op *interp.OpSample) {
 	}
 	ps := &op.Phases
 	for i := range opmeta.NumPhases {
-		if ps.Has(i) {
+		if ps.Has(i) && !skippedPhase(i, ps.Nanos[i]) {
 			tx.Observe(runPhaseKeys[i], ps.Nanos[i])
 			if k.canon[i] != "" {
 				tx.Observe(k.canon[i], ps.Nanos[i])

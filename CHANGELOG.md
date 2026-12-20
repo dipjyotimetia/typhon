@@ -337,6 +337,14 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Fixed
 
+- Request phases that did not happen are no longer recorded: a reused
+  connection's `dns`, `connect` and `tls` (reported as 0) were stored at
+  the histogram's 1 µs floor, so `summary.json` showed connect mean
+  0.001 ms over 70,000 reused connections. Those phases now cover only
+  the requests that opened a connection; `summary.json` phases gain
+  `requests` and `per_request_ms`, the text summary says "in 12 of
+  70,000", and the report's phase table has a Requests column. The
+  phase chart and "largest phase" still split the mean request time.
 - refserver: `"fixed_ns": 0` was taken as "unset" and slept 1 ms, so the
   accuracy harness's zero-latency baseline was 1 ms too high. 0 now means
   no sleep; left out, it is still 1 ms.

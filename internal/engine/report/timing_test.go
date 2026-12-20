@@ -129,7 +129,7 @@ func TestTimingSection(t *testing.T) {
 	}
 	// Bars: all requests, then each step; tooltips carry the values.
 	bars := sec[strings.Index(sec, `id="phase-bars"`):]
-	for _, want := range []string{">All requests<", ">shop / pay<", ">browse / home<", `data-tip="shop / pay&#10;waiting: 18 ms mean (56.2%)`, ">32 ms<"} {
+	for _, want := range []string{">All requests<", ">shop / pay<", ">browse / home<", `data-tip="shop / pay&#10;waiting: 18 ms per request (56.2%)`, ">32 ms<"} {
 		if !strings.Contains(strings.ReplaceAll(bars, "\n", "&#10;"), want) {
 			t.Errorf("phase bars lack %q", want)
 		}
@@ -302,7 +302,7 @@ func TestTextSummaryPhasesAndBytes(t *testing.T) {
 	col := -1
 	for _, l := range lines {
 		names = append(names, l[1])
-		if !regexp.MustCompile(`^avg [^ ]+ ms +min [^ ]+ ms +med [^ ]+ ms +max [^ ]+ ms +p90 [^ ]+ ms +p95 [^ ]+ ms$`).MatchString(l[2]) {
+		if !regexp.MustCompile(`^avg [^ ]+ ms +min [^ ]+ ms +med [^ ]+ ms +max [^ ]+ ms +p90 [^ ]+ ms +p95 [^ ]+ ms( +in [0-9,]+ of [0-9,]+)?$`).MatchString(l[2]) {
 			t.Errorf("phase line %q", l[0])
 		}
 		if c := strings.Index(l[0], "min "); col >= 0 && c != col {

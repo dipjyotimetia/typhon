@@ -126,17 +126,18 @@ func dominant(stats []phases.Stat) (string, float64) {
 	}
 	best := phases.Stat{}
 	for _, s := range stats {
-		if s.Avg > best.Avg {
+		if s.PerRequest() > best.PerRequest() {
 			best = s
 		}
 	}
-	return best.Phase, best.Avg / tot
+	return best.Phase, best.PerRequest() / tot
 }
 
 func phaseTable(id string, stats []phases.Stat, slots map[string]int) table {
 	t := table{ID: id, Cols: []col{
-		{Label: "Phase", Left: true}, {Label: "Avg", Title: "mean over every request, zeros included"}, {Label: "Med"},
+		{Label: "Phase", Left: true}, {Label: "Avg", Title: "mean over the requests the phase happened in"}, {Label: "Med"},
 		{Label: "p90"}, {Label: "p95"}, {Label: "p99"}, {Label: "Max"},
+		{Label: "Requests", Title: "requests the phase happened in: a reused connection has no dns, connect or tls"},
 	}}
 	ms := func(ns int64) cell { return numCell(fmtMs(float64(ns)), float64(ns), "") }
 	for _, s := range stats {
@@ -145,6 +146,7 @@ func phaseTable(id string, stats []phases.Stat, slots map[string]int) table {
 			{HTML: template.HTML(name), Sort: s.Phase, Left: true},
 			numCell(fmtMs(s.Avg), s.Avg, "em"),
 			ms(s.Med), ms(s.P90), ms(s.P95), ms(s.P99), ms(s.Max),
+			numCell(phaseCount(s), float64(s.Count), ""),
 		}}
 		t.Rows = append(t.Rows, r)
 	}
@@ -170,12 +172,12 @@ func sharesOf(stats []phases.Stat) phaseShares {
 	for _, st := range stats {
 		switch st.Phase {
 		case "dns", "tls":
-			s.conn += st.Avg
+			s.conn += st.PerRequest()
 		case "connect":
-			s.conn += st.Avg
+			s.conn += st.PerRequest()
 			s.connectMed = st.Med
 		case "blocked":
-			s.blocked = st.Avg
+			s.blocked = st.PerRequest()
 			s.blockedP95 = st.P95
 		}
 	}
@@ -285,11 +287,15 @@ func phaseBars(id, label string, labels []string, rows [][]phases.Stat, slots ma
 		fmt.Fprintf(&b, `<text class="plabel" x="%.1f" y="%.1f">%s</text>`, c.l-8, y+barH/2+4, html.EscapeString(ellipsis(labels[i], 30)))
 		x := c.l
 		for _, s := range r {
-			w := c.plotW() * s.Avg / 1e6 / top
+			w := c.plotW() * s.PerRequest() / 1e6 / top
 			if w < 0.05 {
 				continue
 			}
-			tip := labels[i] + "\n" + s.Phase + ": " + fmtMs(s.Avg) + " mean (" + fmtPct(s.Avg/tot) + ")\np95 " + fmtMs(float64(s.P95))
+			tip := labels[i] + "\n" + s.Phase + ": " + fmtMs(s.PerRequest()) + " per request (" + fmtPct(s.PerRequest()/tot) + ")"
+			if s.Partial() {
+				tip += "\n" + fmtMs(s.Avg) + " mean in " + phaseCount(s) + " requests"
+			}
+			tip += "\np95 " + fmtMs(float64(s.P95))
 			fmt.Fprintf(&b, `<rect class="bar pseg %s" x="%.1f" y="%.1f" width="%.1f" height="%.1f" tabindex="0" data-tip="%s"/>`,
 				slotClass(slots[s.Phase]), x, y, w, barH, html.EscapeString(tip))
 			x += w
@@ -328,4 +334,13 @@ func scenarioBytes(c map[string]uint64) map[string][2]uint64 {
 		}
 	}
 	return out
+}
+
+// phaseCount is the requests a phase happened in, "12 of 70,000" when
+// that was not every request.
+func phaseCount(s phases.Stat) string {
+	if s.Partial() {
+		return fmtCount(uint64(s.Count)) + " of " + fmtCount(uint64(s.Requests))
+	}
+	return fmtCount(uint64(s.Count))
 }

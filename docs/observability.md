@@ -327,7 +327,7 @@ histogram resolution are 0.
   "run": {
     "waiting": {"count": 20, "avg_ms": 2.559, "min_ms": 2.435, "med_ms": 2.574,
                 "p90_ms": 2.615, "p95_ms": 2.628, "p99_ms": 2.66, "max_ms": 2.66},
-    "connect": {"count": 20, "avg_ms": 0.04, "min_ms": 0, "med_ms": 0, "...": "..."}
+    "connect": {"count": 1, "requests": 20, "per_request_ms": 0.04, "avg_ms": 0.8, "min_ms": 0.8, "...": "..."}
   },
   "steps": [
     {"scenario": "browse", "step": "get", "phases": {"waiting": {"count": 20, "avg_ms": 2.559, "...": "..."}}}
@@ -343,7 +343,14 @@ histogram resolution are 0.
 ```
 
 `names` lists the phases in display order (canonical, then protocol
-extras by name). `avg_ms` is over every request, zeros included.
+extras by name). Each phase's statistics are over the requests it
+happened in: a reused connection has no `dns`, `connect` or `tls`
+sample, so for those phases `count` can be less than `requests` (the
+step's or run's requests) and `avg_ms` is the mean new-connection time.
+`per_request_ms` is the phase's part of the mean request time, `avg_ms`
+times `count` over `requests`. Bundles from earlier versions recorded a
+skipped phase at the 1 µs floor, so it read as about 0.001 ms over every
+request.
 For example, `jq '.phases.run.waiting.p95_ms' summary.json` is the run's
 time-to-first-byte p95, and `jq '.phases.steps[] | select(.step == "pay")
 | .phases.connect.avg_ms' summary.json` one step's mean connect time. The

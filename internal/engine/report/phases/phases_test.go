@@ -127,3 +127,33 @@ func TestCollectMergesStepsWhenRunWideMissing(t *testing.T) {
 		t.Errorf("run %+v", b.Run)
 	}
 }
+
+// A phase that happened in only some requests (a new connection's connect)
+// keeps statistics over those requests, knows how many of the step's
+// requests that was, and adds its share, not its mean, to the step total.
+func TestPartialPhase(t *testing.T) {
+	b := Collect(map[string]*hdr.Histogram{
+		"phase_nano:waiting":       hist(4e6, 4e6, 4e6, 4e6),
+		"phase_nano:connect":       hist(2e6),
+		"phase_nano:waiting:s.get": hist(4e6, 4e6, 4e6, 4e6),
+		"phase_nano:connect:s.get": hist(2e6),
+	}, Names{Scenarios: []string{"s"}})
+	for _, stats := range [][]Stat{b.Run, b.Steps[0].Phases} {
+		c, ok := Get(stats, "connect")
+		if !ok || c.Count != 1 || c.Requests != 4 || !c.Partial() {
+			t.Fatalf("connect %+v", c)
+		}
+		if c.Med < 1.9e6 || c.Avg < 1.9e6 {
+			t.Errorf("connect statistics are over the requests it happened in: %+v", c)
+		}
+		if got := c.PerRequest(); got < 0.49e6 || got > 0.51e6 {
+			t.Errorf("connect per request = %v, want about 0.5 ms", got)
+		}
+		if w, _ := Get(stats, "waiting"); w.Partial() || w.PerRequest() != w.Avg {
+			t.Errorf("waiting %+v", w)
+		}
+		if tot := Total(stats); tot < 4.4e6 || tot > 4.6e6 {
+			t.Errorf("total = %v, want about 4.5 ms", tot)
+		}
+	}
+}
