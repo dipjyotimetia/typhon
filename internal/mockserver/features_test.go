@@ -664,3 +664,41 @@ func TestWSSlowConsumer(t *testing.T) {
 	}
 	waitFor(t, "the slow-consumer close", func() bool { return s.Snapshot().WS.ClosesByCode["1008"] == 1 })
 }
+
+// M8: each subscription's published, delivered, acked, dropped and
+// backlog, with published = delivered + backlog + dropped.
+func TestPubSubSubscriptionTruth(t *testing.T) {
+	s := start(t, Config{
+		Endpoints:     map[string]Endpoint{EPPubSubPublish: {Latency: fixedMS(0)}, EPPubSubPull: {Latency: fixedMS(0)}},
+		Subscriptions: map[string]string{"a": "orders", "b": "orders"},
+		QueueLimit:    4,
+	})
+	base := "http://" + s.PubSubAddr + "/v1/projects/p"
+	msg := `{"data":"eA=="}`
+	if code, _ := post(t, base+"/topics/orders:publish", "", `{"messages":[`+strings.Repeat(msg+",", 5)+msg+`]}`); code != 200 {
+		t.Fatalf("publish %d", code)
+	}
+	code, out := post(t, base+"/subscriptions/a:pull", "", `{"maxMessages":3}`)
+	recv, _ := out["receivedMessages"].([]any)
+	if code != 200 || len(recv) != 3 {
+		t.Fatalf("pull %d %v", code, out)
+	}
+	ack := recv[0].(map[string]any)["ackId"].(string)
+	if code, _ := post(t, base+"/subscriptions/a:acknowledge", "", `{"ackIds":["`+ack+`","`+ack+`","nope:1"]}`); code != 200 {
+		t.Fatal("ack")
+	}
+	subs := s.Snapshot().Subscriptions
+	want := map[string]SubscriptionStats{
+		"a": {Published: 6, Delivered: 3, Acked: 1, Dropped: 2, Backlog: 1},
+		"b": {Published: 6, Delivered: 0, Acked: 0, Dropped: 2, Backlog: 4},
+	}
+	for name, w := range want {
+		if subs[name] != w {
+			t.Errorf("%s: %+v, want %+v", name, subs[name], w)
+		}
+	}
+	s.Reset()
+	if got := s.Snapshot().Subscriptions["b"]; got != (SubscriptionStats{Published: 4, Backlog: 4}) {
+		t.Errorf("after reset b = %+v, want the backlog carried as published", got)
+	}
+}

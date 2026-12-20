@@ -94,6 +94,7 @@ func (s *Server) Reset() {
 		s.grpcConns.reset()
 	}
 	s.ws.reset()
+	s.pubsub.reset()
 }
 
 // Snapshot is the server's record: /mock/stats.
@@ -102,6 +103,9 @@ func (s *Server) Snapshot() Snapshot {
 	snap.Events = s.clock.Load().events()
 	if s.HTTPAddr != "" {
 		snap.WS = s.ws.snapshot()
+	}
+	if s.PubSubAddr != "" {
+		snap.Subscriptions = s.pubsub.snapshot()
 	}
 	if s.conns != nil || s.grpcConns != nil {
 		snap.Connections = &Connections{}
