@@ -253,6 +253,15 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Changed
 
+- `typhon local` gives each worker process its share of the CPU cores:
+  `GOMAXPROCS` = usable cores / processes (at least 1) plus one for the
+  timing thread, within the usable cores, which follow CPU affinity and the
+  cgroup quota (also for the default `--processes`). Each worker used to
+  size its runtime for every core: with 3 workers on 3 cores, GC
+  stop-the-world time was about 11 times that of one process at the same
+  rate. A `GOMAXPROCS` set in the environment is kept; more processes than
+  cores is warned about.
+
 - `typhon mock-server` draws each endpoint's latency and errors from its
   own stream, derived from the seed and the endpoint's name, so a seed
   gives the same sequence per endpoint whatever the traffic to the others.

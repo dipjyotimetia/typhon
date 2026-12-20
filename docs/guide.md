@@ -1051,6 +1051,16 @@ typhon local checkout.yaml --processes 4
 
 Separate processes spread the load over cores and each gets its own
 connection pools and garbage collector, as Locust's `--processes` does.
+The processes share the cores rather than each sizing its Go runtime for
+all of them: each gets `GOMAXPROCS` = its share of the usable cores (at
+least 1) plus one for the scheduler's timing thread, never more than the
+usable cores. Usable cores are the CPU affinity (`taskset`, cpusets) capped
+by the cgroup CPU quota, which also sets the default `--processes`. With 3
+processes on 3 cores each gets 2; before, each got 3, and the 9 runtimes
+made GC pauses several times longer. A `GOMAXPROCS` you set in the
+environment is passed to every worker unchanged. More processes than cores
+is warned about: they compete for the cores and the run may go invalid on
+scheduler lag. Remote workers size their own runtime.
 To add other machines, give them slots with `--remote`; the command prints
 what each machine runs, with a join token good for this run only:
 
