@@ -724,6 +724,20 @@ func (a *Adapter) CloseSession(_ context.Context, key string) error {
 	return nil
 }
 
+// errNotJSONObject is decodePayload's answer for a payload that is not a
+// JSON object.
+var errNotJSONObject = errors.New("payload is not a JSON object")
+
+// decodePayload is json.Unmarshal into dst for a payload whose first
+// non-space byte could start an object or null; anything else fails
+// without being parsed.
+func decodePayload(b []byte, dst *requestPayload) error {
+	if t := bytes.TrimLeft(b, " \t\r\n"); len(t) == 0 || (t[0] != '{' && t[0] != 'n') {
+		return errNotJSONObject
+	}
+	return json.Unmarshal(b, dst)
+}
+
 // Execute performs one HTTP call. Kind selects the method except for request.
 func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.Operation) (*adapterv1.Outcome, error) {
 	if op == nil {
@@ -735,7 +749,9 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 	}
 	var payload requestPayload
 	if len(op.GetPayload()) > 0 {
-		if err := json.Unmarshal(op.GetPayload(), &payload); err != nil {
+		// A plain url: step sends the bare URL. Only an object (or null)
+		// can decode, so skip the failing json.Unmarshal for anything else.
+		if err := decodePayload(op.GetPayload(), &payload); err != nil {
 			raw := strings.TrimSpace(string(op.GetPayload()))
 			if strings.Contains(raw, "://") {
 				payload.URL = raw
