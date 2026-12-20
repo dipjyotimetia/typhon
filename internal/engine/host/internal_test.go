@@ -159,6 +159,7 @@ func TestStamp(t *testing.T) {
 		{name: "clamps completed", in: &adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, DispatchTimeUnixNano: 50, CompleteTimeUnixNano: 20}, wantID: 3, wantD: 50, wantC: 50, wantStat: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK},
 		{name: "fills completed", in: &adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, DispatchTimeUnixNano: 50}, wantID: 3, wantD: 50, wantC: 100, wantStat: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK},
 		{name: "no status is a fault", in: &adapterv1.Outcome{DispatchTimeUnixNano: 10, CompleteTimeUnixNano: 20}, wantID: 3, wantD: 10, wantC: 20, wantStat: adapterv1.OutcomeStatus_OUTCOME_STATUS_ADAPTER_FAULT, wantClass: port.StatusUnspecifiedClass},
+		{name: "no status overrides the class", in: &adapterv1.Outcome{ErrorClass: "http_5xx", DispatchTimeUnixNano: 10, CompleteTimeUnixNano: 20}, wantID: 3, wantD: 10, wantC: 20, wantStat: adapterv1.OutcomeStatus_OUTCOME_STATUS_ADAPTER_FAULT, wantClass: port.StatusUnspecifiedClass},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

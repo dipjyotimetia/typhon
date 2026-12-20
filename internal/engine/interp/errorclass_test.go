@@ -28,4 +28,9 @@ func TestErrorClassFromStatus(t *testing.T) {
 	if got := errorClass(&adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, ErrorClass: "http_5xx"}); got != "http_5xx" {
 		t.Errorf("adapter class not kept: %q", got)
 	}
+	// No status is classed status_unspecified even when the adapter set a
+	// class, as the host classes it.
+	if got := errorClass(&adapterv1.Outcome{ErrorClass: "http_5xx"}); got != port.StatusUnspecifiedClass {
+		t.Errorf("unspecified status with a class: %q, want %q", got, port.StatusUnspecifiedClass)
+	}
 }

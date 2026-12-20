@@ -26,6 +26,7 @@ import (
 	"github.com/dipjyotimetia/typhon/internal/engine/summary"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -164,7 +165,9 @@ func Load(dir string) (*Evidence, error) {
 	loadRunInfo(dir, ev)
 	if raw, err := os.ReadFile(filepath.Join(dir, "plan.pb")); err == nil {
 		var p planv1.Plan
-		if proto.Unmarshal(raw, &p) == nil {
+		// A plan whose enums the engine cannot read is left out, as an
+		// unreadable one is.
+		if proto.Unmarshal(raw, &p) == nil && plantoken.CheckPlan(&p) == nil {
 			ev.Plan = &p
 		}
 	}

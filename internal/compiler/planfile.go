@@ -11,6 +11,7 @@ import (
 
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 )
@@ -147,10 +148,8 @@ func LoadPlanProto(data []byte) (*planv1.Plan, error) {
 	if err := CheckContractVersion(plan.Header.GetContractVersion()); err != nil {
 		return nil, err
 	}
-	for i, st := range plan.GetSteps() {
-		if st.GetOpcode() == planv1.Opcode_OPCODE_UNSPECIFIED {
-			return nil, fmt.Errorf("plan step %d has no opcode", i)
-		}
+	if err := plantoken.CheckPlan(plan); err != nil {
+		return nil, err
 	}
 	if len(plan.GetScenarios()) == 0 {
 		return nil, errors.New("plan has no scenarios")

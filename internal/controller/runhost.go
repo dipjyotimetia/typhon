@@ -576,10 +576,15 @@ func (h *Host) CreateRun(req *workerv1.CreateRunRequest) (*workerv1.CreateRunRes
 
 // refuse counts a refused admission by reason and returns its error.
 func (h *Host) refuse(reason string, code connect.Code, msg string) error {
+	h.countRefused(reason)
+	return connect.NewError(code, msg)
+}
+
+// countRefused counts one refused admission under reason.
+func (h *Host) countRefused(reason string) {
 	h.mu.Lock()
 	h.refused[reason]++
 	h.unlock()
-	return connect.NewError(code, (msg))
 }
 
 // freeRunIDLocked is base when no run in progress has it, otherwise base
@@ -1094,7 +1099,13 @@ func headerToken(h http.Header) string {
 //	GET /                               the dashboard (asks for a run token)
 func (h *Host) Handler() http.Handler {
 	mux := http.NewServeMux()
-	srv := connect.NewServer(validateRequests())
+	// CreateRun counts every refusal by reason; one the validator makes
+	// is an invalid request, as the handler would have counted it.
+	srv := connect.NewServer(validateRequests(func(procedure string) {
+		if procedure == workerv1connect.RunAdminServiceCreateRunProcedure {
+			h.countRefused("invalid")
+		}
+	}))
 	workerv1connect.RegisterRunAdminServiceHandler(srv, &runAdminService{h: h})
 	admin := http.NewServeMux()
 	connecthttp.Mount(admin, srv, connecthttp.WithReadMaxBytes(h.opts.MaxPlanBytes+(1<<20)))
@@ -1288,41 +1299,99 @@ const (
 	maxListRunsPageSize = 1000
 )
 
-// listRunsPage is one ListRuns page: up to page_size runs (0: 100) from
-// the offset page_token encodes, in the Host's order, and the token of
-// the next page while runs remain. The token is opaque to the caller. A
-// run that starts or finishes between pages moves in the order, so a
-// listing paged while runs change may show a run twice or miss one.
+// listRunsPage is one ListRuns page (AIP-158). The runs are paged over a
+// stable order, newest create_time first and then run id, and page_token
+// carries the key of the previous page's last run, so a run that starts,
+// finishes or is admitted between pages neither repeats nor shifts the
+// rest: every run that existed for the whole listing is returned exactly
+// once. A run created while paging is returned only if it sorts after the
+// token's key; a run dropped from retention is not. page_size 0 takes
+// 100; one above 1000 is coerced to 1000; a negative one, or a token this
+// controller did not issue, is InvalidArgument.
 func (h *Host) listRunsPage(req *workerv1.ListRunsRequest) (*workerv1.ListRunsResponse, error) {
 	size := int(req.GetPageSize())
 	switch {
-	case size < 0 || size > maxListRunsPageSize:
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("page_size must be between 0 and %d", maxListRunsPageSize))
+	case size < 0:
+		return nil, connect.NewError(connect.CodeInvalidArgument, "page_size must not be negative")
 	case size == 0:
 		size = defaultListRunsPageSize
+	case size > maxListRunsPageSize:
+		size = maxListRunsPageSize
 	}
-	offset := 0
+	var after *runKey
 	if tok := req.GetPageToken(); tok != "" {
-		raw, err := base64.RawURLEncoding.DecodeString(tok)
-		n, perr := strconv.Atoi(string(raw))
-		if err != nil || perr != nil || n < 0 {
+		k, err := decodeRunKey(tok)
+		if err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, "invalid page_token")
 		}
-		offset = n
+		after = &k
 	}
-	runs := h.list()
+	h.mu.Lock()
+	runs := make([]*hostedRun, 0, len(h.runs))
+	for _, r := range h.runs {
+		if r.listed && (after == nil || after.before(keyOf(r))) {
+			runs = append(runs, r)
+		}
+	}
+	h.mu.Unlock()
+	sort.Slice(runs, func(i, j int) bool { return keyOf(runs[i]).before(keyOf(runs[j])) })
 	out := &workerv1.ListRunsResponse{}
-	if offset >= len(runs) {
-		return out, nil
-	}
-	end := min(offset+size, len(runs))
-	for _, r := range runs[offset:end] {
+	end := min(size, len(runs))
+	for _, r := range runs[:end] {
 		out.Runs = append(out.Runs, h.summary(r))
 	}
 	if end < len(runs) {
-		out.NextPageToken = base64.RawURLEncoding.EncodeToString([]byte(strconv.Itoa(end)))
+		out.NextPageToken = keyOf(runs[end-1]).encode()
 	}
 	return out, nil
+}
+
+// runKey is a run's place in the ListRuns order: newest created first,
+// then by run id. A run's key never changes, and run ids are unique among
+// the listed runs, so the order is total and stable.
+type runKey struct {
+	createdUnixNano int64
+	id              string
+}
+
+func keyOf(r *hostedRun) runKey { return runKey{createdUnixNano: r.created.UnixNano(), id: r.id} }
+
+// before reports whether k sorts before o.
+func (k runKey) before(o runKey) bool {
+	if k.createdUnixNano != o.createdUnixNano {
+		return k.createdUnixNano > o.createdUnixNano
+	}
+	return k.id < o.id
+}
+
+// runKeyTokenPrefix marks a ListRuns page token of this format.
+const runKeyTokenPrefix = "r1."
+
+// encode is k as an opaque page token: base64url of
+// "r1.<created unix nano>.<run id>".
+func (k runKey) encode() string {
+	return base64.RawURLEncoding.EncodeToString([]byte(runKeyTokenPrefix + strconv.FormatInt(k.createdUnixNano, 10) + "." + k.id))
+}
+
+// decodeRunKey is the inverse of runKey.encode.
+func decodeRunKey(tok string) (runKey, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(tok)
+	if err != nil {
+		return runKey{}, err
+	}
+	rest, ok := strings.CutPrefix(string(raw), runKeyTokenPrefix)
+	if !ok {
+		return runKey{}, errors.New("unknown page token format")
+	}
+	nano, id, ok := strings.Cut(rest, ".")
+	if !ok || id == "" {
+		return runKey{}, errors.New("page token has no run id")
+	}
+	n, err := strconv.ParseInt(nano, 10, 64)
+	if err != nil {
+		return runKey{}, err
+	}
+	return runKey{createdUnixNano: n, id: id}, nil
 }
 
 // runAdminService serves RunAdminService.

@@ -65,11 +65,12 @@ func fromID(id uint32) *uint32 {
 
 // HardEnd returns the plan's hard end: an offset from the start
 // (Header.hard_end_offset_nano) and an absolute Unix-nanosecond deadline
-// (Header.hard_end_unix_nano). When absUnixNano is non-zero it wins and
-// offset is zero; when both are zero the engine default applies.
+// (Header.hard_end_unix_nano). A positive absUnixNano wins and offset is
+// then zero; a zero or negative one is no deadline, and the offset
+// stands. When neither is positive the engine default applies.
 func HardEnd(p *planv1.Plan) (offset time.Duration, absUnixNano int64) {
 	h := p.GetHeader()
-	if abs := h.GetHardEndUnixNano(); abs != 0 {
+	if abs := h.GetHardEndUnixNano(); abs > 0 {
 		return 0, abs
 	}
 	return time.Duration(h.GetHardEndOffsetNano()), 0

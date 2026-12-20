@@ -330,10 +330,13 @@ func (x *CreateRunResponse) GetRun() *RunSummary {
 // ListRunsRequest asks for one page of runs.
 type ListRunsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The most runs to return. Zero uses 100; at most 1000.
+	// The most runs to return. Zero uses 100; a value over 1000 is coerced
+	// to 1000. Negative is InvalidArgument.
 	PageSize int32 `protobuf:"varint,1,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	// ListRunsResponse.next_page_token of the previous page, or empty for the
-	// first page. Opaque.
+	// first page. Opaque: a token this controller did not issue is
+	// InvalidArgument. Tokens do not expire, but name a place in the order,
+	// not a snapshot.
 	PageToken     string `protobuf:"bytes,2,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -386,7 +389,7 @@ func (x *ListRunsRequest) GetPageToken() string {
 // ListRunsResponse holds one page of the runs a multi-run controller knows.
 type ListRunsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Runs in progress, then retained finished runs, newest first.
+	// Runs, newest create_time first, then by run_id.
 	Runs []*RunSummary `protobuf:"bytes,1,rep,name=runs,proto3" json:"runs,omitempty"`
 	// The token of the next page. Empty on the last page.
 	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
@@ -441,7 +444,7 @@ func (x *ListRunsResponse) GetNextPageToken() string {
 // GetRunRequest names one run.
 type GetRunRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The run id CreateRun returned.
+	// The run id CreateRun returned. Required.
 	RunId         string `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -533,7 +536,7 @@ func (x *GetRunResponse) GetRun() *RunSummary {
 // CancelRunRequest names the run to cancel.
 type CancelRunRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The run id CreateRun returned.
+	// The run id CreateRun returned. Required.
 	RunId         string `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -626,8 +629,9 @@ func (x *CancelRunResponse) GetRun() *RunSummary {
 // (a data file, say), at the path the plan names it by.
 type PlanFile struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Slash-separated path relative to the plan's root. Required. Absolute
-	// paths and paths that leave the root ("..") are refused.
+	// Slash-separated path relative to the plan's root. Required: an empty
+	// path, an absolute path and a path that leaves the root ("..") are
+	// refused as a bad plan.
 	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	// The file's bytes.
 	Content       []byte `protobuf:"bytes,2,opt,name=content,proto3" json:"content,omitempty"`
@@ -920,10 +924,9 @@ const file_typhon_worker_v1_run_admin_proto_rawDesc = "" +
 	"\fviewer_token\x18\x04 \x01(\tR\vviewerToken\x12%\n" +
 	"\x0eoperator_token\x18\x05 \x01(\tR\roperatorToken\x12H\n" +
 	"\x12tokens_expire_time\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x10tokensExpireTime\x12.\n" +
-	"\x03run\x18\a \x01(\v2\x1c.typhon.worker.v1.RunSummaryR\x03run\"Y\n" +
-	"\x0fListRunsRequest\x12'\n" +
-	"\tpage_size\x18\x01 \x01(\x05B\n" +
-	"\xbaH\a\x1a\x05\x18\xe8\a(\x00R\bpageSize\x12\x1d\n" +
+	"\x03run\x18\a \x01(\v2\x1c.typhon.worker.v1.RunSummaryR\x03run\"V\n" +
+	"\x0fListRunsRequest\x12$\n" +
+	"\tpage_size\x18\x01 \x01(\x05B\a\xbaH\x04\x1a\x02(\x00R\bpageSize\x12\x1d\n" +
 	"\n" +
 	"page_token\x18\x02 \x01(\tR\tpageToken\"l\n" +
 	"\x10ListRunsResponse\x120\n" +
@@ -936,9 +939,9 @@ const file_typhon_worker_v1_run_admin_proto_rawDesc = "" +
 	"\x10CancelRunRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\"C\n" +
 	"\x11CancelRunResponse\x12.\n" +
-	"\x03run\x18\x01 \x01(\v2\x1c.typhon.worker.v1.RunSummaryR\x03run\"A\n" +
-	"\bPlanFile\x12\x1b\n" +
-	"\x04path\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x04path\x12\x18\n" +
+	"\x03run\x18\x01 \x01(\v2\x1c.typhon.worker.v1.RunSummaryR\x03run\"8\n" +
+	"\bPlanFile\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x18\n" +
 	"\acontent\x18\x02 \x01(\fR\acontent\"\xaa\x06\n" +
 	"\n" +
 	"RunSummary\x12\x15\n" +

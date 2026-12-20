@@ -19,7 +19,6 @@
 package workerv1
 
 import (
-	_ "buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"
@@ -640,7 +639,9 @@ type ImportEvidenceRequest struct {
 	// is not regular, and a file whose SHA-256 differs from bundle_sha256.
 	// Controllers without a shared upload directory refuse every import.
 	BundleUri string `protobuf:"bytes,4,opt,name=bundle_uri,json=bundleUri,proto3" json:"bundle_uri,omitempty"`
-	// SHA-256 of the bundle at bundle_uri. Required.
+	// SHA-256 of the bundle at bundle_uri. Required. The fencing checks come
+	// first: a request with a stale token is answered with a refused receipt
+	// whatever its URI and digest are.
 	BundleSha256  []byte `protobuf:"bytes,5,opt,name=bundle_sha256,json=bundleSha256,proto3" json:"bundle_sha256,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1734,7 +1735,7 @@ var File_typhon_worker_v1_worker_control_proto protoreflect.FileDescriptor
 
 const file_typhon_worker_v1_worker_control_proto_rawDesc = "" +
 	"\n" +
-	"%typhon/worker/v1/worker_control.proto\x12\x10typhon.worker.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a!typhon/worker/v1/run_status.proto\"\x95\x02\n" +
+	"%typhon/worker/v1/worker_control.proto\x12\x10typhon.worker.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a!typhon/worker/v1/run_status.proto\"\x95\x02\n" +
 	"\x15RegisterWorkerRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12,\n" +
 	"\x12worker_instance_id\x18\x02 \x01(\tR\x10workerInstanceId\x12.\n" +
@@ -1763,28 +1764,27 @@ const file_typhon_worker_v1_worker_control_proto_rawDesc = "" +
 	"\rheartbeat_ack\x18\x01 \x01(\v2\x1e.typhon.worker.v1.HeartbeatAckH\x00R\fheartbeatAck\x12N\n" +
 	"\x10scenario_command\x18\x02 \x01(\v2!.typhon.worker.v1.ScenarioCommandH\x00R\x0fscenarioCommand\x122\n" +
 	"\x04stop\x18\x03 \x01(\v2\x1c.typhon.worker.v1.StopWorkerH\x00R\x04stopB\a\n" +
-	"\x05frame\"\x8d\x02\n" +
+	"\x05frame\"\x81\x02\n" +
 	"\x15UploadEvidenceRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1b\n" +
 	"\tworker_id\x18\x02 \x01(\tR\bworkerId\x12#\n" +
 	"\rfencing_token\x18\x03 \x01(\x04R\ffencingToken\x12\x1d\n" +
 	"\n" +
 	"total_size\x18\x04 \x01(\x04R\ttotalSize\x12\x16\n" +
-	"\x06offset\x18\x05 \x01(\x04R\x06offset\x12\x1e\n" +
-	"\x04data\x18\x06 \x01(\fB\n" +
-	"\xbaH\az\x05\x18\x80\x80\x80\x02R\x04data\x12\x1f\n" +
+	"\x06offset\x18\x05 \x01(\x04R\x06offset\x12\x12\n" +
+	"\x04data\x18\x06 \x01(\fR\x04data\x12\x1f\n" +
 	"\vdata_sha256\x18\a \x01(\fR\n" +
 	"dataSha256\x12#\n" +
 	"\rbundle_sha256\x18\b \x01(\fR\fbundleSha256\"U\n" +
 	"\x16UploadEvidenceResponse\x12;\n" +
-	"\areceipt\x18\x01 \x01(\v2!.typhon.worker.v1.EvidenceReceiptR\areceipt\"\xc6\x01\n" +
+	"\areceipt\x18\x01 \x01(\v2!.typhon.worker.v1.EvidenceReceiptR\areceipt\"\xb4\x01\n" +
 	"\x15ImportEvidenceRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1b\n" +
 	"\tworker_id\x18\x02 \x01(\tR\bworkerId\x12#\n" +
-	"\rfencing_token\x18\x03 \x01(\x04R\ffencingToken\x12&\n" +
+	"\rfencing_token\x18\x03 \x01(\x04R\ffencingToken\x12\x1d\n" +
 	"\n" +
-	"bundle_uri\x18\x04 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\tbundleUri\x12,\n" +
-	"\rbundle_sha256\x18\x05 \x01(\fB\a\xbaH\x04z\x02h R\fbundleSha256\"U\n" +
+	"bundle_uri\x18\x04 \x01(\tR\tbundleUri\x12#\n" +
+	"\rbundle_sha256\x18\x05 \x01(\fR\fbundleSha256\"U\n" +
 	"\x16ImportEvidenceResponse\x12;\n" +
 	"\areceipt\x18\x01 \x01(\v2!.typhon.worker.v1.EvidenceReceiptR\areceipt\"_\n" +
 	"\x0fWatchRunRequest\x12\x15\n" +

@@ -6,6 +6,7 @@ import (
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	pfcel "github.com/dipjyotimetia/typhon/internal/cel"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
@@ -78,12 +79,16 @@ func compile(paths []string, opt Options) (*planv1.Plan, []Diagnostic, error) {
 	return plan, nil, nil
 }
 
-// LoadPlanJSON unmarshals a plan, rejecting unknown fields, and stamps the
+// LoadPlanJSON unmarshals a plan, rejecting unknown fields and enum
+// values the engine cannot read (plantoken.CheckPlan), and stamps the
 // content digest. It does not run YAML checks.
 func LoadPlanJSON(data []byte) (*planv1.Plan, error) {
 	plan := &planv1.Plan{}
 	opts := protojson.UnmarshalOptions{DiscardUnknown: false}
 	if err := opts.Unmarshal(data, plan); err != nil {
+		return nil, err
+	}
+	if err := plantoken.CheckPlan(plan); err != nil {
 		return nil, err
 	}
 	if plan.Header == nil {

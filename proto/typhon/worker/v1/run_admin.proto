@@ -27,8 +27,14 @@ service RunAdminService {
   // RUN_PHASE_QUEUED. A refusal for want of capacity is ResourceExhausted;
   // a run id already queued or in progress is AlreadyExists.
   rpc CreateRun(CreateRunRequest) returns (CreateRunResponse);
-  // ListRuns lists the runs in progress and the finished runs the
-  // controller still retains, newest first, a page at a time.
+  // ListRuns lists the runs in progress (queued ones included) and the
+  // finished runs the controller still retains, a page at a time (AIP-158).
+  // Runs are ordered by create_time, newest first, then by run_id; the
+  // order does not depend on a run's phase, so it is stable while runs
+  // start and finish. A page token carries the key of the previous page's
+  // last run: a run that existed for the whole listing is returned exactly
+  // once, a run created during it appears only if it sorts after that key,
+  // and a finished run the controller stops retaining is skipped.
   rpc ListRuns(ListRunsRequest) returns (ListRunsResponse);
   // GetRun returns one run's summary. Unknown runs are NotFound.
   rpc GetRun(GetRunRequest) returns (GetRunResponse);
@@ -122,19 +128,19 @@ message CreateRunResponse {
 
 // ListRunsRequest asks for one page of runs.
 message ListRunsRequest {
-  // The most runs to return. Zero uses 100; at most 1000.
-  int32 page_size = 1 [(buf.validate.field).int32 = {
-    gte: 0
-    lte: 1000
-  }];
+  // The most runs to return. Zero uses 100; a value over 1000 is coerced
+  // to 1000. Negative is InvalidArgument.
+  int32 page_size = 1 [(buf.validate.field).int32.gte = 0];
   // ListRunsResponse.next_page_token of the previous page, or empty for the
-  // first page. Opaque.
+  // first page. Opaque: a token this controller did not issue is
+  // InvalidArgument. Tokens do not expire, but name a place in the order,
+  // not a snapshot.
   string page_token = 2;
 }
 
 // ListRunsResponse holds one page of the runs a multi-run controller knows.
 message ListRunsResponse {
-  // Runs in progress, then retained finished runs, newest first.
+  // Runs, newest create_time first, then by run_id.
   repeated RunSummary runs = 1;
   // The token of the next page. Empty on the last page.
   string next_page_token = 2;
@@ -142,7 +148,7 @@ message ListRunsResponse {
 
 // GetRunRequest names one run.
 message GetRunRequest {
-  // The run id CreateRun returned.
+  // The run id CreateRun returned. Required.
   string run_id = 1;
 }
 
@@ -154,7 +160,7 @@ message GetRunResponse {
 
 // CancelRunRequest names the run to cancel.
 message CancelRunRequest {
-  // The run id CreateRun returned.
+  // The run id CreateRun returned. Required.
   string run_id = 1;
 }
 
@@ -167,9 +173,10 @@ message CancelRunResponse {
 // PlanFile is one file of a submitted plan: a scenario or a file it reads
 // (a data file, say), at the path the plan names it by.
 message PlanFile {
-  // Slash-separated path relative to the plan's root. Required. Absolute
-  // paths and paths that leave the root ("..") are refused.
-  string path = 1 [(buf.validate.field).string.min_len = 1];
+  // Slash-separated path relative to the plan's root. Required: an empty
+  // path, an absolute path and a path that leaves the root ("..") are
+  // refused as a bad plan.
+  string path = 1;
   // The file's bytes.
   bytes content = 2;
 }

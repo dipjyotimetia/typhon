@@ -77,8 +77,14 @@ type RunAdminServiceClient interface {
 	// RUN_PHASE_QUEUED. A refusal for want of capacity is ResourceExhausted;
 	// a run id already queued or in progress is AlreadyExists.
 	CreateRun(context.Context, *v1.CreateRunRequest) (*v1.CreateRunResponse, error)
-	// ListRuns lists the runs in progress and the finished runs the
-	// controller still retains, newest first, a page at a time.
+	// ListRuns lists the runs in progress (queued ones included) and the
+	// finished runs the controller still retains, a page at a time (AIP-158).
+	// Runs are ordered by create_time, newest first, then by run_id; the
+	// order does not depend on a run's phase, so it is stable while runs
+	// start and finish. A page token carries the key of the previous page's
+	// last run: a run that existed for the whole listing is returned exactly
+	// once, a run created during it appears only if it sorts after that key,
+	// and a finished run the controller stops retaining is skipped.
 	ListRuns(context.Context, *v1.ListRunsRequest) (*v1.ListRunsResponse, error)
 	// GetRun returns one run's summary. Unknown runs are NotFound.
 	GetRun(context.Context, *v1.GetRunRequest) (*v1.GetRunResponse, error)
@@ -106,8 +112,14 @@ type RunAdminServiceHandler interface {
 	// RUN_PHASE_QUEUED. A refusal for want of capacity is ResourceExhausted;
 	// a run id already queued or in progress is AlreadyExists.
 	CreateRun(context.Context, *v1.CreateRunRequest) (*v1.CreateRunResponse, error)
-	// ListRuns lists the runs in progress and the finished runs the
-	// controller still retains, newest first, a page at a time.
+	// ListRuns lists the runs in progress (queued ones included) and the
+	// finished runs the controller still retains, a page at a time (AIP-158).
+	// Runs are ordered by create_time, newest first, then by run_id; the
+	// order does not depend on a run's phase, so it is stable while runs
+	// start and finish. A page token carries the key of the previous page's
+	// last run: a run that existed for the whole listing is returned exactly
+	// once, a run created during it appears only if it sorts after that key,
+	// and a finished run the controller stops retaining is skipped.
 	ListRuns(context.Context, *v1.ListRunsRequest) (*v1.ListRunsResponse, error)
 	// GetRun returns one run's summary. Unknown runs are NotFound.
 	GetRun(context.Context, *v1.GetRunRequest) (*v1.GetRunResponse, error)

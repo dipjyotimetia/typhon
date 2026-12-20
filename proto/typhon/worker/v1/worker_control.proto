@@ -13,7 +13,6 @@ syntax = "proto3";
 // SHA-256 (32 bytes) unless a field says otherwise.
 package typhon.worker.v1;
 
-import "buf/validate/validate.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 import "typhon/worker/v1/run_status.proto";
@@ -159,7 +158,7 @@ message UploadEvidenceRequest {
   // Part of the bundle (a zip archive of the bundle directory): at most
   // 4 MiB, and non-empty except on a last chunk that only carries
   // bundle_sha256.
-  bytes data = 6 [(buf.validate.field).bytes.max_len = 4194304];
+  bytes data = 6;
   // SHA-256 of data.
   bytes data_sha256 = 7;
   // SHA-256 of the whole bundle. Set on the last chunk only, which ends
@@ -189,9 +188,11 @@ message ImportEvidenceRequest {
   // a path outside that directory (symbolic links included), a file that
   // is not regular, and a file whose SHA-256 differs from bundle_sha256.
   // Controllers without a shared upload directory refuse every import.
-  string bundle_uri = 4 [(buf.validate.field).string.min_len = 1];
-  // SHA-256 of the bundle at bundle_uri. Required.
-  bytes bundle_sha256 = 5 [(buf.validate.field).bytes.len = 32];
+  string bundle_uri = 4;
+  // SHA-256 of the bundle at bundle_uri. Required. The fencing checks come
+  // first: a request with a stale token is answered with a refused receipt
+  // whatever its URI and digest are.
+  bytes bundle_sha256 = 5;
 }
 
 // ImportEvidenceResponse says whether the bundle was stored.

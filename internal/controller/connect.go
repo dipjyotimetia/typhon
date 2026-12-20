@@ -32,7 +32,7 @@ func (m *Manager) mountConnect(mux *http.ServeMux) {
 	if limit <= 0 {
 		limit = DefaultMaxUploadBytes
 	}
-	srv := connect.NewServer(validateRequests())
+	srv := connect.NewServer(validateRequests(nil))
 	workerv1connect.RegisterWorkerControlServiceHandler(srv, &connectService{m: m})
 	inner := http.NewServeMux()
 	connecthttp.Mount(inner, srv, connecthttp.WithReadMaxBytes(limit+uploadEnvelopeBytes))

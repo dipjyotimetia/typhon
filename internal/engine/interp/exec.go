@@ -849,16 +849,17 @@ func cutOffSample(intended, sentAt, now int64, first bool, out *adapterv1.Outcom
 
 // errorClass names why an op failed: the adapter's class, or its status
 // token. An outcome with no status is a fault of the adapter that sent it
-// and is classed status_unspecified, as the host classes it.
+// and is classed status_unspecified whatever class the adapter set, as
+// the host classes it.
 func errorClass(out *adapterv1.Outcome) string {
-	if out.Status == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
+	switch out.Status {
+	case adapterv1.OutcomeStatus_OUTCOME_STATUS_OK:
 		return ""
+	case adapterv1.OutcomeStatus_OUTCOME_STATUS_UNSPECIFIED:
+		return port.StatusUnspecifiedClass
 	}
 	if c := out.GetErrorClass(); c != "" {
 		return c
-	}
-	if out.Status == adapterv1.OutcomeStatus_OUTCOME_STATUS_UNSPECIFIED {
-		return port.StatusUnspecifiedClass
 	}
 	return plantoken.OutcomeStatusToken(out.Status)
 }

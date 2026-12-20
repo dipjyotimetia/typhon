@@ -34,6 +34,7 @@ import (
 	"github.com/dipjyotimetia/typhon/internal/engine/slo"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -799,7 +800,7 @@ func uncoveredFailures(dir string, failed uint64) uint64 {
 		return failed
 	}
 	var plan planv1.Plan
-	if proto.Unmarshal(raw, &plan) != nil {
+	if proto.Unmarshal(raw, &plan) != nil || plantoken.CheckPlan(&plan) != nil {
 		return failed
 	}
 	counters := map[string]uint64{}

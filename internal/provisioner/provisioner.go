@@ -996,13 +996,15 @@ func encodeManifest(head []byte, docs []any) ([]byte, error) {
 }
 
 // HardEnd is the run length the rendered Jobs are sized for: the plan's
-// hardEnd, read the way the controller reads it.
+// relative hard end, or defaultHardEnd when it is under minHardEnd.
 func HardEnd(plan *planv1.Plan) time.Duration { return hardEnd(plan) }
 
-// hardEnd reads the plan deadline the way the controller does.
+// hardEnd is HardEnd.
 func hardEnd(plan *planv1.Plan) time.Duration {
-	// An absolute deadline is read as its raw nanosecond count, as the
-	// controller reads it.
+	// The controller refuses a plan with an absolute deadline when it
+	// opens the run (distributed plans need a relative hard end). Such a
+	// deadline is read here as its raw nanosecond count, far longer than
+	// any run, so rendering still sizes Jobs and tokens generously.
 	offset, abs := plantoken.HardEnd(plan)
 	n := int64(offset)
 	if abs != 0 {

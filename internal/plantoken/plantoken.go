@@ -9,7 +9,9 @@
 //
 // Every enum's UNSPECIFIED value maps to "" and "" back to UNSPECIFIED. A
 // Parse function reports false for a token with no value; a Token function
-// returns the decimal number for a value it does not know.
+// returns the decimal number for a value it does not know. Plan loaders
+// refuse such values first (CheckPlan), so the decimal form never reaches
+// a series key; it only shows in messages about a peer's unknown value.
 package plantoken
 
 import (

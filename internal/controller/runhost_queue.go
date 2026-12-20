@@ -793,9 +793,10 @@ func (q queuedWorkerControl) notStarted(r *hostedRun) error {
 	return connect.NewError(connect.CodeFailedPrecondition, "run is queued: it has no workers yet")
 }
 
-// newQueuedMux serves queuedWorkerControl.
+// newQueuedMux serves queuedWorkerControl, behind the same request
+// validation as a running run's worker API.
 func newQueuedMux(h *Host) *http.ServeMux {
-	srv := connect.NewServer()
+	srv := connect.NewServer(validateRequests(nil))
 	workerv1connect.RegisterWorkerControlServiceHandler(srv, queuedWorkerControl{h: h})
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, srv)

@@ -254,8 +254,10 @@ printed at the start.`,
 					scheme = "https"
 				}
 			}
-			// An absolute deadline is read as its raw nanosecond count, as
-			// the controller reads it.
+			// The controller refuses a plan with an absolute deadline when
+			// it opens the run (distributed plans need a relative hard
+			// end); until then such a deadline is read here as its raw
+			// nanosecond count, which only makes the viewer token long-lived.
 			offset, abs := plantoken.HardEnd(plan)
 			hard := offset
 			if abs != 0 {

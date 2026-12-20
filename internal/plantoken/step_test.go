@@ -86,6 +86,7 @@ func TestHardEnd(t *testing.T) {
 		{"offset", &planv1.Header{HardEndOffsetNano: int64(90 * time.Second)}, 90 * time.Second, 0},
 		{"absolute", &planv1.Header{HardEndUnixNano: 1_766_188_800_000_000_000}, 0, 1_766_188_800_000_000_000},
 		{"absolute wins", &planv1.Header{HardEndOffsetNano: int64(time.Minute), HardEndUnixNano: 1_766_188_800_000_000_000}, 0, 1_766_188_800_000_000_000},
+		{"negative absolute is no deadline", &planv1.Header{HardEndOffsetNano: int64(time.Minute), HardEndUnixNano: -5}, time.Minute, 0},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

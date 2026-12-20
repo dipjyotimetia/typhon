@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -53,7 +54,7 @@ func (m *Manager) uploadEvidence(ctx context.Context, recv func() (*workerv1.Upl
 	m.unlock()
 	first, err := recv()
 	if err != nil {
-		return nil, status.Errorf(codes.InvalidArgument, "controller: upload stream: %v", err)
+		return nil, recvError(err, codes.InvalidArgument)
 	}
 	total := first.GetTotalSize()
 	if total == 0 || total > uint64(maxUp) {
@@ -234,10 +235,25 @@ func receiveChunks(first *workerv1.UploadEvidenceRequest, recv func() (*workerv1
 			if errors.Is(err, io.EOF) {
 				return nil, status.Error(codes.InvalidArgument, "controller: upload stream: ended without the bundle checksum")
 			}
-			return nil, status.Errorf(codes.Unavailable, "controller: upload stream: %v", err)
+			return nil, recvError(err, codes.Unavailable)
 		}
 		c = next
 	}
+}
+
+// recvError is the error an upload ends with when receiving a chunk
+// fails. An error that already carries a Connect or gRPC code (the
+// request validator's InvalidArgument, a transport's ResourceExhausted
+// or Canceled) keeps it, so a refusal is never relabelled as retryable;
+// any other error gets code.
+func recvError(err error, code codes.Code) error {
+	if ce, ok := errors.AsType[*connect.Error](err); ok {
+		return ce
+	}
+	if _, ok := status.FromError(err); ok {
+		return err
+	}
+	return status.Errorf(code, "controller: upload stream: %v", err)
 }
 
 // resolveBundleURI reads the bundle an ImportEvidence names: the path

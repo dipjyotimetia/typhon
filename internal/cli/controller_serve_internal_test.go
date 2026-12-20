@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/controller"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // failingListener accepts nothing: its first Accept fails for good, which
@@ -237,5 +239,26 @@ func TestControllerRunsFollowsPages(t *testing.T) {
 		if !listed[id] {
 			t.Fatalf("run %s not listed:\n%s", id, out)
 		}
+	}
+}
+
+// `controller runs` lists runs in progress first, then newest first, then
+// by run id, whatever order the controller's pages came in.
+func TestSortRunSummaries(t *testing.T) {
+	at := func(s int64) *timestamppb.Timestamp { return timestamppb.New(time.Unix(s, 0)) }
+	runs := []*workerv1.RunSummary{
+		{RunId: "old-done", CreateTime: at(1), FinishTime: at(5)},
+		{RunId: "new-done", CreateTime: at(4), FinishTime: at(6)},
+		{RunId: "old-live", CreateTime: at(2)},
+		{RunId: "b-live", CreateTime: at(3)},
+		{RunId: "a-live", CreateTime: at(3)},
+	}
+	sortRunSummaries(runs)
+	var got []string
+	for _, r := range runs {
+		got = append(got, r.GetRunId())
+	}
+	if want := "a-live b-live old-live new-done old-done"; strings.Join(got, " ") != want {
+		t.Fatalf("order %v, want %s", got, want)
 	}
 }

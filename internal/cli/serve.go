@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -630,6 +631,22 @@ func printHostedRun(w io.Writer, s *workerv1.RunSummary) {
 	fmt.Fprintln(w, line)
 }
 
+// sortRunSummaries orders runs as `controller runs` lists them: in
+// progress (no finish_time) first, then newest create_time first, then by
+// run id.
+func sortRunSummaries(runs []*workerv1.RunSummary) {
+	sort.SliceStable(runs, func(i, j int) bool {
+		a, b := runs[i], runs[j]
+		if aActive, bActive := a.GetFinishTime() == nil, b.GetFinishTime() == nil; aActive != bActive {
+			return aActive
+		}
+		if ac, bc := a.GetCreateTime().AsTime(), b.GetCreateTime().AsTime(); !ac.Equal(bc) {
+			return ac.After(bc)
+		}
+		return a.GetRunId() < b.GetRunId()
+	})
+}
+
 // runsPageSize is the ListRuns page size `controller runs` asks for; 0
 // takes the controller's default. A variable so a test can page.
 var runsPageSize int32
@@ -661,20 +678,26 @@ viewer or operator token is then enough).`,
 				printHostedRun(cmd.OutOrStdout(), res.GetRun())
 				return nil
 			}
-			// Follow the pages to the end: the listing is every run.
+			// Follow the pages to the end: the listing is every run. The
+			// controller pages newest first; runs in progress are shown
+			// first, so the whole listing is sorted here.
+			var runs []*workerv1.RunSummary
 			var token string
 			for {
 				res, err := client.ListRuns(ctx, &workerv1.ListRunsRequest{PageSize: runsPageSize, PageToken: token})
 				if err != nil {
 					return &ExitError{Code: 3, Err: fmt.Errorf("controller runs: %w", err)}
 				}
-				for _, s := range res.GetRuns() {
-					printHostedRun(cmd.OutOrStdout(), s)
-				}
+				runs = append(runs, res.GetRuns()...)
 				if token = res.GetNextPageToken(); token == "" {
-					return nil
+					break
 				}
 			}
+			sortRunSummaries(runs)
+			for _, s := range runs {
+				printHostedRun(cmd.OutOrStdout(), s)
+			}
+			return nil
 		},
 	}
 	cf.register(cmd)
