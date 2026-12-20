@@ -3,6 +3,7 @@ package mockserver
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"strconv"
@@ -73,10 +74,7 @@ func (t *wsTracker) snapshot() *WSStats {
 	defer t.mu.Unlock()
 	out := &WSStats{Active: t.active.Load(), Peak: t.peak.Load(), Refused: t.refused.Load()}
 	if t.closes != nil {
-		out.ClosesByCode = make(map[string]int64, len(t.closes))
-		for k, v := range t.closes {
-			out.ClosesByCode[k] = v
-		}
+		out.ClosesByCode = maps.Clone(t.closes)
 	}
 	return out
 }

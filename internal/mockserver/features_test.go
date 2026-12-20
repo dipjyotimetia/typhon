@@ -497,14 +497,12 @@ func TestHTTPConnectionBehaviour(t *testing.T) {
 	_ = res.Body.Close()
 	waitFor(t, "the idle close", func() bool { return conns().ClosedIdle == 1 })
 	// Two connections held open; a third is refused.
-	var held []net.Conn
 	for range 2 {
 		c, err := net.Dial("tcp", s.HTTPAddr)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer c.Close()
-		held = append(held, c)
 	}
 	waitFor(t, "two active", func() bool { return conns().Active == 2 })
 	c, err := net.Dial("tcp", s.HTTPAddr)
