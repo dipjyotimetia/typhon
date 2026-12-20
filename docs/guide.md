@@ -603,7 +603,8 @@ the timeout and reading as a timeout:
 
 `ws_connect` reports the upgrade's `blocked`, `dns`, `connect`, `tls`,
 `sending`, `waiting` and `receiving` phases, like an HTTP request; `ws_receive` reports the time since the last send as
-`rtt`. `ws_send` takes `binary: true` or `message_b64` for binary frames;
+`rtt`, and completes when its message reached the host (on Linux the
+kernel's receive time), not when a busy generator got round to reading it. `ws_send` takes `binary: true` or `message_b64` for binary frames;
 binary messages are captured base64-encoded with `body_encoding: base64`.
 
 Failures get the same error classes and status codes whatever the

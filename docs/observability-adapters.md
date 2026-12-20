@@ -164,7 +164,14 @@ phases (`waiting` is the wait for `101 Switching Protocols`). The
   A message that was already queued when the op began gives 0. The extra
   phase `rtt` (kept from before) is the round trip from the last `ws_send`
   starting to the last wanted message: it can start before the op, so it
-  is not part of the op's phase sum.
+  is not part of the op's phase sum. A message's time is when it reached
+  the host: on Linux the kernel's receive time of its last bytes
+  (`SO_TIMESTAMPNS`), elsewhere when the connection's reader read it. The
+  op completes at its last wanted message's time (or its dispatch, if the
+  message was already queued), so neither the reader's lateness nor the
+  hand-off to the op is in its latency. Before, a generator with 3,000
+  connections on two cores saw replies up to 90 ms after they arrived,
+  and reported p99 5-7 times what the wire showed while the run passed.
 - `ws_close`: no phases.
 
 `FirstByteTimeUnixNano` is now the first byte of the 101 for `ws_connect` and

@@ -56,8 +56,8 @@ func TestReceiveMatchAnyAndFailOn(t *testing.T) {
 	if err := json.Unmarshal(out.GetCapturesJson(), &c); err != nil || !strings.Contains(c.Body, "busy") {
 		t.Fatalf("captures %s", out.GetCapturesJson())
 	}
-	if out.GetPhasesNano()["waiting"] <= 0 {
-		t.Fatalf("phases %v", out.GetPhasesNano())
+	if ph := out.GetPhasesNano(); ph["receiving"] != 0 {
+		t.Fatalf("an error frame is one message, nothing to receive after it: %v", ph)
 	}
 
 	// failOn as a single string; a frame that is neither is dropped.

@@ -510,6 +510,18 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Fixed
 
+- **WebSocket latency no longer includes the generator's own delay in
+  seeing a reply.** `ws_receive` dated a reply when the connection's
+  reader goroutine got to it, which on a busy generator was milliseconds
+  after it arrived: with 3,000 connections on two cores of a shared
+  machine the reader ran 0.7 ms (p50) to 48 ms (p99) after the kernel
+  received the reply. A run that passed reported a `rtt` p99 of 8.8 ms
+  against 1.7 ms on the wire; on a loaded machine, 92 ms against 13 ms. A reply is now
+  dated by the kernel's receive time (Linux, `SO_TIMESTAMPNS`), and the
+  op completes then: measured against packet captures of the same runs,
+  `rtt` and the `ws_receive` latency now agree with the wire within a
+  few per cent at p50, p95 and p99. Other platforms date a reply when it
+  is read, as before.
 - The advice for a large `blocked` phase no longer says to lower the
   in-flight ceiling: the HTTP adapter caps its connections at the run's
   concurrency, so waiting at the cap means the run's journeys held every

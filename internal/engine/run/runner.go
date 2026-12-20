@@ -399,7 +399,11 @@ func (r *runner) startAdapters() error {
 	h.RegisterInline("http", httpAd)
 	h.RegisterInline("grpc", grpcadapter.New())
 	h.RegisterInline("grpcstream", grpcstream.New())
-	h.RegisterInline("websocket", ws.New())
+	// On the run's clock, so a receive completes when its message
+	// arrived rather than being shifted to when the call returned.
+	wsAd := ws.New()
+	wsAd.SetClock(r.clock)
+	h.RegisterInline("websocket", wsAd)
 	kinds := planKinds(cfg.Plan)
 	if err := refuseMovedKinds(kinds); err != nil {
 		return err

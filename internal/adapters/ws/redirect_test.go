@@ -44,7 +44,7 @@ func TestHandshakeRedirectToNonAllowlistedHostRefused(t *testing.T) {
 	rec := &recordingRT{next: a.dial.Transport}
 	a.dial.Transport = rec
 
-	_, _, err := a.open(context.Background(), requestPayload{URL: "ws" + srv.URL[len("http"):]}, nil)
+	_, _, _, err := a.open(context.Background(), requestPayload{URL: "ws" + srv.URL[len("http"):]}, nil)
 	if err == nil {
 		t.Fatal("dial unexpectedly succeeded")
 	}
@@ -76,7 +76,7 @@ func TestHandshakeRedirectToAllowedHostFollowed(t *testing.T) {
 	if err := a.Prepare(context.Background(), nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	c, _, err := a.open(context.Background(), requestPayload{URL: "ws" + redir.URL[len("http"):]}, nil)
+	c, _, _, err := a.open(context.Background(), requestPayload{URL: "ws" + redir.URL[len("http"):]}, nil)
 	if err != nil {
 		t.Fatalf("redirect to a loopback host refused: %v", err)
 	}

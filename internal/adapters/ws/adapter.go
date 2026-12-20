@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -84,6 +85,27 @@ type Adapter struct {
 	// closing counts one-shot close handshakes still running after their
 	// op returned.
 	closing sync.WaitGroup
+	// clock, when set, is the run's clock, so outcome stamps are on the
+	// host's timeline and a receive's completion (its message's arrival)
+	// is kept, not shifted to when the call returned.
+	clock atomic.Pointer[port.Clock]
+}
+
+// SetClock makes the adapter stamp outcomes with c (the run's clock)
+// instead of adaptersdk.MonoNano.
+func (a *Adapter) SetClock(c port.Clock) {
+	if c == nil {
+		a.clock.Store(nil)
+		return
+	}
+	a.clock.Store(&c)
+}
+
+func (a *Adapter) now() int64 {
+	if c := a.clock.Load(); c != nil {
+		return (*c).Mono()
+	}
+	return adaptersdk.MonoNano()
 }
 
 type requestPayload struct {
@@ -150,7 +172,12 @@ type captured struct {
 
 // session is one persistent connection and its reader.
 type session struct {
-	c     *websocket.Conn
+	c *websocket.Conn
+	// rx gives the kernel receive time of what the reader read; nil
+	// stamps messages when the reader got them.
+	rx *rxConn
+	// now is the adapter's clock (see Adapter.SetClock).
+	now   func() int64
 	inbox *inbox
 	done  chan struct{}
 	err   error // reader's end, valid once done is closed
@@ -184,7 +211,14 @@ func (a *Adapter) client(set *tlsconf.Set) *http.Client {
 	guard := &netguard.Dialer{}
 	mk := func(host string) *http.Transport {
 		return &http.Transport{
-			DialContext:       guard.DialContext,
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				c, err := guard.DialContext(ctx, network, addr)
+				if err != nil {
+					return nil, err
+				}
+				// Replies are stamped with the kernel's receive time.
+				return stampConn(c), nil
+			},
 			ForceAttemptHTTP2: false,
 			TLSClientConfig:   set.For(host),
 		}
@@ -312,18 +346,18 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 	if op == nil {
 		op = &adapterv1.Operation{}
 	}
-	dispatched := adaptersdk.MonoNano()
+	dispatched := a.now()
 	if a.closed() {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassError, "adapter shut down"), nil
+		return a.finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassError, "adapter shut down"), nil
 	}
 	switch op.GetKind() {
 	case KindOneShot, KindConnect, KindSend, KindReceive, KindClose:
 	default:
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "unknown kind "+op.GetKind()), nil
+		return a.finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "unknown kind "+op.GetKind()), nil
 	}
 	if err := ctx.Err(); err != nil {
 		st, class, msg := classify(ctx, err)
-		return finish(op, dispatched, st, nil, class, msg), nil
+		return a.finish(op, dispatched, st, nil, class, msg), nil
 	}
 	var payload requestPayload
 	if len(op.GetPayload()) > 0 {
@@ -331,7 +365,7 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 			// A step that sets only a url compiles to the bare URL.
 			raw := strings.TrimSpace(string(op.GetPayload()))
 			if !strings.Contains(raw, "://") {
-				return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "invalid payload"), nil
+				return a.finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "invalid payload"), nil
 			}
 			payload.URL = raw
 		}
@@ -359,15 +393,16 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 	return a.oneShot(ctx, op, payload, dispatched), nil
 }
 
-// open dials the handshake. tr, when not nil, times it (httptrace).
-func (a *Adapter) open(ctx context.Context, payload requestPayload, tr *httpobs.Trace) (*websocket.Conn, *http.Response, error) {
+// open dials the handshake. tr, when not nil, times it (httptrace). rx
+// is the connection's receive-time source, nil when it has none.
+func (a *Adapter) open(ctx context.Context, payload requestPayload, tr *httpobs.Trace) (c *websocket.Conn, resp *http.Response, rx *rxConn, err error) {
 	payload.URL = strings.TrimSpace(payload.URL)
 	host, err := hostOfURL(payload.URL)
 	if err != nil {
-		return nil, nil, &rejectErr{err.Error()}
+		return nil, nil, nil, &rejectErr{err.Error()}
 	}
 	if err := a.vet(host); err != nil {
-		return nil, nil, &rejectErr{err.Error()}
+		return nil, nil, nil, &rejectErr{err.Error()}
 	}
 	hdr := http.Header{}
 	for k, v := range payload.Headers {
@@ -389,12 +424,21 @@ func (a *Adapter) open(ctx context.Context, payload requestPayload, tr *httpobs.
 	if tr != nil {
 		ctx = httptrace.WithClientTrace(ctx, tr.ClientTrace())
 	}
-	c, resp, err := websocket.Dial(ctx, payload.URL, opts)
+	// The connection the upgrade went out on (the last one, after any
+	// redirects) is the one the session reads.
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+		nc := info.Conn
+		if t, ok := nc.(interface{ NetConn() net.Conn }); ok {
+			nc = t.NetConn()
+		}
+		rx, _ = nc.(*rxConn)
+	}})
+	c, resp, err = websocket.Dial(ctx, payload.URL, opts)
 	if err != nil {
-		return nil, resp, err
+		return nil, resp, nil, err
 	}
 	c.SetReadLimit(maxMsg)
-	return c, resp, nil
+	return c, resp, rx, nil
 }
 
 type rejectErr struct{ msg string }
@@ -403,10 +447,10 @@ func (e *rejectErr) Error() string { return e.msg }
 
 func (a *Adapter) failed(ctx context.Context, op *adapterv1.Operation, dispatched int64, err error) *adapterv1.Outcome {
 	if re, ok := errors.AsType[*rejectErr](err); ok {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, re.msg)
+		return a.finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, re.msg)
 	}
 	st, class, msg := classify(ctx, err)
-	out := finish(op, dispatched, st, nil, class, msg)
+	out := a.finish(op, dispatched, st, nil, class, msg)
 	out.NativeCode = closeCode(err)
 	return out
 }
@@ -420,7 +464,7 @@ func (a *Adapter) handshakeFailed(ctx context.Context, op *adapterv1.Operation, 
 	if resp == nil || resp.StatusCode == http.StatusSwitchingProtocols || ctx.Err() != nil {
 		return a.failed(ctx, op, dispatched, err)
 	}
-	out := finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassHTTPStatus, "upgrade refused: "+resp.Status)
+	out := a.finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassHTTPStatus, "upgrade refused: "+resp.Status)
 	out.NativeCode = int32(resp.StatusCode)
 	return out
 }
@@ -434,23 +478,23 @@ func (a *Adapter) handshakeFailed(ctx context.Context, op *adapterv1.Operation, 
 // its first byte is not seen and receiving gets nothing for it). Bytes: the
 // handshake's plus both frames' payloads.
 func (a *Adapter) oneShot(ctx context.Context, op *adapterv1.Operation, payload requestPayload, dispatched int64) *adapterv1.Outcome {
-	tr := httpobs.New(adaptersdk.MonoNano)
-	conn, resp, err := a.open(ctx, payload, tr)
+	tr := httpobs.New(a.now)
+	conn, resp, rx, err := a.open(ctx, payload, tr)
 	reportHandshake(ctx, resp)
 	if err != nil {
 		return withRetryAfter(withPhases(a.handshakeFailed(ctx, op, dispatched, err, resp), tr, 0, nil), resp)
 	}
-	shaken := adaptersdk.MonoNano()
+	shaken := a.now()
 	if !a.track(conn) {
 		_ = conn.Close(websocket.StatusGoingAway, "shutdown")
-		return withPhases(finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassError, "adapter shut down"), tr, shaken, nil)
+		return withPhases(a.finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassError, "adapter shut down"), tr, shaken, nil)
 	}
 	defer a.release(conn)
 
 	var x exchange
-	x.writeStart = adaptersdk.MonoNano()
+	x.writeStart = a.now()
 	err = conn.Write(ctx, websocket.MessageText, []byte(payload.Message))
-	x.written = adaptersdk.MonoNano()
+	x.written = a.now()
 	if err != nil {
 		return withPhases(a.failed(ctx, op, dispatched, err), tr, shaken, &x)
 	}
@@ -460,11 +504,11 @@ func (a *Adapter) oneShot(ctx context.Context, op *adapterv1.Operation, payload 
 	if err != nil {
 		return withPhases(a.failed(ctx, op, dispatched, err), tr, shaken, &x)
 	}
-	x.read = adaptersdk.MonoNano()
+	x.read = max(arrived(rx, a.now), x.written)
 	opmeta.AddBytes(ctx, 0, int64(len(data)))
 	opmeta.AddMessages(ctx, 0, 1)
 	body, enc := text(typ, data)
-	out := finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, mustJSON(captured{Body: body, BodyEncoding: enc}), "", "")
+	out := a.finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, mustJSON(captured{Body: body, BodyEncoding: enc}), "", "")
 	out.FirstByteTimeUnixNano = min(max(x.read, dispatched), out.CompleteTimeUnixNano)
 	return withPhases(out, tr, shaken, &x)
 }
@@ -527,23 +571,23 @@ func span(start, end int64) int64 {
 // waiting for the 101 and receiving it. Bytes are the upgrade request and
 // response heads.
 func (a *Adapter) connect(ctx context.Context, key string, op *adapterv1.Operation, payload requestPayload, dispatched int64) *adapterv1.Outcome {
-	tr := httpobs.New(adaptersdk.MonoNano)
-	conn, resp, err := a.open(ctx, payload, tr)
+	tr := httpobs.New(a.now)
+	conn, resp, rx, err := a.open(ctx, payload, tr)
 	reportHandshake(ctx, resp)
 	if err != nil {
 		return withRetryAfter(withPhases(a.handshakeFailed(ctx, op, dispatched, err, resp), tr, 0, nil), resp)
 	}
-	shaken := adaptersdk.MonoNano()
+	shaken := a.now()
 	// The reader outlives this op: it belongs to the session and stops
 	// in session.close, so it does not derive from ctx.
 	rctx, stop := context.WithCancel(context.Background())
-	s := &session{c: conn, inbox: newInbox(), done: make(chan struct{}), stop: stop}
+	s := &session{c: conn, rx: rx, now: a.now, inbox: newInbox(), done: make(chan struct{}), stop: stop}
 	go s.read(rctx)
 	a.mu.Lock()
 	if a.shut {
 		a.mu.Unlock()
 		s.close(websocket.StatusGoingAway, "shutdown")
-		return withPhases(finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassError, "adapter shut down"), tr, shaken, nil)
+		return withPhases(a.finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassError, "adapter shut down"), tr, shaken, nil)
 	}
 	if a.sessions[key] == nil {
 		a.sessions[key] = map[string]*session{}
@@ -555,7 +599,7 @@ func (a *Adapter) connect(ctx context.Context, key string, op *adapterv1.Operati
 		prev.close(websocket.StatusNormalClosure, "replaced")
 	}
 	cap := captured{Subprotocol: conn.Subprotocol()}
-	out := withPhases(finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, mustJSON(cap), "", ""), tr, shaken, nil)
+	out := withPhases(a.finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, mustJSON(cap), "", ""), tr, shaken, nil)
 	if f := tr.First(); f > 0 {
 		out.FirstByteTimeUnixNano = min(max(f, dispatched), out.CompleteTimeUnixNano)
 	}
@@ -574,7 +618,7 @@ func (a *Adapter) session(key, name string) *session {
 func (a *Adapter) send(ctx context.Context, key string, op *adapterv1.Operation, payload requestPayload, dispatched int64) *adapterv1.Outcome {
 	s := a.session(key, payload.Conn)
 	if s == nil {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassNoConnection, "ws_send before ws_connect")
+		return a.finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassNoConnection, "ws_send before ws_connect")
 	}
 	typ := websocket.MessageText
 	data := []byte(payload.Message)
@@ -584,7 +628,7 @@ func (a *Adapter) send(ctx context.Context, key string, op *adapterv1.Operation,
 	if payload.MessageB64 != "" {
 		raw, err := base64.StdEncoding.DecodeString(payload.MessageB64)
 		if err != nil {
-			return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "invalid message_b64")
+			return a.finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "invalid message_b64")
 		}
 		data = raw
 		typ = websocket.MessageBinary
@@ -592,13 +636,13 @@ func (a *Adapter) send(ctx context.Context, key string, op *adapterv1.Operation,
 	if payload.Binary {
 		typ = websocket.MessageBinary
 	}
-	start := adaptersdk.MonoNano()
+	start := a.now()
 	s.mu.Lock()
 	s.lastSend = start
 	s.sentAt = 0
 	s.mu.Unlock()
 	err := s.c.Write(ctx, typ, data)
-	end := adaptersdk.MonoNano()
+	end := a.now()
 	var out *adapterv1.Outcome
 	if err != nil {
 		out = a.failed(ctx, op, dispatched, s.cause(err))
@@ -608,7 +652,7 @@ func (a *Adapter) send(ctx context.Context, key string, op *adapterv1.Operation,
 		s.mu.Unlock()
 		opmeta.AddBytes(ctx, int64(len(data)), 0)
 		opmeta.AddMessages(ctx, 1, 0)
-		out = finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, nil, "", "")
+		out = a.finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, nil, "", "")
 	}
 	// Writing the frame is the op: sending, up to its end.
 	out.PhasesNano = map[string]int64{phSending: span(start, min(end, out.CompleteTimeUnixNano))}
@@ -632,7 +676,7 @@ func (a *Adapter) send(ctx context.Context, key string, op *adapterv1.Operation,
 func (a *Adapter) receive(ctx context.Context, key string, op *adapterv1.Operation, payload requestPayload, dispatched int64) *adapterv1.Outcome {
 	s := a.session(key, payload.Conn)
 	if s == nil {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassNoConnection, "ws_receive before ws_connect")
+		return a.finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassNoConnection, "ws_receive before ws_connect")
 	}
 	want := payload.Count
 	if want <= 0 {
@@ -646,6 +690,9 @@ func (a *Adapter) receive(ctx context.Context, key string, op *adapterv1.Operati
 		recv  int64
 		// taken counts every message the op took off the inbox.
 		taken int64
+		// errFrame is set when a failOn message ended the op: it ended
+		// on a message, not cut off while receiving.
+		errFrame bool
 	)
 	measured := func(out *adapterv1.Outcome) *adapterv1.Outcome {
 		opmeta.AddBytes(ctx, 0, recv)
@@ -662,7 +709,7 @@ func (a *Adapter) receive(ctx context.Context, key string, op *adapterv1.Operati
 		} else {
 			ph[phWaiting] = span(from, done)
 		}
-		if out.Status != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK && first > 0 {
+		if out.Status != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK && first > 0 && !errFrame {
 			// Cut off after some messages: still receiving.
 			ph[phReceiving] = span(max(first, from), done)
 		}
@@ -680,7 +727,7 @@ func (a *Adapter) receive(ctx context.Context, key string, op *adapterv1.Operati
 				m, ok = s.inbox.pop()
 			case <-ctx.Done():
 				st, class, msg := classify(ctx, ctx.Err())
-				return measured(finish(op, dispatched, st, mustJSON(captured{Messages: msgs, Count: len(msgs)}), class, fmt.Sprintf("%s after %d of %d messages", msg, len(msgs), want)))
+				return measured(a.finish(op, dispatched, st, mustJSON(captured{Messages: msgs, Count: len(msgs)}), class, fmt.Sprintf("%s after %d of %d messages", msg, len(msgs), want)))
 			case <-s.done:
 				// Deliver what the reader queued before it stopped.
 				if m, ok = s.inbox.pop(); !ok {
@@ -688,7 +735,7 @@ func (a *Adapter) receive(ctx context.Context, key string, op *adapterv1.Operati
 					if s.err != nil {
 						msg = s.err.Error()
 					}
-					out := finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, mustJSON(captured{Messages: msgs, Count: len(msgs)}), opmeta.ClassClosed, fmt.Sprintf("%s after %d of %d messages", msg, len(msgs), want))
+					out := a.finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, mustJSON(captured{Messages: msgs, Count: len(msgs)}), opmeta.ClassClosed, fmt.Sprintf("%s after %d of %d messages", msg, len(msgs), want))
 					out.NativeCode = closeCode(s.err)
 					return measured(out)
 				}
@@ -701,8 +748,8 @@ func (a *Adapter) receive(ctx context.Context, key string, op *adapterv1.Operati
 			if first == 0 {
 				first = m.at
 			}
-			last = m
-			out := finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, mustJSON(captured{Body: body, BodyEncoding: e, Messages: msgs, Count: len(msgs)}), opmeta.ClassErrorFrame, fmt.Sprintf("error frame after %d of %d messages: %s", len(msgs), want, clip(body, 200)))
+			last, errFrame = m, true
+			out := a.finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, mustJSON(captured{Body: body, BodyEncoding: e, Messages: msgs, Count: len(msgs)}), opmeta.ClassErrorFrame, fmt.Sprintf("error frame after %d of %d messages: %s", len(msgs), want, clip(body, 200)))
 			return measured(out)
 		}
 		if len(payload.Match) > 0 && !payload.Match.in(m.data) {
@@ -714,9 +761,15 @@ func (a *Adapter) receive(ctx context.Context, key string, op *adapterv1.Operati
 		msgs = append(msgs, body)
 		last, enc = m, e
 	}
-	out := finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, mustJSON(captured{Body: msgs[len(msgs)-1], BodyEncoding: enc, Messages: msgs, Count: len(msgs)}), "", "")
+	out := a.finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, mustJSON(captured{Body: msgs[len(msgs)-1], BodyEncoding: enc, Messages: msgs, Count: len(msgs)}), "", "")
+	// The op completed when its last wanted message arrived, not when
+	// this goroutine got to it: the hand-off from the reader and the wait
+	// for a P are the generator's, not the target's.
+	out.CompleteTimeUnixNano = min(max(last.at, dispatched), out.CompleteTimeUnixNano)
 	if first > 0 && first >= dispatched {
-		out.FirstByteTimeUnixNano = first
+		out.FirstByteTimeUnixNano = min(first, out.CompleteTimeUnixNano)
+	} else {
+		out.FirstByteTimeUnixNano = out.CompleteTimeUnixNano
 	}
 	return measured(out)
 }
@@ -732,14 +785,14 @@ func (a *Adapter) closeConn(key string, op *adapterv1.Operation, payload request
 	}
 	a.mu.Unlock()
 	if s == nil {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, nil, "", "")
+		return a.finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, nil, "", "")
 	}
 	code := websocket.StatusNormalClosure
 	if payload.Code != 0 {
 		code = websocket.StatusCode(payload.Code)
 	}
 	s.close(code, payload.Reason)
-	return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, nil, "", "")
+	return a.finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, nil, "", "")
 }
 
 func (s *session) read(ctx context.Context) {
@@ -750,11 +803,22 @@ func (s *session) read(ctx context.Context) {
 			s.err = err
 			return
 		}
-		if !s.inbox.push(ctx, inbound{typ: typ, data: data, at: adaptersdk.MonoNano()}) {
+		at := arrived(s.rx, s.now)
+		if !s.inbox.push(ctx, inbound{typ: typ, data: data, at: at}) {
 			s.err = ctx.Err()
 			return
 		}
 	}
+}
+
+// arrived is when the message just read reached the host: the kernel's
+// receive time of its last bytes when rx has one, else now(). A reply is
+// timed from when it arrived, not from when a goroutine got to read it.
+func arrived(rx *rxConn, now func() int64) int64 {
+	if rx == nil {
+		return now()
+	}
+	return rx.arrivedAt(now)
 }
 
 // inbox holds messages read but not yet received by an op, up to
@@ -1044,11 +1108,11 @@ func mustJSON(v any) []byte {
 	return b
 }
 
-func finish(op *adapterv1.Operation, dispatched int64, st adapterv1.OutcomeStatus, cap []byte, class, msg string) *adapterv1.Outcome {
+func (a *Adapter) finish(op *adapterv1.Operation, dispatched int64, st adapterv1.OutcomeStatus, cap []byte, class, msg string) *adapterv1.Outcome {
 	if cap == nil {
 		cap = []byte(`{}`)
 	}
-	done := max(adaptersdk.MonoNano(), dispatched)
+	done := max(a.now(), dispatched)
 	if st == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		class = ""
 		msg = ""
