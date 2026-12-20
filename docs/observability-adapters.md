@@ -57,6 +57,12 @@ connect has its `connect` time.
 | `driver` | none | step input | step output |
 | `echo` (Go sidecar) | none | payload | payload |
 
+A response refused with 429 or 503 that carries a `Retry-After` header
+(http, a WebSocket upgrade, the `pubsub` and `temporal` HTTP clients) also
+reports the extra phase `retry_after`: the wait the server asked for, in
+seconds or until its date, not time the request spent. Its count is how
+many refusals carried a hint and its percentiles the waits asked for.
+
 Built-in adapters report bytes through `internal/engine/opmeta.AddBytes`.
 Out-of-process adapters (the `kafka` sidecar, `echo`) set
 `Outcome.bytes_sent` and `Outcome.bytes_received` instead. Bytes are
@@ -158,7 +164,14 @@ phases (`waiting` is the wait for `101 Switching Protocols`). The
   A message that was already queued when the op began gives 0. The extra
   phase `rtt` (kept from before) is the round trip from the last `ws_send`
   starting to the last wanted message: it can start before the op, so it
-  is not part of the op's phase sum.
+  is not part of the op's phase sum. A message's time is when it reached
+  the host: on Linux the kernel's receive time of its last bytes
+  (`SO_TIMESTAMPNS`), elsewhere when the connection's reader read it. The
+  op completes at its last wanted message's time (or its dispatch, if the
+  message was already queued), so neither the reader's lateness nor the
+  hand-off to the op is in its latency. Before, a generator with 3,000
+  connections on two cores saw replies up to 90 ms after they arrived,
+  and reported p99 5-7 times what the wire showed while the run passed.
 - `ws_close`: no phases.
 
 `FirstByteTimeUnixNano` is now the first byte of the 101 for `ws_connect` and

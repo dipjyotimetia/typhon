@@ -478,6 +478,7 @@ func (s *Session) invoke(step *planv1.Step, stream bool) (Result, error, bool) {
 		PlanStep:       step,
 	}
 	sample.BytesSent, sample.BytesRecv = opBytes(meta, out)
+	sample.MsgsSent, sample.MsgsRecv = meta.Messages()
 	if len(out.PhasesNano) > 0 {
 		sample.Phases = opmeta.PhasesFrom(out.PhasesNano)
 	}
@@ -819,6 +820,7 @@ func (s *Session) okSample(intended int64, out *adapterv1.Outcome, meta *opmeta.
 		PlanStep:       step,
 	}
 	op.BytesSent, op.BytesRecv = opBytes(meta, out)
+	op.MsgsSent, op.MsgsRecv = meta.Messages()
 	if len(out.PhasesNano) > 0 {
 		op.Phases = opmeta.PhasesFrom(out.PhasesNano)
 	}

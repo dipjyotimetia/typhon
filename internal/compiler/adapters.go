@@ -104,6 +104,76 @@ func (b *builder) checkAdapterKind(adapter, kind string, at *yNode, field string
 	b.diagf(at, "PF009", field+".kind", "adapter %s has no kind %q (want %s)", adapter, kind, strings.Join(kinds, ", "))
 }
 
+// checkAdapterPayload checks the payload fields of a built-in kind whose
+// shape the adapter would otherwise reject only at run time: ws_receive's
+// count, and match and failOn, each a string or a list of strings.
+func (b *builder) checkAdapterPayload(adapter, kind string, n *yNode, field string) {
+	if n == nil || n.kind != yMap {
+		return
+	}
+	if adapter == "grpcstream" {
+		if v := n.vals["pause"]; v != nil && !validPause(v) {
+			b.diagf(v, "PF009", field+".pause", "pause must be a duration such as 20ms or a range such as 10ms-50ms, up to 1h")
+		}
+		return
+	}
+	if adapter != "websocket" || kind != "ws_receive" {
+		return
+	}
+	for _, key := range []string{"match", "failOn"} {
+		v := n.vals[key]
+		if v == nil {
+			continue
+		}
+		switch v.kind {
+		case yString, yNull:
+			continue
+		case ySeq:
+			ok := true
+			for _, it := range v.items {
+				if it == nil || it.kind != yString {
+					ok = false
+				}
+			}
+			if ok {
+				continue
+			}
+		}
+		b.diagf(v, "PF009", field+"."+key, "%s must be a string or a list of strings", key)
+	}
+	if v := n.vals["count"]; v != nil && (v.kind != yInt || v.neg || v.huge || v.uintV == 0) {
+		b.diagf(v, "PF009", field+".count", "count must be a positive integer")
+	}
+	for _, key := range n.keys {
+		if key == "fail_on" || key == "failon" {
+			b.diagf(n.vals[key], "PF009", field+"."+key, "unknown ws_receive field %q (did you mean failOn?)", key)
+		}
+	}
+}
+
+// validPause reports whether a grpcstream pause is a duration or a range
+// of two, at most an hour, as the adapter reads it. A templated value is
+// checked when it runs.
+func validPause(n *yNode) bool {
+	v, ok := n.str()
+	if !ok {
+		return false
+	}
+	if strings.Contains(v, "{{") {
+		return true
+	}
+	lo, hi, isRange := strings.Cut(strings.TrimSpace(v), "-")
+	a, err := time.ParseDuration(strings.TrimSpace(lo))
+	if err != nil || a < 0 || a > time.Hour {
+		return false
+	}
+	if !isRange {
+		return true
+	}
+	c, err := time.ParseDuration(strings.TrimSpace(hi))
+	return err == nil && c >= a && c <= time.Hour
+}
+
 // buildAdapters lowers the top-level adapters block into capability
 // options:
 //

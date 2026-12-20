@@ -171,3 +171,70 @@ scenarios:
 		t.Fatal("payload.url accepted")
 	}
 }
+
+// ws_receive's match and failOn take a string or a list of strings; other
+// shapes, a non-positive count and a misspelt failOn fail at compile time
+// instead of at run time.
+func TestWSReceivePayloadChecked(t *testing.T) {
+	head := adaptersHead + `capabilities:
+  - adapter: websocket
+scenarios:
+  - name: s
+    workload: closed:1
+    steps:
+      - op: websocket
+        kind: ws_receive
+        payload: `
+	for _, ok := range []string{
+		`{match: ack}`,
+		`{match: [ack, pong], failOn: ['"error"', nack]}`,
+		`{failOn: '"type":"error"', count: 2}`,
+	} {
+		plan, diags := compileSrc(t, head+ok+"\n")
+		if len(diags) > 0 {
+			t.Fatalf("%s: %v", ok, diags)
+		}
+		for _, st := range plan.GetSteps() {
+			if st.GetOpcode() == planv1.Opcode_OPCODE_OP {
+				if s := literalTemplate(t, plan, st.GetTemplateIndex()); !json.Valid([]byte(s)) {
+					t.Fatalf("%s: not JSON: %s", ok, s)
+				}
+			}
+		}
+	}
+	for _, bad := range []string{
+		`{match: 3}`,
+		`{match: [ack, 3]}`,
+		`{failOn: {x: y}}`,
+		`{count: 0}`,
+		`{fail_on: error}`,
+	} {
+		if _, diags := compileSrc(t, head+bad+"\n"); len(diags) == 0 {
+			t.Fatalf("%s: no diagnostic", bad)
+		}
+	}
+}
+
+// A grpcstream pause is a duration or a range; anything else fails at
+// compile time.
+func TestGRPCStreamPauseChecked(t *testing.T) {
+	head := adaptersHead + `scenarios:
+  - name: s
+    workload: closed:1
+    slots: 1
+    steps:
+      - op: grpcstream
+        kind: bidi
+        url: '{"target":"127.0.0.1:1"}'
+        payload: `
+	for _, ok := range []string{`{pause: 20ms}`, `{pause: 10ms-50ms}`, `{pause: "{{0}}"}`} {
+		if _, diags := compileSrc(t, head+ok+"\n"); len(diags) > 0 {
+			t.Fatalf("%s: %v", ok, diags)
+		}
+	}
+	for _, bad := range []string{`{pause: fast}`, `{pause: 50ms-10ms}`, `{pause: 3}`, `{pause: 2h}`} {
+		if _, diags := compileSrc(t, head+bad+"\n"); len(diags) == 0 {
+			t.Fatalf("%s: no diagnostic", bad)
+		}
+	}
+}

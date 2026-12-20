@@ -263,7 +263,7 @@
             "op": { "type": "string" },
             "kind": { "type": "string" },
             "url": { "type": "string" },
-            "payload": { "type": "object", "description": "Extra request fields for the adapter (kafka topic/value, websocket subprotocols/count/match)." },
+            "payload": { "type": "object", "description": "Extra request fields for the adapter (kafka topic/value, websocket subprotocols/count/match/failOn)." },
             "timeout": { "type": ["string", "integer"] },
             "captures": { "type": "array", "items": { "$ref": "#/$defs/capture" } },
             "method": { "type": "string" },

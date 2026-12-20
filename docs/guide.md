@@ -582,7 +582,17 @@ are templates like `url`:
       - {op: kafka, kind: produce, payload: {topic: orders, key: "{{0}}", value: '{"sku":"{{1}}"}'}}
       - {op: kafka, kind: consume, payload: {topic: orders, group: checker, count: 1, match: "{{1}}"}, timeout: 5s}
       - {op: grpc, kind: unary, url: '{"target":"api:443","method":"/shop.Cart/Add","json":{"sku":"x"}}'}
+      - {op: grpcstream, kind: bidi, url: '{"target":"api:443","method":"/chat.Chat/Talk"}', payload: {messages: [hi, there, bye], pause: 200ms-1s}}
 ```
+
+A gRPC stream sends its `messages` back to back unless `pause` (a duration
+or a range such as `200ms-1s`, drawn per pause and seeded by the op) waits
+before each message after the first, so it is paced like a chat or a
+telemetry feed instead of one burst; the pauses are part of the stream's
+latency. Streams and WebSocket ops count their messages: the
+`messages.sent` and `messages.received` counters (per step as
+`messages.<scenario>.<step>.sent` and `.received`) are in `summary.json`
+and the report, so frame counts can be checked against the server's.
 
 `consume` captures the first record's `topic`, `partition`, `offset`, `key`
 and `value`, plus `messages` and `count`. Consume ops on one topic and
@@ -622,10 +632,40 @@ until `ws_close` or the end of the journey:
 ```
 
 `ws_receive` waits for `count` messages (default 1) that contain `match`
-(any message without it). `ws_connect` reports the upgrade's `blocked`, `dns`, `connect`, `tls`,
+(any message without it); `match` may be a list, and a message that
+contains any of its entries counts. Messages that match nothing are
+dropped. `failOn` (a string or a list) names error replies: a message that
+contains any of them ends the receive at once as failed, with error class
+`error_frame` and the message as its `body` capture, instead of waiting out
+the timeout and reading as a timeout:
+
+<!-- fragment -->
+```yaml
+      - {op: websocket, kind: ws_receive, payload: {match: ['"ack"', '"pong"'], failOn: '"type":"error"'}, timeout: 5s}
+```
+
+`ws_connect` reports the upgrade's `blocked`, `dns`, `connect`, `tls`,
 `sending`, `waiting` and `receiving` phases, like an HTTP request; `ws_receive` reports the time since the last send as
-`rtt`. `ws_send` takes `binary: true` or `message_b64` for binary frames;
+`rtt`, and completes when its message reached the host (on Linux the
+kernel's receive time), not when a busy generator got round to reading it. `ws_send` takes `binary: true` or `message_b64` for binary frames;
 binary messages are captured base64-encoded with `body_encoding: base64`.
+
+Failures get the same error classes and status codes whatever the
+protocol, so `ops.failed.<class>` and `ops.status.<code>` gates read them
+alike:
+
+| Failure | Class | Native code (`ops.status.<code>`) |
+| --- | --- | --- |
+| HTTP status the step did not expect; a refused WebSocket upgrade; a Pub/Sub or Temporal HTTP error | `http_status` | the HTTP status |
+| No answer: refused, reset, broken pipe (http, WebSocket, Pub/Sub, Temporal) | `transport` | none |
+| WebSocket closed by the server, while receiving or found at the next send | `closed` | the close code (1011, 1012, ...) |
+| WebSocket reply matching `failOn` | `error_frame` | none |
+| gRPC `UNAVAILABLE` / `RESOURCE_EXHAUSTED`, unary or stream | `unavailable` / `resource_exhausted` | the gRPC code |
+| Out of time | `timeout` | |
+
+A 429 or 503 with a `Retry-After` header also reports the server's
+requested wait as the `retry_after` phase (in `summary.json` phases and
+the report): its count is how many refusals carried a hint.
 
 ### Your own adapters: databases, cloud SDKs, any protocol
 

@@ -32,7 +32,7 @@ import (
 )
 
 const (
-	payloadSchema = `{"type":"object","properties":{"target":{"type":"string"},"method":{"type":"string"},"messages":{"type":"array","items":{"type":"string"}},"mode":{"enum":["bidi","server","client"]},"metadata":{"type":"object","additionalProperties":{"type":"string"}},"tls":{"type":"boolean"},"authority":{"type":"string"}},"required":["target"]}`
+	payloadSchema = `{"type":"object","properties":{"target":{"type":"string"},"method":{"type":"string"},"messages":{"type":"array","items":{"type":"string"}},"mode":{"enum":["bidi","server","client"]},"pause":{"type":"string"},"metadata":{"type":"object","additionalProperties":{"type":"string"}},"tls":{"type":"boolean"},"authority":{"type":"string"}},"required":["target"]}`
 
 	// defaultStreamTimeout bounds a stream whose step set no timeout.
 	defaultStreamTimeout = 60 * time.Second
@@ -70,7 +70,12 @@ type requestPayload struct {
 	// Mode is bidi (default: one reply per message), server (send the
 	// first message, then read replies until the server ends the stream)
 	// or client (send every message, then read the one reply).
-	Mode      string            `json:"mode"`
+	Mode string `json:"mode"`
+	// Pause is the wait before each message after the first, as a
+	// duration ("20ms") or a range drawn uniformly per pause
+	// ("10ms-50ms"), so a stream is paced like a chat or a telemetry
+	// feed instead of sent in one burst.
+	Pause     string            `json:"pause"`
 	Metadata  map[string]string `json:"metadata"`
 	TLS       *bool             `json:"tls"`
 	Authority string            `json:"authority"`
@@ -187,8 +192,8 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 	if err := ctx.Err(); err != nil {
 		return failed(ctx, op, dispatched, err, false), nil
 	}
-	var payload requestPayload
-	if err := json.Unmarshal(op.GetPayload(), &payload); err != nil {
+	payload, err := decodePayload(op.GetPayload())
+	if err != nil {
 		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "invalid payload"), nil
 	}
 	payload.Target = strings.TrimSpace(payload.Target)
@@ -211,6 +216,11 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 	default:
 		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "mode must be bidi, server or client"), nil
 	}
+	pz, err := parsePause(payload.Pause)
+	if err != nil {
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, err.Error()), nil
+	}
+	pz.seed = op.GetOpId()
 	a.mu.Lock()
 	useTLS, timeout := a.tls, a.timeout
 	a.mu.Unlock()
@@ -235,9 +245,10 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 	call := &grpcobs.Call{}
 	call.Begin(conn.obs, conn.GetState() == connectivity.Ready)
 	callCtx := grpcobs.WithCall(metadata.NewOutgoingContext(ctx, md), call)
-	res, err := exchange(callCtx, conn.ClientConn, payload.Method, payload.Mode, payload.Messages)
+	res, err := exchange(callCtx, conn.ClientConn, payload.Method, payload.Mode, payload.Messages, pz)
 	sent, recv := call.Bytes()
 	opmeta.AddBytes(ctx, sent, recv)
+	opmeta.AddMessages(ctx, int64(res.sent), int64(res.count+res.extra))
 	var out *adapterv1.Outcome
 	if err != nil {
 		out = failed(ctx, op, dispatched, err, conn.dial.Faulted())
@@ -383,6 +394,10 @@ func (a *Adapter) connFor(session, target string, useTLS bool, authority string)
 type exchangeResult struct {
 	frames []string
 	count  int
+	// sent is how many messages were written to the stream, and extra
+	// the replies read past one per message in bidi mode, which are
+	// counted but not kept.
+	sent, extra int
 	// first is when the first reply arrived (mono), 0 if none did.
 	first int64
 }
@@ -403,7 +418,9 @@ func (r *exchangeResult) add(b []byte) {
 // server sends after its last reply (a failure in its trailers) is not
 // lost. Server mode sends the first message, half-closes, and keeps every
 // reply until the server ends the stream.
-func exchange(ctx context.Context, conn *grpc.ClientConn, method, mode string, messages []string) (exchangeResult, error) {
+//
+// pz, when set, waits before every message after the first.
+func exchange(ctx context.Context, conn *grpc.ClientConn, method, mode string, messages []string, pz pause) (exchangeResult, error) {
 	var res exchangeResult
 	// Cancelling on return releases the stream on every early exit.
 	ctx, cancel := context.WithCancel(ctx)
@@ -418,17 +435,23 @@ func exchange(ctx context.Context, conn *grpc.ClientConn, method, mode string, m
 		return res, err
 	}
 	send := func(m string) error {
+		if res.sent > 0 {
+			if err := pz.wait(ctx); err != nil {
+				return err
+			}
+		}
 		b := []byte(m)
 		if err := stream.SendMsg(&b); err != nil {
 			if errors.Is(err, io.EOF) {
 				// The stream ended under us; RecvMsg reports why.
-				if ferr := readToEnd(stream, nil); ferr != nil {
+				if ferr := readToEnd(stream, &res, false); ferr != nil {
 					return ferr
 				}
 				return errors.New("stream ended before every message was sent")
 			}
 			return err
 		}
+		res.sent++
 		return nil
 	}
 	switch mode {
@@ -465,20 +488,18 @@ func exchange(ctx context.Context, conn *grpc.ClientConn, method, mode string, m
 	if err := stream.CloseSend(); err != nil && !errors.Is(err, io.EOF) {
 		return res, err
 	}
-	keep := &res
-	if mode == "" || mode == "bidi" {
-		// Replies past one per message are read and dropped.
-		keep = nil
-	}
-	if err := readToEnd(stream, keep); err != nil {
+	// In bidi mode replies past one per message are read and dropped.
+	keep := mode != "" && mode != "bidi"
+	if err := readToEnd(stream, &res, keep); err != nil {
 		return res, err
 	}
 	return res, nil
 }
 
-// readToEnd reads a stream to its end, keeping replies in res when it is
-// not nil, and returns its status: nil for OK.
-func readToEnd(stream grpc.ClientStream, res *exchangeResult) error {
+// readToEnd reads a stream to its end, keeping replies in res when keep
+// is set and counting them in res.extra otherwise, and returns its status:
+// nil for OK.
+func readToEnd(stream grpc.ClientStream, res *exchangeResult, keep bool) error {
 	for {
 		var msg []byte
 		err := stream.RecvMsg(&msg)
@@ -488,10 +509,40 @@ func readToEnd(stream grpc.ClientStream, res *exchangeResult) error {
 		if err != nil {
 			return err
 		}
-		if res != nil {
+		if keep {
 			res.add(msg)
+		} else {
+			res.extra++
 		}
 	}
+}
+
+// decodePayload reads an op's request. A step whose url is the whole
+// request as JSON compiles to that JSON; a step that also sets payload
+// fields compiles to {"url": "<that JSON>", ...fields}, so the url's JSON
+// is read first and the step's fields override it. A url that is not JSON
+// is the target.
+func decodePayload(raw []byte) (requestPayload, error) {
+	var payload requestPayload
+	var outer struct {
+		URL *string `json:"url"`
+	}
+	if err := json.Unmarshal(raw, &outer); err != nil {
+		return payload, err
+	}
+	if outer.URL != nil {
+		if u := strings.TrimSpace(*outer.URL); strings.HasPrefix(u, "{") {
+			if err := json.Unmarshal([]byte(u), &payload); err != nil {
+				return payload, err
+			}
+		} else {
+			payload.Target = u
+		}
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return payload, err
+	}
+	return payload, nil
 }
 
 func hostOf(target string) (string, error) {
@@ -535,6 +586,12 @@ func classify(ctx context.Context, err error, dialFault bool) (adapterv1.Outcome
 			return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, opmeta.ClassTimeout, messageOf(st, err)
 		case codes.Canceled:
 			return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, opmeta.ClassCancelled, messageOf(st, err)
+		case codes.Unavailable:
+			// The server (or its proxy) is overloaded, restarting or
+			// down, as unary gRPC classes it.
+			return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassUnavailable, messageOf(st, err)
+		case codes.ResourceExhausted:
+			return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassResourceExhausted, messageOf(st, err)
 		}
 		if st.Message() != "" {
 			return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassError, st.Message()

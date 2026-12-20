@@ -22,6 +22,17 @@ All notable changes to Typhon are listed here. The format follows
   connections sooner than the adapter's `idleConnTimeout` (default 10 s),
   set it lower.
 
+- **WebSocket, gRPC stream, Pub/Sub and Temporal failures get the classes
+  and codes HTTP and unary gRPC use** instead of the catch-all `error`: a
+  refused WebSocket upgrade is `http_status` with its status (503 counts
+  under `ops.status.503`); a refused or reset connection is `transport`
+  (so it now counts towards `socket_errors`); a server's close frame is
+  `closed` with the close code as the native code, also when the next
+  `ws_send` finds the connection closed (a close 1012 used to read
+  `error`); a gRPC stream's `UNAVAILABLE` and `RESOURCE_EXHAUSTED` are
+  `unavailable` and `resource_exhausted`; a Pub/Sub or Temporal HTTP
+  error is `http_status` with its status. A gate on `ops.failed.error`
+  for these adapters counts fewer failures; gate on the specific class.
 - **A run whose generator was short of CPU is now INVALID (exit 2)**:
   `p99_wake_delay` is a default validity gate (5 ms; 10 ms with `--gate
   ci`; [ADR-037](docs/adr/ADR-037.md)). A run that passed before, with
@@ -242,6 +253,27 @@ All notable changes to Typhon are listed here. The format follows
   all, idempotent, earliest), now documented. Values are checked when the
   scenario compiles. A produce payload's `acks` must be empty or match
   `adapters.kafka.acks` (it had to be empty or `all`).
+
+- `grpcstream` takes `pause` (a duration or a range such as
+  `200ms-1s`) to wait between a stream's messages instead of sending
+  them in one burst. Its fields may also go in `payload` beside a JSON
+  `url` (they override the url's), which used to fail every op as
+  rejected. gRPC streams and WebSocket ops count their messages
+  as `messages.sent` and `messages.received` (run-wide and per step), in
+  `summary.json` counters and the text report, so frame counts can be
+  checked against the server's.
+- A 429 or 503 response's `Retry-After` hint is reported as the extra
+  phase `retry_after` (http, WebSocket upgrades, the Pub/Sub and Temporal
+  sidecars): the wait the server asked for, so a report shows how many
+  refusals carried a hint and how long they asked to wait. Nothing reads
+  it to slow the load.
+- `ws_receive` takes a list in `match` (any entry may match) and
+  `failOn`, a string or a list naming error replies: a message that
+  contains one ends the receive at once as failed, error class
+  `error_frame` (a gate can name `ops.failed.error_frame`), with the
+  message as the `body` capture. An error reply used to wait out the
+  step's timeout and count as a timeout, adding the whole timeout to the
+  mean. `typhon validate` checks both fields' shapes and `count`.
 - `typhon mock-server` can behave like a production service, each part
   off unless its config section is set: `pauses` (process-wide stalls),
   `warmup` (a slow start after start and reset), per endpoint `errors` (a
@@ -552,6 +584,18 @@ All notable changes to Typhon are listed here. The format follows
   `hex_encode` nesting, nested loops over the variables) is reported at
   validate.
 
+- **WebSocket latency no longer includes the generator's own delay in
+  seeing a reply.** `ws_receive` dated a reply when the connection's
+  reader goroutine got to it, which on a busy generator was milliseconds
+  after it arrived: with 3,000 connections on two cores of a shared
+  machine the reader ran 0.7 ms (p50) to 48 ms (p99) after the kernel
+  received the reply. A run that passed reported a `rtt` p99 of 8.8 ms
+  against 1.7 ms on the wire; on a loaded machine, 92 ms against 13 ms. A reply is now
+  dated by the kernel's receive time (Linux, `SO_TIMESTAMPNS`), and the
+  op completes then: measured against packet captures of the same runs,
+  `rtt` and the `ws_receive` latency now agree with the wire within a
+  few per cent at p50, p95 and p99. Other platforms date a reply when it
+  is read, as before.
 - The advice for a large `blocked` phase no longer says to lower the
   in-flight ceiling: the HTTP adapter caps its connections at the run's
   concurrency, so waiting at the cap means the run's journeys held every

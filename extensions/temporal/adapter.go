@@ -199,7 +199,7 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 	obs.stop()
 	if err != nil {
 		st, class, msg := classify(ctx, err)
-		return obs.phases(finish(op, dispatched, st, nil, class, scrub(msg, secrets))), nil
+		return withHTTPStatus(obs.phases(finish(op, dispatched, st, nil, class, scrub(msg, secrets))), err), nil
 	}
 	opmeta.AddBytes(ctx, sent, int64(len(output)))
 	return obs.phases(finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, mustJSON(captured{RunID: runID, Output: output}), "", "")), nil
@@ -283,6 +283,10 @@ func scrub(msg string, secrets []string) string {
 	return msg
 }
 
+// classify maps err to an outcome with the http adapter's classes: an
+// HTTP answer that failed the call is http_status (its status is the
+// native code, see withHTTPStatus), a request that got no answer is
+// transport.
 func classify(ctx context.Context, err error) (adapterv1.OutcomeStatus, string, string) {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, opmeta.ClassTimeout, err.Error()
@@ -290,7 +294,31 @@ func classify(ctx context.Context, err error) (adapterv1.OutcomeStatus, string, 
 	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
 		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, opmeta.ClassCancelled, err.Error()
 	}
+	if _, ok := errors.AsType[*apiError](err); ok {
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassHTTPStatus, err.Error()
+	}
+	if _, ok := errors.AsType[*transportError](err); ok {
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassTransport, err.Error()
+	}
 	return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassError, err.Error()
+}
+
+// withHTTPStatus sets a failed call's HTTP status as out's native code,
+// so a 429 or 503 counts under ops.status.<code> as the http adapter's
+// do, and its Retry-After hint as the retry_after phase.
+func withHTTPStatus(out *adapterv1.Outcome, err error) *adapterv1.Outcome {
+	ae, ok := errors.AsType[*apiError](err)
+	if !ok || out.Status != adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR {
+		return out
+	}
+	out.NativeCode = int32(ae.Status)
+	if ae.HasRetryAfter {
+		if out.PhasesNano == nil {
+			out.PhasesNano = map[string]int64{}
+		}
+		out.PhasesNano[httpobs.PhaseRetryAfter] = int64(ae.RetryAfter)
+	}
+	return out
 }
 
 func mustJSON(v any) []byte {

@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/dipjyotimetia/typhon/internal/adapters/httpobs"
 )
 
 // HTTPClient talks to a real Temporal cluster through the frontend's HTTP
@@ -207,7 +209,7 @@ func (c *HTTPClient) post(ctx context.Context, path string, body, out any) error
 	}
 	res, err := hc.Do(req)
 	if err != nil {
-		return err
+		return &transportError{err}
 	}
 	defer res.Body.Close()
 	respBody, rerr := io.ReadAll(io.LimitReader(res.Body, 4<<20))
@@ -221,7 +223,9 @@ func (c *HTTPClient) post(ctx context.Context, path string, body, out any) error
 			msg = strings.TrimSpace(string(respBody))
 		}
 		msg = truncate(msg, maxErrorText)
-		return &apiError{Status: res.StatusCode, Message: msg}
+		ae := &apiError{Status: res.StatusCode, Message: msg}
+		ae.RetryAfter, ae.HasRetryAfter = httpobs.RetryAfter(res.Header.Get("Retry-After"), time.Now())
+		return ae
 	}
 	// A 2xx whose body was cut off or timed out is a failed call.
 	if rerr != nil {
@@ -233,11 +237,21 @@ func (c *HTTPClient) post(ctx context.Context, path string, body, out any) error
 	return json.Unmarshal(respBody, out)
 }
 
-// apiError is a non-2xx answer from the Temporal HTTP API.
+// apiError is a non-2xx answer from the Temporal HTTP API, with the
+// response's Retry-After hint when it had one.
 type apiError struct {
-	Status  int
-	Message string
+	Status        int
+	Message       string
+	RetryAfter    time.Duration
+	HasRetryAfter bool
 }
+
+// transportError is a request that got no HTTP answer: refused, reset,
+// or a TLS or DNS failure.
+type transportError struct{ err error }
+
+func (e *transportError) Error() string { return e.err.Error() }
+func (e *transportError) Unwrap() error { return e.err }
 
 func (e *apiError) Error() string {
 	return fmt.Sprintf("temporal: HTTP %d: %s", e.Status, e.Message)
