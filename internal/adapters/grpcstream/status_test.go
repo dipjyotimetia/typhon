@@ -104,3 +104,29 @@ func TestSendAfterServerEndReportsStatus(t *testing.T) {
 		t.Fatalf("err %v, want ResourceExhausted", err)
 	}
 }
+
+// Regression (round 2, finding 6): a stream that fails UNAVAILABLE or
+// RESOURCE_EXHAUSTED is classed as unary gRPC classes it, with the code.
+func TestStreamStatusClasses(t *testing.T) {
+	for code, class := range map[codes.Code]string{
+		codes.Unavailable:        "unavailable",
+		codes.ResourceExhausted:  "resource_exhausted",
+		codes.FailedPrecondition: "error",
+	} {
+		addr := startFailing(t, code)
+		ctx := context.Background()
+		a := New()
+		if err := a.Prepare(ctx, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		payload, _ := json.Marshal(map[string]any{"target": addr, "messages": []string{"one"}})
+		out, err := a.Execute(ctx, "s", &adapterv1.Operation{OpId: 1, Kind: "bidi", Payload: payload})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = a.Shutdown(ctx)
+		if out.GetErrorClass() != class || out.GetNativeCode() != int32(code) {
+			t.Fatalf("%s: class %q code %d", code, out.GetErrorClass(), out.GetNativeCode())
+		}
+	}
+}

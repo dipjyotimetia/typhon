@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
@@ -405,7 +406,23 @@ func (a *Adapter) failed(ctx context.Context, op *adapterv1.Operation, dispatche
 		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, re.msg)
 	}
 	st, class, msg := classify(ctx, err)
-	return finish(op, dispatched, st, nil, class, msg)
+	out := finish(op, dispatched, st, nil, class, msg)
+	out.NativeCode = closeCode(err)
+	return out
+}
+
+// handshakeFailed is the outcome of a failed upgrade. A server that
+// answered with another status than 101 failed it the way an HTTP request
+// fails on its status: class http_status, the status as the native code,
+// so a 503 or 429 counts under ops.status.<code> as the http adapter's
+// do, with its Retry-After hint as the retry_after phase.
+func (a *Adapter) handshakeFailed(ctx context.Context, op *adapterv1.Operation, dispatched int64, err error, resp *http.Response) *adapterv1.Outcome {
+	if resp == nil || resp.StatusCode == http.StatusSwitchingProtocols || ctx.Err() != nil {
+		return a.failed(ctx, op, dispatched, err)
+	}
+	out := finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassHTTPStatus, "upgrade refused: "+resp.Status)
+	out.NativeCode = int32(resp.StatusCode)
+	return out
 }
 
 // oneShot dials url, writes message as text, and returns the next frame in
@@ -421,7 +438,7 @@ func (a *Adapter) oneShot(ctx context.Context, op *adapterv1.Operation, payload 
 	conn, resp, err := a.open(ctx, payload, tr)
 	reportHandshake(ctx, resp)
 	if err != nil {
-		return withPhases(a.failed(ctx, op, dispatched, err), tr, 0, nil)
+		return withRetryAfter(withPhases(a.handshakeFailed(ctx, op, dispatched, err, resp), tr, 0, nil), resp)
 	}
 	shaken := adaptersdk.MonoNano()
 	if !a.track(conn) {
@@ -512,7 +529,7 @@ func (a *Adapter) connect(ctx context.Context, key string, op *adapterv1.Operati
 	conn, resp, err := a.open(ctx, payload, tr)
 	reportHandshake(ctx, resp)
 	if err != nil {
-		return withPhases(a.failed(ctx, op, dispatched, err), tr, 0, nil)
+		return withRetryAfter(withPhases(a.handshakeFailed(ctx, op, dispatched, err, resp), tr, 0, nil), resp)
 	}
 	shaken := adaptersdk.MonoNano()
 	// The reader outlives this op: it belongs to the session and stops
@@ -582,7 +599,7 @@ func (a *Adapter) send(ctx context.Context, key string, op *adapterv1.Operation,
 	end := adaptersdk.MonoNano()
 	var out *adapterv1.Outcome
 	if err != nil {
-		out = a.failed(ctx, op, dispatched, err)
+		out = a.failed(ctx, op, dispatched, s.cause(err))
 	} else {
 		s.mu.Lock()
 		s.sentAt = end
@@ -665,7 +682,9 @@ func (a *Adapter) receive(ctx context.Context, key string, op *adapterv1.Operati
 					if s.err != nil {
 						msg = s.err.Error()
 					}
-					return measured(finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, mustJSON(captured{Messages: msgs, Count: len(msgs)}), opmeta.ClassClosed, fmt.Sprintf("%s after %d of %d messages", msg, len(msgs), want)))
+					out := finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, mustJSON(captured{Messages: msgs, Count: len(msgs)}), opmeta.ClassClosed, fmt.Sprintf("%s after %d of %d messages", msg, len(msgs), want))
+					out.NativeCode = closeCode(s.err)
+					return measured(out)
 				}
 			}
 		}
@@ -800,6 +819,32 @@ func signal(ch chan struct{}) {
 	}
 }
 
+// cause is why a write on the session failed: the peer's close frame when
+// the reader has already seen one (a write after a close 1012 fails with
+// the library's bare "closed" error, which names no code), else err.
+func (s *session) cause(err error) error {
+	select {
+	case <-s.done:
+	default:
+		if !errors.Is(err, net.ErrClosed) {
+			return err
+		}
+		// The connection is closed, so the reader is returning: give it
+		// a moment to record the close frame it read.
+		t := time.NewTimer(50 * time.Millisecond)
+		defer t.Stop()
+		select {
+		case <-s.done:
+		case <-t.C:
+			return err
+		}
+	}
+	if _, ok := errors.AsType[websocket.CloseError](s.err); ok {
+		return fmt.Errorf("%w (%w)", err, s.err)
+	}
+	return err
+}
+
 // close runs the close handshake (bounded by the library's own timeout),
 // stops the reader and waits for it to return.
 func (s *session) close(code websocket.StatusCode, reason string) {
@@ -932,14 +977,20 @@ func hostOfURL(raw string) (string, error) {
 	return host, nil
 }
 
+// classify maps err to an outcome, with the classes the http and grpc
+// adapters use: the peer's close frame is closed (its code is the native
+// code, see closeCode), and a failure to dial, write or read below the
+// WebSocket protocol (refused, reset, broken pipe) is transport, which
+// counts towards socket_errors as an HTTP request's does.
 func classify(ctx context.Context, err error) (adapterv1.OutcomeStatus, string, string) {
 	if err == nil {
 		return adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, "", ""
 	}
+	_, closed := errors.AsType[websocket.CloseError](err)
 	// Out of file descriptors or local ports is the generator's limit,
 	// not the target's error, but only on an errno from our own dial: a
 	// close frame's reason is the server's text, whatever it says.
-	if _, closed := errors.AsType[websocket.CloseError](err); !closed && sysres.IsResourceExhausted(err) {
+	if !closed && sysres.IsResourceExhausted(err) {
 		return adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT, opmeta.ClassGeneratorFault, err.Error()
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -948,7 +999,34 @@ func classify(ctx context.Context, err error) (adapterv1.OutcomeStatus, string, 
 	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
 		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, opmeta.ClassCancelled, err.Error()
 	}
-	return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassError, err.Error()
+	if closed {
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassClosed, err.Error()
+	}
+	return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassTransport, err.Error()
+}
+
+// closeCode is the close code of the peer's close frame in err (1000-4999,
+// such as 1011 or 1012), or 0 when err carries none.
+func closeCode(err error) int32 {
+	if ce, ok := errors.AsType[websocket.CloseError](err); ok && ce.Code > 0 {
+		return int32(ce.Code)
+	}
+	return 0
+}
+
+// withRetryAfter adds resp's Retry-After hint, when a refused upgrade
+// carried one, to out's phases as the extra phase retry_after.
+func withRetryAfter(out *adapterv1.Outcome, resp *http.Response) *adapterv1.Outcome {
+	if resp == nil || out.Status == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
+		return out
+	}
+	if d, ok := httpobs.RetryAfter(resp.Header.Get("Retry-After"), time.Now()); ok {
+		if out.PhasesNano == nil {
+			out.PhasesNano = map[string]int64{}
+		}
+		out.PhasesNano[httpobs.PhaseRetryAfter] = int64(d)
+	}
+	return out
 }
 
 func mustJSON(v any) []byte {

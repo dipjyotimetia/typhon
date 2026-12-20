@@ -535,6 +535,12 @@ func classify(ctx context.Context, err error, dialFault bool) (adapterv1.Outcome
 			return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, opmeta.ClassTimeout, messageOf(st, err)
 		case codes.Canceled:
 			return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, opmeta.ClassCancelled, messageOf(st, err)
+		case codes.Unavailable:
+			// The server (or its proxy) is overloaded, restarting or
+			// down, as unary gRPC classes it.
+			return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassUnavailable, messageOf(st, err)
+		case codes.ResourceExhausted:
+			return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassResourceExhausted, messageOf(st, err)
 		}
 		if st.Message() != "" {
 			return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassError, st.Message()

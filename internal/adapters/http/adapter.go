@@ -934,6 +934,13 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 	}
 	done := a.now()
 	phases := pt.Phases(done)
+	if c := resp.StatusCode; c == http.StatusTooManyRequests || c == http.StatusServiceUnavailable {
+		// The server's Retry-After hint, as the extra phase retry_after:
+		// the wait it asked for, not time this request spent.
+		if d, ok := httpobs.RetryAfter(resp.Header.Get("Retry-After"), time.Now()); ok {
+			phases[httpobs.PhaseRetryAfter] = int64(d)
+		}
+	}
 	var capBody []byte
 	if wantCapture {
 		capBody = capture(resp, buf, tooBig)

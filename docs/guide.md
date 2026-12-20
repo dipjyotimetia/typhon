@@ -596,6 +596,23 @@ the timeout and reading as a timeout:
 `rtt`. `ws_send` takes `binary: true` or `message_b64` for binary frames;
 binary messages are captured base64-encoded with `body_encoding: base64`.
 
+Failures get the same error classes and status codes whatever the
+protocol, so `ops.failed.<class>` and `ops.status.<code>` gates read them
+alike:
+
+| Failure | Class | Native code (`ops.status.<code>`) |
+| --- | --- | --- |
+| HTTP status the step did not expect; a refused WebSocket upgrade; a Pub/Sub or Temporal HTTP error | `http_status` | the HTTP status |
+| No answer: refused, reset, broken pipe (http, WebSocket, Pub/Sub, Temporal) | `transport` | none |
+| WebSocket closed by the server, while receiving or found at the next send | `closed` | the close code (1011, 1012, ...) |
+| WebSocket reply matching `failOn` | `error_frame` | none |
+| gRPC `UNAVAILABLE` / `RESOURCE_EXHAUSTED`, unary or stream | `unavailable` / `resource_exhausted` | the gRPC code |
+| Out of time | `timeout` | |
+
+A 429 or 503 with a `Retry-After` header also reports the server's
+requested wait as the `retry_after` phase (in `summary.json` phases and
+the report): its count is how many refusals carried a hint.
+
 ### Your own adapters: databases, cloud SDKs, any protocol
 
 Anything not listed above is an adapter you declare in the scenario, a

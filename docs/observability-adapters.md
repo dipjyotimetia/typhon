@@ -57,6 +57,12 @@ connect has its `connect` time.
 | `driver` | none | step input | step output |
 | `echo` (Go sidecar) | none | payload | payload |
 
+A response refused with 429 or 503 that carries a `Retry-After` header
+(http, a WebSocket upgrade, the `pubsub` and `temporal` HTTP clients) also
+reports the extra phase `retry_after`: the wait the server asked for, in
+seconds or until its date, not time the request spent. Its count is how
+many refusals carried a hint and its percentiles the waits asked for.
+
 Built-in adapters report bytes through `internal/engine/opmeta.AddBytes`.
 Out-of-process adapters (the `kafka` sidecar, `echo`) set
 `Outcome.bytes_sent` and `Outcome.bytes_received` instead. Bytes are

@@ -9,6 +9,17 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Upgrade notes
 
+- **WebSocket, gRPC stream, Pub/Sub and Temporal failures get the classes
+  and codes HTTP and unary gRPC use** instead of the catch-all `error`: a
+  refused WebSocket upgrade is `http_status` with its status (503 counts
+  under `ops.status.503`); a refused or reset connection is `transport`
+  (so it now counts towards `socket_errors`); a server's close frame is
+  `closed` with the close code as the native code, also when the next
+  `ws_send` finds the connection closed (a close 1012 used to read
+  `error`); a gRPC stream's `UNAVAILABLE` and `RESOURCE_EXHAUSTED` are
+  `unavailable` and `resource_exhausted`; a Pub/Sub or Temporal HTTP
+  error is `http_status` with its status. A gate on `ops.failed.error`
+  for these adapters counts fewer failures; gate on the specific class.
 - **A run whose generator was short of CPU is now INVALID (exit 2)**:
   `p99_wake_delay` is a default validity gate (5 ms; 10 ms with `--gate
   ci`; [ADR-037](docs/adr/ADR-037.md)). A run that passed before, with
@@ -221,6 +232,11 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Added
 
+- A 429 or 503 response's `Retry-After` hint is reported as the extra
+  phase `retry_after` (http, WebSocket upgrades, the Pub/Sub and Temporal
+  sidecars): the wait the server asked for, so a report shows how many
+  refusals carried a hint and how long they asked to wait. Nothing reads
+  it to slow the load.
 - `ws_receive` takes a list in `match` (any entry may match) and
   `failOn`, a string or a list naming error replies: a message that
   contains one ends the receive at once as failed, error class
