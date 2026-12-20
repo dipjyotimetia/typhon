@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"math/rand/v2"
 	"testing"
+
+	hdr "github.com/HdrHistogram/hdrhistogram-go"
 )
 
 // A packed histogram encodes to the same bytes as the dense one with the
@@ -89,5 +91,73 @@ func TestDecompressPackedReadsLikeDense(t *testing.T) {
 	}
 	if _, err := DecompressPacked([]byte("junk")); err == nil {
 		t.Error("junk payload decoded")
+	}
+}
+
+// EncodePacked reuses a pooled compressor and writes the payload itself;
+// its bytes must equal the library's Encode for any content, including an
+// empty histogram, counts that need the ninth LEB128 byte, values at both
+// ends of the range, and a histogram reset and reused.
+func TestEncodePackedMatchesLibrary(t *testing.T) {
+	rng := rand.New(rand.NewPCG(3, 4))
+	check := func(name string, p *hdr.PackedHistogram) {
+		t.Helper()
+		want, err := p.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := EncodePacked(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("%s: EncodePacked differs from Encode\n got %q\nwant %q", name, got, want)
+		}
+	}
+	p := NewPackedHistogram()
+	check("empty", p)
+	for trial := range 200 {
+		p.Reset()
+		n := rng.IntN(3000)
+		for range n {
+			var v int64
+			switch rng.IntN(5) {
+			case 0:
+				v = rng.Int64N(5_000)
+			case 1:
+				v = rng.Int64N(HighestTrackableNano * 2)
+			case 2:
+				v = HighestTrackableNano
+			default:
+				v = int64(rng.ExpFloat64()*float64(rng.Int64N(1e9)+1)) + 1
+			}
+			RecordClamped(p, v)
+		}
+		if trial%10 == 0 {
+			_ = p.RecordValues(int64(rng.Int64N(1e9))+LowestTrackableNano, 1<<62+rng.Int64N(1<<60))
+		}
+		if trial%7 == 0 {
+			_ = p.RecordValues(LowestTrackableNano, 1<<40)
+		}
+		check("random", p)
+	}
+	one := NewPackedHistogram()
+	RecordClamped(one, LowestTrackableNano)
+	check("lowest", one)
+	top := NewPackedHistogram()
+	RecordClamped(top, HighestTrackableNano)
+	check("highest", top)
+}
+
+// EncodePacked reuses its compressor: encoding an interval allocates only
+// the output, not a new deflate state.
+func TestEncodePackedAllocations(t *testing.T) {
+	p := NewPackedHistogram()
+	for i := range 1000 {
+		RecordClamped(p, int64(i)*37_000+1_000)
+	}
+	_, _ = EncodePacked(p)
+	if n := testing.AllocsPerRun(50, func() { _, _ = EncodePacked(p) }); n > 10 {
+		t.Fatalf("EncodePacked allocates %v times per call, want at most 10", n)
 	}
 }

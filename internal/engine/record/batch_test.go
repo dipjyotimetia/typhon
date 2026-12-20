@@ -1,6 +1,7 @@
 package record
 
 import (
+	"fmt"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -92,4 +93,25 @@ func BenchmarkParallelJourneyUpdates(b *testing.B) {
 			}
 		})
 	})
+}
+
+// BenchmarkSnapshot cuts an interval of a one-step plan: 17 series of
+// 1,000 samples each, encoded as the status goroutine does every interval.
+func BenchmarkSnapshot(b *testing.B) {
+	r := New()
+	series := make([]string, 17)
+	for i := range series {
+		series[i] = fmt.Sprintf("series:%d", i)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		b.StopTimer()
+		for _, s := range series {
+			for j := range 1000 {
+				r.Observe(s, int64(j)*13_000+500_000)
+			}
+		}
+		b.StartTimer()
+		_ = r.SnapshotWith(0, 1, nil)
+	}
 }

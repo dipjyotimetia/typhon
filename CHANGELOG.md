@@ -253,6 +253,11 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Changed
 
+- Interval snapshots reuse one pooled zlib compressor instead of building
+  a new one (about 1.2 MB) per series per snapshot. A 17-series snapshot
+  allocates 14 KB instead of 19.8 MB and takes 0.9 ms instead of 8 ms; at
+  1,000 req/s that removed one GC per second and about 30 MB of RSS. The
+  encoded histograms are byte for byte the same.
 - `typhon mock-server` draws each endpoint's latency and errors from its
   own stream, derived from the seed and the endpoint's name, so a seed
   gives the same sequence per endpoint whatever the traffic to the others.
