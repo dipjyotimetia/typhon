@@ -567,3 +567,100 @@ func TestGRPCLimits(t *testing.T) {
 		t.Fatalf("grpc connections %+v, want a second accepted, peak 1", g)
 	}
 }
+
+func dialWS(t *testing.T, s *Server) (*websocket.Conn, context.Context) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	c, _, err := websocket.Dial(ctx, "ws://"+s.HTTPAddr+"/ws/chat", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.CloseNow() })
+	c.SetReadLimit(1 << 22)
+	return c, ctx
+}
+
+// M7: pushes arrive unasked; acks still answer messages; ws.push counts
+// what was written.
+func TestWSPushAndAcks(t *testing.T) {
+	s := start(t, Config{
+		Endpoints: map[string]Endpoint{EPWSMessage: {Latency: fixedMS(1)}},
+		WS:        &WSConn{PingInterval: Duration(20 * time.Millisecond), Push: &WSPush{Every: fixedMS(20), Size: 200}},
+	})
+	c, ctx := dialWS(t, s)
+	if err := c.Write(ctx, websocket.MessageText, []byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+	var pushes, acks int
+	for pushes < 5 || acks < 1 {
+		_, msg, err := c.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case strings.Contains(string(msg), `"type":"msg"`):
+			pushes++
+			if len(msg) != 200 {
+				t.Fatalf("push of %d bytes, want 200", len(msg))
+			}
+		case strings.Contains(string(msg), `"ack"`):
+			acks++
+		}
+	}
+	_ = c.Close(websocket.StatusNormalClosure, "")
+	waitFor(t, "the session end", func() bool { return s.Snapshot().WS.ClosesByCode["client"] == 1 })
+	snap := s.Snapshot()
+	if p := snap.Endpoints[EPWSPush]; p.Count < 5 || p.BytesOut != p.Count*200 {
+		t.Errorf("ws.push %+v", p)
+	}
+	if m := snap.Endpoints[EPWSMessage]; m.Count != 1 || m.Errors != 0 {
+		t.Errorf("ws.message %+v", m)
+	}
+	if snap.WS.Peak != 1 || snap.WS.Active != 0 || snap.WS.ClosesByCode["ping_timeout"] != 0 {
+		t.Errorf("ws %+v", snap.WS)
+	}
+}
+
+// M7: the server closes idle (1001) and expired (1012) sessions, and
+// refuses an upgrade past maxConns.
+func TestWSServerCloses(t *testing.T) {
+	s := start(t, Config{WS: &WSConn{IdleTimeout: Duration(60 * time.Millisecond), MaxConns: 1}})
+	c, ctx := dialWS(t, s)
+	if _, _, err := websocket.Dial(ctx, "ws://"+s.HTTPAddr+"/ws/chat", nil); err == nil {
+		t.Fatal("a second session was admitted past maxConns 1")
+	}
+	if _, _, err := c.Read(ctx); websocket.CloseStatus(err) != websocket.StatusGoingAway {
+		t.Fatalf("idle session: %v, want close 1001", err)
+	}
+	waitFor(t, "the idle close", func() bool { return s.Snapshot().WS.ClosesByCode["1001"] == 1 })
+	snap := s.Snapshot()
+	if snap.WS.Refused != 1 || snap.Endpoints[EPWSConnect].ErrorsByKind["refused"] != 1 {
+		t.Errorf("refused: ws %+v, ws.connect %+v", snap.WS, snap.Endpoints[EPWSConnect])
+	}
+
+	s2 := start(t, Config{WS: &WSConn{MaxSession: &Latency{Kind: "fixed", Fixed: Duration(50 * time.Millisecond)}}})
+	c2, ctx2 := dialWS(t, s2)
+	if _, _, err := c2.Read(ctx2); websocket.CloseStatus(err) != websocket.StatusServiceRestart {
+		t.Fatalf("expired session: %v, want close 1012", err)
+	}
+	waitFor(t, "the expiry", func() bool { return s2.Snapshot().WS.ClosesByCode["1012"] == 1 })
+}
+
+// M7: a client that does not read fills the session's queue and is
+// closed with 1008.
+func TestWSSlowConsumer(t *testing.T) {
+	s := start(t, Config{WS: &WSConn{Push: &WSPush{Every: fixedMS(1), Size: 256 << 10}}})
+	c, ctx := dialWS(t, s)
+	time.Sleep(300 * time.Millisecond) // do not read: the socket buffers fill, then the queue
+	for {
+		_, _, err := c.Read(ctx)
+		if err != nil {
+			if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+				t.Fatalf("slow consumer: %v, want close 1008", err)
+			}
+			break
+		}
+	}
+	waitFor(t, "the slow-consumer close", func() bool { return s.Snapshot().WS.ClosesByCode["1008"] == 1 })
+}

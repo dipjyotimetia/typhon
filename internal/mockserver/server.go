@@ -33,6 +33,8 @@ type Server struct {
 	temporal *temporalState
 	// conns counts the shop HTTP listener's connections (nil until Start).
 	conns *connTracker
+	// ws counts WebSocket sessions.
+	ws *wsTracker
 	// grpcConns counts gRPC connections when the grpc section is set.
 	grpcConns *grpcConns
 	// catalog draws product descriptions; nil keeps the fixed text.
@@ -72,6 +74,7 @@ func New(cfg Config) (*Server, error) {
 		temporal: newTemporal(),
 		done:     make(chan struct{}),
 	}
+	s.ws = newWSTracker(cfg.WS, s.beh.seed)
 	if cfg.Payload != nil {
 		s.catalog = newCatalog(s.beh.seed, *cfg.Payload)
 	}
@@ -90,12 +93,16 @@ func (s *Server) Reset() {
 	if s.grpcConns != nil {
 		s.grpcConns.reset()
 	}
+	s.ws.reset()
 }
 
 // Snapshot is the server's record: /mock/stats.
 func (s *Server) Snapshot() Snapshot {
 	snap := s.stats.Snapshot()
 	snap.Events = s.clock.Load().events()
+	if s.HTTPAddr != "" {
+		snap.WS = s.ws.snapshot()
+	}
 	if s.conns != nil || s.grpcConns != nil {
 		snap.Connections = &Connections{}
 	}

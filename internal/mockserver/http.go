@@ -11,8 +11,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-
-	"github.com/coder/websocket"
 )
 
 // catalogSize is how many products a listing pages through. Any positive
@@ -326,91 +324,6 @@ func (s *Server) handleCheckout(w http.ResponseWriter, r *http.Request) {
 		"cart_id":  req.CartID,
 		"status":   "confirmed",
 	})
-}
-
-// handleChat is a WebSocket chat room of one: a message containing "join"
-// is answered {"type":"joined"}, any other with {"type":"ack","echo":...},
-// each after ws.message's service time.
-func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
-	entry := time.Now()
-	o, err := s.work(r.Context(), EPWSConnect)
-	if rejected(err) {
-		s.rejectHTTP(w, entry, entry, EPWSConnect, 0, o.queued)
-		return
-	}
-	if err != nil {
-		s.cancelled(EPWSConnect, entry, entry, o.queued, 0)
-		return
-	}
-	if o.fail != nil {
-		if o.fail.kind != "status" {
-			s.failHTTP(w, entry, entry, EPWSConnect, 0, o, 0, nil)
-			return
-		}
-		if o.fail.retryAfter != "" {
-			w.Header().Set("Retry-After", o.fail.retryAfter)
-		}
-		http.Error(w, "scripted failure", o.fail.status)
-		s.stats.Observe(EPWSConnect, Observation{Service: time.Since(entry) - o.queued, Queue: o.queued, Total: time.Since(entry), Failed: true, Kind: o.fail.key, Stall: o.stall})
-		return
-	}
-	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
-	service := time.Since(entry) - o.queued
-	kind := ""
-	if err != nil {
-		kind = "upgrade"
-	}
-	s.stats.Observe(EPWSConnect, Observation{Service: service, Queue: o.queued, Total: time.Since(entry), Failed: err != nil, Kind: kind, Stall: o.stall})
-	if err != nil {
-		return
-	}
-	defer c.CloseNow()
-	c.SetReadLimit(1 << 20)
-	ctx := r.Context()
-	for {
-		typ, msg, err := c.Read(ctx)
-		if err != nil {
-			return
-		}
-		start := time.Now()
-		o, err := s.work(ctx, EPWSMessage)
-		var out []byte
-		kind := o.kind()
-		switch {
-		case rejected(err):
-			out = []byte(`{"type":"error","error":"over capacity"}`)
-			kind = "rejected"
-		case err != nil:
-			s.cancelled(EPWSMessage, start, start, o.queued, len(msg))
-			return
-		case o.fail != nil && o.fail.kind == "close":
-			s.stats.Observe(EPWSMessage, Observation{Service: time.Since(start) - o.queued, Queue: o.queued, Total: time.Since(start), Failed: true, Kind: kind, Stall: o.stall, In: len(msg)})
-			_ = c.Close(o.fail.closeCode, "scripted failure")
-			return
-		case o.fail != nil && o.fail.kind == "reset":
-			s.stats.Observe(EPWSMessage, Observation{Service: time.Since(start) - o.queued, Queue: o.queued, Total: time.Since(start), Failed: true, Kind: kind, Stall: o.stall, In: len(msg)})
-			_ = c.CloseNow()
-			return
-		case o.fail != nil:
-			out = []byte(`{"type":"error","error":"scripted failure"}`)
-		case strings.Contains(string(msg), "join"):
-			out, _ = json.Marshal(map[string]string{"type": "joined", "room": "lobby", "session": nextID("ws")})
-		default:
-			echo := string(msg)
-			if typ == websocket.MessageBinary {
-				echo = strconv.Itoa(len(msg)) + " binary bytes"
-			}
-			out, _ = json.Marshal(map[string]string{"type": "ack", "echo": echo})
-		}
-		service := time.Since(start) - o.queued
-		if err := c.Write(ctx, websocket.MessageText, out); err != nil {
-			return
-		}
-		s.stats.Observe(EPWSMessage, Observation{
-			Service: service, Queue: o.queued, Total: time.Since(start),
-			Failed: o.fail != nil, Rejected: rejected(err), Kind: kind, Stall: o.stall, In: len(msg), Out: len(out),
-		})
-	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
