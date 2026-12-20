@@ -9,6 +9,18 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Upgrade notes
 
+- **`summary.json` phases `dns`, `connect` and `tls` cover only the
+  requests that opened a connection.** Their `count`, `avg_ms`, `min_ms`,
+  `med_ms` and percentiles were over every request, with each reused
+  connection recorded at the histogram's 1 µs floor (0.001 ms) instead of
+  not at all: fake samples, so the percentiles read 0.001 ms and the mean
+  was diluted by them. That data was wrong, not a meaning worth keeping,
+  so these keys now describe the new connections (the time a connection
+  takes to open) rather than gaining a parallel set. To keep reading the
+  old quantities: the count over every request is the new `requests`,
+  and the phase's part of the mean request time is the new
+  `per_request_ms`. Other phases are unchanged. Bundles written before
+  this still summarize with the old samples.
 - **`ops.completed` and `ops.errors` count journeys, not requests**, as
   they always have; the names were misleading (a run of 130,001 requests
   showed `ops.completed` 30,000). They keep that meaning in `summary/v1`
@@ -439,6 +451,10 @@ All notable changes to Typhon are listed here. The format follows
   reached the target: the summary's TRAFFIC mean and peak, the report's
   Throughput and throughput charts, and `typhon history compare` use
   requests sent. The summary and report list the others as "not sent".
+  Per-step counts and rates (the LATENCY and step tables, and
+  `summary.json` `metrics.*.rate_per_s`, whose meaning is unchanged) still
+  include them; docs/observability.md says how to get the sent rate from
+  `summary.json`.
 - The invalid-run advice for queue wait no longer says the target saw
   less than the planned rate (arrivals were sent late; the count can still
   match the plan) and names the in-flight ceiling before CPU. The

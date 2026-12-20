@@ -304,6 +304,14 @@ threshold series and the generator's `scheduler_lag_nano`,
 [Verdicts and exit codes](guide.md#verdicts-and-exit-codes)). `count` is the metric's op count,
 `errors` its failed ops, and `rate_per_s` is count divided by the send
 window (`send_window_s`: start to the hard end, or to the natural finish).
+`count` and `rate_per_s` include ops that failed on the generator
+(`generator_fault`, which never reached the target), as do the per-step
+requests and rates of the text summary's LATENCY table and the report's
+step table: the generator has no per-step count of them. The run's
+request rate (the summary's TRAFFIC mean, the report's Throughput,
+`history compare`) counts requests sent only; from `summary.json` it is
+`(counters["ops.total"] - counters["ops.failed.generator_fault"]) /
+send_window_s`.
 `duration_s` is the whole collection window, the graceful drain
 (`drain_s`) included; summaries of older bundles without a send window
 use it for rates. Every field is always present: `passed: false` and

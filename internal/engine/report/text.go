@@ -147,7 +147,7 @@ func WriteText(ev *Evidence, w io.Writer, opts TextOptions) error {
 	}
 	kv = append(kv, req)
 	if ns := total - sent; ns > 0 {
-		kv = append(kv, []string{"not sent", p.red(fmtCount(ns)), "generator_fault: failed on this machine, never reached the target; not in the rates"})
+		kv = append(kv, []string{"not sent", p.red(fmtCount(ns)), "generator_fault: failed on this machine, never reached the target; not in the request rate (still in the steps' counts and rates)"})
 	}
 	errLine := []string{"errors", fmtCount(failed), pctOrDash(failed, total)}
 	if cl := sortedByCount(prefixed(c, "ops.failed.")); len(cl) > 0 {
