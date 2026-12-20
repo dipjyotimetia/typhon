@@ -147,7 +147,16 @@ func (m *Manager) loadJournal(sum [32]byte, hard time.Duration) (*journal, error
 	for n := 1; ; n++ {
 		var rec resumeRecord
 		if err := readJSON(filepath.Join(dir, fmt.Sprintf("%s%03d.json", resumePrefix, n)), &rec); err != nil {
-			break
+			if errors.Is(err, fs.ErrNotExist) {
+				break
+			}
+			// An outage record that cannot be read would be dropped from
+			// controller_outage_seconds, and the next one would reuse its
+			// number: refuse rather than understate the outages.
+			return nil, fmt.Errorf("controller: resume %s: outage record %d: %w", m.execID, n, err)
+		}
+		if rec.Schema != resumeSchema || rec.ExecutionID != m.execID || rec.Number != n || rec.OutageNano < 0 {
+			return nil, fmt.Errorf("controller: resume %s: outage record %d is not this execution's", m.execID, n)
 		}
 		j.outages = append(j.outages, rec)
 	}

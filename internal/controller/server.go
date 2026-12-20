@@ -208,7 +208,7 @@ func (m *Manager) register(ctx context.Context, req *workerv0.RegisterRequest) (
 	if m.finishing {
 		return nil, status.Error(codes.FailedPrecondition, "run is "+string(PhaseFinalizing))
 	}
-	if m.phase == PhaseFinalizing || m.phase == PhaseCompleted || m.phase == PhaseAborted {
+	if m.phase == PhaseFinalizing || m.phase == PhaseCompleted || m.phase == PhaseAborted || m.phase == PhaseFailed {
 		// Nothing left to run: a worker that joins now could only upload an
 		// empty bundle that would count as its slot's evidence.
 		return nil, status.Error(codes.FailedPrecondition, "run is "+string(m.phase))

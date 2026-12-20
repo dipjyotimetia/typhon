@@ -1370,8 +1370,10 @@ func registerWithRetry(ctx context.Context, client workerv0connect.WorkerControl
 	})
 }
 
-// runEnded reports whether a Register error says the run is past its
-// hard end (finalizing, completed or aborted), so no slot will free up.
+// runEnded reports whether a Register error says no slot will free up:
+// the run is past its hard end (finalizing, completed, aborted or
+// failed), or it is started and grants no slot after its start (a strict
+// execution). Each such answer begins "run is ".
 func runEnded(err error) bool {
 	ce, ok := errors.AsType[*connect.Error](err)
 	return ok && ce.Code() == connect.CodeFailedPrecondition && strings.HasPrefix(ce.Message(), "run is ")

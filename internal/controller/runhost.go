@@ -370,10 +370,16 @@ func (h *Host) CreateRun(req *workerv0.CreateRunRequest) (*workerv0.CreateRunRes
 	runID := execID
 	if runID == "" {
 		runID = h.freeRunIDLocked(PlanRunID(plan))
-	} else if old, ok := h.runs[runID]; ok && old.finished.IsZero() {
+	} else if old, ok := h.runs[runID]; ok {
+		// A strict execution never runs twice: its claim on the evidence
+		// volume would refuse it at Open, so refuse it here, before the
+		// finished run's listing is dropped for a run that cannot open.
 		h.refused["duplicate"]++
 		h.mu.Unlock()
-		return nil, connect.NewError(connect.CodeAlreadyExists, fmt.Sprintf("execution %q is in progress", runID))
+		if old.finished.IsZero() {
+			return nil, connect.NewError(connect.CodeAlreadyExists, fmt.Sprintf("execution %q is in progress", runID))
+		}
+		return nil, connect.NewError(connect.CodeAlreadyExists, fmt.Sprintf("execution %q already ran on this controller; an execution never runs twice (collect it, or submit a new execution)", runID))
 	}
 	if err := checkRunID(runID); err != nil {
 		h.mu.Unlock()
@@ -742,7 +748,7 @@ func (h *Host) lifecycle(r *hostedRun) string {
 			break
 		}
 		if !wait() {
-			return h.cancelRunning(r)
+			return h.cancelRunning(r, t.C)
 		}
 	}
 	var err error
@@ -761,20 +767,24 @@ func (h *Host) lifecycle(r *hostedRun) string {
 // cancelRunning interrupts a started run: its workers stop their load and
 // upload what they measured, and the run is finished partially, so its
 // verdict is invalid (run_interrupted).
-func (h *Host) cancelRunning(r *hostedRun) string {
+func (h *Host) cancelRunning(r *hostedRun, tick <-chan time.Time) string {
 	mgr := r.mgr
 	if err := mgr.Interrupt(hostOperator, r.id); err != nil {
 		_ = mgr.Abort(hostOperator, r.id)
 		return "cancelled: " + err.Error()
 	}
+	// The grace is measured on the Host's clock, and the loop waits on
+	// the poll ticker like the rest of the lifecycle, so a Host clock
+	// (HostOptions.Now) and the poll interval agree on when it ends.
 	deadline := h.now().Add(hostCancelGrace)
-	for h.now().Before(deadline) {
-		_ = mgr.Tick(h.now())
-		p := mgr.Progress(h.now())
-		if p.Uploaded+p.Lost >= p.Slots {
+	for {
+		now := h.now()
+		_ = mgr.Tick(now)
+		p := mgr.Progress(now)
+		if p.Uploaded+p.Lost >= p.Slots || !now.Before(deadline) {
 			break
 		}
-		time.Sleep(h.opts.Poll)
+		<-tick
 	}
 	if err := mgr.FinishPartial(hostOperator, r.id); err != nil {
 		_ = mgr.Fail(hostOperator, r.id)
