@@ -1,36 +1,21 @@
-# Buf configuration for the Typhon contracts.
-# The root module keeps descriptor paths as contracts/<name>/v0/<name>.proto,
-# so generated code and registered file names match the protoc era exactly.
+# Buf configuration for the Typhon contracts. One module holds every v1
+# package under proto/typhon/<name>/v1. See contracts/README.md.
 version: v2
 modules:
-  - path: .
-    excludes:
-      - refserver/gen/v0
-  - path: refserver/gen/v0
+  - path: proto
+deps:
+  - buf.build/bufbuild/protovalidate
 lint:
   use:
     - STANDARD
     # Every service, RPC, message, field, enum, value and oneof carries a
     # comment. Generated Go and Python code inherits them.
     - COMMENTS
-  # Lint ignores live here, in review, not in buf:lint:ignore comments.
+  # No except and no ignore: deviations from the lint rules are not allowed.
   disallow_comment_ignores: true
-  # The v0 contracts are frozen (contracts/VERSION 0.1.0). Each rule below would
-  # rename a package, service, RPC, message or enum value, or move a file, which
-  # changes gRPC paths, JSON enum names, Go import paths or plan digests.
-  # Revisit them together in a v1 package; see contracts/README.md.
-  except:
-    - ENUM_VALUE_PREFIX
-    - ENUM_ZERO_VALUE_SUFFIX
-    - PACKAGE_DIRECTORY_MATCH
-    - PACKAGE_VERSION_SUFFIX
-    - RPC_REQUEST_RESPONSE_UNIQUE
-    - RPC_REQUEST_STANDARD_NAME
-    - RPC_RESPONSE_STANDARD_NAME
-    - SERVICE_SUFFIX
 breaking:
   # FILE is the strictest category: on top of wire and JSON compatibility it
   # protects the generated Go and Python code that adapters and tools import
-  # (type names, file paths, go_package). CI runs it against the PR's base.
+  # (type names, file paths, Go packages). CI runs it against the PR's base.
   use:
     - FILE

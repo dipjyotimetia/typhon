@@ -7,6 +7,6 @@ plugins:
   - remote: buf.build/grpc/python:v1.86.0
     out: examples/echo-adapter/python/gen
 inputs:
-  - directory: .
+  - directory: proto
     paths:
-      - contracts/adapter/v0/adapter.proto
+      - proto/typhon/adapter/v1/adapter.proto

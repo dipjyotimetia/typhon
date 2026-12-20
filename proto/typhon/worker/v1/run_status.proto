@@ -1,0 +1,311 @@
+syntax = "proto3";
+
+package typhon.worker.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+// RunStatus is the controller's view of the run: its phase, its slots and
+// every worker that has registered. GET /api/status serves the same message
+// as JSON.
+message RunStatus {
+  // The run this controller serves.
+  string run_id = 1;
+  // Where the run is in its life.
+  RunPhase phase = 2;
+  // Wall-clock start shared by every worker. Unset until the run starts.
+  google.protobuf.Timestamp start_time = 3;
+  // Wall-clock hard end shared by every worker. Unset until the run starts.
+  google.protobuf.Timestamp hard_end_time = 4;
+  // Worker slots the run needs. Zero for a single unpartitioned worker.
+  uint32 slots = 5;
+  // Slots whose holder has uploaded evidence. Without slots, the number of
+  // bundles received.
+  uint32 slots_uploaded = 6;
+  // Times a slot moved to a replacement worker after its holder's lease
+  // expired. Any failover makes the fleet verdict invalid.
+  uint32 failovers = 7;
+  // Every worker that has registered, sorted by worker_id.
+  repeated WorkerStatus workers = 8;
+  // The fleet verdict's process exit code (0 pass, 1 objectives failed,
+  // 2 invalid, 3 tool error). Set once, and only once, the fleet verdict
+  // exists.
+  optional int32 exit_code = 9;
+  // Live load across the workers' latest heartbeats.
+  FleetProgress fleet = 10;
+  // Strict slots whose current live lease has acknowledged engine setup.
+  uint32 slots_prepared = 11;
+}
+
+// FleetProgress sums the workers' latest ProgressUpdate. p95 cannot be
+// merged from per-worker percentiles, so p95_max_nano is the slowest
+// worker's last-window p95 (the worst worker's p95, not the fleet's);
+// p50_nano, p95_nano and p99_nano are the fleet's, merged from the
+// workers' histograms.
+message FleetProgress {
+  // Operations sent so far across the fleet.
+  uint64 requests = 1;
+  // Operations that failed so far across the fleet.
+  uint64 errors = 2;
+  // Sum of the workers' last-window operation rates.
+  double requests_per_second = 3;
+  // Sum of the workers' last-window failure rates.
+  double errors_per_second = 4;
+  // The largest last-window p95 latency any worker reported, in
+  // nanoseconds: the worst worker's p95, not the fleet's p95 (see
+  // p95_nano).
+  int64 p95_max_nano = 5;
+  // Journeys running now across the fleet.
+  uint32 in_flight = 6;
+  // Closed-loop users active now across the fleet.
+  uint32 vus = 7;
+  // Arrivals the fleet could not send on time.
+  uint64 missed = 8;
+  // Workers whose heartbeat carried a ProgressUpdate.
+  uint32 reporting_workers = 9;
+  // When the controller computed this sum.
+  google.protobuf.Timestamp update_time = 10;
+  // Fleet p50 latency in nanoseconds over the last latency_window_nano,
+  // merged from the workers' ProgressUpdate.window_latency histograms (not
+  // from their percentiles), to within LatencyBuckets' bucket width (3.2%).
+  // Zero when no worker sent a histogram in the window.
+  int64 p50_nano = 11;
+  // The fleet's p95 latency over the window; see p50_nano.
+  int64 p95_nano = 12;
+  // The fleet's p99 latency over the window; see p50_nano.
+  int64 p99_nano = 13;
+  // How far back p50_nano, p95_nano and p99_nano reach, in nanoseconds.
+  int64 latency_window_nano = 14;
+  // How many operations the window's percentiles are over.
+  uint64 latency_samples = 15;
+  // Per-step fleet percentiles over the same window, for at most the
+  // controller's --live-steps steps: those with the most operations since
+  // the start, ordered by that volume (so the set changes only when one
+  // step overtakes another over the whole run, not from second to second).
+  // Empty when the limit is zero or no worker sent per-step histograms.
+  repeated FleetStepLatency steps = 16;
+}
+
+// FleetStepLatency is one step's fleet latency over the live window,
+// merged from the workers' ProgressUpdate.step_latency histograms.
+message FleetStepLatency {
+  // The scenario's name.
+  string scenario = 1;
+  // The step's name.
+  string step = 2;
+  // The step's fleet p50 latency in nanoseconds over the window, to within
+  // LatencyBuckets' bucket width. Zero when it had no operations in the
+  // window.
+  int64 p50_nano = 3;
+  // The step's fleet p95 latency over the window; see p50_nano.
+  int64 p95_nano = 4;
+  // The step's fleet p99 latency over the window; see p50_nano.
+  int64 p99_nano = 5;
+  // How many of the step's operations the percentiles are over.
+  uint64 samples = 6;
+  // Set when, in the window, some worker had operations of more steps
+  // than it may send (RunBinding.live_step_limit) and left some out: this
+  // step's percentiles then may miss that worker's operations of it in
+  // those heartbeats. False means every operation of the step the workers
+  // completed in the window is counted.
+  bool partial = 7;
+  // Operations of the step since the start, across the fleet, as the
+  // workers' histograms counted them: the volume the steps are ranked by.
+  uint64 total_samples = 8;
+}
+
+// LatencyBuckets is a sparse log-linear latency histogram in nanoseconds:
+// values below 64 have a bucket each; above, every power of two is split
+// into 32 equal buckets, so a bucket is at most 1/32 of its lower bound
+// wide. Bucket i >= 64 covers [m << e, (m + 1) << e) with e = i / 32 - 1
+// and m = 32 + i % 32. Only non-empty buckets are sent, in ascending order.
+// At most 1,888 buckets exist (values up to 2^63), so one message is at
+// most about 15 KB; latencies within three decades take at most about 330.
+message LatencyBuckets {
+  // Each non-empty bucket's index as the gap from the previous one (the
+  // first from zero), so ascending indexes stay small varints.
+  repeated uint32 index_deltas = 1;
+  // Each bucket's count, in the same order.
+  repeated uint64 counts = 2;
+}
+
+// ProgressUpdate is a worker's live load, carried in WorkerHeartbeat.
+message ProgressUpdate {
+  // Arrivals the scheduler has produced so far.
+  uint64 scheduled_ops = 1;
+  // Operations sent so far, failed ones included.
+  uint64 completed_ops = 2;
+  // Operations that failed so far.
+  uint64 errors = 3;
+  // Arrivals the worker could not send on time.
+  uint64 missed = 4;
+  // Journeys running now.
+  uint32 in_flight = 5;
+  // Closed-loop users active now.
+  uint32 vus = 6;
+  // Operations in the last window (about a second).
+  uint64 window_ops = 7;
+  // Failures in the last window.
+  uint64 window_errors = 8;
+  // The last window's length in nanoseconds.
+  int64 window_nano = 9;
+  // The p95 latency of the last window's operations, in nanoseconds. Zero
+  // when it had none.
+  int64 window_p95_nano = 10;
+  // The latency histogram of the last window's operations, so the
+  // controller can merge true fleet percentiles. Unset when the window had
+  // no operations.
+  LatencyBuckets window_latency = 11;
+  // The last window's latency histogram per step, for at most
+  // RunBinding.live_step_limit steps: those with the most operations in
+  // the window. Empty when the limit is zero.
+  repeated StepLatency step_latency = 12;
+  // Steps that had operations in the window but were left out of
+  // step_latency for want of room. Zero when none were.
+  uint32 step_latency_omitted = 13;
+}
+
+// StepLatency is one step's latency histogram over a window.
+message StepLatency {
+  // The step's 0-based index into Plan.metrics, which names its scenario
+  // and step. The latencies are from when each operation was due, as in
+  // window_latency.
+  uint32 metric_index = 1;
+  // The latency histogram of the step's operations in the window.
+  LatencyBuckets latency = 2;
+}
+
+// WorkerStatus is one registered worker as the controller last saw it.
+message WorkerStatus {
+  // The id the controller assigned at RegisterWorker.
+  string worker_id = 1;
+  // The worker's slot. Unset when it holds none.
+  optional uint32 slot = 2;
+  // The first scenario the worker runs (see RunBinding.scenario_index).
+  uint32 scenario_index = 3;
+  // The worker's open-loop shard (see RunBinding.shard_id).
+  uint32 shard_id = 4;
+  // The number of open-loop shards (see RunBinding.shard_count).
+  uint32 shard_count = 5;
+  // The worker's lease. LEASE_STATE_UNSPECIFIED when it has none.
+  LeaseState lease_state = 6;
+  // When the lease runs out unless a heartbeat renews it.
+  google.protobuf.Timestamp lease_expire_time = 7;
+  // The controller has stored this worker's evidence.
+  bool uploaded = 8;
+  // The worker lost its slot to a replacement and must stop.
+  bool evicted = 9;
+  // When the controller received the worker's latest heartbeat. Unset
+  // before the first.
+  google.protobuf.Timestamp last_heartbeat_time = 10;
+  // Operations in flight at the latest heartbeat.
+  uint32 in_flight_ops = 11;
+  // Process CPU use at the latest heartbeat, as a fraction of one core.
+  double cpu_utilization = 12;
+  // The controller's wall clock minus the worker's in nanoseconds, as the
+  // worker last measured it.
+  int64 clock_offset_nano = 13;
+  // The round trip of the sample behind clock_offset_nano, in nanoseconds;
+  // it bounds the measurement.
+  int64 clock_rtt_nano = 14;
+  // True once clock_offset_nano holds a measurement.
+  bool clock_measured = 15;
+  // The worker's latest live progress, from its heartbeat.
+  ProgressUpdate progress = 16;
+  // The worker's share of every closed-loop (vus) scenario's users (see
+  // RunBinding.vu_shard_id); zero count when it runs none.
+  uint32 vu_shard_id = 17;
+  // The number of closed-loop shards (see RunBinding.vu_shard_count).
+  uint32 vu_shard_count = 18;
+  // The worker acknowledged setup for its current, still-live grant.
+  bool prepared = 19;
+}
+
+// RunBinding is the worker's share of the run.
+message RunBinding {
+  // The run the worker joined.
+  string run_id = 1;
+  // The plan digest the fleet runs.
+  bytes plan_content_digest = 2;
+  // The first scenario in scenario_indices.
+  uint32 scenario_index = 3;
+  // How often to send WorkerHeartbeat. The lease lasts several intervals.
+  google.protobuf.Duration heartbeat_interval = 4;
+  // This worker's shard of the open-loop scenarios' arrivals and, unless
+  // data_shard_count is set, of the plan's data rows, from 0 to
+  // shard_count - 1.
+  uint32 shard_id = 5;
+  // The number of open-loop shards. Zero or one means unsharded.
+  uint32 shard_count = 6;
+  // scenario_indices lists every scenario this worker must run.
+  // Empty means the whole plan (a single unpartitioned worker).
+  repeated uint32 scenario_indices = 7;
+  // max_upload_bytes is the largest evidence upload the controller takes.
+  // Zero means the worker does not check before upload.
+  int64 max_upload_bytes = 8;
+  // vu_shard_id and vu_shard_count split the users of every closed-loop
+  // (vus) scenario in scenario_indices across the fleet. shard_id and
+  // shard_count then apply to the open-loop scenarios and data. A zero
+  // vu_shard_count means shard_id and shard_count apply to the closed-loop
+  // scenarios too.
+  uint32 vu_shard_id = 9;
+  // The number of closed-loop shards; see vu_shard_id.
+  uint32 vu_shard_count = 10;
+  // data_shard_id and data_shard_count partition the plan's data rows
+  // across the whole fleet: this worker's slot, from 0 to
+  // data_shard_count - 1, and the number of slots. They then replace
+  // shard_id and shard_count for data, so that `selection: unique` rows
+  // are disjoint between workers that run different scenarios. A zero
+  // data_shard_count means shard_id and shard_count apply to data.
+  uint32 data_shard_id = 11;
+  // The number of data shards; see data_shard_id.
+  uint32 data_shard_count = 12;
+  // A directory the controller reads bundles from (controller
+  // --shared-upload-dir), for workers that mount the same volume at the
+  // same path: such a worker writes its bundle there and passes its
+  // file:// URI to ImportEvidence with its SHA-256. Empty: no shared
+  // directory; upload the bytes with UploadEvidence.
+  string shared_upload_dir = 13;
+  // How many per-step latency histograms the worker may send with each
+  // heartbeat (ProgressUpdate.step_latency), for the controller's live
+  // per-step percentiles. Zero: send none.
+  uint32 live_step_limit = 14;
+}
+
+// RunPhase is where a run is in its life. Its token is the lowercase name
+// after RUN_PHASE_, such as running.
+enum RunPhase {
+  // Not set.
+  RUN_PHASE_UNSPECIFIED = 0;
+  // Waiting for capacity on a multi-run controller, not yet opened.
+  RUN_PHASE_QUEUED = 1;
+  // The controller exists; no plan is open yet.
+  RUN_PHASE_CREATED = 2;
+  // The plan is open and checked; workers register and the run waits to
+  // start.
+  RUN_PHASE_VALIDATED = 3;
+  // Load is running.
+  RUN_PHASE_RUNNING = 4;
+  // Arrivals are paused.
+  RUN_PHASE_PAUSED = 5;
+  // Load has ended; uploads are collected and merged.
+  RUN_PHASE_FINALIZING = 6;
+  // The run finished.
+  RUN_PHASE_COMPLETED = 7;
+  // The run was aborted.
+  RUN_PHASE_ABORTED = 8;
+  // The run failed.
+  RUN_PHASE_FAILED = 9;
+}
+
+// LeaseState is the state of a worker's lease on its slot.
+enum LeaseState {
+  // The worker has no lease.
+  LEASE_STATE_UNSPECIFIED = 0;
+  // The lease is live. Token "active".
+  LEASE_STATE_ACTIVE = 1;
+  // The lease ran out without renewal. Token "expired".
+  LEASE_STATE_EXPIRED = 2;
+  // The worker gave the lease up. Token "released".
+  LEASE_STATE_RELEASED = 3;
+}

@@ -1,0 +1,472 @@
+syntax = "proto3";
+
+// Package typhon.plan.v1 is the compiled plan: the scheduler-ready form
+// of a YAML test plan that every worker executes.
+//
+// Header.content_digest is a SHA-256 over this message's deterministic
+// binary encoding as the Go encoder writes it (see spec.md), so any new
+// field changes the digest of plans that set it.
+//
+// Indexes: fields named *_index or *_indexes point into a Plan list and
+// are 0-based. An optional index that is unset means "none".
+//
+// Units: *_nano is a duration in nanoseconds, *_unix_nano a Unix time in
+// nanoseconds.
+package typhon.plan.v1;
+
+// Plan is the compiled, scheduler-ready workload description.
+message Plan {
+  // Identity, seed and hard end. Keeps field number 1 so a plan of any
+  // contract version is recognised and refused when unsupported.
+  Header header = 1;
+  // The adapters the plan needs and their options.
+  repeated Capability capabilities = 2;
+  // The plan's scenarios; workers address them by index.
+  repeated Scenario scenarios = 3;
+  // Every scenario's instructions in one list; a scenario starts at its
+  // entry_step_index.
+  repeated Step steps = 4;
+  // Payload templates, addressed by Step.template_index.
+  repeated Template templates = 5;
+  // CEL expressions, addressed by Step.expression_index and
+  // key_expression_index.
+  repeated Expression expressions = 6;
+  // Capture rules, addressed by Step.capture_indexes.
+  repeated Capture captures = 7;
+  // Recorded metrics, addressed by Step.metric_index and
+  // Threshold.metric_index.
+  repeated MetricDef metrics = 8;
+  // Data files the plan reads rows from.
+  repeated DataSource data_sources = 9;
+  // Commands run around the run and its sessions, in YAML order.
+  repeated Hook hooks = 10;
+  // Hosts the run may reach, in YAML order. Empty allows every host.
+  repeated string allowed_hosts = 11;
+  // Pass/fail objectives.
+  repeated Threshold thresholds = 12;
+  // Maps steps back to their YAML source for error messages.
+  repeated SourceMapEntry source_map = 13;
+}
+
+// Header identifies the plan.
+message Header {
+  // The plan contract version, such as 1.0.0. Required: the engine refuses
+  // a plan whose major version is not 1, or that has none. Keeps field
+  // number 1 so older plans are recognised and refused.
+  string contract_version = 1;
+  // The plan's name from its YAML.
+  string name = 2;
+  // SHA-256 over the plan's binary encoding with this field empty.
+  bytes content_digest = 3;
+  // Seed for every random draw in the run (data selection, pause ranges),
+  // so a run repeats. Zero is a valid seed.
+  uint64 seed = 4;
+  // The run's hard end as a duration from the start. The compiler writes
+  // this, which keeps the digest stable. Zero uses the engine default.
+  int64 hard_end_offset_nano = 5;
+  // The run's hard end as an absolute Unix-nanosecond deadline. The
+  // compiler never writes it. When non-zero it wins over
+  // hard_end_offset_nano, and the run has no graceful stop.
+  int64 hard_end_unix_nano = 6;
+}
+
+// Capability declares an adapter the plan uses.
+message Capability {
+  // The adapter's name, such as http or kafka.
+  string adapter = 1;
+  // The oldest adapter contract version the plan accepts. Recorded only:
+  // the engine does not check it.
+  string min_contract_version = 2;
+  // The operation kinds the plan uses. The engine reads them to route
+  // operations to sidecar adapters.
+  repeated string operation_kinds = 3;
+  // The sidecar image digest to run. Recorded only: the engine does not
+  // check it.
+  string image_digest = 4;
+  // options are adapter settings from the scenario (http2, default_timeout,
+  // tls.ca_file, ...). The host passes them to the adapter's Prepare.
+  map<string, string> options = 5;
+}
+
+// Scenario is one workload and its journey.
+message Scenario {
+  // Index into Plan.steps of the journey's first step.
+  uint32 entry_step_index = 1;
+  // The arrival model as a token, such as constant:50/s, poisson:20/s,
+  // ramp:10-100/s, closed:20, stages:..., vus:... or vustages:..., with
+  // options such as ,weight=N and the graceful stop appended. vus: takes
+  // ,think=, ,rampUp= and ,iterations=K (each user runs at most K
+  // iterations; ADR-021).
+  string workload_model = 2;
+  // What happens to an arrival that cannot start. The compiler writes
+  // OVERLOAD_POLICY_DROP when the YAML has none.
+  OverloadPolicy overload_policy = 3;
+  // Variable slots each journey gets.
+  uint32 variable_slot_count = 4;
+  // The most journeys of this scenario in flight at once on one worker.
+  // Zero means no ceiling.
+  uint32 in_flight_ceiling = 5;
+  // Phase labels from the YAML. Recorded only: the engine does not read
+  // them.
+  repeated string phases = 6;
+}
+
+// Step is one instruction of a journey. Which fields an instruction reads
+// depends on its opcode; see Opcode.
+message Step {
+  // The instruction. OPCODE_UNSPECIFIED is a plan error.
+  Opcode opcode = 1;
+  // Index into Plan.capabilities of the adapter an OP runs on. The engine
+  // reads it for operation timeouts and to route operations to sidecar
+  // adapters.
+  uint32 capability_index = 2;
+  // OP and STREAM_*: the operation kind. ASSERT: "assert:NAME" for a hard
+  // assertion or "check:NAME" for a soft check. PAUSE: "uniform:MAX_NANO"
+  // for a random pause between timeout_nano and MAX_NANO. AWAIT_REG: a
+  // literal correlation key.
+  string kind = 3;
+  // Index into Plan.templates of the payload (OP, STREAM_*) or value (SET
+  // without expression_index).
+  uint32 template_index = 4;
+  // Indexes into Plan.captures: the rules an OP sends to the adapter and
+  // BIND applies to the last outcome.
+  repeated uint32 capture_indexes = 5;
+  // OP and STREAM_*: the operation timeout; zero uses the engine default
+  // (60s) except on streams. PAUSE: the pause, or its minimum. AWAIT: how
+  // long to wait.
+  int64 timeout_nano = 6;
+  // Index into Plan.metrics of the metric this step's operations feed.
+  // Unset means none.
+  optional uint32 metric_index = 7;
+  // AWAIT_REG and AWAIT: index into Plan.expressions of the correlation
+  // key. Unset means none.
+  optional uint32 key_expression_index = 8;
+  // SET: the slot to write. AWAIT_REG: the slot that receives the key.
+  // AWAIT: the slot holding the key.
+  uint32 handle_slot = 9;
+  // Index into Plan.expressions of the CEL expression SET evaluates,
+  // ASSERT tests or JUMP_IF branches on. Unset means none.
+  optional uint32 expression_index = 10;
+  // JUMP, JUMP_IF and FORK: the index into Plan.steps to go to.
+  uint32 target_step_index = 11;
+  // LOOP: how many times the body runs.
+  uint32 loop_bound = 12;
+  // LOOP: index into Plan.steps of the body's first step.
+  uint32 body_start_index = 13;
+  // LOOP: index into Plan.steps of the body's closing JUMP.
+  uint32 body_end_index = 14;
+  // FORK and JOIN: false waits for every branch and ignores failed ones;
+  // true fails the journey when a branch failed. JOIN's true wins over
+  // FORK's false.
+  bool fail_on_branch_failure = 15;
+  // OP: the journey fails with this class when the operation is not OK; 0
+  // tolerates the failure (onError: continue). ASSERT: the class to fail
+  // with; 0 means 1.
+  uint32 failure_class = 16;
+}
+
+// Template is a payload built from literal bytes, slot values and secrets.
+message Template {
+  // The pieces, concatenated in order.
+  repeated TemplateSegment segments = 1;
+}
+
+// TemplateSegment is one piece of a template.
+message TemplateSegment {
+  // The piece's content.
+  oneof part {
+    // Bytes copied as they are.
+    bytes literal = 1;
+    // The value of this variable slot.
+    uint32 slot = 2;
+    // A secret:// URI the plan declared. The engine resolves it once at run
+    // start and substitutes the value; the value is never in the plan.
+    string secret = 3;
+  }
+  // When set on a slot segment, the slot value is escaped for the inside of
+  // a JSON string. The compiler sets it for slots placed in a JSON payload
+  // (HTTP headers and bodies) so a value holding a quote cannot break it.
+  bool json_escape = 4;
+}
+
+// Expression is a compiled CEL expression.
+message Expression {
+  // The CEL source, with slot references rewritten.
+  string cel = 1;
+  // The checked output type, or dyn. Recorded only: the engine does not
+  // read it.
+  string result_type = 2;
+}
+
+// Capture extracts a value from an outcome into a slot.
+message Capture {
+  // Where the value comes from.
+  CaptureSource source = 1;
+  // The JSON pointer, header name or regular expression; empty for
+  // CAPTURE_SOURCE_BODY.
+  string rule = 2;
+  // The slot that receives the value.
+  uint32 target_slot = 3;
+}
+
+// MetricDef names a recorded series.
+message MetricDef {
+  // The scenario's name.
+  string scenario = 1;
+  // The step's name; for MEASURE_CHECKS, the check's name, or empty for
+  // every check.
+  string step = 2;
+  // What the series measures.
+  Measure measure = 3;
+}
+
+// DataSource is one data file or generator the plan reads rows from.
+message DataSource {
+  // DATA_FORMAT_CSV and DATA_FORMAT_JSONL: the file path, relative to the
+  // plan. DATA_FORMAT_GENERATOR: the generator spec.
+  string location = 1;
+  // How the rows are encoded or produced.
+  DataFormat format = 2;
+  // How journeys pick rows.
+  SelectionMode selection_mode = 3;
+  // How rows split across shards.
+  PartitionRule partition_rule = 4;
+}
+
+// Hook is a command the run executes at one point of its life.
+message Hook {
+  // When the command runs.
+  HookPhase phase = 1;
+  // The command line.
+  string command = 2;
+}
+
+// Threshold is a pass/fail objective on one metric.
+message Threshold {
+  // Index into Plan.metrics.
+  uint32 metric_index = 1;
+  // The statistic of the metric to judge.
+  Statistic statistic = 2;
+  // How the statistic is compared with limit.
+  Comparison comparison = 3;
+  // The limit: nanoseconds for time statistics, a fraction for rates (1%
+  // is 0.01), otherwise a count.
+  double limit = 4;
+  // Restricts the threshold to part of the run, from its start: "30s.."
+  // or "30s..2m". Empty means the whole run.
+  string window = 5;
+  // Stops the run as soon as this threshold fails while it runs (checked
+  // about once a second), instead of judging it only at the end. False,
+  // the zero value, judges it at the end only.
+  bool abort_on_fail = 6;
+  // With abort_on_fail: how long into the run before the threshold may
+  // abort it, so a cold start does not. Zero checks from the start.
+  int64 abort_grace_nano = 7;
+}
+
+// SourceMapEntry maps a step to its YAML source.
+message SourceMapEntry {
+  // Index into Plan.steps.
+  uint32 step_index = 1;
+  // The YAML file.
+  string file = 2;
+  // 1-based line.
+  uint32 line = 3;
+  // 1-based column.
+  uint32 column = 4;
+}
+
+// Opcode is a journey instruction. Every instruction except the jumps,
+// LOOP and END moves on to the next step.
+enum Opcode {
+  // Not set. A plan error.
+  OPCODE_UNSPECIFIED = 0;
+  // Run one operation on an adapter.
+  OPCODE_OP = 1;
+  // Register a correlation key so an event that arrives before AWAIT is
+  // kept.
+  OPCODE_AWAIT_REG = 2;
+  // Apply capture rules to the last outcome and write slots.
+  OPCODE_BIND = 3;
+  // Wait for the event registered under a key.
+  OPCODE_AWAIT = 4;
+  // Open a stream.
+  OPCODE_STREAM_OPEN = 5;
+  // Send on the open stream.
+  OPCODE_STREAM_SEND = 6;
+  // Receive from the open stream.
+  OPCODE_STREAM_RECV = 7;
+  // Close the open stream.
+  OPCODE_STREAM_CLOSE = 8;
+  // Write a slot from an expression or template.
+  OPCODE_SET = 9;
+  // Go to target_step_index when the expression is true.
+  OPCODE_JUMP_IF = 10;
+  // Go to target_step_index.
+  OPCODE_JUMP = 11;
+  // Run body_start_index..body_end_index loop_bound times, then continue
+  // after body_end_index.
+  OPCODE_LOOP = 12;
+  // Start a concurrent branch at target_step_index.
+  OPCODE_FORK = 13;
+  // Wait for every branch started by FORK.
+  OPCODE_JOIN = 14;
+  // Sleep.
+  OPCODE_PAUSE = 15;
+  // Fail the journey (or record a soft check) when the expression is
+  // false.
+  OPCODE_ASSERT = 16;
+  // Open a transaction. Counted only; transactions are not timed.
+  OPCODE_TXN_BEGIN = 17;
+  // Close a transaction.
+  OPCODE_TXN_END = 18;
+  // The journey completed.
+  OPCODE_END = 19;
+}
+
+// OverloadPolicy is what happens to an arrival that cannot start.
+enum OverloadPolicy {
+  // Not set.
+  OVERLOAD_POLICY_UNSPECIFIED = 0;
+  // Count the arrival as missed. Token "Drop".
+  OVERLOAD_POLICY_DROP = 1;
+  // Wait for room; latency is still measured from when it was due. Token
+  // "Queue".
+  OVERLOAD_POLICY_QUEUE = 2;
+  // Abort the scenario. Token "Abort".
+  OVERLOAD_POLICY_ABORT = 3;
+}
+
+// CaptureSource is where a capture reads its value. It has the same values
+// as typhon.adapter.v1.CaptureSource; the packages stay independent.
+enum CaptureSource {
+  // Not set; such a capture captures nothing.
+  CAPTURE_SOURCE_UNSPECIFIED = 0;
+  // A JSON pointer into the outcome. Token "json_pointer".
+  CAPTURE_SOURCE_JSON_POINTER = 1;
+  // A response header, by name. Token "header".
+  CAPTURE_SOURCE_HEADER = 2;
+  // The whole response body. Token "body".
+  CAPTURE_SOURCE_BODY = 3;
+  // A regular expression over the response. Token "regex".
+  CAPTURE_SOURCE_REGEX = 4;
+}
+
+// Measure is what a recorded series measures. Its token names the series
+// (scenario.step.<token>).
+enum Measure {
+  // Not set.
+  MEASURE_UNSPECIFIED = 0;
+  // Latency from when the operation was due. Token "latency_nano".
+  MEASURE_ARRIVAL_LATENCY = 1;
+  // Latency from dispatch. Token "service_nano".
+  MEASURE_SERVICE_LATENCY = 2;
+  // Time from dispatch to the first response byte. Token "ttfb_nano".
+  MEASURE_TIME_TO_FIRST_BYTE = 3;
+  // Soft check results. Token "checks".
+  MEASURE_CHECKS = 4;
+  // Journey results of a scenario. Token "journeys".
+  MEASURE_JOURNEYS = 5;
+}
+
+// Statistic is the statistic a threshold judges. Its token is the
+// lowercase name after STATISTIC_, such as p99.
+enum Statistic {
+  // Not set.
+  STATISTIC_UNSPECIFIED = 0;
+  // Operations counted.
+  STATISTIC_COUNT = 1;
+  // Failed operations counted.
+  STATISTIC_ERRORS = 2;
+  // Failed operations as a fraction of all.
+  STATISTIC_ERROR_RATE = 3;
+  // Operations per second.
+  STATISTIC_RATE = 4;
+  // Smallest latency.
+  STATISTIC_MIN = 5;
+  // Largest latency.
+  STATISTIC_MAX = 6;
+  // Mean latency.
+  STATISTIC_MEAN = 7;
+  // 50th percentile latency.
+  STATISTIC_P50 = 8;
+  // 75th percentile latency.
+  STATISTIC_P75 = 9;
+  // 90th percentile latency.
+  STATISTIC_P90 = 10;
+  // 95th percentile latency.
+  STATISTIC_P95 = 11;
+  // 99th percentile latency.
+  STATISTIC_P99 = 12;
+  // 99.9th percentile latency.
+  STATISTIC_P999 = 13;
+}
+
+// Comparison is how a statistic is compared with its limit.
+enum Comparison {
+  // Not set.
+  COMPARISON_UNSPECIFIED = 0;
+  // Passes when the statistic is at most the limit. Token "lte".
+  COMPARISON_LTE = 1;
+  // Passes when the statistic is below the limit. Token "lt".
+  COMPARISON_LT = 2;
+  // Passes when the statistic is at least the limit. Token "gte".
+  COMPARISON_GTE = 3;
+  // Passes when the statistic is above the limit. Token "gt".
+  COMPARISON_GT = 4;
+}
+
+// DataFormat is how a data source's rows are encoded or produced.
+enum DataFormat {
+  // Not set.
+  DATA_FORMAT_UNSPECIFIED = 0;
+  // A CSV file with a header row. Token "csv".
+  DATA_FORMAT_CSV = 1;
+  // A file of one JSON object per line. Token "jsonl".
+  DATA_FORMAT_JSONL = 2;
+  // Rows produced by a generator spec. Token "generator".
+  DATA_FORMAT_GENERATOR = 3;
+}
+
+// SelectionMode is how journeys pick rows from a data source.
+enum SelectionMode {
+  // Not set; the engine uses SELECTION_MODE_CYCLE.
+  SELECTION_MODE_UNSPECIFIED = 0;
+  // Rows in order, starting over at the end. Token "cycle".
+  SELECTION_MODE_CYCLE = 1;
+  // Rows in order, without starting over. Token "sequential".
+  SELECTION_MODE_SEQUENTIAL = 2;
+  // A random row each time, from the plan's seed. Token "random".
+  SELECTION_MODE_RANDOM = 3;
+  // Each row at most once. Token "unique".
+  SELECTION_MODE_UNIQUE = 4;
+}
+
+// PartitionRule is how a data source's rows split across shards.
+enum PartitionRule {
+  // Not set; the engine uses PARTITION_RULE_SHARD.
+  PARTITION_RULE_UNSPECIFIED = 0;
+  // Rows are dealt round-robin, so shards get disjoint rows. Token
+  // "shard".
+  PARTITION_RULE_SHARD = 1;
+  // Rows are split by the first column's hash after removing duplicates.
+  // Token "unique".
+  PARTITION_RULE_UNIQUE = 2;
+  // Every shard reads every row. Token "none".
+  PARTITION_RULE_NONE = 3;
+  // Every shard reads every row, as PARTITION_RULE_NONE. Token "shared".
+  PARTITION_RULE_SHARED = 4;
+}
+
+// HookPhase is when a hook's command runs.
+enum HookPhase {
+  // Not set.
+  HOOK_PHASE_UNSPECIFIED = 0;
+  // Before the run starts. Token "setup".
+  HOOK_PHASE_SETUP = 1;
+  // After the run ends. Token "teardown".
+  HOOK_PHASE_TEARDOWN = 2;
+  // At the start of every journey; a failure is ignored. Token
+  // "session_init".
+  HOOK_PHASE_SESSION_INIT = 3;
+}
