@@ -477,3 +477,46 @@ func TestFleetVerdictFlagsLateWorkerStart(t *testing.T) {
 		t.Fatal("on-time fleet flagged late")
 	}
 }
+
+// A resumable run (Options.Resume, ADR-032) never fails a started slot
+// over: a replacement is turned away with "run is started" (a spare takes
+// that as the end of its wait), the slot is marked lost, and no failover
+// is counted. Before the start a dead holder's slot is still handed on.
+func TestResumableRunHasNoFailover(t *testing.T) {
+	plan := testPlan("demo", int64(time.Minute), 1)
+	m := New(Options{Secret: testSecret, Dir: t.TempDir(), ExpectedWorkers: 2, StartLead: -1, Resume: true, EvidenceID: "demo-1"})
+	if err := m.Open(operator(), plan); err != nil {
+		t.Fatal(err)
+	}
+	sum, err := canonical.Digest(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fleet{t: t, m: m, sum: sum}
+	for _, id := range []string{"w0", "w1"} {
+		if _, err := f.register(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Before the start a lapsed holder's slot goes to a newcomer.
+	lapseAll(m)
+	for _, id := range []string{"w2", "w3"} {
+		if _, err := f.register(id); err != nil {
+			t.Fatalf("pre-start takeover: %v", err)
+		}
+	}
+	if err := m.Start(operator(), "demo"); err != nil {
+		t.Fatal(err)
+	}
+	lapseAll(m)
+	if _, err := f.register("w4"); status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "run is started") {
+		t.Fatalf("replacement after start: %v", err)
+	}
+	if err := m.Tick(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	p := m.Progress(time.Now())
+	if p.Failovers != 0 || p.Lost != 2 || p.Phase != PhaseRunning {
+		t.Fatalf("progress %+v", p)
+	}
+}

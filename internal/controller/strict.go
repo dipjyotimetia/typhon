@@ -99,6 +99,11 @@ type admissionRecord struct {
 	// execution seals its fleet (fleet-seal.json) before any worker
 	// prepares, and its start needs that seal (ADR-031).
 	MinWorkers int `json:"min_workers,omitempty"`
+	// SecretCheck is SecretCheck of the controller's auth secret, so a
+	// resumed controller with another secret is refused (ADR-032).
+	// Admissions of older builds have none; readers that do not know it
+	// ignore it.
+	SecretCheck string `json:"secret_check,omitempty"`
 }
 
 // startIntent is start-intent.json. Once it exists the execution may have
@@ -230,6 +235,7 @@ func (m *Manager) admit(plan *planv0.Plan, sum [32]byte, hard time.Duration) err
 		HardEndNano:      int64(hard),
 		MaxLostShare:     m.maxLost,
 		MinWorkers:       m.admittedMinWorkers(),
+		SecretCheck:      SecretCheck(m.secret),
 	}
 	raw, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {

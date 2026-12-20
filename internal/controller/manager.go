@@ -204,11 +204,15 @@ type Options struct {
 	// upload as file:// URIs (see CheckSharedUploadDir). Empty refuses URI
 	// uploads.
 	SharedUploadDir string
-	// Resume makes a strict execution survive a controller restart: Open
-	// with the same ExecutionID and Dir resumes an execution admitted
-	// there before (roster, fences, start, committed uploads) instead of
-	// refusing it, workers are granted autonomy until the hard end, and
-	// the controller journals its liveness. Strict only.
+	// Resume makes a run survive a controller restart: Open with the same
+	// ExecutionID and Dir resumes a strict execution admitted there before
+	// (roster, fences, start, committed uploads) instead of refusing it
+	// (ADR-026). Without an ExecutionID it needs Dir and EvidenceID: the
+	// run keeps a journal under <Dir>/<EvidenceID>/journal/, and Open on
+	// a directory with such a journal resumes the run (ADR-032). Either
+	// way workers are granted autonomy until the hard end, a started slot
+	// is never handed to another worker, and the controller journals its
+	// liveness and run state.
 	Resume bool
 	// MinWorkers enables a quorum start: when fewer than ExpectedWorkers
 	// hold a live slot at Start but at least MinWorkers do, Start re-shards
@@ -256,8 +260,8 @@ type Options struct {
 	// Strict executions use ExecutionID and ignore it.
 	RunID string
 	// EvidenceID names the run's evidence directory and merged run_id.
-	// Empty generates one (NewEvidenceID). Strict executions use
-	// ExecutionID and ignore it.
+	// Empty generates one (NewEvidenceID); a resumable legacy run needs
+	// it. Strict executions use ExecutionID and ignore it.
 	EvidenceID string
 	// Logger receives the run's lifecycle events (worker registered, run
 	// started, verdict and so on; see docs/logging.md). Records carry
@@ -338,6 +342,11 @@ type Manager struct {
 	// execution survived, and lastAlive when liveness was last journaled.
 	resume  bool
 	outages []resumeRecord
+	// stateMu serializes run-state.json writes, and journaled is the
+	// state last written (see persistState). It is taken after lifeMu
+	// and mu, never before them.
+	stateMu   sync.Mutex
+	journaled runStateRecord
 	// sharedUploadDir is Options.SharedUploadDir, cleaned.
 	sharedUploadDir string
 	lastAlive       time.Time
@@ -568,7 +577,7 @@ func New(opts Options) *Manager {
 		allowPause:    opts.AllowPausedLoad,
 		maxLost:       max(opts.MaxLostShare, 0),
 		minWorkers:    max(opts.MinWorkers, 0),
-		resume:        opts.Resume && opts.ExecutionID != "",
+		resume:        opts.Resume,
 		sharedUploadDir: func() string {
 			if opts.SharedUploadDir == "" {
 				return ""
@@ -703,7 +712,41 @@ func (m *Manager) Open(id Identity, plan *planv0.Plan) error {
 				return err
 			}
 		}
-		if m.dir != "" {
+		switch {
+		case m.resume:
+			// A resumable legacy run (ADR-032): the evidence id names its
+			// journal, so a controller started again finds it.
+			if m.dir == "" || evidenceID == "" {
+				return errors.New("controller: --resume without --execution-id needs --evidence-dir and --evidence-id, so a restarted controller finds the run")
+			}
+			if m.expected < 1 {
+				return errors.New("controller: --resume needs an expected worker count (--workers)")
+			}
+			want := m.journalOpenRecord(runID, evidenceID, plan.GetHeader().GetName(), sum, hard)
+			_, serr := os.Stat(filepath.Join(runJournalDir(m.dir, evidenceID), journalOpenFile))
+			switch {
+			case serr == nil:
+				if resumed, err = m.loadRunJournal(want); err != nil {
+					return err
+				}
+				if k := resumed.legacy.StartedWorkers; k != m.expected {
+					// A quorum start: the started fleet's bindings.
+					bindings = nil
+					if k > 1 {
+						if bindings, err = planSlots(k, plan, hard); err != nil {
+							return err
+						}
+					}
+					m.expected = k
+				}
+			case errors.Is(serr, fs.ErrNotExist):
+				if err := m.openRunJournal(want); err != nil {
+					return err
+				}
+			default:
+				return fmt.Errorf("controller: run journal: %w", serr)
+			}
+		case m.dir != "":
 			// The run's directory is claimed now with Mkdir, which fails
 			// if it exists, so two controllers sharing the evidence root
 			// can never pick the same one; a generated id that collides
@@ -713,7 +756,7 @@ func (m *Manager) Open(id Identity, plan *planv0.Plan) error {
 				return err
 			}
 			evidenceID = id
-		} else if evidenceID == "" {
+		case evidenceID == "":
 			evidenceID = NewEvidenceID(runID, m.now())
 		}
 	}
@@ -799,6 +842,25 @@ func (m *Manager) Start(id Identity, runID string) error {
 			return err
 		}
 	}
+	if m.legacyJournal() {
+		// A resumable legacy run journals its start instant and roster
+		// before any Start frame is visible (ADR-032).
+		roster, at, err := m.writeRunStart(runID)
+		if err != nil {
+			return err
+		}
+		intentAt = at
+		check = func() error {
+			current, err := m.liveRosterLocked(m.now())
+			if err != nil {
+				return err
+			}
+			if !slices.Equal(current, roster) {
+				return errors.New("controller: the roster changed after the start was journaled; abort this run and start a new one")
+			}
+			return nil
+		}
+	}
 	var at time.Time
 	var workers int
 	err := m.mutateLife(runID, PhaseValidated, PhaseRunning, func() []delivery {
@@ -809,7 +871,7 @@ func (m *Manager) Start(id Identity, runID string) error {
 			at = intentAt
 		}
 		var ds []delivery
-		if m.execID != "" {
+		if m.execID != "" || m.legacyJournal() {
 			// mutateLife just checked each holder under mu. Use the checked
 			// roster directly instead of sampling lease time a second time.
 			ds = make([]delivery, 0, len(m.slots))
@@ -836,22 +898,50 @@ func (m *Manager) Start(id Identity, runID string) error {
 	return err
 }
 
-// Pause moves running to paused and queues PauseScenario.
+// Pause moves running to paused and queues PauseScenario. A resumable run
+// journals the pause first.
 func (m *Manager) Pause(id Identity, runID string) error {
-	err := m.mutate(id, ActionPause, runID, PhaseRunning, PhasePaused, func() []delivery {
+	if err := Authorize(id, ActionPause); err != nil {
+		return err
+	}
+	m.lifeMu.Lock()
+	defer m.lifeMu.Unlock()
+	var was runStateRecord
+	undo, err := m.journalChange(runID, PhaseRunning, func(s *runStateRecord) {
+		was = *s
+		s.Paused, s.WasPaused = true, true
+	}, func(s *runStateRecord) { s.Paused, s.WasPaused = was.Paused, was.WasPaused })
+	if err != nil {
+		return err
+	}
+	err = m.mutateLife(runID, PhaseRunning, PhasePaused, func() []delivery {
 		return withMode(m.collectLocked(func(w *workerState) *workerv0.SessionFrame {
 			return pauseFrame()
 		}), deliverState)
-	}, func() { m.wasPaused = true })
-	if err == nil {
-		m.event(slog.LevelInfo, evRunPaused, "run paused", slog.Bool("allow_pause", m.allowPause))
+	}, func() { m.wasPaused = true }, nil)
+	if err != nil {
+		undo()
+		return err
 	}
-	return err
+	m.event(slog.LevelInfo, evRunPaused, "run paused", slog.Bool("allow_pause", m.allowPause))
+	return nil
 }
 
-// Resume moves paused to running and queues ResumeScenario.
+// Resume moves paused to running and queues ResumeScenario. A resumable
+// run journals it first.
 func (m *Manager) Resume(id Identity, runID string) error {
-	err := m.mutate(id, ActionResume, runID, PhasePaused, PhaseRunning, func() []delivery {
+	if err := Authorize(id, ActionResume); err != nil {
+		return err
+	}
+	m.lifeMu.Lock()
+	defer m.lifeMu.Unlock()
+	undo, err := m.journalChange(runID, PhasePaused,
+		func(s *runStateRecord) { s.Paused = false },
+		func(s *runStateRecord) { s.Paused = true })
+	if err != nil {
+		return err
+	}
+	err = m.mutateLife(runID, PhasePaused, PhaseRunning, func() []delivery {
 		return withMode(m.collectLocked(func(w *workerState) *workerv0.SessionFrame {
 			return scenarioFrame(&workerv0.ScenarioCommand{
 				Command: &workerv0.ScenarioCommand_Resume{
@@ -859,17 +949,29 @@ func (m *Manager) Resume(id Identity, runID string) error {
 				},
 			})
 		}), deliverState)
-	}, nil)
-	if err == nil {
-		m.event(slog.LevelInfo, evRunResumed, "run resumed")
+	}, nil, nil)
+	if err != nil {
+		undo()
+		return err
 	}
-	return err
+	m.event(slog.LevelInfo, evRunResumed, "run resumed")
+	return nil
 }
 
 // Abort moves the run to aborted and queues AbortScenario plus StopWorker.
 // It never fails on a full inbox: queued commands are dropped for it, and
 // every heartbeat ack after it carries Stop as well.
 func (m *Manager) Abort(id Identity, runID string) error {
+	if err := Authorize(id, ActionAbort); err == nil {
+		// A resumable run that was aborted is never resumed. The abort
+		// itself must not fail, so a journal error is only logged.
+		m.lifeMu.Lock()
+		_, jerr := m.journalChange(runID, "", func(s *runStateRecord) { s.Aborted = true }, func(*runStateRecord) {})
+		m.lifeMu.Unlock()
+		if jerr != nil {
+			m.event(slog.LevelError, evRunAborted, "could not journal the abort; a resumed controller would not know of it", slog.String("error", jerr.Error()))
+		}
+	}
 	err := m.mutate(id, ActionAbort, runID, "", PhaseAborted, func() []delivery {
 		var out []delivery
 		for _, w := range m.workers {
@@ -902,6 +1004,21 @@ func (m *Manager) Interrupt(id Identity, runID string) error {
 	}
 	m.lifeMu.Lock()
 	defer m.lifeMu.Unlock()
+	m.mu.Lock()
+	err := m.gateLocked(runID)
+	if err == nil && m.phase != PhaseRunning && m.phase != PhasePaused && m.phase != PhaseFinalizing {
+		err = transitionError(m.phase, PhaseFinalizing)
+	}
+	m.unlock()
+	if err != nil {
+		return err
+	}
+	// A resumable run journals the interrupt before the load stops, so a
+	// resumed controller keeps the verdict invalid. Stopping the load
+	// matters more than the journal: an error is only logged.
+	if _, jerr := m.journalChange(runID, "", func(s *runStateRecord) { s.Interrupted = true }, func(*runStateRecord) {}); jerr != nil {
+		m.event(slog.LevelError, evRunInterrupted, "could not journal the interrupt; a resumed controller would not know of it", slog.String("error", jerr.Error()))
+	}
 	m.mu.Lock()
 	defer m.unlock()
 	if err := m.gateLocked(runID); err != nil {
@@ -947,27 +1064,30 @@ func (m *Manager) stopLoadLocked(reason string) (int, error) {
 	return len(frames), nil
 }
 
-// stopOnWorkerLossLocked is the strict profile's worker-loss policy: once
-// the run has started, a slot whose holder's lease runs out before it
-// uploaded is lost for good (strict runs never hand a started slot to a
-// replacement), so the fleet can no longer deliver the planned load. The
-// run stops at once: every other worker is aborted and uploads, and the
-// verdict is invalid (worker_lost). The legacy profile keeps failing a lost
-// slot over to a replacement.
-func (m *Manager) stopOnWorkerLossLocked(now time.Time) {
-	if m.execID == "" || m.startAt.IsZero() {
-		return
+// stopOnWorkerLossLocked is the worker-loss policy of a run that never
+// hands a started slot on (strict or resumable): once the run has started,
+// a slot whose holder's lease runs out before it uploaded is lost for
+// good, so the fleet can no longer deliver the planned load. A strict run
+// stops at once: every other worker is aborted and uploads, and the
+// verdict is invalid (worker_lost). A resumable legacy run only marks the
+// slot lost, so drivers stop waiting for it; the rest keep running and the
+// slot is judged as missing (missing_worker_evidence, lost_load_share). A
+// legacy run that is not resumable keeps failing a lost slot over to a
+// replacement. It reports whether it stopped the load.
+func (m *Manager) stopOnWorkerLossLocked(now time.Time) bool {
+	if (m.execID == "" && !m.resume) || m.startAt.IsZero() {
+		return false
 	}
 	if m.phase != PhaseRunning && m.phase != PhasePaused {
 		// After the hard end a missing upload follows the finish-grace
 		// rule, and an uploaded worker shutting down is not a loss.
-		return
+		return false
 	}
 	if now.After(m.startAt.Add(m.hardEnd)) {
 		// The hard end has passed but Tick has not moved the run to
 		// finalizing yet: a lease that runs out in the graceful stop is a
 		// missing upload, not a loss that aborts the rest of the fleet.
-		return
+		return false
 	}
 	var lost []int
 	for i := range m.slots {
@@ -979,11 +1099,16 @@ func (m *Manager) stopOnWorkerLossLocked(now time.Time) {
 		lost = append(lost, i)
 	}
 	if len(lost) == 0 {
-		return
+		return false
+	}
+	if m.execID == "" {
+		m.eventLocked(slog.LevelWarn, evRunWorkerLost, "resumable run: a worker was lost after start; its slot is missing (a started slot is never handed on) and the rest keep running",
+			slog.Any("lost_slots", lost), slog.Float64("max_lost_share", m.maxLost))
+		return false
 	}
 	if m.maxLost > 0 {
 		m.tolerateLossLocked(lost)
-		return
+		return false
 	}
 	m.workerLost = true
 	n, err := m.stopLoadLocked("worker_lost")
@@ -992,6 +1117,7 @@ func (m *Manager) stopOnWorkerLossLocked(now time.Time) {
 		attrs = append(attrs, slog.String("error", err.Error()))
 	}
 	m.eventLocked(slog.LevelError, evRunWorkerLost, "strict run: a worker was lost after start; stopping the load, the verdict is invalid", attrs...)
+	return true
 }
 
 func withMode(ds []delivery, mode deliveryMode) []delivery {
@@ -1037,6 +1163,10 @@ func (m *Manager) finish(id Identity, runID string, partial bool) error {
 	}
 	if err == nil && in.strict != nil {
 		err = commitFinal(in, run, m.now())
+	}
+	if err == nil && in.journal != "" {
+		// A finished resumable run is never resumed.
+		err = writeFinished(in, run.report.ExitCode, partial, m.now())
 	}
 	m.mu.Lock()
 	m.finishing = false
@@ -1254,9 +1384,21 @@ func (m *Manager) Progress(now time.Time) Progress {
 func (m *Manager) Tick(now time.Time) error {
 	m.journalAlive(now)
 	m.mu.Lock()
-	defer m.unlock()
 	m.expireDueLocked(now)
-	m.stopOnWorkerLossLocked(now)
+	stopped := m.stopOnWorkerLossLocked(now)
+	err := m.tickPhaseLocked(now)
+	m.unlock()
+	if stopped {
+		// A resumed controller must not run the stopped load again.
+		if _, jerr := m.persistState(func(s *runStateRecord) { s.WorkerLost = true }); jerr != nil {
+			m.event(slog.LevelError, evRunWorkerLost, "could not journal the worker loss", slog.String("error", jerr.Error()))
+		}
+	}
+	return err
+}
+
+// tickPhaseLocked moves running or paused to finalizing past the hard end.
+func (m *Manager) tickPhaseLocked(now time.Time) error {
 	if m.phase != PhaseRunning && m.phase != PhasePaused {
 		return nil
 	}

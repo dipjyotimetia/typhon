@@ -157,10 +157,37 @@ func TestRenderStrictControllerResume(t *testing.T) {
 	if len(rules) != 2 || rules[1].OnExitCodes == nil || rules[1].Action != "FailJob" {
 		t.Fatalf("failure rules %+v", rules)
 	}
-	plain := strictInput("xres")
-	plain.ExecutionID = ""
-	plain.ControllerResume = true
-	if _, err := RenderManifest(plain); err == nil {
-		t.Fatal("resume without a strict execution rendered")
+}
+
+// --resume without --strict (ADR-032): the controller gets --resume and
+// the rendered evidence id, its Job may start a new pod as for a strict
+// execution, and every worker runs with --spare (a resumable run grants
+// no slot after its start). It needs the evidence id and a claim.
+func TestRenderLegacyControllerResume(t *testing.T) {
+	in := strictInput("")
+	in.Image = "typhon:dev"
+	in.ControllerResume = true
+	in.EvidenceID = "demo-20261220T000000Z-0123abcd"
+	docs := renderDocs(t, in)
+	job := findDoc(t, docs, "Job", "typhon-demo-controller")
+	args := job.Spec.Template.Spec.Containers[0].Args
+	at := slices.Index(args, "--evidence-id")
+	if !slices.Contains(args, "--resume") || at < 0 || args[at+1] != in.EvidenceID || *job.Spec.BackoffLimit != 3 || job.Spec.PodFailurePolicy == nil {
+		t.Fatalf("controller job args %v spec %+v", args, job.Spec)
+	}
+	workers := findDoc(t, docs, "Job", "typhon-demo-worker")
+	if !slices.Contains(workers.Spec.Template.Spec.Containers[0].Args, "--spare") || *workers.Spec.BackoffLimit != 2 {
+		t.Fatalf("worker job %+v", workers.Spec)
+	}
+	for name, mod := range map[string]func(*RenderInput){
+		"no evidence id":       func(in *RenderInput) { in.EvidenceID = "" },
+		"no claim":             func(in *RenderInput) { in.EvidenceSize = "" },
+		"evidence id unwanted": func(in *RenderInput) { in.ControllerResume = false },
+	} {
+		bad := in
+		mod(&bad)
+		if _, err := RenderManifest(bad); err == nil {
+			t.Fatalf("%s: rendered", name)
+		}
 	}
 }

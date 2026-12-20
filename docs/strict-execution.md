@@ -66,7 +66,7 @@ kubectl create -f run.yaml                # create-only, never apply
 | Worker lost after start | its slot fails over to a replacement; the verdict is invalid (`worker_failover`), unless `--max-lost-share` tolerates its share (ADR-024) | no replacement: the controller stops every other worker at once, stops waiting for the lost slot and commits an invalid verdict (`worker_lost`); with `--max-lost-share` the rest keep running and the verdict judges `lost_load_share` against the tolerance bound in `admission.json` |
 | Quorum start | `--min-workers K`: the plan is re-sharded at Start (ADR-025) | `--min-workers K` seals the fleet first: `fleet-seal.json` fixes the started slots and roster with new fences, and only then do the sealed workers prepare, once, for their share (ADR-031; see below) |
 | Spare workers | `--spare-workers`, `worker --spare`: take over a failed slot at any time | only before the start (before the seal in a quorum): a free slot or one whose holder's lease lapsed; after the start a spare exits 0 |
-| Controller restart | the run is lost | with `--resume` the new controller resumes the execution from its journal (ADR-026); without it the execution is never run again |
+| Controller restart | the run is lost, unless the controller runs with `--resume --evidence-id` (ADR-032): the run then keeps a journal, never hands a started slot on, and a restarted controller resumes it | with `--resume` the new controller resumes the execution from its journal (ADR-026); without it the execution is never run again |
 | Worker Job retries | a retry per replica, and pods lost to a node drain are replaced | none (`backoffLimit: 0`, no disruption exception), unless the render has spares, a quorum or `--max-lost-share`: then as legacy, and every pod runs with `--spare`, so a pod started again after the start exits 0 |
 
 The controller notices a lost worker from its lease alone, when it runs out
@@ -101,6 +101,7 @@ from a synced staging file linked into place, and never overwritten:
 | `start-intent.json` | at `Start`, before any StartScenario frame or heartbeat start is visible | from here on the execution may have sent load; it records the prepared roster (worker, fence per slot) and the scheduled start |
 | `controller-alive.json` | with `--resume`, rewritten every 2 s while the run is under way | when the controller was last up (the start of an outage); the one file that is replaced |
 | `resume-NNN.json` | with `--resume`, when a restarted controller resumes the execution | the outage: last alive, resumed at, length |
+| `run-state.json` | with `--resume`, replaced (synced) before a pause, resume, interrupt or abort goes out, and after a worker loss stops the load | paused, was paused, interrupted, worker lost, aborted: a resumed controller keeps them, and does not resume an aborted execution |
 | `workers/slot-NNN.zip`, `workers/slot-NNN.receipt.json` | at each slot's first accepted upload | the bundle, then its receipt (worker, fence, sha256, size). The bundle must carry the admitted plan and name the execution in `run.json`. |
 | `merged/` | at `Finish` | the merged evidence, the same layout as a legacy run |
 | `final.json` | last, after every merged file was synced and checksummed | the commit point: verdict, coverage (`slots` is the started count; a quorum of fewer than planned adds `planned_slots`), receipts and the checksum of every merged file |
@@ -225,7 +226,10 @@ evidence directory, plan, data, build, worker count and `--max-lost-share`
 resumes the execution instead of refusing it (a strict quorum also needs
 the same `--min-workers`, and resumes its sealed fleet):
 
-- it reads `admission.json` (and checks all of the above against it),
+- it reads `admission.json` (and checks all of the above against it, and
+  that the auth secret is the one admitted: `admission.json` records
+  `secret_check`, an HMAC of a fixed label under the secret, never the
+  secret; admissions of older builds have none and are not checked),
   `start-intent.json` (the roster with its fences and the scheduled start)
   and every committed receipt with its bundle (checksums verified);
 - it gives each roster worker a live lease with its recorded fence for the
@@ -245,9 +249,21 @@ stop. That is safe only because a strict slot is never handed to another
 worker. The live view has a gap during the outage; the evidence does not.
 A worker whose evidence never arrives is a missing slot as usual.
 
+- it restores the journaled run state (`run-state.json`): a paused
+  execution resumes paused and still fails `paused_arrival_rate`, an
+  interrupted one stays interrupted (invalid), and one that stopped for a
+  lost worker stays stopped.
+
 An execution that was admitted but never wrote its start intent, or whose
 intent comes from an older build (no scheduled start), or that already has
-`final.json`, is not resumed: collect it.
+`final.json`, or that was aborted, is not resumed: collect it. A controller
+with another `--secret` is refused (exit 3).
+
+A run without `--execution-id` can resume too, with `controller --resume
+--evidence-id ID` (ADR-032; see the user guide): it journals the same
+facts under `<evidence-dir>/<ID>/journal/` and follows the same rule that a
+started slot is never handed on, but it has no admission, receipts per
+slot or `final.json`, and is not read by `typhon collect`.
 
 ## Not in this slice
 

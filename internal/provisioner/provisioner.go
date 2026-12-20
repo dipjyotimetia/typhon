@@ -192,11 +192,19 @@ type RenderInput struct {
 	// image pinned by digest and refuses a shared EvidenceClaim and the
 	// correlator.
 	ExecutionID string
-	// ControllerResume (strict only) runs the controller with --resume and
-	// lets its Job start a new pod after a failure (backoff 3, node
-	// disruptions not counted), which resumes the execution from the
-	// journal on the evidence claim.
+	// ControllerResume runs the controller with --resume and lets its Job
+	// start a new pod after a failure (backoff 3, node disruptions not
+	// counted), which resumes the run from the journal on the evidence
+	// claim. Without an ExecutionID it needs EvidenceID and an evidence
+	// claim (EvidenceClaim or EvidenceSize), and every worker runs with
+	// --spare: a resumable run grants no slot after its start, so a worker
+	// pod started again then exits 0 (ADR-032).
 	ControllerResume bool
+	// EvidenceID names a resumable legacy run's evidence directory
+	// (controller --evidence-id); the controller pods that resume the run
+	// find its journal by it. Only with ControllerResume and no
+	// ExecutionID.
+	EvidenceID string
 	// Warnings are the caller's own warnings about the run, reported
 	// first in Manifest.Warnings.
 	Warnings []string
@@ -412,8 +420,16 @@ func validateInput(in RenderInput) error {
 	if !(in.MaxLostShare >= 0 && in.MaxLostShare < 1) || in.PrepareTimeout < 0 {
 		return errors.New("provisioner: max lost share must be at least 0 and under 1, prepare timeout not negative")
 	}
+	if in.EvidenceID != "" && (!in.ControllerResume || in.ExecutionID != "") {
+		return errors.New("provisioner: an evidence id is only for a resumable legacy run (controller resume without an execution id)")
+	}
 	if in.ControllerResume && in.ExecutionID == "" {
-		return errors.New("provisioner: controller resume needs a strict execution (--strict or --execution-id)")
+		if in.EvidenceID == "" {
+			return errors.New("provisioner: controller resume without an execution id needs an evidence id")
+		}
+		if in.EvidenceClaim == "" && in.EvidenceSize == "" {
+			return errors.New("provisioner: --resume keeps the run's journal on the evidence volume; set --evidence-claim or --evidence-size (a new controller pod would find an emptyDir empty)")
+		}
 	}
 	if strings.TrimSpace(in.Image) == "" {
 		return errors.New("provisioner: image is required")
@@ -624,6 +640,8 @@ func (r *run) controllerWiring(evidenceVol volume, tlsSecret string) wiring {
 		if r.in.ControllerResume {
 			w.args = append(w.args, "--resume")
 		}
+	} else if r.in.ControllerResume {
+		w.args = append(w.args, "--resume", "--evidence-id", r.in.EvidenceID)
 	}
 	w.args = append(w.args, r.logArgs()...)
 	if tlsSecret != "" {
@@ -657,12 +675,13 @@ func (r *run) workerWiring(tlsSecret string) wiring {
 	if r.in.ExecutionID != "" {
 		w.args = append(w.args, "--execution-id", r.in.ExecutionID)
 	}
-	if r.in.SpareWorkers > 0 || r.strictTolerant() {
+	if r.in.SpareWorkers > 0 || r.strictTolerant() || (r.in.ControllerResume && r.in.ExecutionID == "") {
 		// Any pod may end up a spare: whichever registers after the slots
 		// are full waits for one to fail over. In a strict execution that
 		// tolerates a lost pod, a pod the Job starts again after the start
 		// (or after a strict quorum's seal) is refused a slot and exits 0
-		// as an unused spare instead of failing the Job.
+		// as an unused spare instead of failing the Job. A resumable
+		// legacy run grants no slot after its start either.
 		w.args = append(w.args, "--spare")
 	}
 	w.args = append(w.args, r.logArgs()...)
@@ -732,8 +751,8 @@ func (r *run) controllerJob(w wiring) object {
 	readiness, liveness := controllerProbes()
 	backoff := 0
 	var failurePolicy *podFailurePolicy
-	if r.in.ControllerResume && r.in.ExecutionID != "" {
-		// A new controller pod resumes the execution from its journal.
+	if r.in.ControllerResume {
+		// A new controller pod resumes the run from its journal.
 		// Exit codes 1 and 2 are verdicts, 3 a tool error: none of them
 		// is retried; only a crash or a lost node starts a new pod.
 		backoff = 3

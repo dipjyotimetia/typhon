@@ -225,6 +225,12 @@ func (m *Manager) register(ctx context.Context, req *workerv0.RegisterRequest) (
 		// "run is ", so a spare takes it as the end of its wait.
 		return nil, status.Error(codes.FailedPrecondition, "run is started: a strict execution grants no slot after its start; an existing worker reconnects its session")
 	}
+	if m.noHandoverLocked() {
+		// A resumable run (ADR-032) never hands a started slot on, so a
+		// restarted controller knows from its journal which worker owns
+		// which share of the load.
+		return nil, status.Error(codes.FailedPrecondition, "run is started: a resumable run grants no slot after its start; an existing worker reconnects its session")
+	}
 	if m.execID != "" && m.sealClosedLocked() {
 		// The started slot count is fixed; a spare keeps waiting, and
 		// learns at the start that it is not needed.
@@ -320,8 +326,8 @@ func (m *Manager) register(ctx context.Context, req *workerv0.RegisterRequest) (
 		PrepareBeforeStart:  m.execID != "",
 		// A strict quorum: prepare only for the sealed binding.
 		PrepareOnSeal: m.sealMode(),
-		// A resumable strict execution never hands a started slot on, so
-		// a worker may keep its load through a controller outage.
+		// A resumable run never hands a started slot on, so a worker may
+		// keep its load through a controller outage.
 		AutonomousUntilHardEnd:  m.resume,
 		PreparationMaxArrivals:  m.budget,
 		PreparationDurationNano: int64(m.hardEnd),
@@ -805,8 +811,20 @@ func (m *Manager) commitUpload(req *workerv0.UploadEvidenceRequest, runID, tmpNa
 		slot = w.slot
 		m.slots[slot].committing = true
 	}
+	// A resumable legacy run makes the bundle durable and writes its
+	// receipt before it counts, so a resumed controller finds it.
+	journaling := m.legacyJournal()
 	m.unlock()
-	renameErr := renameFile(tmpName, path)
+	var renameErr error
+	if journaling {
+		renameErr = syncFile(tmpName)
+	}
+	if renameErr == nil {
+		renameErr = renameFile(tmpName, path)
+	}
+	if renameErr == nil && journaling {
+		renameErr = writeUploadReceipt(path, req.GetWorkerId(), req.GetFencingToken(), sum)
+	}
 	m.mu.Lock()
 	defer m.unlock()
 	if slot >= 0 {
@@ -958,11 +976,11 @@ func (m *Manager) assignLocked(workerID string, now time.Time) (int, slotBinding
 			break
 		}
 	}
-	// A strict run never hands a started slot to a replacement: the new
-	// worker would replay a share of the load another already sent part
-	// of. stopOnWorkerLossLocked stops the run instead.
-	strictStarted := m.execID != "" && m.startedLocked()
-	if pick < 0 && !strictStarted && m.phase != PhaseFinalizing && m.phase != PhaseCompleted {
+	// A strict or resumable run never hands a started slot to a
+	// replacement: the new worker would replay a share of the load another
+	// already sent part of, and a resumed controller could not tell the
+	// two apart. stopOnWorkerLossLocked marks the slot lost instead.
+	if pick < 0 && !m.noHandoverLocked() && m.phase != PhaseFinalizing && m.phase != PhaseCompleted {
 		for i, sl := range m.slots {
 			if sl.uploaded || sl.committing || sl.holder == workerID || !m.leaseFencedLocked(sl.holder, now) {
 				continue

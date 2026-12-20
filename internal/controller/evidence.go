@@ -437,6 +437,11 @@ type finishInput struct {
 	// strict is set for a strict execution: Finish then publishes
 	// final.json after the merged files.
 	strict *strictInput
+	// resumable is set for a run that survives a controller restart
+	// (Options.Resume); journal is a resumable legacy run's journal
+	// directory, where Finish publishes finished.json.
+	resumable bool
+	journal   string
 }
 
 // mergedRun is a merged fleet result. It becomes visible on the Manager
@@ -494,6 +499,10 @@ func (m *Manager) finishInputLocked(partial bool, now time.Time) (*finishInput, 
 	}
 	if m.rebound {
 		in.quorum = &quorumRecord{Planned: m.planned, Started: m.expected, Min: m.minWorkers}
+	}
+	in.resumable = m.resume
+	if m.legacyJournal() {
+		in.journal = m.journalDir()
 	}
 	if len(m.outages) > 0 {
 		in.outages = slices.Clone(m.outages)
@@ -795,6 +804,7 @@ func writeMerged(in *finishInput, run *mergedRun) error {
 		"lost":                 run.loss,
 		"quorum":               in.quorum,
 		"controller_outages":   in.outages,
+		"resumable":            in.resumable,
 	}, "", "  ")
 	if err != nil {
 		return err

@@ -9,6 +9,12 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Upgrade notes
 
+- A run with `controller --resume` (strict or not) no longer hands a
+  started slot to another worker: a worker lost mid-run is a missing slot,
+  not a failover, and a spare only fills a slot before the start
+  (ADR-032). A strict `admission.json` gains `secret_check`; older readers
+  ignore it.
+
 - A strict execution started with `--min-workers` below `--workers` refuses
   workers built before this release at Register (they cannot defer their
   preparation to the fleet seal); without `--min-workers` nothing changes
@@ -21,6 +27,18 @@ All notable changes to Typhon are listed here. The format follows
   `worker --spare` takes as the end of its wait (exit 0).
 
 ### Added
+
+- Legacy resume (ADR-032): `controller --resume --evidence-id ID` without
+  `--execution-id` makes a run survive a controller restart. The run keeps
+  a journal under `<evidence-dir>/<ID>/journal/` (options, start instant,
+  roster with fencing tokens, run state, upload receipts); a controller
+  started again with the same flags resumes it, and the verdict records
+  `controller_outage_seconds` and fleet.json `"resumable": true`. A restart
+  with another plan, options, build or secret, or of a run that never
+  started, finished or was aborted, is refused (exit 3). New flag
+  `controller --evidence-id`. `provision --resume` now works without
+  `--strict` (it needs an evidence claim, prints the generated evidence id
+  and runs every worker with `--spare`).
 
 - Strict quorum (ADR-031): `controller --execution-id --min-workers K`,
   `controller submit --execution-id --min-workers K` and `provision --strict
@@ -47,6 +65,13 @@ All notable changes to Typhon are listed here. The format follows
   `queue_position`, `queue_reason`, `queue_deadline_unix_nano`.
 
 ### Fixed
+
+- A strict `--resume` keeps the run state: a paused execution resumes
+  paused (and stays invalid for the pause), an interrupted one stays
+  interrupted, one stopped for a lost worker stays stopped, and an aborted
+  one is not resumed (`run-state.json`).
+- A strict `--resume` with another `--secret` is refused (exit 3) instead
+  of turning every slot into a missing one.
 
 - A worker registering on a failed run is refused (`run is failed`), so a
   spare ends instead of waiting.

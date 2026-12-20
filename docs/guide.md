@@ -1017,10 +1017,32 @@ aborts it. `--gate`, `--html`, `--apdex-t` and `--out` apply to the merged evide
 `--out` must be empty or new unless `--force` replaces an earlier run's
 evidence there, as in `run`, and is checked before the run starts. The
 auth secret must be at least 32 bytes. Controller state is in memory: a
-controller restart loses the run, except a strict execution started with
-`--resume` (see [strict executions](strict-execution.md#controller-restart---resume)).
-`controller --resume` without `--execution-id` is refused, because a
-legacy run keeps no journal of which worker holds which slot.
+controller restart loses the run, unless it was started with `--resume`
+(strict executions: see [strict executions](strict-execution.md#controller-restart---resume);
+other runs: below).
+
+`controller --resume --evidence-id ID` (without `--execution-id`) makes a
+run survive a controller restart (ADR-032). The run keeps a small journal
+under `<evidence-dir>/<ID>/journal/`: the plan digest and every option the
+verdict depends on (`open.json`), the start instant and the started roster
+with each worker's fencing token (`start.json`, written before any worker
+is told to start), the run state (paused, interrupted, aborted), each
+controller outage, and a receipt beside every stored bundle. Start the
+controller again with the same `--evidence-id`, `--evidence-dir`,
+`--secret`, plan and options and it carries on: workers keep their load
+through the outage until the hard end (they wait out an outage of up to the
+hard end plus 10 minutes), reconnect, and upload; uploads made before the
+outage count. The verdict records `controller_outage_seconds` and
+`fleet.json` `controller_outages` and `"resumable": true`. A restart with
+another plan, options, build or secret, or of a run that never started,
+finished or was aborted, is refused (exit 3); so is an `--evidence-id`
+whose directory has no journal. The price: a resumable run never hands a
+started slot to another worker. Every slot must be held at the start; a
+worker that registers after it, spares included, is told `run is started`
+(a spare exits 0); and a worker lost after the start is not failed over,
+its slot is missing (`missing_worker_evidence`, and `lost_load_share` is
+stated; `--max-lost-share` tolerates it). `typhon local` and `controller
+serve` do not resume runs.
 
 After the hard end and the graceful stop the controller waits
 `--finish-grace` for the uploads (default 2 minutes plus 250 ms per
@@ -1254,10 +1276,11 @@ large fleets, on `controller`, `local` and (the last two) `provision`:
   slot fails over, takes it over as soon as the lease lapses, and exits 0
   when the run ends without it. `local --spare-workers k` and `provision
   --spare-workers k` start k of them. A takeover is still a failover in the
-  verdict, so pair spares with `--max-lost-share`. In a strict execution a
-  spare only takes a slot before the start (a free one, or one whose
-  holder's lease lapsed; before the seal in a strict quorum), since a
-  started strict slot is never handed on; once the run starts it exits 0.
+  verdict, so pair spares with `--max-lost-share`. In a strict execution
+  or a resumable run (`controller --resume`) a spare only takes a slot
+  before the start (a free one, or one whose holder's lease lapsed; before
+  the seal in a strict quorum), since such a run never hands a started slot
+  on; once the run starts it exits 0.
 
 Each worker is also judged on its own against the generator-health gates,
 so one saturated worker cannot hide in the merged numbers. A worker that

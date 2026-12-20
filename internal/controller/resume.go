@@ -2,6 +2,7 @@ package controller
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -41,13 +42,19 @@ const (
 type aliveRecord struct {
 	Schema      string `json:"schema"`
 	ExecutionID string `json:"execution_id"`
-	UnixNano    int64  `json:"unix_nano"`
+	// EvidenceID names a resumable legacy run (ADR-032); empty for a
+	// strict execution.
+	EvidenceID string `json:"evidence_id,omitempty"`
+	UnixNano   int64  `json:"unix_nano"`
 }
 
 // resumeRecord is resume-NNN.json: one controller outage.
 type resumeRecord struct {
-	Schema            string `json:"schema"`
-	ExecutionID       string `json:"execution_id"`
+	Schema      string `json:"schema"`
+	ExecutionID string `json:"execution_id"`
+	// EvidenceID names a resumable legacy run (ADR-032); empty for a
+	// strict execution.
+	EvidenceID        string `json:"evidence_id,omitempty"`
 	Number            int    `json:"number"`
 	LastAliveUnixNano int64  `json:"last_alive_unix_nano"`
 	ResumedUnixNano   int64  `json:"resumed_unix_nano"`
@@ -55,15 +62,25 @@ type resumeRecord struct {
 }
 
 // journal is what a resumed controller reads back from the execution
-// directory before it serves.
+// directory (or a legacy run's journal) before it serves.
 type journal struct {
-	intent   startIntent
+	// roster is the started roster and startAt the shared start instant
+	// (Unix nanoseconds).
+	roster  []startSlot
+	startAt int64
+	// receipts are a strict execution's committed receipts by slot;
+	// bundles the stored bundles (strict or legacy) by slot.
 	receipts map[int]*uploadReceipt
 	bundles  map[int]storedEvidence
 	outages  []resumeRecord
 	alive    int64
 	// seal is the fleet seal of a strict quorum (ADR-031); nil otherwise.
 	seal *fleetSeal
+	// legacy is a resumable legacy run's start record; nil for a strict
+	// execution.
+	legacy *journalStart
+	// state is run-state.json (zero when there is none).
+	state runStateRecord
 }
 
 // admittedMinWorkers is the min_workers an admission record of this run
@@ -110,12 +127,19 @@ func (m *Manager) loadJournal(sum [32]byte, hard time.Duration) (*journal, error
 		return nil, fmt.Errorf("controller: resume %s: worker count, hard end or --max-lost-share differ from the admission", m.execID)
 	case adm.MinWorkers != m.admittedMinWorkers():
 		return nil, fmt.Errorf("controller: resume %s: --min-workers differs from the admission (%d)", m.execID, adm.MinWorkers)
+	case adm.SecretCheck != "" && adm.SecretCheck != SecretCheck(m.secret):
+		// Admissions of older builds have no check value.
+		return nil, fmt.Errorf("controller: resume %s: the auth secret differs from the one the execution was admitted with; resume with the same --secret", m.execID)
 	}
 	if _, err := os.Stat(filepath.Join(dir, finalManifestFile)); err == nil {
 		return nil, fmt.Errorf("controller: execution %s already committed its result; collect it", m.execID)
 	}
 	j := &journal{receipts: map[int]*uploadReceipt{}, bundles: map[int]storedEvidence{}}
-	if err := readJSON(filepath.Join(dir, startIntentFile), &j.intent); err != nil {
+	if err := m.loadRunState(dir, j); err != nil {
+		return nil, fmt.Errorf("controller: resume %s: %w; collect it", m.execID, err)
+	}
+	var intent startIntent
+	if err := readJSON(filepath.Join(dir, startIntentFile), &intent); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("controller: execution %s was admitted but never started; collect it (a setup failure) and submit a new execution", m.execID)
 		}
@@ -134,16 +158,18 @@ func (m *Manager) loadJournal(sum [32]byte, hard time.Duration) (*journal, error
 		if err := checkSealRecord(&seal, &adm); err != nil {
 			return nil, fmt.Errorf("controller: resume %s: %w", m.execID, err)
 		}
-		if !slices.Equal(seal.Roster, j.intent.PreparedRoster) {
+		if !slices.Equal(seal.Roster, intent.PreparedRoster) {
 			return nil, fmt.Errorf("controller: resume %s: the start intent's roster is not the sealed fleet; collect it instead", m.execID)
 		}
 		j.seal = &seal
 		slots = seal.SealedSlots
 	}
-	if j.intent.Schema != intentSchema || j.intent.ExecutionID != m.execID || j.intent.ScheduledStartUnixNano <= 0 || len(j.intent.PreparedRoster) != slots {
+	if intent.Schema != intentSchema || intent.ExecutionID != m.execID || intent.ScheduledStartUnixNano <= 0 || len(intent.PreparedRoster) != slots {
 		return nil, fmt.Errorf("controller: resume %s: the start intent has no start instant or no complete roster (written by an older build?); collect it instead", m.execID)
 	}
-	for i, slot := range j.intent.PreparedRoster {
+	j.roster = intent.PreparedRoster
+	j.startAt = intent.ScheduledStartUnixNano
+	for i, slot := range intent.PreparedRoster {
 		var rec uploadReceipt
 		path := filepath.Join(dir, "workers", slotName(i)+receiptSuffix)
 		if err := readJSON(path, &rec); err != nil {
@@ -172,39 +198,24 @@ func (m *Manager) loadJournal(sum [32]byte, hard time.Duration) (*journal, error
 		j.receipts[i] = &rec
 		j.bundles[i] = ev
 	}
-	var alive aliveRecord
-	j.alive = j.intent.WrittenUnixNano
-	if err := readJSON(filepath.Join(dir, aliveFile), &alive); err == nil && alive.ExecutionID == m.execID && alive.UnixNano > j.alive {
-		j.alive = alive.UnixNano
-	}
-	for n := 1; ; n++ {
-		var rec resumeRecord
-		if err := readJSON(filepath.Join(dir, fmt.Sprintf("%s%03d.json", resumePrefix, n)), &rec); err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				break
-			}
-			// An outage record that cannot be read would be dropped from
-			// controller_outage_seconds, and the next one would reuse its
-			// number: refuse rather than understate the outages.
-			return nil, fmt.Errorf("controller: resume %s: outage record %d: %w", m.execID, n, err)
-		}
-		if rec.Schema != resumeSchema || rec.ExecutionID != m.execID || rec.Number != n || rec.OutageNano < 0 {
-			return nil, fmt.Errorf("controller: resume %s: outage record %d is not this execution's", m.execID, n)
-		}
-		j.outages = append(j.outages, rec)
+	j.alive = intent.WrittenUnixNano
+	if err := m.loadOutages(dir, m.execID, "", j); err != nil {
+		return nil, err
 	}
 	return j, nil
 }
 
-// rehydrateLocked puts a journaled execution back in memory after Open
-// set up the plan: the shared start, the roster with its fences as live
-// leases that the workers renew when their sessions reconnect, and the
-// committed uploads. It journals this outage and moves the run to
-// running (Tick moves it on to finalizing past the hard end). The state
-// version jumps past anything the earlier controller sent, so workers
-// take this controller's commands as newer. The caller holds m.mu.
+// rehydrateLocked puts a journaled run back in memory after Open set up
+// the plan: the shared start, the roster with its fences as live leases
+// that the workers renew when their sessions reconnect, the committed
+// uploads and the journaled run state. It journals this outage and moves
+// the run to running, or to paused or finalizing as the journal says
+// (Tick moves it on to finalizing past the hard end). The state version
+// jumps past anything the earlier controller sent, so workers take this
+// controller's commands as newer. The caller holds m.mu.
 func (m *Manager) rehydrateLocked(j *journal) error {
 	now := m.now()
+	name := cmp.Or(m.execID, m.evidenceID)
 	if j.seal != nil {
 		// Open already set the expected count and bindings for the sealed
 		// fleet.
@@ -214,12 +225,25 @@ func (m *Manager) rehydrateLocked(j *journal) error {
 		m.sealPublished = true
 		m.rebound = seal.SealedSlots < m.planned
 	}
-	m.startAt = time.Unix(0, j.intent.ScheduledStartUnixNano)
+	if st := j.legacy; st != nil {
+		// Open already set the expected count and bindings for the
+		// started fleet.
+		m.rebound = st.StartedWorkers < m.planned
+		m.fleetVersion = st.FleetEngineVersion
+		if st.FleetDataDigest != "" {
+			d, err := hex.DecodeString(st.FleetDataDigest)
+			if err != nil {
+				return fmt.Errorf("controller: resume %s: fleet data digest: %w", name, err)
+			}
+			m.fleetData = d
+		}
+	}
+	m.startAt = time.Unix(0, j.startAt)
 	exp := now.Add(m.leaseTTL + reconnectGrace)
-	for i, slot := range j.intent.PreparedRoster {
+	for i, slot := range j.roster {
 		b, ok := m.slotBindingLocked(i)
 		if !ok {
-			return fmt.Errorf("controller: resume %s: no binding for slot %d", m.execID, i)
+			return fmt.Errorf("controller: resume %s: no binding for slot %d", name, i)
 		}
 		w := &workerState{id: slot.WorkerID, slot: i, inbox: newFrameQueue(inboxDepth), token: slot.Fence, preparedFence: slot.Fence, expiry: exp}
 		w.bind(b)
@@ -234,7 +258,9 @@ func (m *Manager) rehydrateLocked(j *journal) error {
 				m.receipts = map[int]*uploadReceipt{}
 			}
 			m.receipts[i] = rec
-			m.bundles[w.id] = j.bundles[i]
+		}
+		if ev, ok := j.bundles[i]; ok {
+			m.bundles[w.id] = ev
 			m.slots[i].uploaded = true
 		}
 	}
@@ -242,44 +268,68 @@ func (m *Manager) rehydrateLocked(j *journal) error {
 		Schema: resumeSchema, ExecutionID: m.execID, Number: len(j.outages) + 1,
 		LastAliveUnixNano: j.alive, ResumedUnixNano: now.UnixNano(), OutageNano: max(now.UnixNano()-j.alive, 0),
 	}
+	if m.execID == "" {
+		rec.EvidenceID = m.evidenceID
+	}
 	raw, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := publishFile(m.execDir(), fmt.Sprintf("%s%03d.json", resumePrefix, rec.Number), raw); err != nil {
-		return fmt.Errorf("controller: resume %s: journal the outage: %w", m.execID, err)
+	if err := publishFile(m.journalDir(), fmt.Sprintf("%s%03d.json", resumePrefix, rec.Number), raw); err != nil {
+		return fmt.Errorf("controller: resume %s: journal the outage: %w", name, err)
 	}
 	m.outages = append(append([]resumeRecord(nil), j.outages...), rec)
-	m.phase = PhaseRunning
+	st := j.state
+	m.stateMu.Lock()
+	m.journaled = st
+	m.stateMu.Unlock()
+	m.wasPaused = st.WasPaused || st.Paused
+	m.interrupted = st.Interrupted
+	m.workerLost = st.WorkerLost
+	switch {
+	case st.Interrupted || st.WorkerLost:
+		// The load was already stopped; every heartbeat ack repeats Stop
+		// and the run waits for the uploads.
+		m.phase = PhaseFinalizing
+	case st.Paused:
+		m.phase = PhasePaused
+	default:
+		m.phase = PhaseRunning
+	}
 	m.stateVersion = uint64(rec.Number) << 32
 	m.lastAlive = now
-	m.eventLocked(slog.LevelWarn, evRunRehydrated, "controller resumed the execution from its journal",
+	m.eventLocked(slog.LevelWarn, evRunRehydrated, "controller resumed the run from its journal",
 		slog.Int("resume", rec.Number),
 		slog.Time("scheduled_start", m.startAt),
 		slog.Time("last_alive", time.Unix(0, j.alive)),
 		logging.Millis("outage_ms", time.Duration(rec.OutageNano)),
-		slog.Int("committed_slots", len(j.receipts)),
+		slog.Int("committed_slots", len(j.bundles)),
+		slog.String("phase", string(m.phase)),
 	)
 	return nil
 }
 
 // journalAlive rewrites controller-alive.json at most every aliveEvery
-// while a resumable execution is under way. A failed write is logged; the
-// next resume then measures its outage from an earlier time, which only
+// while a resumable run is under way. A failed write is logged; the next
+// resume then measures its outage from an earlier time, which only
 // overstates it.
 func (m *Manager) journalAlive(now time.Time) {
 	m.mu.Lock()
-	due := m.resume && m.execID != "" && !m.startAt.IsZero() && now.Sub(m.lastAlive) >= aliveEvery &&
+	dir := m.journalDir()
+	due := dir != "" && !m.startAt.IsZero() && now.Sub(m.lastAlive) >= aliveEvery &&
 		(m.phase == PhaseRunning || m.phase == PhasePaused || m.phase == PhaseFinalizing)
 	if due {
 		m.lastAlive = now
 	}
-	dir := m.execDir()
+	rec := aliveRecord{Schema: aliveSchema, ExecutionID: m.execID, UnixNano: now.UnixNano()}
+	if m.execID == "" {
+		rec.EvidenceID = m.evidenceID
+	}
 	m.unlock()
 	if !due {
 		return
 	}
-	raw, err := json.Marshal(aliveRecord{Schema: aliveSchema, ExecutionID: m.execID, UnixNano: now.UnixNano()})
+	raw, err := json.Marshal(rec)
 	if err == nil {
 		err = replaceFile(dir, aliveFile, raw)
 	}

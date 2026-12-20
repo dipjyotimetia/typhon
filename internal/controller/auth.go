@@ -240,3 +240,19 @@ func splitToken(token string) (role, subject, mac string, ok bool) {
 	}
 	return token[:i], token[i+1 : j], token[j+1:], true
 }
+
+// secretCheckLabel is what SecretCheck signs. It has no "|", so it is never
+// the signed text of a token (role|subject).
+const secretCheckLabel = "typhon secret check v1"
+
+// SecretCheck is a value that tells whether two controllers hold the same
+// auth secret without revealing it: HMAC-SHA256(secret, a fixed label),
+// in hex. A resumable run journals it (open.json, a strict admission's
+// secret_check), and a controller that resumes the run with another
+// secret is refused: every worker's token would fail its check, and each
+// slot would go missing.
+func SecretCheck(secret string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(secretCheckLabel))
+	return hex.EncodeToString(mac.Sum(nil))
+}
