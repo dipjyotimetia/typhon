@@ -42,6 +42,11 @@ type Progress struct {
 	// OnProgress with Config.LiveStepLatency, and nil when the window had
 	// no ops of a step with a metric id.
 	StepLatency map[uint32]map[int]uint64
+	// Final marks the console's last line, printed when the load has
+	// finished: WindowRequests and Window are then the requests that
+	// left the generator and the send window, so the rate is the run's
+	// mean. Never set on OnProgress.
+	Final bool
 }
 
 // liveWindow is op latency since the last read, for the live p95. Two
@@ -244,6 +249,9 @@ func progressLine(p Progress) string {
 		rps = float64(p.WindowRequests) / p.Window.Seconds()
 	}
 	fmt.Fprintf(&b, " %.1f req/s", rps)
+	if p.Final {
+		b.WriteString(" mean")
+	}
 	pct := 0.0
 	if p.Requests > 0 {
 		pct = 100 * float64(p.Errors) / float64(p.Requests)
