@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
+	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/report/reasons"
 )
 
@@ -137,11 +138,17 @@ func WriteText(ev *Evidence, w io.Writer, opts TextOptions) error {
 	total, failed := c["ops.total"], c["ops.failed"]
 	secs := ev.RateWindow().Seconds()
 	var kv [][]string
-	req := []string{"requests", fmtCount(total), rateOrDash(float64(total), secs) + " mean"}
-	if pk := peak(tl.rate("ops.total")); !math.IsNaN(pk) {
+	// Rates count requests that left the generator: one that failed
+	// on this machine (generator_fault) never reached the target.
+	sent := opmeta.SentOps(c)
+	req := []string{"requests", fmtCount(total), rateOrDash(float64(sent), secs) + " mean"}
+	if pk := peak(tl.sentRate()); !math.IsNaN(pk) {
 		req = append(req, fmtRate(pk)+" peak")
 	}
 	kv = append(kv, req)
+	if ns := total - sent; ns > 0 {
+		kv = append(kv, []string{"not sent", p.red(fmtCount(ns)), "generator_fault: failed on this machine, never reached the target; not in the rates"})
+	}
 	errLine := []string{"errors", fmtCount(failed), pctOrDash(failed, total)}
 	if cl := sortedByCount(prefixed(c, "ops.failed.")); len(cl) > 0 {
 		var parts []string

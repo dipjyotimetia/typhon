@@ -337,6 +337,15 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Fixed
 
+- The last progress line printed the rate of its final few milliseconds
+  (1535.2 req/s for a 497 req/s run); it now prints the run's mean,
+  `req/s mean`, and drops a p95 taken over less than half a print
+  interval.
+- Request rates no longer count requests that failed on the generator
+  (`generator_fault`, such as running out of file descriptors) and never
+  reached the target: the summary's TRAFFIC mean and peak, the report's
+  Throughput and throughput charts, and `typhon history compare` use
+  requests sent. The summary and report list the others as "not sent".
 - The invalid-run advice for queue wait no longer says the target saw
   less than the planned rate (arrivals were sent late; the count can still
   match the plan) and names the in-flight ceiling before CPU. The

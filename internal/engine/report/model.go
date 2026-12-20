@@ -8,6 +8,7 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
+	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/report/humanize"
 	"github.com/dipjyotimetia/typhon/internal/engine/report/reasons"
 	"github.com/dipjyotimetia/typhon/internal/engine/slo"
@@ -395,10 +396,16 @@ func kpis(ev *Evidence, tl *timeline, all *hdr.Histogram, steps []stepStat, apde
 	total, failed := c["ops.total"], c["ops.failed"]
 	okAll := okSteps(ev.Histograms, seriesOf(steps))
 	secs := ev.RateWindow().Seconds()
-	rps := tl.rate("ops.total")
+	// Rates count requests that left the generator (opmeta.SentOps).
+	sent := opmeta.SentOps(c)
+	rps := tl.sentRate()
 	var out []kpi
-	out = append(out, kpi{Label: "Requests", Value: fmtCount(total), Note: fmtCount(failed) + " failed", Spark: sparkline(rps, "requests per second")})
-	thr := kpi{Label: "Throughput", Value: rateOrDash(float64(total), secs), Note: "mean", Spark: sparkline(rps, "requests per second")}
+	reqNote := fmtCount(failed) + " failed"
+	if ns := total - sent; ns > 0 {
+		reqNote += " · " + fmtCount(ns) + " not sent (generator fault)"
+	}
+	out = append(out, kpi{Label: "Requests", Value: fmtCount(total), Note: reqNote, Spark: sparkline(rps, "requests per second")})
+	thr := kpi{Label: "Throughput", Value: rateOrDash(float64(sent), secs), Note: "mean", Spark: sparkline(rps, "requests per second")}
 	if p := peak(rps); !math.IsNaN(p) {
 		thr.Note = "mean · peak " + fmtRate(p)
 	}

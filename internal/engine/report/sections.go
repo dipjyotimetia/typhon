@@ -25,7 +25,7 @@ func timeCharts(ev *Evidence, tl *timeline, cs *chartSet, steps []stepStat, all 
 	out = append(out, chartCard{ID: "throughput", Title: "Throughput",
 		Desc: "Requests and failed requests per second.",
 		SVG: cs.time(timeSpec{ID: "throughput-svg", Label: "Throughput over time", Size: sizeFull, Kind: yRate, Series: []tseries{
-			{Name: "requests/s", Slot: 1, Values: tl.rate("ops.total")},
+			{Name: "requests/s", Slot: 1, Values: tl.sentRate()},
 			{Name: "errors/s", Slot: 2, Values: tl.rate("ops.failed")},
 		}})})
 	if all != nil {
@@ -181,7 +181,7 @@ func loadStack(ev *Evidence, tl *timeline, cs *chartSet, steps []stepStat) ([]ch
 		series    []tseries
 	}{
 		{"conc", "Concurrency", yCount, conc},
-		{"conc-rps", "Throughput (requests/s)", yRate, []tseries{{Name: "requests/s", Slot: 1, Values: tl.rate("ops.total")}}},
+		{"conc-rps", "Throughput (requests/s)", yRate, []tseries{{Name: "requests/s", Slot: 1, Values: tl.sentRate()}}},
 	}
 	if len(steps) > 0 {
 		rows = append(rows, struct {

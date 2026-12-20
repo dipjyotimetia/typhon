@@ -8,6 +8,7 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
+	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 )
 
@@ -139,6 +140,12 @@ func (tl *timeline) len() int { return len(tl.buckets) }
 // rate is a counter per second in each bucket.
 func (tl *timeline) rate(key string) []float64 {
 	return tl.rateOf(func(b bucket) uint64 { return b.counters[key] })
+}
+
+// sentRate is requests that left the generator per second in each
+// bucket (opmeta.SentOps).
+func (tl *timeline) sentRate() []float64 {
+	return tl.rateOf(func(b bucket) uint64 { return opmeta.SentOps(b.counters) })
 }
 
 func (tl *timeline) rateOf(f func(bucket) uint64) []float64 {

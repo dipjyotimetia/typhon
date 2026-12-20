@@ -878,7 +878,16 @@ its end.
 While a run executes, stderr shows a progress line: elapsed / total,
 requests per second and p95 over the last window, errors so far, journeys
 in flight and missed arrivals. It refreshes in place on a terminal and
-prints every 5 seconds otherwise; `--quiet` turns it off.
+prints every 5 seconds otherwise; `--quiet` turns it off. The last line,
+printed when the load ends, shows the run's mean rate (`req/s mean`)
+instead of the last fraction of a second.
+
+Request rates (the progress line's mean, the summary's TRAFFIC line, the
+report's Throughput, `typhon history compare`) count requests that left
+the generator. A request that failed on this machine (error class
+`generator_fault`, such as no free file descriptor) never reached the
+target: it still counts in `ops.total` and the errors, and the summary
+lists it as `not sent`.
 
 ### SLOs, error budgets and burn rate
 
