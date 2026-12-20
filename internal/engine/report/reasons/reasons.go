@@ -299,6 +299,10 @@ func signalMeaning(signal string) string {
 	if signal == "p99_wake_delay" {
 		return "the generator was too slow to see responses as they arrived, so its latency tail includes its own delay."
 	}
+	if signal == "adapter_backpressure_time_fraction" {
+		return "an adapter had its whole credit window of operations in flight and unanswered, so arrivals waited for it and were sent late. " +
+			"The target answering more slowly than the plan sends (a broker quota, a saturated service) is the usual cause, not the generator's CPU."
+	}
 	return "the generator did not deliver the load it promised."
 }
 
@@ -355,6 +359,10 @@ var signalHints = map[string]string{
 		"leave spare cores (about half), run fewer processes beside the generator, or spread the load over more workers.",
 	"p99_wake_delay": "Responses waited for a generator goroutine to run before they were timed, which adds the delay to the reported latency (most to the tail). " +
 		"The generator is short of CPU even when it does not use all of it: leave spare cores, run fewer processes beside the generator, or spread the load over more workers.",
+	"adapter_backpressure_time_fraction": "Check the adapter's latency and timeouts first. An operation that timed out but that the adapter could not stop " +
+		"(the summary's done late and unanswered lines, such as a Kafka record already in a request a broker holds back for its quota) keeps its credit until it finishes, " +
+		"because it still occupies the adapter's client; new operations wait behind it and may time out without being sent. " +
+		"Lower the rate to what the target takes, give the target more capacity or quota, or treat the result as the target's limit.",
 	"generator_resource_faults": "Requests failed because this machine ran out of open files or local ports, not because the target failed. " +
 		"Raise the open-files limit (ulimit -n), widen net.ipv4.ip_local_port_range, set the http adapter's localAddrs, or spread the load over more workers.",
 }

@@ -481,6 +481,12 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Fixed
 
+- The reason for a failed `adapter_backpressure_time_fraction` gate said
+  "the generator did not deliver the load it promised", which reads as a
+  generator fault; the usual cause is a target slower than the planned
+  rate, such as a Kafka broker quota. It now says that an adapter had its
+  whole credit window in flight and unanswered, and explains that timed-out
+  work an adapter cannot stop keeps its credit until it finishes.
 - A Kafka produce that timed out but was written anyway was reported only
   as a timeout: once a record is in a produce request (one the client holds
   back while a broker throttles it for a quota), cancelling the op cannot

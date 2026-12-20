@@ -946,7 +946,7 @@ The default validity gates are:
 | `p99_queue_wait` | 5 ms (`--gate ci`: 20 ms) | handed-over arrivals waited for a free executor |
 | `p99_wake_delay` | 5 ms (`--gate ci`: 10 ms) | the generator was too short of CPU to see responses when they arrived (below) |
 | `in_flight_ceiling_hit` | 0 | an arrival met a scenario's `inFlight` ceiling |
-| `adapter_backpressure_time_fraction` | 1% | the generator waited for sidecar adapter credits |
+| `adapter_backpressure_time_fraction` | 1% | arrivals waited because an adapter (Kafka, a sidecar) had its whole credit window of operations in flight and unanswered, usually because the target answered more slowly than the plan sends (a broker quota, a saturated service) |
 | `interrupted_journey_rate` | 5% | journeys were cut off at the hard end with a request the target left unanswered |
 | `generator_resource_faults` | 0 | a request failed because this machine ran out of open files or local ports (error class `generator_fault`) |
 
@@ -967,6 +967,18 @@ invalid instead of passing. It is the larger of two rates: interrupted over
 started journeys for the whole run, and, with a graceful stop, journeys cut
 with a hanging request over those started in the last op timeout plus
 graceful stop, so a long run's early journeys do not dilute it.
+
+**Adapter backpressure.** Kafka and sidecar adapters take at most a credit
+window of operations at once. An operation the run timed out is answered
+`timeout` at once, but if the adapter cannot stop its work (a Kafka record
+already in a produce request that a broker holds back for its quota) the
+work keeps its credit until it finishes, because it still occupies the
+adapter's client; releasing it would let the run pile unbounded work onto
+an adapter that cannot shed it. New operations then wait in the adapter's
+queue and may time out without being sent. So a high
+`adapter_backpressure_time_fraction` with many timeouts points at the
+target (see the `done late`, `unanswered` and `kafka quota` lines), not at
+the generator's CPU.
 
 **Generator wake delay.** Latency runs from a request's intended time to
 the moment its executor sees the response, so a response that sits
