@@ -2,6 +2,7 @@ package controller
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -224,6 +225,12 @@ type Options struct {
 	// started slot count is fixed, and workers that cannot defer their
 	// preparation are refused at Register.
 	MinWorkers int
+	// PrepareTimeout is how long a driver waits for a strict quorum's
+	// sealed workers to prepare (--prepare-timeout); zero is
+	// DefaultPrepareTimeout. The sealed workers are told to wait for
+	// their Start at least that long plus the start lead and a margin
+	// (PrepareScenario.preparation_timeout_nano).
+	PrepareTimeout time.Duration
 	// LiveSteps is how many steps the live view (Watch, /api/status,
 	// /metrics, dashboard) shows fleet percentiles for: those with the
 	// most operations since the start. Zero uses DefaultLiveSteps; a
@@ -300,6 +307,7 @@ type Manager struct {
 	leaseTTL      time.Duration
 	hbEvery       time.Duration
 	lead          time.Duration
+	prepTimeout   time.Duration
 	budget        uint64
 	tlsCfg        *tls.Config
 	maxUp         int
@@ -580,6 +588,7 @@ func New(opts Options) *Manager {
 		allowPause:    opts.AllowPausedLoad,
 		maxLost:       max(opts.MaxLostShare, 0),
 		minWorkers:    max(opts.MinWorkers, 0),
+		prepTimeout:   cmp.Or(max(opts.PrepareTimeout, 0), DefaultPrepareTimeout),
 		resume:        opts.Resume,
 		sharedUploadDir: func() string {
 			if opts.SharedUploadDir == "" {

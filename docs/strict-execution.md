@@ -205,10 +205,11 @@ submit`, `provision --strict --min-workers K`) admits the execution with
    sealed count, as a legacy quorum start does. It prepares once, for that
    share, and acknowledges the sealed fence; an acknowledgement of an
    earlier fence never counts.
-4. `--prepare-timeout` (5m) bounds the preparation. The start intent must
-   name exactly the sealed roster; a sealed worker that was lost or did not
-   prepare in time aborts the run before any load (exit 3). The fleet is
-   never sealed again.
+4. `--prepare-timeout` (5m) bounds the preparation; each sealed worker is
+   told to wait that long plus the start lead and a minute for its start.
+   The start intent must name exactly the sealed roster; a sealed worker
+   that was lost or did not prepare in time aborts the run before any load
+   (exit 3). The fleet is never sealed again.
 
 The verdict records `workers_started` and fleet.json `quorum` when fewer
 than N started. In interactive mode type `seal`, wait for every sealed

@@ -417,6 +417,9 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 	// prepared is the sealed binding a strict quorum's worker prepared
 	// for; Start must carry the same shares.
 	var prepared *workerv0.RunBinding
+	// sealedTimeout is the controller's preparation bound for a sealed
+	// worker (PrepareScenario.preparation_timeout_nano); zero otherwise.
+	var sealedTimeout time.Duration
 	if sealedPrepare {
 		logging.Event(log, slog.LevelInfo, evWorkerPrepare, "waiting for the controller to seal the fleet before preparing")
 		prep, err := sess.awaitPrepare(execCtx)
@@ -439,6 +442,7 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 			return fmt.Errorf("controller: sealed share: %w", err)
 		}
 		fence = prep.GetFencingToken()
+		sealedTimeout = time.Duration(prep.GetPreparationTimeoutNano())
 		prepared = binding
 		shardID = binding.GetShardId()
 		shardCount = max(binding.GetShardCount(), 1)
@@ -521,7 +525,7 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 	if strict {
 		// The clock for setup is independent of the measured load window.
 		// An operator running without --auto gets the same upper bound.
-		preparation := time.AfterFunc(defaultPreparationTimeout, func() {
+		preparation := time.AfterFunc(preparationTimeout(sealedTimeout), func() {
 			execCancel(errors.New("prepared start timed out"))
 		})
 		defer preparation.Stop()
@@ -661,6 +665,13 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 // A prepared worker will give up if no matching Start arrives. A
 // controller running --auto generally sends Abort before this bound.
 const defaultPreparationTimeout = 5 * time.Minute
+
+// preparationTimeout is how long a prepared worker waits for its Start:
+// the controller's bound when it sent a longer one (a strict quorum with
+// --prepare-timeout over five minutes), else the default.
+func preparationTimeout(fromController time.Duration) time.Duration {
+	return max(defaultPreparationTimeout, fromController)
+}
 
 func (s *workerSession) awaitStart(ctx context.Context) (*workerv0.StartScenario, error) {
 	select {

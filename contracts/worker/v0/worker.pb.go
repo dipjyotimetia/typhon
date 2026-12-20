@@ -2053,9 +2053,16 @@ type PrepareScenario struct {
 	// The worker's fencing token from the seal on. It is greater than the
 	// token granted at Register; the worker acknowledges it as
 	// WorkerHeartbeat.prepared_fencing_token and uploads with it.
-	FencingToken  uint64 `protobuf:"varint,2,opt,name=fencing_token,json=fencingToken,proto3" json:"fencing_token,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	FencingToken uint64 `protobuf:"varint,2,opt,name=fencing_token,json=fencingToken,proto3" json:"fencing_token,omitempty"`
+	// How long, from this command on, the worker may wait for a Start whose
+	// barrier it passes before it gives up and releases its prepared
+	// adapters, in nanoseconds: the controller's --prepare-timeout plus the
+	// start lead and a margin. The worker uses the larger of this and its
+	// own default (five minutes). Zero (an older controller) keeps the
+	// default.
+	PreparationTimeoutNano int64 `protobuf:"varint,3,opt,name=preparation_timeout_nano,json=preparationTimeoutNano,proto3" json:"preparation_timeout_nano,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *PrepareScenario) Reset() {
@@ -2098,6 +2105,13 @@ func (x *PrepareScenario) GetBinding() *RunBinding {
 func (x *PrepareScenario) GetFencingToken() uint64 {
 	if x != nil {
 		return x.FencingToken
+	}
+	return 0
+}
+
+func (x *PrepareScenario) GetPreparationTimeoutNano() int64 {
+	if x != nil {
+		return x.PreparationTimeoutNano
 	}
 	return 0
 }
@@ -3869,10 +3883,11 @@ const file_contracts_worker_v0_worker_proto_rawDesc = "" +
 	"\x19scheduled_start_unix_nano\x18\x02 \x01(\x03R\x16scheduledStartUnixNano\x12+\n" +
 	"\x12hard_end_unix_nano\x18\x03 \x01(\x03R\x0fhardEndUnixNano\x12!\n" +
 	"\fmax_arrivals\x18\x04 \x01(\x04R\vmaxArrivals\x126\n" +
-	"\abinding\x18\x05 \x01(\v2\x1c.typhon.worker.v0.RunBindingR\abinding\"n\n" +
+	"\abinding\x18\x05 \x01(\v2\x1c.typhon.worker.v0.RunBindingR\abinding\"\xa8\x01\n" +
 	"\x0fPrepareScenario\x126\n" +
 	"\abinding\x18\x01 \x01(\v2\x1c.typhon.worker.v0.RunBindingR\abinding\x12#\n" +
-	"\rfencing_token\x18\x02 \x01(\x04R\ffencingToken\"'\n" +
+	"\rfencing_token\x18\x02 \x01(\x04R\ffencingToken\x128\n" +
+	"\x18preparation_timeout_nano\x18\x03 \x01(\x03R\x16preparationTimeoutNano\"'\n" +
 	"\rPauseScenario\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"\x10\n" +
 	"\x0eResumeScenario\"'\n" +

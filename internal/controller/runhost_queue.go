@@ -426,6 +426,7 @@ func (h *Host) activate(r *hostedRun, sync bool) error {
 		Gates:                r.gates,
 		MaxLostShare:         r.maxLostShare,
 		MinWorkers:           r.minWorkers,
+		PrepareTimeout:       r.prepareTimeout,
 		SharedUploadDir:      h.opts.SharedUploadDir,
 		LiveSteps:            h.opts.LiveSteps,
 		Logger:               h.opts.Logger,

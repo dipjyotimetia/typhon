@@ -617,20 +617,25 @@ func (m *Manager) Session(stream workerv0.WorkerControl_SessionServer) error {
 				// while the stream was open under the old one.
 				token = w.token
 			}
+			// The adoption above and the renewal happen in one critical
+			// section: a seal applied between them would leave the
+			// renewal holding the pre-seal token, which is refused as
+			// stale, and a sealed execution cannot be sealed again.
+			exp, rerr := m.renewLocked(workerID, token, m.now())
+			var ack *workerv0.SessionFrame
+			if rerr == nil {
+				ack = ackFrame(hb.GetMonoNano(), exp.UnixNano(), now.UnixNano())
+				m.notePreparedLocked(w, gen, token, hb.WorkerHeartbeat)
+				m.desiredStateLocked(w, ack.GetHeartbeatAck())
+			}
 			m.unlock()
 			m.logHeartbeat(workerID, hb.WorkerHeartbeat, firstClock)
-			exp, rerr := m.Renew(workerID, token, m.now())
 			if rerr != nil {
 				m.event(slog.LevelWarn, evWorkerFenced, "lease renewal refused; the worker must stop", workerAttr(workerID), slog.String("reason", rerr.Error()))
 				endErr = status.Error(codes.Aborted, "lease rejected")
 				return endErr
 			}
 			leaseTimer.Reset(exp.Sub(m.now()))
-			ack := ackFrame(hb.GetMonoNano(), exp.UnixNano(), now.UnixNano())
-			m.mu.Lock()
-			m.notePreparedLocked(w, gen, token, hb.WorkerHeartbeat)
-			m.desiredStateLocked(w, ack.GetHeartbeatAck())
-			m.unlock()
 			if err := stream.Send(ack); err != nil {
 				endErr = err
 				return err
@@ -872,6 +877,13 @@ func (m *Manager) uploadRejectionLocked(req *workerv0.UploadEvidenceRequest) str
 	switch m.phase {
 	case PhaseCompleted, PhaseAborted, PhaseFailed:
 		return "run is " + string(m.phase)
+	case PhaseCreated, PhaseValidated:
+		// A strict or resumable run keys its receipts by slot, and a
+		// seal or quorum start re-numbers the slots: evidence stored
+		// before the start would be judged against the wrong slot.
+		if m.execID != "" || m.legacyJournal() {
+			return "run is not started"
+		}
 	}
 	m.reopenLocked(req.GetWorkerId(), req.GetFencingToken(), m.now())
 	return m.leaseRejection(req.GetWorkerId(), req.GetRunId(), req.GetFencingToken(), m.now())

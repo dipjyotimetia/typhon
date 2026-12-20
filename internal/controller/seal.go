@@ -29,6 +29,10 @@ import (
 // --prepare-timeout, CreateRunRequest.prepare_timeout_nano).
 const DefaultPrepareTimeout = 5 * time.Minute
 
+// prepareMargin is added to the preparation bound a sealed worker is
+// told, for the Start's delivery and clock uncertainty.
+const prepareMargin = time.Minute
+
 const (
 	fleetSealFile   = "fleet-seal.json"
 	fleetSealSchema = "typhon.execution.fleet-seal/v1"
@@ -89,6 +93,10 @@ func (m *Manager) Seal(id Identity, runID string) error {
 	case m.sealing || m.sealPublished:
 		m.unlock()
 		return errors.New("controller: the fleet is already sealed")
+	case len(m.receipts) > 0 || len(m.bundles) > 0:
+		// Receipts are keyed by slot and the seal re-numbers the slots.
+		m.unlock()
+		return errors.New("controller: evidence was stored before the seal; abort and collect the execution")
 	}
 	now := m.now()
 	var live []string
@@ -236,6 +244,10 @@ func (m *Manager) prepareLocked(w *workerState) *workerv0.PrepareScenario {
 	return &workerv0.PrepareScenario{
 		Binding:      m.shardBindingLocked(w),
 		FencingToken: w.token,
+		// The driver waits up to prepTimeout for every sealed worker to
+		// prepare, then starts with the start lead: a worker that gave
+		// up sooner would lose the sealed execution.
+		PreparationTimeoutNano: int64(m.prepTimeout + m.lead + prepareMargin),
 	}
 }
 

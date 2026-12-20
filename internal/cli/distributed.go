@@ -328,6 +328,7 @@ run. ` + "`typhon local`" + ` and
 			}
 			mgr := controller.New(controller.Options{
 				EngineVersion:        engineVersion(),
+				PrepareTimeout:       prepareTimeout,
 				TLS:                  tlsCfg,
 				Dir:                  evidenceDir,
 				Secret:               secret,
@@ -468,7 +469,7 @@ run. ` + "`typhon local`" + ` and
 	cmd.Flags().BoolVar(&resume, "resume", false, "resume this run after a controller restart from its journal under --evidence-dir (strict: --execution-id; otherwise needs --evidence-id), let workers keep their load through a controller outage, and never hand a started slot to another worker (see above)")
 	cmd.Flags().StringVar(&evidenceID, "evidence-id", "", "name this run's directory under --evidence-dir instead of a generated one; required with --resume so a restarted controller finds the run")
 	cmd.Flags().IntVar(&minWorkers, "min-workers", 0, "--auto: when --register-timeout passes with at least this many of --workers registered, start with them and re-shard the plan over them (0: wait for every worker); a strict execution seals the fleet first (see above)")
-	cmd.Flags().DurationVar(&prepareTimeout, "prepare-timeout", controller.DefaultPrepareTimeout, "--auto, strict with --min-workers: how long the sealed workers may take to prepare after the fleet is sealed")
+	cmd.Flags().DurationVar(&prepareTimeout, "prepare-timeout", controller.DefaultPrepareTimeout, "--auto, strict with --min-workers: how long the sealed workers may take to prepare after the fleet is sealed (the sealed workers wait this long, plus the start lead and a minute, for their start)")
 	cmd.Flags().IntVar(&liveSteps, "live-steps", controller.DefaultLiveSteps, liveStepsHelp)
 	// A multi-run controller and its client commands (ADR-030).
 	cmd.AddCommand(withLogging(newControllerServe(), "controller"), newControllerSubmit(), newControllerRuns(), newControllerCancel())

@@ -529,6 +529,13 @@ message PrepareScenario {
   // token granted at Register; the worker acknowledges it as
   // WorkerHeartbeat.prepared_fencing_token and uploads with it.
   uint64 fencing_token = 2;
+  // How long, from this command on, the worker may wait for a Start whose
+  // barrier it passes before it gives up and releases its prepared
+  // adapters, in nanoseconds: the controller's --prepare-timeout plus the
+  // start lead and a margin. The worker uses the larger of this and its
+  // own default (five minutes). Zero (an older controller) keeps the
+  // default.
+  int64 preparation_timeout_nano = 3;
 }
 
 // PauseScenario pauses arrivals. Arrivals due while paused are skipped and

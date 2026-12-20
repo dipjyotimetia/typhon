@@ -1278,8 +1278,10 @@ large fleets, on `controller`, `local` and (the last two) `provision`:
   prepare; when every slot is held, or the register timeout passes with at
   least K, it writes `fleet-seal.json` (the started slot count and roster,
   with new fencing tokens) and only then tells each sealed worker its
-  share. They prepare once, within `--prepare-timeout` (5m), and the run
-  starts with exactly the sealed roster. Fewer than K, or a sealed worker
+  share. They prepare once, within `--prepare-timeout` (5m; each sealed
+  worker is told to wait that long plus the start lead and a minute for
+  its start, so a longer value works), and the run starts with exactly
+  the sealed roster. Fewer than K, or a sealed worker
   that does not prepare, aborts the run before any load (exit 3). In
   interactive mode type `seal`, then `start` (see [strict
   executions](strict-execution.md#strict-quorum---min-workers)).

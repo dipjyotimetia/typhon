@@ -95,7 +95,8 @@ All notable changes to Typhon are listed here. The format follows
   `ScenarioCommand.prepare`, `HeartbeatAck.prepare`, and for `controller
   serve` queueing `CreateRunRequest.no_queue`, `queue_timeout_nano`,
   `prepare_timeout_nano` and `RunSummary.admitted_unix_nano`,
-  `queue_position`, `queue_reason`, `queue_deadline_unix_nano`.
+  `queue_position`, `queue_reason`, `queue_deadline_unix_nano`, and
+  `PrepareScenario.preparation_timeout_nano`.
 
 ### Fixed
 
@@ -130,6 +131,13 @@ All notable changes to Typhon are listed here. The format follows
 - A controller resumed with `--auto` after the deadline and the finish
   grace waits for uploads at least the lease TTL plus 10 s, so workers
   still retrying are not cut off.
+- A strict quorum's worker no longer dies when the seal lands between a
+  heartbeat and its lease renewal (its renewal used the pre-seal token and
+  the sealed execution was lost).
+- `--prepare-timeout` above 5 minutes works: the sealed workers are told
+  the bound (they gave up after 5 minutes before).
+- A strict (or resumable) worker can no longer upload before the start; a
+  seal refuses an execution with stored evidence.
 - A Start that fails after a resumable run journaled its start says the run
   can never start (abort it) instead of looking retryable.
 - The evidence root is synced after a run directory is created, and a
