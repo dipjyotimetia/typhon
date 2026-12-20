@@ -1,0 +1,98 @@
+{
+  "header": {
+    "contractVersion": "0.1.0",
+    "name": "har-import",
+    "contentDigest": "Rn0iBzxPTLL/XrbZgNnr3XS2+B5W+etVbO9Aw90Ou+Q=",
+    "seed": "1",
+    "hardEndUnixNano": "30000000000"
+  },
+  "scenarios": [
+    {
+      "workloadModel": "constant:1/s",
+      "overloadPolicy": "Drop",
+      "variableSlotCount": 1,
+      "inFlightCeiling": 4
+    }
+  ],
+  "steps": [
+    {
+      "kind": "get",
+      "timeoutNano": "10000000000",
+      "metricId": 1,
+      "failureClass": 1
+    },
+    {
+      "opcode": "PAUSE",
+      "timeoutNano": "1500000000"
+    },
+    {
+      "kind": "post",
+      "templateId": 1,
+      "timeoutNano": "10000000000",
+      "metricId": 2,
+      "failureClass": 1
+    },
+    {
+      "opcode": "END"
+    }
+  ],
+  "templates": [
+    {
+      "segments": [
+        {
+          "literal": "eyJ1cmwiOiJodHRwczovL3Nob3AudGVzdC8iLCJoZWFkZXJzIjp7IkFjY2VwdCI6InRleHQvaHRtbCJ9fQ=="
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "eyJ1cmwiOiJodHRwczovL3Nob3AudGVzdC9hcGkvY2FydCIsImhlYWRlcnMiOnsiQ29udGVudC1UeXBlIjoiYXBwbGljYXRpb24vanNvbiJ9LCJib2R5Ijoie1wic2t1XCI6MX0ifQ=="
+        }
+      ]
+    }
+  ],
+  "metrics": [
+    {
+      "scenario": "har",
+      "step": "step1",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "har",
+      "step": "step2",
+      "measure": "latency_nano"
+    }
+  ],
+  "dataSources": [
+    {
+      "location": "shop.test",
+      "format": "allow"
+    }
+  ],
+  "sourceMap": [
+    {
+      "file": "import-har.yaml",
+      "line": 15,
+      "column": 13
+    },
+    {
+      "stepId": 1,
+      "file": "import-har.yaml",
+      "line": 22,
+      "column": 16
+    },
+    {
+      "stepId": 2,
+      "file": "import-har.yaml",
+      "line": 23,
+      "column": 13
+    },
+    {
+      "stepId": 3,
+      "file": "import-har.yaml",
+      "line": 31,
+      "column": 14
+    }
+  ]
+}

@@ -1,0 +1,416 @@
+{
+  "header": {
+    "contractVersion": "0.1.0",
+    "name": "features",
+    "contentDigest": "gtqNDzVk3xiwsrM5stOo7fJQCyNt5F9t6mNblkGcuyQ=",
+    "seed": "7",
+    "hardEndUnixNano": "45000000000"
+  },
+  "scenarios": [
+    {
+      "workloadModel": "constant:5/s",
+      "overloadPolicy": "Queue",
+      "variableSlotCount": 13
+    },
+    {
+      "entryStep": 7,
+      "workloadModel": "poisson:3/s",
+      "overloadPolicy": "Abort"
+    }
+  ],
+  "steps": [
+    {
+      "kind": "post",
+      "captureIds": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "metricId": 3,
+      "failureClass": 1
+    },
+    {
+      "opcode": "ASSERT",
+      "kind": "check:token != \"\"",
+      "exprId": 1
+    },
+    {
+      "opcode": "ASSERT",
+      "kind": "check:has_token",
+      "exprId": 2
+    },
+    {
+      "kind": "get",
+      "templateId": 1,
+      "timeoutNano": "2000000000",
+      "metricId": 1
+    },
+    {
+      "opcode": "PAUSE",
+      "kind": "uniform:300000000",
+      "timeoutNano": "100000000"
+    },
+    {
+      "opcode": "ASSERT",
+      "kind": "check:cart != \"\"",
+      "exprId": 3
+    },
+    {
+      "opcode": "END"
+    },
+    {
+      "kind": "get",
+      "templateId": 2,
+      "metricId": 7,
+      "failureClass": 1
+    },
+    {
+      "opcode": "END"
+    }
+  ],
+  "templates": [
+    {
+      "segments": [
+        {
+          "literal": "eyJ1cmwiOiJodHRwczovL2FwaS5leGFtcGxlLnRlc3QvbG9naW4iLCJoZWFkZXJzIjp7IkF1dGhvcml6YXRpb24iOiJCZWFyZXIg"
+        },
+        {
+          "secret": "secret://env/API_TOKEN",
+          "jsonEscape": true
+        },
+        {
+          "literal": "In0sImpzb24iOnsidXNlciI6InU="
+        },
+        {
+          "slot": 8,
+          "jsonEscape": true
+        },
+        {
+          "literal": "In19"
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "aHR0cHM6Ly9hcGkuZXhhbXBsZS50ZXN0L3BheS8="
+        },
+        {
+          "slot": 8
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "aHR0cHM6Ly9vdGhlci5leGFtcGxlLnRlc3QvcGluZw=="
+        }
+      ]
+    }
+  ],
+  "expressions": [
+    {
+      "cel": "slots[9] != \"\"",
+      "resultType": "bool"
+    },
+    {
+      "cel": "size(slots[9]) > 10",
+      "resultType": "bool"
+    },
+    {
+      "cel": "slots[8] != \"\"",
+      "resultType": "bool"
+    }
+  ],
+  "captures": [
+    {
+      "ruleType": "json_pointer",
+      "rule": "/token",
+      "targetSlot": 9
+    },
+    {
+      "ruleType": "jsonpointer",
+      "rule": "/cart_id",
+      "targetSlot": 8
+    },
+    {
+      "ruleType": "header",
+      "rule": "X-Request-Id",
+      "targetSlot": 10
+    },
+    {
+      "ruleType": "regex",
+      "rule": "id=([0-9]+)",
+      "targetSlot": 11
+    },
+    {
+      "ruleType": "body",
+      "targetSlot": 12
+    }
+  ],
+  "metrics": [
+    {
+      "scenario": "shop",
+      "step": "pay",
+      "measure": "service_nano"
+    },
+    {
+      "scenario": "shop",
+      "step": "pay",
+      "measure": "ttfb_nano"
+    },
+    {
+      "scenario": "shop",
+      "step": "login",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "shop",
+      "step": "pay",
+      "measure": "latency_nano"
+    },
+    {
+      "measure": "checks"
+    },
+    {
+      "step": "has_token",
+      "measure": "checks"
+    },
+    {
+      "scenario": "other",
+      "step": "ping",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "shop",
+      "measure": "journeys"
+    }
+  ],
+  "dataSources": [
+    {
+      "location": "rows.csv",
+      "format": "csv",
+      "selectionMode": "unique",
+      "partitionRule": "unique"
+    },
+    {
+      "location": "rows.jsonl",
+      "format": "jsonl",
+      "selectionMode": "random",
+      "partitionRule": "shared"
+    },
+    {
+      "location": "range:1-1000",
+      "format": "generator",
+      "selectionMode": "sequential",
+      "partitionRule": "unique"
+    },
+    {
+      "location": "rows.csv",
+      "format": "csv",
+      "selectionMode": "cycle",
+      "partitionRule": "shard"
+    },
+    {
+      "location": "rows.csv",
+      "format": "csv"
+    },
+    {
+      "location": "setup:./seed.sh",
+      "format": "hook",
+      "selectionMode": "setup"
+    },
+    {
+      "location": "setup:echo two",
+      "format": "hook",
+      "selectionMode": "setup"
+    },
+    {
+      "location": "teardown:./clean.sh",
+      "format": "hook",
+      "selectionMode": "teardown"
+    },
+    {
+      "location": "api.example.test",
+      "format": "allow"
+    },
+    {
+      "location": "127.0.0.1",
+      "format": "allow"
+    },
+    {
+      "location": "other.example.test",
+      "format": "allow"
+    }
+  ],
+  "thresholds": [
+    {
+      "statistic": "p99",
+      "comparison": "<=",
+      "limit": 500000000
+    },
+    {
+      "metricId": 1,
+      "statistic": "p95",
+      "comparison": "<",
+      "limit": 400000000,
+      "window": "10s.."
+    },
+    {
+      "metricId": 2,
+      "statistic": "count",
+      "comparison": ">=",
+      "limit": 1
+    },
+    {
+      "metricId": 4,
+      "statistic": "rate",
+      "comparison": ">",
+      "limit": 0.5
+    },
+    {
+      "metricId": 2,
+      "statistic": "errors",
+      "comparison": "lte",
+      "limit": 3,
+      "abortOnFail": true,
+      "abortGraceNano": "5000000000"
+    },
+    {
+      "metricId": 2,
+      "statistic": "min",
+      "comparison": "gt",
+      "limit": 9000000000
+    },
+    {
+      "metricId": 2,
+      "statistic": "max",
+      "comparison": "lt",
+      "limit": 9000000000
+    },
+    {
+      "metricId": 2,
+      "statistic": "mean",
+      "comparison": "gte",
+      "limit": 9000000000
+    },
+    {
+      "metricId": 2,
+      "statistic": "p50",
+      "comparison": "lte",
+      "limit": 9000000000
+    },
+    {
+      "metricId": 2,
+      "statistic": "p75",
+      "comparison": "lte",
+      "limit": 9000000000
+    },
+    {
+      "metricId": 2,
+      "statistic": "p90",
+      "comparison": "lte",
+      "limit": 9000000000
+    },
+    {
+      "metricId": 2,
+      "statistic": "p999",
+      "comparison": "lte",
+      "limit": 9000000000
+    },
+    {
+      "metricId": 2,
+      "statistic": "error_rate",
+      "comparison": "lt",
+      "limit": 0.05
+    },
+    {
+      "metricId": 4,
+      "statistic": "count",
+      "comparison": "gte",
+      "limit": 1
+    },
+    {
+      "metricId": 5,
+      "statistic": "rate",
+      "comparison": "gte",
+      "limit": 0.9
+    },
+    {
+      "metricId": 3,
+      "statistic": "slo:availability:pay-availability",
+      "comparison": "gte",
+      "limit": 0.999
+    },
+    {
+      "metricId": 3,
+      "statistic": "slo:latency:300000000:pay-latency",
+      "comparison": "gte",
+      "limit": 0.99,
+      "window": "30s.."
+    },
+    {
+      "metricId": 7,
+      "statistic": "slo-report:availability:shop-journeys",
+      "comparison": "gte",
+      "limit": 0.995
+    }
+  ],
+  "sourceMap": [
+    {
+      "file": "features.yaml",
+      "line": 24,
+      "column": 13
+    },
+    {
+      "stepId": 1,
+      "file": "features.yaml",
+      "line": 37,
+      "column": 13
+    },
+    {
+      "stepId": 2,
+      "file": "features.yaml",
+      "line": 38,
+      "column": 13
+    },
+    {
+      "stepId": 3,
+      "file": "features.yaml",
+      "line": 39,
+      "column": 13
+    },
+    {
+      "stepId": 4,
+      "file": "features.yaml",
+      "line": 45,
+      "column": 16
+    },
+    {
+      "stepId": 5,
+      "file": "features.yaml",
+      "line": 46,
+      "column": 16
+    },
+    {
+      "stepId": 6,
+      "file": "features.yaml",
+      "line": 47,
+      "column": 14
+    },
+    {
+      "stepId": 7,
+      "file": "features.yaml",
+      "line": 52,
+      "column": 13
+    },
+    {
+      "stepId": 8,
+      "file": "features.yaml",
+      "line": 52,
+      "column": 13
+    }
+  ]
+}

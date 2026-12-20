@@ -1,0 +1,30 @@
+# Imported from JMeter. Review the notes below: they list what was approximated or left out.
+name: Shop_API
+seed: 1
+hardEnd: 120s
+allowHosts: [api.shop.test]
+scenarios:
+  - name: Browse_users
+    workload: "vus:25,rampUp=10s"
+    slots: 1
+    inFlight: 25
+    steps:
+      - name: List_items
+        op: http
+        kind: get
+        url: https://api.shop.test/items?page=1
+        headers:
+          Accept: application/json
+        timeout: 10s
+      - pause: 500ms
+      - name: Add_to_cart
+        op: http
+        kind: post
+        url: https://api.shop.test/cart
+        headers:
+          Accept: application/json
+          Content-Type: application/json
+        body: "{\"sku\": \"A-1\", \"qty\": 2}"
+        expectStatus: [200]
+        timeout: 10s
+      - end: true

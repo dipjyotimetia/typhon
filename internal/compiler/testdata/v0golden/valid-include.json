@@ -1,0 +1,53 @@
+{
+  "header": {
+    "contractVersion": "0.1.0",
+    "name": "main",
+    "contentDigest": "nZeiUEVWuvEfYdLxpTqkUCm64DtfmTPBcBFghPkfIRA=",
+    "seed": "7"
+  },
+  "scenarios": [
+    {
+      "workloadModel": "constant:1/s",
+      "overloadPolicy": "Drop"
+    }
+  ],
+  "steps": [
+    {
+      "kind": "get",
+      "metricId": 1,
+      "failureClass": 1
+    },
+    {
+      "opcode": "END"
+    }
+  ],
+  "templates": [
+    {
+      "segments": [
+        {
+          "literal": "aHR0cHM6Ly9leGFtcGxlLnRlc3QvaXRlbQ=="
+        }
+      ]
+    }
+  ],
+  "metrics": [
+    {
+      "scenario": "browse",
+      "step": "fetch",
+      "measure": "latency_nano"
+    }
+  ],
+  "sourceMap": [
+    {
+      "file": "part.yaml",
+      "line": 7,
+      "column": 13
+    },
+    {
+      "stepId": 1,
+      "file": "part.yaml",
+      "line": 11,
+      "column": 14
+    }
+  ]
+}

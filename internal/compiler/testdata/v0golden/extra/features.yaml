@@ -1,0 +1,80 @@
+# Differential corpus: exercises every plan enum token the v0 compiler can
+# write, hooks and allowed hosts, SLOs, checks and the threshold aliases.
+name: features
+seed: 7
+hardEnd: 45s
+allowHosts: [api.example.test, "127.0.0.1", other.example.test]
+secrets:
+  - secret://env/API_TOKEN
+dataSources:
+  - {location: rows.csv, format: csv, selection: unique, partition: unique}
+  - {location: rows.jsonl, format: jsonl, selection: random, partition: shared}
+  - {location: "range:1-1000", format: generator, selection: sequential, partition: unique}
+  - {location: rows.csv, format: csv, selection: cycle, partition: shard}
+  - {location: rows.csv, format: csv}
+hooks:
+  setup: ["./seed.sh", "echo two"]
+  teardown: ["./clean.sh"]
+scenarios:
+  - name: shop
+    workload: constant:5/s
+    overload: Queue
+    vars: [cart]
+    steps:
+      - name: login
+        op: http
+        kind: post
+        url: https://api.example.test/login
+        json: {user: "u{{cart}}"}
+        headers: {Authorization: "Bearer {{secret.API_TOKEN}}"}
+        captures:
+          - {type: json_pointer, rule: /token, as: token}
+          - {type: jsonpointer, rule: /cart_id, as: cart}
+          - {type: header, rule: X-Request-Id, as: rid}
+          - {type: regex, rule: "id=([0-9]+)", as: rx}
+          - {type: body, rule: "", as: whole}
+        checks:
+          - 'token != ""'
+          - {name: has_token, expr: 'size(token) > 10'}
+      - name: pay
+        op: http
+        kind: get
+        url: https://api.example.test/pay/{{cart}}
+        timeout: 2s
+        onError: continue
+      - pause: 100ms-300ms
+      - check: 'cart != ""'
+      - end: true
+  - name: other
+    workload: poisson:3/s
+    overload: Abort
+    steps:
+      - name: ping
+        op: http
+        kind: get
+        url: https://other.example.test/ping
+metrics:
+  - {scenario: shop, step: pay, measure: service_nano}
+  - {scenario: shop, step: pay, measure: ttfb_nano}
+  - {scenario: shop, step: login}
+  - {scenario: shop, step: pay}
+thresholds:
+  - {metric: 0, statistic: p99, comparison: "<=", limit: 500ms}
+  - {metric: 1, statistic: p95, comparison: "<", limit: 400ms, window: "10s.."}
+  - {metric: 2, statistic: count, comparison: ">=", limit: 1}
+  - {metric: checks, statistic: rate, comparison: ">", limit: 0.5}
+  - {metric: 2, statistic: errors, comparison: lte, limit: 3, abortOnFail: true, abortGrace: 5s}
+  - {metric: 2, statistic: min, comparison: gt, limit: 9s}
+  - {metric: 2, statistic: max, comparison: lt, limit: 9s}
+  - {metric: 2, statistic: mean, comparison: gte, limit: 9s}
+  - {metric: 2, statistic: p50, comparison: lte, limit: 9s}
+  - {metric: 2, statistic: p75, comparison: lte, limit: 9s}
+  - {metric: 2, statistic: p90, comparison: lte, limit: 9s}
+  - {metric: 2, statistic: p999, comparison: lte, limit: 9s}
+  - {step: shop/login, error_rate: "<5%"}
+  - {metric: checks, statistic: count, comparison: gte, limit: 1}
+  - {metric: checks.has_token, statistic: rate, comparison: gte, limit: 0.9}
+slos:
+  - {name: pay-availability, scenario: shop, step: pay, sli: availability, objective: 99.9%}
+  - {name: pay-latency, scenario: shop, step: pay, sli: latency, threshold: 300ms, objective: 99%, window: "30s.."}
+  - {name: shop-journeys, scenario: shop, sli: availability, objective: 99.5%, enforce: false}

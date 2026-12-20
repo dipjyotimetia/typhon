@@ -1,0 +1,179 @@
+{
+  "header": {
+    "contractVersion": "0.1.0",
+    "name": "browse",
+    "contentDigest": "N4cYbCMSVEZYOc9+iqI4i6UVejBVdSVga3BQ9QXeNj4=",
+    "seed": "1",
+    "hardEndUnixNano": "30000000000"
+  },
+  "capabilities": [
+    {
+      "adapter": "http",
+      "minContractVersion": "0.1.0",
+      "operationKinds": [
+        "get",
+        "post"
+      ]
+    }
+  ],
+  "scenarios": [
+    {
+      "workloadModel": "constant:10/s,weight=3",
+      "overloadPolicy": "Drop",
+      "variableSlotCount": 4,
+      "inFlightCeiling": 64,
+      "phases": [
+        "warmup",
+        "steady"
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "kind": "get",
+      "captureIds": [
+        0
+      ],
+      "timeoutNano": "3000000000",
+      "metricId": 1,
+      "failureClass": 1
+    },
+    {
+      "opcode": "SET",
+      "templateId": 1,
+      "handleSlot": 1
+    },
+    {
+      "opcode": "ASSERT",
+      "exprId": 1
+    },
+    {
+      "opcode": "LOOP",
+      "loopBound": 3,
+      "bodyStart": 4,
+      "bodyEnd": 5
+    },
+    {
+      "opcode": "PAUSE",
+      "timeoutNano": "10000000"
+    },
+    {
+      "opcode": "JUMP",
+      "targetStep": 3
+    },
+    {
+      "opcode": "END"
+    }
+  ],
+  "templates": [
+    {
+      "segments": [
+        {
+          "literal": "aHR0cHM6Ly9leGFtcGxlLnRlc3Qv"
+        },
+        {
+          "slot": 0
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "aGVsbG8="
+        }
+      ]
+    }
+  ],
+  "expressions": [
+    {
+      "cel": "slots[0] != ''",
+      "resultType": "bool"
+    }
+  ],
+  "captures": [
+    {
+      "ruleType": "regex",
+      "rule": "ok",
+      "targetSlot": 1
+    }
+  ],
+  "metrics": [
+    {
+      "scenario": "browse",
+      "step": "fetch",
+      "measure": "latency_nano"
+    }
+  ],
+  "dataSources": [
+    {
+      "location": "data/users.csv",
+      "format": "csv",
+      "selectionMode": "sequential",
+      "partitionRule": "shard"
+    },
+    {
+      "location": "setup:echo setup",
+      "format": "hook",
+      "selectionMode": "setup"
+    },
+    {
+      "location": "teardown:echo teardown",
+      "format": "hook",
+      "selectionMode": "teardown"
+    },
+    {
+      "location": "example.test",
+      "format": "allow"
+    }
+  ],
+  "thresholds": [
+    {
+      "statistic": "p99",
+      "comparison": "lte",
+      "limit": 200
+    }
+  ],
+  "sourceMap": [
+    {
+      "file": "browse.yaml",
+      "line": 20,
+      "column": 13
+    },
+    {
+      "stepId": 1,
+      "file": "browse.yaml",
+      "line": 27,
+      "column": 14
+    },
+    {
+      "stepId": 2,
+      "file": "browse.yaml",
+      "line": 28,
+      "column": 17
+    },
+    {
+      "stepId": 3,
+      "file": "browse.yaml",
+      "line": 30,
+      "column": 16
+    },
+    {
+      "stepId": 4,
+      "file": "browse.yaml",
+      "line": 32,
+      "column": 22
+    },
+    {
+      "stepId": 5,
+      "file": "browse.yaml",
+      "line": 30,
+      "column": 16
+    },
+    {
+      "stepId": 6,
+      "file": "browse.yaml",
+      "line": 33,
+      "column": 14
+    }
+  ]
+}

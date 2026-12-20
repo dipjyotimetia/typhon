@@ -1,0 +1,82 @@
+{
+  "header": {
+    "contractVersion": "0.1.0",
+    "name": "ramp-stages",
+    "contentDigest": "bfwcHxcm8NKGCJ+aN1INpyQn4SHCpqMDe5EYbRwDYrM=",
+    "hardEndUnixNano": "180000000000"
+  },
+  "scenarios": [
+    {
+      "workloadModel": "stages:0/s,30s:50/s,1m:50/s,20s:0/s",
+      "overloadPolicy": "Drop",
+      "variableSlotCount": 1,
+      "inFlightCeiling": 256
+    }
+  ],
+  "steps": [
+    {
+      "kind": "get",
+      "metricId": 1,
+      "failureClass": 1
+    },
+    {
+      "opcode": "END"
+    }
+  ],
+  "templates": [
+    {
+      "segments": [
+        {
+          "literal": "aHR0cDovLzEyNy4wLjAuMTo4MDgwL2FwaS9wcm9kdWN0cy8="
+        },
+        {
+          "slot": 0
+        }
+      ]
+    }
+  ],
+  "metrics": [
+    {
+      "scenario": "browse",
+      "step": "product",
+      "measure": "latency_nano"
+    }
+  ],
+  "dataSources": [
+    {
+      "location": "range:1-1000",
+      "format": "generator"
+    },
+    {
+      "location": "127.0.0.1",
+      "format": "allow"
+    }
+  ],
+  "thresholds": [
+    {
+      "statistic": "p99",
+      "comparison": "lt",
+      "limit": 250000000,
+      "abortOnFail": true,
+      "abortGraceNano": "20000000000"
+    },
+    {
+      "statistic": "error_rate",
+      "comparison": "lt",
+      "limit": 0.01
+    }
+  ],
+  "sourceMap": [
+    {
+      "file": "ramp-stages.yaml",
+      "line": 18,
+      "column": 13
+    },
+    {
+      "stepId": 1,
+      "file": "ramp-stages.yaml",
+      "line": 18,
+      "column": 13
+    }
+  ]
+}

@@ -1,0 +1,146 @@
+{
+  "header": {
+    "contractVersion": "0.1.0",
+    "name": "websocket",
+    "contentDigest": "AYAkt7rO7WrYfUPsqV6cS2Ba9rzQtaWX4utfYUNy25E=",
+    "hardEndUnixNano": "30000000000"
+  },
+  "capabilities": [
+    {
+      "adapter": "http"
+    },
+    {
+      "adapter": "websocket"
+    }
+  ],
+  "scenarios": [
+    {
+      "workloadModel": "constant:5/s",
+      "overloadPolicy": "Drop"
+    }
+  ],
+  "steps": [
+    {
+      "adapterId": 1,
+      "kind": "ws_connect",
+      "timeoutNano": "2000000000",
+      "metricId": 2,
+      "failureClass": 1
+    },
+    {
+      "adapterId": 1,
+      "kind": "ws_send",
+      "templateId": 1,
+      "metricId": 3,
+      "failureClass": 1
+    },
+    {
+      "adapterId": 1,
+      "kind": "ws_receive",
+      "templateId": 2,
+      "timeoutNano": "2000000000",
+      "metricId": 1,
+      "failureClass": 1
+    },
+    {
+      "adapterId": 1,
+      "kind": "ws_close",
+      "templateId": 3,
+      "metricId": 4,
+      "failureClass": 1
+    },
+    {
+      "opcode": "END"
+    }
+  ],
+  "templates": [
+    {
+      "segments": [
+        {
+          "literal": "d3M6Ly8xMjcuMC4wLjE6ODA4MC93cy9jaGF0"
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "eyJ1cmwiOiIiLCJib2R5IjoiaGVsbG8ifQ=="
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "eyJ1cmwiOiIiLCJtYXRjaCI6ImFjayJ9"
+        }
+      ]
+    },
+    {}
+  ],
+  "metrics": [
+    {
+      "scenario": "chat",
+      "step": "ack",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "chat",
+      "step": "connect",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "chat",
+      "step": "say",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "chat",
+      "step": "bye",
+      "measure": "latency_nano"
+    }
+  ],
+  "dataSources": [
+    {
+      "location": "127.0.0.1",
+      "format": "allow"
+    }
+  ],
+  "thresholds": [
+    {
+      "statistic": "p99",
+      "comparison": "lt",
+      "limit": 200000000
+    }
+  ],
+  "sourceMap": [
+    {
+      "file": "websocket.yaml",
+      "line": 10,
+      "column": 9
+    },
+    {
+      "stepId": 1,
+      "file": "websocket.yaml",
+      "line": 11,
+      "column": 9
+    },
+    {
+      "stepId": 2,
+      "file": "websocket.yaml",
+      "line": 12,
+      "column": 9
+    },
+    {
+      "stepId": 3,
+      "file": "websocket.yaml",
+      "line": 13,
+      "column": 9
+    },
+    {
+      "stepId": 4,
+      "file": "websocket.yaml",
+      "line": 13,
+      "column": 9
+    }
+  ]
+}

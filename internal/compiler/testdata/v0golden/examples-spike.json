@@ -1,0 +1,72 @@
+{
+  "header": {
+    "contractVersion": "0.1.0",
+    "name": "spike",
+    "contentDigest": "Zx94XkhcWyuOo8S5gaOeR8ttxPuOn+EY1gvMmDIKsj4=",
+    "hardEndUnixNano": "120000000000"
+  },
+  "scenarios": [
+    {
+      "workloadModel": "stages:10/s,30s:10/s,5s:200/s,20s:200/s,5s:10/s,30s:10/s",
+      "overloadPolicy": "Drop",
+      "inFlightCeiling": 512
+    }
+  ],
+  "steps": [
+    {
+      "kind": "get",
+      "metricId": 1,
+      "failureClass": 1
+    },
+    {
+      "opcode": "END"
+    }
+  ],
+  "templates": [
+    {
+      "segments": [
+        {
+          "literal": "aHR0cDovLzEyNy4wLjAuMTo4MDgwL2FwaS9wcm9kdWN0cw=="
+        }
+      ]
+    }
+  ],
+  "metrics": [
+    {
+      "scenario": "catalog",
+      "step": "list",
+      "measure": "latency_nano"
+    }
+  ],
+  "dataSources": [
+    {
+      "location": "127.0.0.1",
+      "format": "allow"
+    }
+  ],
+  "thresholds": [
+    {
+      "statistic": "error_rate",
+      "comparison": "lt",
+      "limit": 0.02
+    },
+    {
+      "statistic": "p95",
+      "comparison": "lt",
+      "limit": 500000000
+    }
+  ],
+  "sourceMap": [
+    {
+      "file": "spike.yaml",
+      "line": 17,
+      "column": 13
+    },
+    {
+      "stepId": 1,
+      "file": "spike.yaml",
+      "line": 17,
+      "column": 13
+    }
+  ]
+}

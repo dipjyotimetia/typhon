@@ -1,0 +1,951 @@
+{
+  "header": {
+    "contractVersion": "0.1.0",
+    "name": "mock-shop",
+    "contentDigest": "6xGw8uz4nEsJp90S4ftB+FFP3O1ynXzmaH0K4fmwBTg=",
+    "seed": "7",
+    "hardEndUnixNano": "600000000000"
+  },
+  "capabilities": [
+    {
+      "adapter": "http"
+    },
+    {
+      "adapter": "websocket"
+    },
+    {
+      "adapter": "grpc"
+    },
+    {
+      "adapter": "grpcstream"
+    },
+    {
+      "adapter": "kafka",
+      "options": {
+        "brokers": "kafka:9092"
+      }
+    },
+    {
+      "adapter": "pubsub",
+      "operationKinds": [
+        "publish",
+        "pull"
+      ],
+      "options": {
+        "emulator": "mocks:8085",
+        "pf.sidecar.command": "[\"/usr/local/lib/typhon/typhon-pubsub\"]",
+        "project": "demo"
+      }
+    },
+    {
+      "adapter": "temporal",
+      "operationKinds": [
+        "start_workflow",
+        "signal",
+        "query"
+      ],
+      "options": {
+        "http": "http://mocks:7243",
+        "pf.sidecar.command": "[\"/usr/local/lib/typhon/typhon-temporal\"]",
+        "task_queue": "fulfilment"
+      }
+    }
+  ],
+  "scenarios": [
+    {
+      "workloadModel": "vus:20,think=500ms-1500ms,rampUp=30s",
+      "overloadPolicy": "Drop",
+      "variableSlotCount": 4
+    },
+    {
+      "entryStep": 9,
+      "workloadModel": "constant:40/s",
+      "overloadPolicy": "Drop",
+      "variableSlotCount": 1,
+      "inFlightCeiling": 64
+    },
+    {
+      "entryStep": 11,
+      "workloadModel": "constant:5/s",
+      "overloadPolicy": "Drop",
+      "variableSlotCount": 1,
+      "inFlightCeiling": 32
+    },
+    {
+      "entryStep": 18,
+      "workloadModel": "constant:20/s",
+      "overloadPolicy": "Drop",
+      "variableSlotCount": 1,
+      "inFlightCeiling": 32
+    },
+    {
+      "entryStep": 21,
+      "workloadModel": "constant:20/s",
+      "overloadPolicy": "Drop",
+      "variableSlotCount": 1,
+      "inFlightCeiling": 32
+    },
+    {
+      "entryStep": 23,
+      "workloadModel": "constant:10/s",
+      "overloadPolicy": "Drop",
+      "variableSlotCount": 1,
+      "inFlightCeiling": 16
+    },
+    {
+      "entryStep": 26,
+      "workloadModel": "constant:5/s",
+      "overloadPolicy": "Drop",
+      "variableSlotCount": 2,
+      "inFlightCeiling": 16
+    }
+  ],
+  "steps": [
+    {
+      "kind": "post",
+      "captureIds": [
+        0
+      ],
+      "timeoutNano": "2000000000",
+      "metricId": 4,
+      "failureClass": 1
+    },
+    {
+      "opcode": "ASSERT",
+      "kind": "check:got_token",
+      "exprId": 1
+    },
+    {
+      "kind": "get",
+      "templateId": 1,
+      "timeoutNano": "2000000000",
+      "metricId": 5,
+      "failureClass": 1
+    },
+    {
+      "kind": "get",
+      "templateId": 2,
+      "captureIds": [
+        1
+      ],
+      "timeoutNano": "2000000000",
+      "metricId": 6,
+      "failureClass": 1
+    },
+    {
+      "opcode": "PAUSE",
+      "kind": "uniform:600000000",
+      "timeoutNano": "200000000"
+    },
+    {
+      "kind": "post",
+      "templateId": 3,
+      "captureIds": [
+        2
+      ],
+      "timeoutNano": "2000000000",
+      "metricId": 7,
+      "failureClass": 1
+    },
+    {
+      "kind": "post",
+      "templateId": 4,
+      "captureIds": [
+        3
+      ],
+      "timeoutNano": "3000000000",
+      "metricId": 1,
+      "failureClass": 1
+    },
+    {
+      "opcode": "ASSERT",
+      "kind": "check:order_confirmed",
+      "exprId": 2
+    },
+    {
+      "opcode": "END"
+    },
+    {
+      "kind": "get",
+      "templateId": 5,
+      "timeoutNano": "2000000000",
+      "metricId": 2,
+      "failureClass": 1
+    },
+    {
+      "opcode": "END"
+    },
+    {
+      "adapterId": 1,
+      "kind": "ws_connect",
+      "templateId": 6,
+      "timeoutNano": "2000000000",
+      "metricId": 8,
+      "failureClass": 1
+    },
+    {
+      "adapterId": 1,
+      "kind": "ws_send",
+      "templateId": 7,
+      "metricId": 9,
+      "failureClass": 1
+    },
+    {
+      "adapterId": 1,
+      "kind": "ws_receive",
+      "templateId": 8,
+      "timeoutNano": "2000000000",
+      "metricId": 10,
+      "failureClass": 1
+    },
+    {
+      "adapterId": 1,
+      "kind": "ws_send",
+      "templateId": 9,
+      "metricId": 11,
+      "failureClass": 1
+    },
+    {
+      "adapterId": 1,
+      "kind": "ws_receive",
+      "templateId": 10,
+      "timeoutNano": "2000000000",
+      "metricId": 12,
+      "failureClass": 1
+    },
+    {
+      "adapterId": 1,
+      "kind": "ws_close",
+      "templateId": 11,
+      "metricId": 13,
+      "failureClass": 1
+    },
+    {
+      "opcode": "END"
+    },
+    {
+      "adapterId": 2,
+      "kind": "unary",
+      "templateId": 12,
+      "timeoutNano": "2000000000",
+      "metricId": 14,
+      "failureClass": 1
+    },
+    {
+      "adapterId": 3,
+      "kind": "bidi",
+      "templateId": 13,
+      "timeoutNano": "2000000000",
+      "metricId": 15,
+      "failureClass": 1
+    },
+    {
+      "opcode": "END"
+    },
+    {
+      "adapterId": 4,
+      "kind": "produce",
+      "templateId": 14,
+      "timeoutNano": "5000000000",
+      "metricId": 16,
+      "failureClass": 1
+    },
+    {
+      "opcode": "END"
+    },
+    {
+      "adapterId": 5,
+      "kind": "publish",
+      "templateId": 15,
+      "timeoutNano": "2000000000",
+      "metricId": 17,
+      "failureClass": 1
+    },
+    {
+      "adapterId": 5,
+      "kind": "pull",
+      "templateId": 16,
+      "timeoutNano": "3000000000",
+      "metricId": 18,
+      "failureClass": 1
+    },
+    {
+      "opcode": "END"
+    },
+    {
+      "adapterId": 6,
+      "kind": "start_workflow",
+      "templateId": 17,
+      "timeoutNano": "2000000000",
+      "metricId": 19,
+      "failureClass": 1
+    },
+    {
+      "adapterId": 6,
+      "kind": "signal",
+      "templateId": 18,
+      "timeoutNano": "2000000000",
+      "metricId": 20,
+      "failureClass": 1
+    },
+    {
+      "adapterId": 6,
+      "kind": "query",
+      "templateId": 19,
+      "captureIds": [
+        4
+      ],
+      "timeoutNano": "2000000000",
+      "metricId": 21,
+      "failureClass": 1
+    },
+    {
+      "opcode": "ASSERT",
+      "kind": "check:workflow_running",
+      "exprId": 3
+    },
+    {
+      "adapterId": 6,
+      "kind": "signal",
+      "templateId": 20,
+      "timeoutNano": "2000000000",
+      "metricId": 22,
+      "failureClass": 1
+    },
+    {
+      "opcode": "END"
+    }
+  ],
+  "templates": [
+    {
+      "segments": [
+        {
+          "literal": "eyJ1cmwiOiJodHRwOi8vbW9ja3M6ODA4MC9hcGkvbG9naW4iLCJoZWFkZXJzIjp7IkNvbnRlbnQtVHlwZSI6ImFwcGxpY2F0aW9uL2pzb24ifSwiYm9keSI6IntcInVzZXJcIjogXCJ1"
+        },
+        {
+          "slot": 0,
+          "jsonEscape": true
+        },
+        {
+          "literal": "XCJ9In0="
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "aHR0cDovL21vY2tzOjgwODAvYXBpL3Byb2R1Y3RzP3BhZ2U9Mg=="
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "aHR0cDovL21vY2tzOjgwODAvYXBpL3Byb2R1Y3RzLw=="
+        },
+        {
+          "slot": 0
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "eyJ1cmwiOiJodHRwOi8vbW9ja3M6ODA4MC9hcGkvY2FydCIsImhlYWRlcnMiOnsiQXV0aG9yaXphdGlvbiI6IkJlYXJlciA="
+        },
+        {
+          "slot": 1,
+          "jsonEscape": true
+        },
+        {
+          "literal": "IiwiQ29udGVudC1UeXBlIjoiYXBwbGljYXRpb24vanNvbiJ9LCJib2R5Ijoie1wic2t1XCI6IFwi"
+        },
+        {
+          "slot": 2,
+          "jsonEscape": true
+        },
+        {
+          "literal": "XCIsIFwicXR5XCI6IDF9IiwiZXhwZWN0X3N0YXR1cyI6WyIyMDEiXX0="
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "eyJ1cmwiOiJodHRwOi8vbW9ja3M6ODA4MC9hcGkvY2hlY2tvdXQiLCJoZWFkZXJzIjp7IkF1dGhvcml6YXRpb24iOiJCZWFyZXIg"
+        },
+        {
+          "slot": 1,
+          "jsonEscape": true
+        },
+        {
+          "literal": "IiwiQ29udGVudC1UeXBlIjoiYXBwbGljYXRpb24vanNvbiJ9LCJib2R5Ijoie1wiY2FydF9pZFwiOiBcIg=="
+        },
+        {
+          "slot": 3,
+          "jsonEscape": true
+        },
+        {
+          "literal": "XCJ9In0="
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "aHR0cDovL21vY2tzOjgwODAvYXBpL3Byb2R1Y3RzLw=="
+        },
+        {
+          "slot": 0
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "d3M6Ly9tb2Nrczo4MDgwL3dzL2NoYXQ="
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "eyJ1cmwiOiIiLCJib2R5Ijoie1widHlwZVwiOlwiam9pblwiLFwidXNlclwiOlwidQ=="
+        },
+        {
+          "slot": 0,
+          "jsonEscape": true
+        },
+        {
+          "literal": "XCJ9In0="
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "eyJ1cmwiOiIiLCJtYXRjaCI6Ilwiam9pbmVkXCIifQ=="
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "eyJ1cmwiOiIiLCJib2R5Ijoie1widHlwZVwiOlwibXNnXCIsXCJ0ZXh0XCI6XCJoZWxsbyBmcm9tIA=="
+        },
+        {
+          "slot": 0,
+          "jsonEscape": true
+        },
+        {
+          "literal": "XCJ9In0="
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "eyJ1cmwiOiIiLCJtYXRjaCI6IlwiYWNrXCIifQ=="
+        }
+      ]
+    },
+    {},
+    {
+      "segments": [
+        {
+          "literal": "eyJ0YXJnZXQiOiJtb2Nrczo1MDA1MSIsIm1ldGhvZCI6Ii90eXBob24ucmVmc2VydmVyLnYxLkVjaG9TZXJ2aWNlL0VjaG8iLCJqc29uIjp7ImJvZHkiOiJjR2x1Wnc9PSJ9fQ=="
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "eyJ0YXJnZXQiOiJtb2Nrczo1MDA1MSIsIm1lc3NhZ2VzIjpbImEiLCJiIiwiYyJdfQ=="
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "eyJ1cmwiOiIiLCJrZXkiOiJvcmRlci0="
+        },
+        {
+          "slot": 0,
+          "jsonEscape": true
+        },
+        {
+          "literal": "IiwidG9waWMiOiJvcmRlcnMiLCJ2YWx1ZSI6IntcIm9yZGVyXCI6"
+        },
+        {
+          "slot": 0,
+          "jsonEscape": true
+        },
+        {
+          "literal": "LFwidG90YWxcIjoxOS45OX0ifQ=="
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "eyJ1cmwiOiIiLCJib2R5Ijoie1wicGF5bWVudFwiOg=="
+        },
+        {
+          "slot": 0,
+          "jsonEscape": true
+        },
+        {
+          "literal": "fSIsInRvcGljIjoicGF5bWVudHMifQ=="
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "eyJ1cmwiOiIiLCJncm91cCI6InBheW1lbnRzLXN1YiIsInRvcGljIjoicGF5bWVudHMifQ=="
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "eyJ1cmwiOiIiLCJpZCI6ImZ1bGZpbC0="
+        },
+        {
+          "slot": 0,
+          "jsonEscape": true
+        },
+        {
+          "literal": "IiwiaW5wdXQiOiJ7XCJvcmRlclwiOg=="
+        },
+        {
+          "slot": 0,
+          "jsonEscape": true
+        },
+        {
+          "literal": "fSIsIndvcmtmbG93IjoiRnVsZmlsbWVudCJ9"
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "eyJ1cmwiOiIiLCJzaWduYWwiOiJwYWNrZWQiLCJ3b3JrZmxvd19pZCI6ImZ1bGZpbC0="
+        },
+        {
+          "slot": 0,
+          "jsonEscape": true
+        },
+        {
+          "literal": "In0="
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "eyJ1cmwiOiIiLCJxdWVyeSI6InN0YXR1cyIsIndvcmtmbG93X2lkIjoiZnVsZmlsLQ=="
+        },
+        {
+          "slot": 0,
+          "jsonEscape": true
+        },
+        {
+          "literal": "In0="
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "eyJ1cmwiOiIiLCJzaWduYWwiOiJjb21wbGV0ZSIsIndvcmtmbG93X2lkIjoiZnVsZmlsLQ=="
+        },
+        {
+          "slot": 0,
+          "jsonEscape": true
+        },
+        {
+          "literal": "In0="
+        }
+      ]
+    }
+  ],
+  "expressions": [
+    {
+      "cel": "slots[1].startsWith(\"tok_\")",
+      "resultType": "bool"
+    },
+    {
+      "cel": "slots[2] == \"confirmed\"",
+      "resultType": "bool"
+    },
+    {
+      "cel": "slots[1].contains(\"RUNNING\")",
+      "resultType": "bool"
+    }
+  ],
+  "captures": [
+    {
+      "ruleType": "json_pointer",
+      "rule": "/token",
+      "targetSlot": 1
+    },
+    {
+      "ruleType": "json_pointer",
+      "rule": "/sku",
+      "targetSlot": 2
+    },
+    {
+      "ruleType": "json_pointer",
+      "rule": "/cart_id",
+      "targetSlot": 3
+    },
+    {
+      "ruleType": "json_pointer",
+      "rule": "/body/status",
+      "targetSlot": 2
+    },
+    {
+      "ruleType": "json_pointer",
+      "rule": "/output",
+      "targetSlot": 1
+    }
+  ],
+  "metrics": [
+    {
+      "scenario": "shopper",
+      "step": "checkout",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "catalog",
+      "step": "product",
+      "measure": "latency_nano"
+    },
+    {
+      "measure": "checks"
+    },
+    {
+      "scenario": "shopper",
+      "step": "login",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "shopper",
+      "step": "products",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "shopper",
+      "step": "product",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "shopper",
+      "step": "add_to_cart",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "chat",
+      "step": "connect",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "chat",
+      "step": "join",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "chat",
+      "step": "joined",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "chat",
+      "step": "say",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "chat",
+      "step": "ack",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "chat",
+      "step": "leave",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "grpc",
+      "step": "echo",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "grpc",
+      "step": "talk",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "orders",
+      "step": "produce",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "payments",
+      "step": "publish",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "payments",
+      "step": "pull",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "fulfilment",
+      "step": "start",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "fulfilment",
+      "step": "signal",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "fulfilment",
+      "step": "query",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "fulfilment",
+      "step": "complete",
+      "measure": "latency_nano"
+    }
+  ],
+  "dataSources": [
+    {
+      "location": "range:1-100000000",
+      "format": "generator",
+      "selectionMode": "sequential"
+    },
+    {
+      "location": "mocks",
+      "format": "allow"
+    },
+    {
+      "location": "kafka",
+      "format": "allow"
+    }
+  ],
+  "thresholds": [
+    {
+      "statistic": "p95",
+      "comparison": "lte",
+      "limit": 500000000
+    },
+    {
+      "metricId": 1,
+      "statistic": "p99",
+      "comparison": "lte",
+      "limit": 200000000
+    },
+    {
+      "metricId": 2,
+      "statistic": "rate",
+      "comparison": "gte",
+      "limit": 0.99
+    }
+  ],
+  "sourceMap": [
+    {
+      "file": "shop.yaml",
+      "line": 44,
+      "column": 13
+    },
+    {
+      "stepId": 1,
+      "file": "shop.yaml",
+      "line": 54,
+      "column": 13
+    },
+    {
+      "stepId": 2,
+      "file": "shop.yaml",
+      "line": 55,
+      "column": 13
+    },
+    {
+      "stepId": 3,
+      "file": "shop.yaml",
+      "line": 60,
+      "column": 13
+    },
+    {
+      "stepId": 4,
+      "file": "shop.yaml",
+      "line": 67,
+      "column": 16
+    },
+    {
+      "stepId": 5,
+      "file": "shop.yaml",
+      "line": 68,
+      "column": 13
+    },
+    {
+      "stepId": 6,
+      "file": "shop.yaml",
+      "line": 78,
+      "column": 13
+    },
+    {
+      "stepId": 7,
+      "file": "shop.yaml",
+      "line": 88,
+      "column": 13
+    },
+    {
+      "stepId": 8,
+      "file": "shop.yaml",
+      "line": 89,
+      "column": 14
+    },
+    {
+      "stepId": 9,
+      "file": "shop.yaml",
+      "line": 97,
+      "column": 13
+    },
+    {
+      "stepId": 10,
+      "file": "shop.yaml",
+      "line": 102,
+      "column": 14
+    },
+    {
+      "stepId": 11,
+      "file": "shop.yaml",
+      "line": 110,
+      "column": 9
+    },
+    {
+      "stepId": 12,
+      "file": "shop.yaml",
+      "line": 111,
+      "column": 9
+    },
+    {
+      "stepId": 13,
+      "file": "shop.yaml",
+      "line": 112,
+      "column": 9
+    },
+    {
+      "stepId": 14,
+      "file": "shop.yaml",
+      "line": 113,
+      "column": 9
+    },
+    {
+      "stepId": 15,
+      "file": "shop.yaml",
+      "line": 114,
+      "column": 9
+    },
+    {
+      "stepId": 16,
+      "file": "shop.yaml",
+      "line": 115,
+      "column": 9
+    },
+    {
+      "stepId": 17,
+      "file": "shop.yaml",
+      "line": 116,
+      "column": 14
+    },
+    {
+      "stepId": 18,
+      "file": "shop.yaml",
+      "line": 125,
+      "column": 13
+    },
+    {
+      "stepId": 19,
+      "file": "shop.yaml",
+      "line": 130,
+      "column": 13
+    },
+    {
+      "stepId": 20,
+      "file": "shop.yaml",
+      "line": 135,
+      "column": 14
+    },
+    {
+      "stepId": 21,
+      "file": "shop.yaml",
+      "line": 143,
+      "column": 13
+    },
+    {
+      "stepId": 22,
+      "file": "shop.yaml",
+      "line": 148,
+      "column": 14
+    },
+    {
+      "stepId": 23,
+      "file": "shop.yaml",
+      "line": 156,
+      "column": 13
+    },
+    {
+      "stepId": 24,
+      "file": "shop.yaml",
+      "line": 162,
+      "column": 13
+    },
+    {
+      "stepId": 25,
+      "file": "shop.yaml",
+      "line": 167,
+      "column": 14
+    },
+    {
+      "stepId": 26,
+      "file": "shop.yaml",
+      "line": 175,
+      "column": 13
+    },
+    {
+      "stepId": 27,
+      "file": "shop.yaml",
+      "line": 180,
+      "column": 13
+    },
+    {
+      "stepId": 28,
+      "file": "shop.yaml",
+      "line": 185,
+      "column": 13
+    },
+    {
+      "stepId": 29,
+      "file": "shop.yaml",
+      "line": 193,
+      "column": 13
+    },
+    {
+      "stepId": 30,
+      "file": "shop.yaml",
+      "line": 194,
+      "column": 13
+    },
+    {
+      "stepId": 31,
+      "file": "shop.yaml",
+      "line": 199,
+      "column": 14
+    }
+  ]
+}

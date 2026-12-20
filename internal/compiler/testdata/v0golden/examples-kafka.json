@@ -1,0 +1,131 @@
+{
+  "header": {
+    "contractVersion": "0.1.0",
+    "name": "kafka",
+    "contentDigest": "TRbxvpKVClZL9gPTsx/uZLR79KjQR2VP0YnCmx0/b3k=",
+    "hardEndUnixNano": "60000000000"
+  },
+  "capabilities": [
+    {
+      "adapter": "http"
+    },
+    {
+      "adapter": "kafka",
+      "options": {
+        "brokers": "localhost:9092"
+      }
+    }
+  ],
+  "scenarios": [
+    {
+      "workloadModel": "constant:50/s",
+      "overloadPolicy": "Drop",
+      "variableSlotCount": 1
+    }
+  ],
+  "steps": [
+    {
+      "adapterId": 1,
+      "kind": "produce",
+      "metricId": 2,
+      "failureClass": 1
+    },
+    {
+      "adapterId": 1,
+      "kind": "consume",
+      "templateId": 1,
+      "timeoutNano": "5000000000",
+      "metricId": 1,
+      "failureClass": 1
+    },
+    {
+      "opcode": "END"
+    }
+  ],
+  "templates": [
+    {
+      "segments": [
+        {
+          "literal": "eyJ1cmwiOiIiLCJrZXkiOiJvcmRlci0="
+        },
+        {
+          "slot": 0,
+          "jsonEscape": true
+        },
+        {
+          "literal": "IiwidG9waWMiOiJvcmRlcnMiLCJ2YWx1ZSI6IntcIm9yZGVyXCI6"
+        },
+        {
+          "slot": 0,
+          "jsonEscape": true
+        },
+        {
+          "literal": "fSJ9"
+        }
+      ]
+    },
+    {
+      "segments": [
+        {
+          "literal": "eyJ1cmwiOiIiLCJjb3VudCI6MSwiZ3JvdXAiOiJjaGVja2VyIiwibWF0Y2giOiJcIm9yZGVyXCI6"
+        },
+        {
+          "slot": 0,
+          "jsonEscape": true
+        },
+        {
+          "literal": "IiwidG9waWMiOiJvcmRlcnMifQ=="
+        }
+      ]
+    }
+  ],
+  "metrics": [
+    {
+      "scenario": "orders",
+      "step": "consume",
+      "measure": "latency_nano"
+    },
+    {
+      "scenario": "orders",
+      "step": "produce",
+      "measure": "latency_nano"
+    }
+  ],
+  "dataSources": [
+    {
+      "location": "range:1-1000000",
+      "format": "generator",
+      "selectionMode": "sequential"
+    },
+    {
+      "location": "localhost",
+      "format": "allow"
+    }
+  ],
+  "thresholds": [
+    {
+      "statistic": "p99",
+      "comparison": "lt",
+      "limit": 2000000000
+    }
+  ],
+  "sourceMap": [
+    {
+      "file": "kafka.yaml",
+      "line": 16,
+      "column": 13
+    },
+    {
+      "stepId": 1,
+      "file": "kafka.yaml",
+      "line": 20,
+      "column": 13
+    },
+    {
+      "stepId": 2,
+      "file": "kafka.yaml",
+      "line": 20,
+      "column": 13
+    }
+  ]
+}

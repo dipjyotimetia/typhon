@@ -1,0 +1,42 @@
+{
+  "header": {
+    "contractVersion": "0.1.0",
+    "name": "over",
+    "contentDigest": "pDjTru2wNqeRE0q5FKT5hPhZbZUmkFvTKuKNBy77ues=",
+    "seed": "1"
+  },
+  "scenarios": [
+    {
+      "workloadModel": "constant:1/s",
+      "overloadPolicy": "Drop"
+    }
+  ],
+  "steps": [
+    {
+      "opcode": "END"
+    }
+  ],
+  "dataSources": [
+    {
+      "location": "setup:echo a",
+      "format": "hook",
+      "selectionMode": "setup"
+    },
+    {
+      "location": "teardown:echo b",
+      "format": "hook",
+      "selectionMode": "teardown"
+    },
+    {
+      "location": "b.test",
+      "format": "allow"
+    }
+  ],
+  "sourceMap": [
+    {
+      "file": "base.yaml",
+      "line": 10,
+      "column": 14
+    }
+  ]
+}
