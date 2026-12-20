@@ -1,7 +1,9 @@
 package scheduler
 
 import (
+	"os"
 	"runtime"
+	"strings"
 	"sync"
 )
 
@@ -34,15 +36,22 @@ var timingP struct {
 	// active counts running timing threads; base is GOMAXPROCS before the
 	// first of them raised it.
 	active, base int
+	// auto is whether base was the runtime's default, which follows CPU
+	// affinity and the cgroup quota while the process runs (Go 1.25+).
+	// Setting GOMAXPROCS explicitly turns that off for good, so the last
+	// release goes back to the default rather than to base as a number.
+	auto bool
 }
 
 // reserveTimingP raises GOMAXPROCS by one for the caller's timing thread
 // and returns the func that gives it back. The last release restores the
-// value seen before the first reservation.
+// setting seen before the first reservation: the runtime's default, still
+// automatic, when it was the default; else the value.
 func reserveTimingP() (release func()) {
 	timingP.mu.Lock()
 	if timingP.active == 0 {
 		timingP.base = runtime.GOMAXPROCS(0)
+		timingP.auto = isDefaultGOMAXPROCS(timingP.base)
 	}
 	timingP.active++
 	runtime.GOMAXPROCS(timingP.base + timingP.active)
@@ -53,7 +62,29 @@ func reserveTimingP() (release func()) {
 			timingP.mu.Lock()
 			defer timingP.mu.Unlock()
 			timingP.active--
+			if timingP.active == 0 && timingP.auto {
+				runtime.SetDefaultGOMAXPROCS()
+				return
+			}
 			runtime.GOMAXPROCS(timingP.base + timingP.active)
 		})
 	}
+}
+
+// isDefaultGOMAXPROCS reports whether cur, the process's GOMAXPROCS, is
+// the runtime's default: the GOMAXPROCS environment variable is unset
+// (a typhon local worker gets it set, and SetDefaultGOMAXPROCS ignores
+// it) and the default is cur, so nothing in the process set another
+// value. Checking means setting the default; a cur that differs is put
+// back at once.
+func isDefaultGOMAXPROCS(cur int) bool {
+	if strings.TrimSpace(os.Getenv("GOMAXPROCS")) != "" {
+		return false
+	}
+	runtime.SetDefaultGOMAXPROCS()
+	if runtime.GOMAXPROCS(0) == cur {
+		return true
+	}
+	runtime.GOMAXPROCS(cur)
+	return false
 }

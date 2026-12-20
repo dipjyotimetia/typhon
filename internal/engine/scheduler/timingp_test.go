@@ -59,3 +59,32 @@ func TestReserveTimingPNests(t *testing.T) {
 		t.Fatalf("after concurrent reservations: %d, want %d", got, base)
 	}
 }
+
+// Where GOMAXPROCS was set, by the environment (a typhon local worker) or
+// in the process, the last release restores that value; where it was the
+// runtime's default, it restores the default (still following affinity
+// and the cgroup quota), which has the same value.
+func TestReserveTimingPRestoresExplicitSetting(t *testing.T) {
+	base := runtime.GOMAXPROCS(0)
+	auto := isDefaultGOMAXPROCS(base)
+	t.Cleanup(func() {
+		if auto {
+			runtime.SetDefaultGOMAXPROCS()
+		} else {
+			runtime.GOMAXPROCS(base)
+		}
+	})
+	if base > 1 {
+		runtime.GOMAXPROCS(base - 1) // set in the process, env unset
+		reserveTimingP()()
+		if got := runtime.GOMAXPROCS(0); got != base-1 {
+			t.Fatalf("explicit %d: after release %d", base-1, got)
+		}
+	}
+	t.Setenv("GOMAXPROCS", "3")
+	runtime.GOMAXPROCS(3)
+	reserveTimingP()()
+	if got := runtime.GOMAXPROCS(0); got != 3 {
+		t.Fatalf("GOMAXPROCS=3 in the environment: after release %d", got)
+	}
+}

@@ -291,7 +291,8 @@ All notable changes to Typhon are listed here. The format follows
 - While an open-loop scheduler runs, the process holds one P more than its
   `GOMAXPROCS` (the default, a value you set, or a `typhon local`
   worker's share) for the timing thread, and gives it back when the load
-  ends. The timing thread sleeps between arrivals in a syscall, which
+  ends (to the runtime's default when it was the default, so GOMAXPROCS
+  keeps following CPU affinity and the cgroup quota). The timing thread sleeps between arrivals in a syscall, which
   gives up its P; once the executors held every P it waited on waking for
   one of them to yield, so arrivals went out late with CPU to spare. With
   the reference server answering in 2 ms, 1 core at 6,500 req/s was
