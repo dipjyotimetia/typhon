@@ -1434,27 +1434,56 @@ func permanentSessionError(err error) bool {
 }
 
 // registerWithRetry registers req, retrying by policy while the controller
-// is unreachable or has no free slot yet.
+// is unreachable or has no free slot yet. A run that waits in a multi-run
+// controller's queue (Unavailable "run is queued", ADR-033) is polled
+// about every second, past the policy's bound: the queue has a timeout of
+// its own, after which the run answers "run is aborted" and the wait
+// ends; and the run's register timeout starts when it leaves the queue,
+// so the worker must not be deep in a backoff then.
 func registerWithRetry(ctx context.Context, client workerv0connect.WorkerControlClient, header http.Header, policy retryPolicy, req *workerv0.RegisterRequest) (*workerv0.RegisterResponse, error) {
 	call := func(ctx context.Context) (*workerv0.RegisterResponse, error) {
 		return client.Register(withHeader(ctx, header), req)
 	}
-	return retry(ctx, policy, call, func(err error, wait time.Duration) bool {
-		code := connect.CodeOf(err)
-		// AlreadyExists: a join registration whose id a live lease still
-		// holds, such as a restarted container in the same pod. The old
-		// lease lapses within its TTL and the id frees up.
-		if code != connect.CodeUnavailable && code != connect.CodeResourceExhausted && code != connect.CodeAlreadyExists {
-			return false
+	toldQueued := false
+	for {
+		res, err := retry(ctx, policy, call, func(err error, wait time.Duration) bool {
+			code := connect.CodeOf(err)
+			// AlreadyExists: a join registration whose id a live lease still
+			// holds, such as a restarted container in the same pod. The old
+			// lease lapses within its TTL and the id frees up.
+			if isRunQueued(err) || code != connect.CodeUnavailable && code != connect.CodeResourceExhausted && code != connect.CodeAlreadyExists {
+				return false
+			}
+			level := slog.LevelInfo
+			if policy.quiet {
+				level = slog.LevelDebug
+			}
+			logging.Event(logging.FromContext(ctx), level, evRegisterRetry, "registration not accepted yet; retrying",
+				slog.String("code", code.String()), slog.String("reason", err.Error()), logging.Millis("backoff_ms", wait))
+			return true
+		})
+		if err == nil || !isRunQueued(err) {
+			return res, err
 		}
-		level := slog.LevelInfo
-		if policy.quiet {
-			level = slog.LevelDebug
+		if !toldQueued {
+			toldQueued = true
+			logging.Event(logging.FromContext(ctx), slog.LevelInfo, evRunQueued, "the run waits in the controller's queue; registering once it is admitted")
 		}
-		logging.Event(logging.FromContext(ctx), level, evRegisterRetry, "registration not accepted yet; retrying",
-			slog.String("code", code.String()), slog.String("reason", err.Error()), logging.Millis("backoff_ms", wait))
-		return true
-	})
+		if err := sleepCtx(ctx, jitter(queuedRegisterPoll)); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// queuedRegisterPoll is how often (jittered down to half) a worker asks
+// again while its run is queued.
+const queuedRegisterPoll = time.Second
+
+// isRunQueued reports whether a Register error says the run waits in a
+// multi-run controller's queue: Unavailable, "run is queued".
+func isRunQueued(err error) bool {
+	ce, ok := errors.AsType[*connect.Error](err)
+	return ok && ce.Code() == connect.CodeUnavailable && strings.HasPrefix(ce.Message(), "run is queued")
 }
 
 // runEnded reports whether a Register error says no slot will free up:

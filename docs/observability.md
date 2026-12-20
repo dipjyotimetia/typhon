@@ -141,6 +141,45 @@ Earlier versions exported every engine counter as `typhon_<name>_total`
 above. The full counter table is still in the evidence bundle and
 `summary.json`.
 
+### Multi-run controller (`controller serve`)
+
+`controller serve`'s `/metrics` (admin token or `--metrics-token`) has its
+own families besides each listed run's `typhon_controller_*` gauges with a
+`run` label:
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `typhon_serve_runs_in_progress` | gauge | | Runs admitted and not yet finished |
+| `typhon_serve_runs_max` | gauge | | `--max-runs` |
+| `typhon_serve_runs` | gauge | `phase` | Listed runs by phase, `queued` included |
+| `typhon_serve_runs_queued` | gauge | | Runs waiting in the queue |
+| `typhon_serve_queue_max` | gauge | | `--max-queued` (0: no queue) |
+| `typhon_serve_queue_oldest_wait_seconds` | gauge | | How long the longest-waiting queued run has waited |
+| `typhon_serve_runs_queued_total` | counter | | Runs queued at submission |
+| `typhon_serve_queue_expired_total` | counter | | Queued runs that reached their queue timeout |
+| `typhon_serve_queue_cancelled_total` | counter | | Queued runs cancelled (CancelRun or shutdown) |
+| `typhon_serve_memory_budget_bytes`, `typhon_serve_memory_reserved_bytes` | gauge | | Memory budget and what the runs in progress reserve |
+| `typhon_serve_evidence_budget_bytes`, `typhon_serve_evidence_reserved_bytes` | gauge | | Evidence budget (0: none) and reservations |
+| `typhon_serve_runs_admitted_total` | counter | | Runs admitted |
+| `typhon_serve_runs_refused_total` | counter | `reason` | Refused submissions: `runs`, `memory`, `evidence`, `workers`, `duplicate`, `plan`, `invalid`, `open`, `queue_full`, `team_queue_full`, `team_quota`, `never_fits` |
+| `typhon_serve_team_runs_in_progress`, `typhon_serve_team_runs_queued` | gauge | `team` | A team's runs in progress and queued |
+| `typhon_serve_team_workers_reserved`, `typhon_serve_team_memory_reserved_bytes`, `typhon_serve_team_evidence_reserved_bytes` | gauge | `team` | What a team's runs in progress hold |
+| `typhon_serve_team_quota_max_runs`, `_max_workers`, `_memory_bytes`, `_evidence_bytes`, `_max_queued` | gauge | `team` | A team's quota (`--quota-file`); no sample when the limit is unlimited |
+| `typhon_serve_team_quota_weight` | gauge | `team` | A team's fair-share weight |
+
+Team families cover the teams the quota file lists and the teams of
+listed runs, so their cardinality is bounded by the file plus `--max-runs`,
+`--max-queued` and `--retain-finished`. Runs submitted without `--team`
+are reported with `team=""`. A queue that stays full, or an oldest wait
+near `--queue-timeout`, says the controller needs more capacity:
+
+```promql
+# Runs waiting for more than ten minutes
+typhon_serve_queue_oldest_wait_seconds > 600
+# Queued runs timing out
+increase(typhon_serve_queue_expired_total[1h]) > 0
+```
+
 ## Prometheus remote-write
 
 ```

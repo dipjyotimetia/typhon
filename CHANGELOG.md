@@ -9,6 +9,10 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Upgrade notes
 
+- `controller serve` refusals change reason for a run that could never fit
+  a whole budget: `never_fits` instead of `memory` or `evidence` (the
+  message says so). Without `--max-queued` or `--quota-file` admission is
+  otherwise unchanged.
 - A run with `controller --resume` (strict or not) no longer hands a
   started slot to another worker: a worker lost mid-run is a missing slot,
   not a failover, and a spare only fills a slot before the start
@@ -50,6 +54,27 @@ All notable changes to Typhon are listed here. The format follows
   `controller submit` and `provision`) and the start intent must name
   exactly the sealed roster. Interactive controllers gain a `seal`
   command. `collect` and `--resume` understand sealed executions.
+- `controller serve` queueing and team quotas (ADR-033). `--max-queued N`
+  (default 0, off) lets a run that does not fit wait in a queue for at most
+  `--queue-timeout` (1h) instead of being refused; each team's runs leave
+  in submission order, teams share by weight, and a run the controller's
+  own limits keep out is never overtaken. `--quota-file` (YAML, strict,
+  reloaded on SIGHUP) sets per-team `max_runs`, `max_workers`,
+  `memory_mib`, `evidence_mib`, `max_queued` and `weight`. A run that could
+  never fit a whole budget or its team's quota is refused at once
+  (`never_fits`, `team_quota`). `controller submit` gains `--no-queue`,
+  `--queue-timeout` and `--wait-admitted`; `controller runs` shows a queued
+  run's place, what it waits for and its timeout. New metrics
+  (`typhon_serve_runs_queued`, `typhon_serve_queue_*`,
+  `typhon_serve_team_*`, refusal reasons `queue_full`, `team_queue_full`,
+  `team_quota`, `never_fits`) and events (`serve.run_queued`,
+  `serve.run_dequeued`, `serve.queue_expired`, `serve.run_open_failed`,
+  `serve.quotas_reloaded`, `serve.quotas_reload_failed`,
+  `worker.run_queued`). A worker started for a queued run asks again about
+  every second until the run is admitted. What opening a run would refuse
+  about its plan (`--max-vu`, `--max-duration`, an absolute hard end) and
+  a strict execution already on the evidence volume are refused at
+  submission, not after a wait in the queue.
 - Strict spares: `worker --spare` and `provision --strict --spare-workers k`
   now work with strict executions; a spare only takes a slot before the
   start (before the seal in a quorum) and exits 0 once the run starts.
@@ -83,6 +108,9 @@ All notable changes to Typhon are listed here. The format follows
   that cannot open.
 - A cancelled hosted run waits for its uploads on the Host's clock and poll
   ticker.
+- A worker with autonomy (`--resume`, strict or not) no longer loses its
+  slot's evidence when a controller outage spans the hard end: its lapsed
+  lease no longer cuts the graceful stop.
 
 ## [0.1.0] - 2026-12-20
 

@@ -1030,7 +1030,7 @@ is told to start), the run state (paused, interrupted, aborted), each
 controller outage, and a receipt beside every stored bundle. Start the
 controller again with the same `--evidence-id`, `--evidence-dir`,
 `--secret`, plan and options and it carries on: workers keep their load
-through the outage until the hard end (they wait out an outage of up to the
+through the outage until the hard end and its graceful stop (they wait out an outage of up to the
 hard end plus 10 minutes), reconnect, and upload; uploads made before the
 outage count. The verdict records `controller_outage_seconds` and
 `fleet.json` `controller_outages` and `"resumable": true`. A restart with
@@ -1328,12 +1328,14 @@ on every other. `--wait` waits for the verdict and exits with its code.
 <run-id>` cancels one (the admin token, or the run's operator token). The
 run's dashboard is at `/runs/<run-id>/`.
 
-Admission is refused, never queued, past `--max-runs` (16) runs in
-progress, `--max-workers-per-run` (1000), or the budgets: each run
-reserves its upload buffers (`--max-concurrent-uploads`, default 2, times
-`--max-upload-mib`), 64 MiB for its merge and 256 KiB per worker from
-`--memory-budget-mib` (8192), and, with `--evidence-budget-mib`, workers
-times `--max-upload-mib` of evidence. Finished runs stay listed for
+A run does not fit past `--max-runs` (16) runs in progress, past its
+team's quota, or past the budgets: each run reserves its upload buffers
+(`--max-concurrent-uploads`, default 2, times `--max-upload-mib`), 64 MiB
+for its merge and 256 KiB per worker from `--memory-budget-mib` (8192),
+and, with `--evidence-budget-mib`, workers times `--max-upload-mib` of
+evidence. By default a run that does not fit is refused (exit 3). A run
+over `--max-workers-per-run` (1000), or one that could never fit a whole
+budget or its team's quota, is always refused at once. Finished runs stay listed for
 `--retain-for` (24h), at most `--retain-finished` (100); their evidence
 stays on disk. `/metrics` has `typhon_serve_*` gauges and each listed run's
 controller gauges with a `run` label; because it names every team's runs
@@ -1341,9 +1343,71 @@ it needs a bearer token, the admin token or `--metrics-token` (or
 `TYPHON_METRICS_TOKEN`) for a Prometheus scrape. A run's
 `/runs/<run-id>/metrics` and `/runs/<run-id>/api/status` need that run's
 viewer or operator token (or the admin token); an unknown run gets the
-same 401 as a bad token, so run ids cannot be probed. SIGTERM cancels the runs in progress
-(a started run is finished partially, invalid). `serve` does not resume
-runs after a restart.
+same 401 as a bad token, so run ids cannot be probed. SIGTERM ends the
+queued runs and cancels the runs in progress (a started run is finished
+partially, invalid). `serve` does not resume runs after a restart.
+
+#### Queueing and team quotas
+
+With `--max-queued N` (default 0, off) a run that does not fit now waits
+in a queue of at most N runs instead of being refused, for at most
+`--queue-timeout` (1h; `submit --queue-timeout` may ask for less).
+`submit --no-queue` refuses it instead.
+
+```bash
+typhon controller serve --evidence-dir /evidence --max-runs 4 \
+  --max-queued 20 --queue-timeout 2h --quota-file quotas.yaml
+typhon controller submit checkout.yaml users.csv --workers 20 --team payments --wait-admitted
+```
+
+A queued run is listed in phase `queued` (`controller runs` shows its
+expected place, what it waits for, `runs`, `memory`, `evidence` or
+`team_quota`, and when it times out). It already has its run id, evidence
+id and tokens, whose lifetime covers the queue wait, but no evidence
+directory, strict claim or reservation: those are taken when it leaves the
+queue, and its `--register-timeout` counts from then. Workers started for
+a queued run are told `run is queued` and ask again about every second
+until it is admitted (a spare waits the same way); `submit --wait-admitted`
+instead returns once the run is admitted (exit 0) so the workers can be
+started after, or exits 3 if it left the queue unadmitted.
+
+Each team's runs leave the queue in the order they were submitted.
+Between teams, the team with the fewest runs in progress for its weight
+goes first. A run that the controller's own limits (`--max-runs`, the
+budgets) keep out is never overtaken by a run behind it, so a large run is
+not starved by small ones; a run that only its own team's quota keeps out
+holds up only its team. A queued run ends unadmitted (phase `aborted`, no
+verdict, `submit --wait` exits 3) at its queue timeout (`queue timeout:
+waited 1h0m0s for memory`), when it is cancelled (`cancelled while
+queued`), or when the controller stops. A strict execution is checked
+against the evidence volume when it is submitted and claimed when it
+leaves the queue; if its directory appeared meanwhile it ends `failed`
+rather than run twice. The queue is in memory: a controller that restarts
+loses it.
+
+`--quota-file` holds per-team quotas, read strictly (an unknown key, a
+value that is not a whole number of at least 0, or an empty value is an
+error) and reloaded on SIGHUP (a file that does not load keeps the quotas
+in force and logs `serve.quotas_reload_failed`):
+
+<!-- fragment -->
+```yaml
+default: {max_runs: 2, max_workers: 200, memory_mib: 2048, evidence_mib: 20480, max_queued: 5}
+teams:
+  payments: {max_runs: 4, max_workers: 1000, weight: 2}
+  search: {max_runs: 0}
+```
+
+`max_runs`, `max_workers` (worker slots), `memory_mib` and
+`evidence_mib` (the reservations above) hold a team's runs in progress;
+`max_queued` its queued runs; `weight` (default 1) its fair share. An
+omitted limit is unlimited and 0 allows none. `default` applies to every
+unlisted team on its own, and to runs submitted without `--team`. A
+lowered quota never touches runs in progress; a queued run the new quotas
+could never admit ends (`quotas reloaded: ...`). The team is the label the
+submitter sets: anyone with the admin token can submit as any team, so
+quotas share capacity between trusted callers and are not a security
+boundary.
 
 ## Running at enterprise scale
 

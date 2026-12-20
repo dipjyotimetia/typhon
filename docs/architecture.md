@@ -22,7 +22,7 @@ flowchart LR
 
 **Distributed mode (M3+):** one controller coordinates leased worker slots. In strict runs, workers prepare the engine and acknowledge their current grants before the controller commits a common future start. Strict evidence outlives compute, and with `controller --resume` a restarted controller rehydrates a strict execution from its journal and finishes it while the workers keep their load ([ADR-026](adr/ADR-026.md)); a legacy run's controller state is in memory only. See [strict execution](strict-execution.md) for the roster, evidence and remaining provider boundaries.
 
-**Multi-run controller:** `typhon controller serve` hosts many runs behind one listener, each an unchanged single-run controller with its own secret, run-scoped tokens and evidence directory; worker calls are routed by the run their token names, and admission is refused when the run cap or the memory or evidence budget is exhausted ([ADR-030](adr/ADR-030.md)).
+**Multi-run controller:** `typhon controller serve` hosts many runs behind one listener, each an unchanged single-run controller with its own secret, run-scoped tokens and evidence directory; worker calls are routed by the run their token names, and a run that does not fit the run cap, the memory or evidence budget or its team's quota is refused, or with `--max-queued` waits in a fair-share queue ([ADR-030](adr/ADR-030.md), [ADR-033](adr/ADR-033.md)).
 
 ## Components
 

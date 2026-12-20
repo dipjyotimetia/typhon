@@ -112,7 +112,13 @@ Used by `typhon controller` and the controller inside `typhon local`.
 | `serve.run_admitted` | info | `controller serve`: a run was admitted (its tokens are never logged) | `run_id`, `evidence_id`, `team`, `workers`, `memory_reserved_bytes`, `evidence_reserved_bytes` |
 | `serve.quorum_start` | warn | `controller serve`: a hosted run's register timeout passed with at least `min_workers` registered | `run_id`, `registered`, `slots`, `min_workers` |
 | `serve.fleet_sealed` | warn | `controller serve`: a hosted strict quorum sealed its fleet | `run_id`, `sealed`, `planned`, `min_workers` |
-| `serve.run_cancel` | warn | `controller serve`: CancelRun was called for a run | `run_id` |
+| `serve.run_cancel` | warn | `controller serve`: CancelRun was called for a run (a queued run leaves the queue at once) | `run_id`, `queued` |
+| `serve.run_queued` | info | `controller serve`: a run that does not fit now was queued (ADR-033) | `run_id`, `evidence_id`, `team`, `workers`, `reason`, `position`, `queue_timeout_ms` |
+| `serve.run_dequeued` | info | `controller serve`: a queued run left the queue and was opened (`serve.run_admitted` follows) | `run_id`, `team`, `waited_ms` |
+| `serve.queue_expired` | warn | `controller serve`: a queued run reached its queue timeout and ended unadmitted | `run_id`, `team`, `reason`, `waited_ms` |
+| `serve.run_open_failed` | error | `controller serve`: a run that left the queue could not be opened (for example a strict execution whose directory appeared while it waited); it ends failed and gives its reservation back | `run_id`, `team`, `error` |
+| `serve.quotas_reloaded` | info | `controller serve`: the quota file was reloaded (SIGHUP) | `teams`, `default`, `queued_aborted` |
+| `serve.quotas_reload_failed` | error | `controller serve`: the quota file did not load on SIGHUP; the quotas in force stay | `error` |
 | `serve.stage_failed` | error | `controller serve`: a submitted plan could not be written to the state directory (the caller is told only that staging failed) | `error` |
 | `serve.run_finished` | info | `controller serve`: a hosted run ended and gave back its reservations | `run_id`, `evidence_id`, `verdict`, `exit_code`, `error` |
 | `run.finalizing` | info | The hard end passed; waiting for uploads | `hard_end` |
@@ -130,6 +136,7 @@ Every record carries `run_id` and `worker_id`.
 | --- | --- | --- | --- |
 | `worker.registering` | debug | Dialling the controller | `controller` (URL, without any user info) |
 | `worker.register_retry` | info (debug for a spare) | The controller is not up yet or has no free slot; retrying | `code`, `reason`, `backoff_ms` |
+| `worker.run_queued` | info | The run waits in a multi-run controller's queue (`run is queued`); the worker asks again about every second until it is admitted | |
 | `worker.spare_waiting` | info | `worker --spare`: the worker keeps retrying Register until a slot frees up or the run ends | |
 | `worker.spare_unused` | info | `worker --spare`: the run ended before a slot freed up; the worker exits 0 | `reason` |
 | `worker.registered` | info | Registered | `scenarios`, `shard`, `shard_count`, `fence`, `heartbeat_ms`, `lease_expiry`, `join` |

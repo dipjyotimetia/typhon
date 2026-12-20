@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -26,6 +27,7 @@ import (
 	planv0 "github.com/dipjyotimetia/typhon/contracts/plan/v0"
 	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
 	"github.com/dipjyotimetia/typhon/contracts/worker/v0/workerv0connect"
+	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 	"github.com/dipjyotimetia/typhon/internal/execid"
 	"github.com/dipjyotimetia/typhon/internal/logging"
@@ -50,10 +52,11 @@ import (
 // no run's WorkerControl.
 //
 // Admission is fail-closed against the Host's limits: concurrent runs,
-// workers per run, and two budgets that each run reserves in full while it
+// workers per run, two budgets that each run reserves in full while it
 // is in progress (memory: its upload buffers and worker state; evidence:
-// workers times the upload limit). A run that does not fit is refused
-// (ResourceExhausted); nothing is queued.
+// workers times the upload limit), and its team's quota. A run that does
+// not fit is refused (ResourceExhausted), or with HostOptions.MaxQueued
+// waits in the queue (ADR-033, runhost_queue.go).
 //
 // Each admitted run is driven unattended, as `controller --auto` drives
 // one: wait for its workers (or a quorum), start, wait for the hard end
@@ -65,13 +68,24 @@ type Host struct {
 	now  func() time.Time
 	log  *slog.Logger
 
-	mu        sync.Mutex
-	runs      map[string]*hostedRun
-	memUsed   uint64
-	evUsed    uint64
-	admitted  uint64
-	refused   map[string]uint64
-	stopped   bool
+	mu       sync.Mutex
+	runs     map[string]*hostedRun
+	memUsed  uint64
+	evUsed   uint64
+	admitted uint64
+	refused  map[string]uint64
+	stopped  bool
+	// queue holds the queued runs in submission order (ADR-033).
+	queue []*hostedRun
+	seq   uint64
+	// quotas are the team quotas; nil is none (SetQuotas replaces them).
+	quotas *Quotas
+	// Queue counters since start.
+	queuedTotal, queueExpired, queueCancelled uint64
+	// notes are log events to write once mu is released (unlock).
+	notes []func()
+	// queuedMux answers WorkerControl calls for runs without a Manager.
+	queuedMux http.Handler
 	servers   map[*http.Server]struct{}
 	drivers   sync.WaitGroup
 	janitor   chan struct{}
@@ -144,6 +158,15 @@ type HostOptions struct {
 	// Poll is how often a run's driver looks at its progress and ticks
 	// its Manager. Zero uses 200ms.
 	Poll time.Duration
+	// MaxQueued is how many runs may wait in the queue for capacity
+	// (ADR-033). Zero queues none: a run that does not fit now is refused.
+	MaxQueued int
+	// QueueTimeout is the longest a run waits in the queue; a submit may
+	// ask for less. Zero uses DefaultHostQueueTimeout.
+	QueueTimeout time.Duration
+	// Quotas are the per-team quotas; nil is none. SetQuotas replaces
+	// them while serving.
+	Quotas *Quotas
 }
 
 // Host defaults.
@@ -189,9 +212,31 @@ type hostedRun struct {
 	cancelOnce     sync.Once
 	done           chan struct{}
 
+	// What opening the run's Manager takes, kept from submission while
+	// the run is queued. The secret signs the run's tokens, so they are
+	// checked against it before the Manager exists.
+	secret, nonce string
+	digest        []byte
+	dataDigest    []byte
+	gates         map[string]verdict.Gate
+	maxArrivals   uint64
+	maxLostShare  float64
+	allowPause    bool
+	seq           uint64
+
 	// Guarded by Host.mu.
-	finished time.Time
-	errMsg   string
+	state         hostRunState
+	listed        bool
+	plan          *planv0.Plan
+	queuedAt      time.Time
+	queueDeadline time.Time
+	admittedAt    time.Time
+	queueReason   string
+	queueMsg      string
+	// finalPhase is the phase of a run that ended without a Manager.
+	finalPhase Phase
+	finished   time.Time
+	errMsg     string
 }
 
 var hostOperator = Identity{Role: RoleOperator, Subject: "serve"}
@@ -237,6 +282,12 @@ func NewHost(opts HostOptions) (*Host, error) {
 	if opts.Poll <= 0 {
 		opts.Poll = 200 * time.Millisecond
 	}
+	if opts.MaxQueued < 0 {
+		opts.MaxQueued = 0
+	}
+	if opts.QueueTimeout <= 0 {
+		opts.QueueTimeout = DefaultHostQueueTimeout
+	}
 	if err := os.MkdirAll(filepath.Join(opts.StateDir, "plans"), 0o700); err != nil {
 		return nil, fmt.Errorf("controller: serve state: %w", err)
 	}
@@ -252,7 +303,9 @@ func NewHost(opts HostOptions) (*Host, error) {
 		refused: make(map[string]uint64),
 		servers: make(map[*http.Server]struct{}),
 		janitor: make(chan struct{}),
+		quotas:  opts.Quotas,
 	}
+	h.queuedMux = newQueuedMux(h)
 	h.janitorWG.Go(h.sweep)
 	return h, nil
 }
@@ -265,7 +318,16 @@ func RunMemoryReservation(workers, uploads, maxUpload int) uint64 {
 	return uint64(uploads)*uint64(maxUpload) + hostRunBaseBytes + uint64(workers)*hostWorkerStateBytes
 }
 
-// CreateRun admits a run. See RunAdmin.CreateRun.
+// CreateRun admits a run, or queues it. See RunAdmin.CreateRun.
+//
+// The request is validated, its plan staged and compiled; then, in one
+// critical section, the run is refused at once when it could never be
+// admitted, given its run id, put at the back of its team's queue and the
+// queue dispatched. When the dispatch admits it, the run is opened here
+// and the answer is as for a run that never queued. Otherwise it stays
+// queued (phase "queued") when queueing is on (HostOptions.MaxQueued),
+// the request allows it and the queue has room; else it is taken back out
+// and refused with what blocks it.
 func (h *Host) CreateRun(req *workerv0.CreateRunRequest) (*workerv0.CreateRunResponse, error) {
 	if req == nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, ("missing request"))
@@ -282,7 +344,7 @@ func (h *Host) CreateRun(req *workerv0.CreateRunRequest) (*workerv0.CreateRunRes
 		return nil, h.refuse("invalid", connect.CodeInvalidArgument, "max_lost_share must be at least 0 and under 1")
 	case !validTeam(req.GetTeam()):
 		return nil, h.refuse("invalid", connect.CodeInvalidArgument, "team must be at most 64 characters of [A-Za-z0-9._-]")
-	case req.GetRegisterTimeoutNano() < 0 || req.GetFinishGraceNano() < 0 || req.GetTokenTtlNano() < 0 || req.GetPrepareTimeoutNano() < 0:
+	case req.GetRegisterTimeoutNano() < 0 || req.GetFinishGraceNano() < 0 || req.GetTokenTtlNano() < 0 || req.GetPrepareTimeoutNano() < 0 || req.GetQueueTimeoutNano() < 0:
 		return nil, h.refuse("invalid", connect.CodeInvalidArgument, "durations must not be negative")
 	}
 	execID := req.GetExecutionId()
@@ -304,10 +366,10 @@ func (h *Host) CreateRun(req *workerv0.CreateRunRequest) (*workerv0.CreateRunRes
 	}
 	memRes := RunMemoryReservation(workers, h.opts.MaxConcurrentUploads, h.opts.MaxUploadBytes)
 	evRes := uint64(workers) * uint64(h.opts.MaxUploadBytes)
-	// A cheap capacity check first, so a full Host refuses before it
-	// writes and compiles the plan; the reservation itself is taken below,
-	// under the same lock as the run id check.
-	if err := h.checkCapacity(memRes, evRes); err != nil {
+	// A cheap check first, so a run that would be refused anyway is
+	// refused before the plan is written and compiled; the decision
+	// itself is taken below, under the same lock as the run id.
+	if err := h.precheck(req.GetTeam(), uint64(workers), memRes, evRes, h.mayQueue(req)); err != nil {
 		return nil, err
 	}
 
@@ -328,6 +390,25 @@ func (h *Host) CreateRun(req *workerv0.CreateRunRequest) (*workerv0.CreateRunRes
 		msg := strings.ReplaceAll(err.Error(), planDir+string(filepath.Separator), "")
 		msg = strings.ReplaceAll(msg, planDir, ".")
 		return nil, h.refuse("plan", connect.CodeInvalidArgument, "plan: "+msg)
+	}
+	// What Open would refuse is refused now, not after a wait in the
+	// queue.
+	if err := precheckPlan(plan, workers, h.opts.Limits); err != nil {
+		return nil, h.refuse("open", connect.CodeFailedPrecondition, err.Error())
+	}
+	digest, err := canonical.Digest(plan)
+	if err != nil {
+		return nil, h.refuse("plan", connect.CodeInvalidArgument, "plan digest: "+err.Error())
+	}
+	if execID != "" {
+		// A strict execution runs once per evidence volume. Its claim at
+		// Open is what guarantees it; this only refuses up front one that
+		// would wait in the queue to be refused there.
+		if _, err := os.Lstat(filepath.Join(h.opts.Dir, execID)); err == nil {
+			return nil, h.refuse("duplicate", connect.CodeAlreadyExists, fmt.Sprintf("execution %q was already admitted on this evidence volume; an execution never runs twice (collect it, or submit a new execution)", execID))
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, h.refuse("open", connect.CodeFailedPrecondition, "controller: claim execution "+execID+": cannot read the evidence volume")
+		}
 	}
 	secret, err := randomHex(32)
 	if err != nil {
@@ -353,19 +434,30 @@ func (h *Host) CreateRun(req *workerv0.CreateRunRequest) (*workerv0.CreateRunRes
 		evRes:           evRes,
 		cancel:          make(chan struct{}),
 		done:            make(chan struct{}),
+		secret:          secret,
+		nonce:           nonce,
+		plan:            plan,
+		digest:          digest[:],
+		dataDigest:      dataDigest,
+		gates:           gates,
+		maxArrivals:     req.GetMaxArrivals(),
+		maxLostShare:    req.GetMaxLostShare(),
+		allowPause:      req.GetAllowPause(),
+		state:           runQueued,
 	}
 
-	// Name the run and take its reservation under one lock, so two
-	// admissions can neither both fit in the last of a budget nor both
-	// take one run id.
+	// Refuse what could never be admitted, name the run, queue it and
+	// dispatch under one lock, so two admissions can neither both fit in
+	// the last of a budget nor both take one run id.
 	h.mu.Lock()
 	if h.stopped {
-		h.mu.Unlock()
+		h.unlock()
 		return nil, connect.NewError(connect.CodeUnavailable, ("controller is shutting down"))
 	}
-	if err := h.checkCapacityLocked(memRes, evRes); err != nil {
-		h.mu.Unlock()
-		return nil, err
+	if reason, msg := h.neverFitsLocked(r); reason != "" {
+		h.refused[reason]++
+		h.unlock()
+		return nil, connect.NewError(connect.CodeResourceExhausted, msg)
 	}
 	runID := execID
 	if runID == "" {
@@ -375,114 +467,94 @@ func (h *Host) CreateRun(req *workerv0.CreateRunRequest) (*workerv0.CreateRunRes
 		// volume would refuse it at Open, so refuse it here, before the
 		// finished run's listing is dropped for a run that cannot open.
 		h.refused["duplicate"]++
-		h.mu.Unlock()
-		if old.finished.IsZero() {
-			return nil, connect.NewError(connect.CodeAlreadyExists, fmt.Sprintf("execution %q is in progress", runID))
+		h.unlock()
+		if old.state != runFinished {
+			return nil, connect.NewError(connect.CodeAlreadyExists, fmt.Sprintf("execution %q is queued or in progress", runID))
 		}
 		return nil, connect.NewError(connect.CodeAlreadyExists, fmt.Sprintf("execution %q already ran on this controller; an execution never runs twice (collect it, or submit a new execution)", runID))
 	}
 	if err := checkRunID(runID); err != nil {
-		h.mu.Unlock()
-		return nil, h.refuse("plan", connect.CodeInvalidArgument, err.Error())
+		h.refused["plan"]++
+		h.unlock()
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
 	r.id = runID
-	if old, ok := h.runs[runID]; ok {
-		// A finished run of the same id: drop it from memory (its
-		// evidence stays on disk) so the id routes to the new run.
+	if execID == "" {
+		r.evidenceID = NewEvidenceID(runID, now)
+	} else {
+		r.evidenceID = execID
+	}
+	// A finished run of the same id is dropped from memory (its evidence
+	// stays on disk) once the new run is queued or admitted, so the id
+	// routes to the new run; a refused run leaves it listed.
+	old := h.runs[runID]
+	h.runs[runID] = r
+	h.enqueueLocked(r, now, h.queueTimeout(req))
+	launch := h.dispatchLocked(now)
+	mine := r.state == runAdmitting
+	if mine {
+		// CreateRun opens its own run; launch opens any other.
+		launch = slices.DeleteFunc(launch, func(x *hostedRun) bool { return x == r })
+	}
+	if !mine {
+		if code, reason, msg := h.keepQueuedLocked(r, h.mayQueue(req)); reason != "" {
+			h.dequeueLocked(r)
+			if old != nil {
+				h.runs[runID] = old
+			} else {
+				delete(h.runs, runID)
+			}
+			h.refused[reason]++
+			h.unlock()
+			h.launch(launch)
+			return nil, connect.NewError(code, msg)
+		}
+		r.listed = true
+		h.queuedTotal++
+		reason, position := r.queueReason, h.queuePositionsLocked()[r]
+		h.note(func() {
+			logging.Event(h.log, slog.LevelInfo, "serve.run_queued", "run queued", slog.String(logging.KeyRunID, runID),
+				slog.String("evidence_id", r.evidenceID), slog.String("team", r.team), slog.Int("workers", workers),
+				slog.String("reason", reason), slog.Int("position", position), logging.Millis("queue_timeout_ms", r.queueDeadline.Sub(now)))
+		})
+	}
+	if old != nil {
 		h.evictLocked(old)
 	}
-	h.runs[runID] = r
-	h.memUsed += memRes
-	h.evUsed += evRes
-	h.mu.Unlock()
-
-	fail := func(code connect.Code, err error) (*workerv0.CreateRunResponse, error) {
-		h.mu.Lock()
-		if h.runs[runID] == r {
-			delete(h.runs, runID)
+	h.unlock()
+	h.launch(launch)
+	if mine {
+		if err := h.activate(r, true); err != nil {
+			h.drivers.Done()
+			return nil, err
 		}
-		h.memUsed -= memRes
-		h.evUsed -= evRes
-		h.refused["open"]++
-		h.mu.Unlock()
-		return nil, connect.NewError(code, err.Error())
 	}
-
-	evidenceID := ""
-	if execID == "" {
-		evidenceID = NewEvidenceID(runID, now)
-	}
-	lim := h.opts.Limits
-	lim.MaxWorkers = workers
-	mgr := New(Options{
-		EngineVersion:        h.opts.EngineVersion,
-		TLS:                  h.opts.TLS,
-		Dir:                  h.opts.Dir,
-		Secret:               secret,
-		ExpectedWorkers:      workers,
-		MaxArrivals:          req.GetMaxArrivals(),
-		MaxClockSkew:         h.opts.MaxClockSkew,
-		LeaseTTL:             h.opts.LeaseTTL,
-		JoinNonce:            nonce,
-		ExecutionID:          execID,
-		RunID:                runID,
-		EvidenceID:           evidenceID,
-		DataDigest:           dataDigest,
-		AllowPausedLoad:      req.GetAllowPause(),
-		Gates:                gates,
-		MaxLostShare:         req.GetMaxLostShare(),
-		MinWorkers:           int(req.GetMinWorkers()),
-		SharedUploadDir:      h.opts.SharedUploadDir,
-		LiveSteps:            h.opts.LiveSteps,
-		Logger:               h.opts.Logger,
-		MaxConcurrentUploads: h.opts.MaxConcurrentUploads,
-		MaxUploadBytes:       h.opts.MaxUploadBytes,
-		MaxBundleBytes:       h.opts.MaxBundleBytes,
-		MaxBundleSeries:      h.opts.MaxBundleSeries,
-		Limits:               lim,
-		Now:                  h.opts.Now,
-	})
-	if err := mgr.Open(hostOperator, plan); err != nil {
-		return fail(connect.CodeFailedPrecondition, err)
-	}
-	evidenceID = mgr.EvidenceID()
-	handler := mgr.Handler()
+	keep = true
 
 	ttl := time.Duration(req.GetTokenTtlNano())
 	if ttl == 0 {
 		ttl = hardEndDuration(plan) + r.registerTimeout + 24*time.Hour
 	}
+	if !mine {
+		// The run's clock starts when it leaves the queue: its tokens
+		// also cover the longest it may wait there.
+		ttl += r.queueDeadline.Sub(now)
+	}
 	exp := now.Add(ttl)
 	res := &workerv0.CreateRunResponse{
 		RunId:                runID,
-		EvidenceId:           evidenceID,
+		EvidenceId:           r.evidenceID,
 		JoinToken:            IssueJoinToken(secret, runID, nonce, exp),
 		ViewerToken:          IssueScopedToken(secret, RoleViewer, "viewer", runID, exp),
 		OperatorToken:        IssueScopedToken(secret, RoleOperator, "operator", runID, exp),
 		TokensExpiryUnixNano: exp.UnixNano(),
 	}
-
-	h.mu.Lock()
-	if h.stopped {
-		h.mu.Unlock()
-		_ = mgr.Abort(hostOperator, runID)
-		mgr.beginStop()
-		return fail(connect.CodeUnavailable, errors.New("controller is shutting down"))
+	if mine {
+		go func() {
+			defer h.drivers.Done()
+			h.drive(r)
+		}()
 	}
-	// The run becomes visible (routable, listed) only now, complete.
-	r.mgr, r.evidenceID, r.handler = mgr, evidenceID, handler
-	h.admitted++
-	h.drivers.Add(1)
-	h.mu.Unlock()
-	keep = true
-	logging.Event(h.log, slog.LevelInfo, "serve.run_admitted", "run admitted",
-		slog.String(logging.KeyRunID, runID), slog.String("evidence_id", r.evidenceID),
-		slog.String("team", r.team), slog.Int("workers", workers),
-		slog.Uint64("memory_reserved_bytes", memRes), slog.Uint64("evidence_reserved_bytes", evRes))
-	go func() {
-		defer h.drivers.Done()
-		h.drive(r)
-	}()
 	res.Run = h.summary(r)
 	return res, nil
 }
@@ -491,49 +563,20 @@ func (h *Host) CreateRun(req *workerv0.CreateRunRequest) (*workerv0.CreateRunRes
 func (h *Host) refuse(reason string, code connect.Code, msg string) error {
 	h.mu.Lock()
 	h.refused[reason]++
-	h.mu.Unlock()
+	h.unlock()
 	return connect.NewError(code, (msg))
-}
-
-func (h *Host) checkCapacity(mem, ev uint64) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.checkCapacityLocked(mem, ev)
-}
-
-// checkCapacityLocked refuses a run that would take the Host past its
-// concurrent-run cap or either budget.
-func (h *Host) checkCapacityLocked(mem, ev uint64) error {
-	active := 0
-	for _, r := range h.runs {
-		if r.finished.IsZero() {
-			active++
-		}
-	}
-	switch {
-	case active >= h.opts.MaxRuns:
-		h.refused["runs"]++
-		return connect.NewError(connect.CodeResourceExhausted, fmt.Sprintf("%d runs are in progress, the limit (--max-runs)", active))
-	case h.memUsed+mem > h.opts.MemoryBudgetBytes:
-		h.refused["memory"]++
-		return connect.NewError(connect.CodeResourceExhausted, fmt.Sprintf("the run needs %d MiB of the memory budget and %d MiB of %d MiB are free (--memory-budget-mib)", mem>>20, (h.opts.MemoryBudgetBytes-h.memUsed)>>20, h.opts.MemoryBudgetBytes>>20))
-	case h.opts.EvidenceBudgetBytes > 0 && h.evUsed+ev > h.opts.EvidenceBudgetBytes:
-		h.refused["evidence"]++
-		return connect.NewError(connect.CodeResourceExhausted, fmt.Sprintf("the run may write %d MiB of evidence and %d MiB of %d MiB are free (--evidence-budget-mib)", ev>>20, (h.opts.EvidenceBudgetBytes-h.evUsed)>>20, h.opts.EvidenceBudgetBytes>>20))
-	}
-	return nil
 }
 
 // freeRunIDLocked is base when no run in progress has it, otherwise base
 // with a short random suffix that none has.
 func (h *Host) freeRunIDLocked(base string) string {
-	if r, ok := h.runs[base]; !ok || !r.finished.IsZero() {
+	if r, ok := h.runs[base]; !ok || r.state == runFinished {
 		return base
 	}
 	for {
 		s, _ := randomHex(3)
 		id := base + "-" + s
-		if r, ok := h.runs[id]; !ok || !r.finished.IsZero() {
+		if r, ok := h.runs[id]; !ok || r.state == runFinished {
 			return id
 		}
 	}
@@ -671,12 +714,17 @@ func durOr(nanos int64, def time.Duration) time.Duration {
 func (h *Host) drive(r *hostedRun) {
 	errMsg := h.lifecycle(r)
 	h.mu.Lock()
-	r.finished = h.now()
+	now := h.now()
+	r.finished = now
 	r.errMsg = errMsg
+	r.state = runFinished
 	h.memUsed -= r.memRes
 	h.evUsed -= r.evRes
-	h.mu.Unlock()
+	// The run's capacity is free: the queue may move.
+	launch := h.dispatchLocked(now)
+	h.unlock()
 	close(r.done)
+	h.launch(launch)
 	rep, ok := r.mgr.Report()
 	attrs := []slog.Attr{slog.String(logging.KeyRunID, r.id), slog.String("evidence_id", r.evidenceID), slog.Bool("verdict", ok)}
 	if ok {
@@ -818,7 +866,8 @@ func (h *Host) cancelRun(r *hostedRun) {
 	r.cancelOnce.Do(func() { close(r.cancel) })
 }
 
-// sweep drops finished runs past the retention limits, until Shutdown.
+// sweep times out queued runs, dispatches the queue and drops finished
+// runs past the retention limits, every second until Shutdown.
 func (h *Host) sweep() {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
@@ -828,9 +877,7 @@ func (h *Host) sweep() {
 			return
 		case <-t.C:
 		}
-		h.mu.Lock()
-		h.retainLocked(h.now())
-		h.mu.Unlock()
+		h.settle()
 	}
 }
 
@@ -872,32 +919,53 @@ func (h *Host) evictLocked(r *hostedRun) {
 // summary is r's RunSummary.
 func (h *Host) summary(r *hostedRun) *workerv0.RunSummary {
 	h.mu.Lock()
-	finished, errMsg := r.finished, r.errMsg
+	finished, errMsg, state, mgr := r.finished, r.errMsg, r.state, r.mgr
+	evidenceID, admitted, finalPhase := r.evidenceID, r.admittedAt, r.finalPhase
+	reason, deadline := r.queueReason, r.queueDeadline
+	position := 0
+	if state == runQueued {
+		position = h.queuePositionsLocked()[r]
+	}
 	h.mu.Unlock()
 	s := &workerv0.RunSummary{
 		RunId:           r.id,
-		EvidenceId:      r.evidenceID,
+		EvidenceId:      evidenceID,
 		Team:            r.team,
 		Workers:         uint32(r.workers),
 		CreatedUnixNano: r.created.UnixNano(),
 		Error:           errMsg,
 		ExecutionId:     r.execID,
 	}
-	if r.mgr != nil {
-		p := r.mgr.Progress(h.now())
+	if !admitted.IsZero() {
+		s.AdmittedUnixNano = admitted.UnixNano()
+	}
+	switch {
+	case mgr != nil:
+		p := mgr.Progress(h.now())
 		s.Phase = string(p.Phase)
 		s.Registered = uint32(p.Registered)
 		s.Uploaded = uint32(p.Uploaded)
-		if rep, ok := r.mgr.Report(); ok {
+		if rep, ok := mgr.Report(); ok {
 			s.VerdictReady = true
 			s.ExitCode = int32(rep.ExitCode)
 		}
+	case state == runFinished:
+		s.Phase = string(finalPhase)
+	default:
+		// Queued, or leaving the queue while its Manager opens.
+		s.Phase = string(PhaseQueued)
+		if state == runQueued {
+			s.QueuePosition = uint32(position)
+			s.QueueReason = reason
+			s.QueueDeadlineUnixNano = deadline.UnixNano()
+		}
 	}
-	if finished.IsZero() {
+	switch {
+	case !finished.IsZero():
+		s.FinishedUnixNano = finished.UnixNano()
+	case state != runQueued:
 		s.MemoryReservedBytes = r.memRes
 		s.EvidenceReservedBytes = r.evRes
-	} else {
-		s.FinishedUnixNano = finished.UnixNano()
 	}
 	return s
 }
@@ -913,8 +981,8 @@ func (h *Host) list() []*hostedRun {
 	h.mu.Lock()
 	entries := make([]entry, 0, len(h.runs))
 	for _, r := range h.runs {
-		if r.mgr != nil {
-			entries = append(entries, entry{r: r, active: r.finished.IsZero()})
+		if r.listed {
+			entries = append(entries, entry{r: r, active: r.state != runFinished})
 		}
 	}
 	h.mu.Unlock()
@@ -935,12 +1003,13 @@ func (h *Host) list() []*hostedRun {
 	return out
 }
 
-// lookup is the admitted run named id, or nil.
+// lookup is the listed run named id (queued, in progress or retained),
+// or nil.
 func (h *Host) lookup(id string) *hostedRun {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	r := h.runs[id]
-	if r == nil || r.mgr == nil {
+	if r == nil || !r.listed {
 		return nil
 	}
 	return r
@@ -964,7 +1033,8 @@ func (h *Host) Wait(ctx context.Context, id string) error {
 // for an unknown run.
 func (h *Host) Manager(id string) *Manager {
 	if r := h.lookup(id); r != nil {
-		return r.mgr
+		mgr, _ := h.view(r)
+		return mgr
 	}
 	return nil
 }
@@ -976,10 +1046,10 @@ func (h *Host) adminOK(tok string) bool {
 	return err == nil && id.Run == "" && id.Role == RoleOperator
 }
 
-// runTokenOK reports whether tok is a token of run r allowed action.
+// runTokenOK reports whether tok is a token of run r allowed action,
+// checked against the run's own secret (see hostedRun.tokenOK).
 func runTokenOK(r *hostedRun, tok, action string) bool {
-	_, err := r.mgr.authorizeToken(tok, action)
-	return err == nil
+	return r.tokenOK(tok, action)
 }
 
 func headerToken(h http.Header) string {
@@ -1041,7 +1111,12 @@ func (h *Host) Handler() http.Handler {
 			http.Error(w, "unknown run or bad token", http.StatusUnauthorized)
 			return
 		}
-		r.handler.ServeHTTP(w, req)
+		_, handler := h.view(r)
+		if handler == nil {
+			h.serveWithoutManager(w, req, r, "")
+			return
+		}
+		handler.ServeHTTP(w, req)
 	}
 	mux.HandleFunc("/typhon.worker.v0.WorkerControl/", byToken)
 	mux.HandleFunc("GET /api/status", byToken)
@@ -1073,7 +1148,12 @@ func (h *Host) Handler() http.Handler {
 			http.Error(w, "unknown run or bad token", http.StatusUnauthorized)
 			return
 		}
-		http.StripPrefix("/runs/"+id, r.handler).ServeHTTP(w, req)
+		_, handler := h.view(r)
+		if handler == nil {
+			h.serveWithoutManager(w, req, r, "/runs/"+id)
+			return
+		}
+		http.StripPrefix("/runs/"+id, handler).ServeHTTP(w, req)
 	})
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) { serveDashboard(w) })
 	return mux
@@ -1212,8 +1292,11 @@ func (s *runAdminService) CancelRun(ctx context.Context, req *workerv0.CancelRun
 	if err != nil {
 		return nil, err
 	}
-	s.h.cancelRun(r)
-	logging.Event(s.h.log, slog.LevelWarn, "serve.run_cancel", "run cancel requested", slog.String(logging.KeyRunID, r.id))
+	queued := s.h.cancelQueued(r)
+	if !queued {
+		s.h.cancelRun(r)
+	}
+	logging.Event(s.h.log, slog.LevelWarn, "serve.run_cancel", "run cancel requested", slog.String(logging.KeyRunID, r.id), slog.Bool("queued", queued))
 	return s.h.summary(r), nil
 }
 
@@ -1287,7 +1370,8 @@ func (h *Host) Serve(lis net.Listener) error {
 	return err
 }
 
-// Shutdown refuses new runs, cancels every run in progress (a started run
+// Shutdown refuses new runs, ends every queued run (aborted, "cancelled
+// while queued"), cancels every run in progress (a started run
 // stops its load and is finished partially with what its workers upload
 // within 30 seconds, so its verdict is invalid), waits for the runs'
 // drivers, ends every session and stops serving. When ctx ends first the
@@ -1298,16 +1382,21 @@ func (h *Host) Shutdown(ctx context.Context) error {
 		h.stopped = true
 		close(h.janitor)
 	}
+	// Queued runs end here; a run being opened sees stopped when its
+	// Manager is open and ends too.
+	now := h.now()
+	for _, r := range append([]*hostedRun(nil), h.queue...) {
+		h.finishQueuedLocked(r, now, "cancelled while queued: the controller is shutting down")
+		h.queueCancelled++
+	}
 	runs := make([]*hostedRun, 0, len(h.runs))
 	for _, r := range h.runs {
 		runs = append(runs, r)
 	}
-	h.mu.Unlock()
+	h.unlock()
 	h.janitorWG.Wait()
 	for _, r := range runs {
-		if r.mgr != nil {
-			h.cancelRun(r)
-		}
+		h.cancelRun(r)
 	}
 	waited := make(chan struct{})
 	go func() {
@@ -1319,8 +1408,8 @@ func (h *Host) Shutdown(ctx context.Context) error {
 	case <-ctx.Done():
 	}
 	for _, r := range runs {
-		if r.mgr != nil {
-			r.mgr.beginStop()
+		if mgr, _ := h.view(r); mgr != nil {
+			mgr.beginStop()
 		}
 	}
 	h.mu.Lock()
@@ -1345,7 +1434,7 @@ func (h *Host) runIDs() []string {
 	defer h.mu.Unlock()
 	ids := make([]string, 0, len(h.runs))
 	for id, r := range h.runs {
-		if r.mgr != nil {
+		if r.listed && r.mgr != nil {
 			ids = append(ids, id)
 		}
 	}
