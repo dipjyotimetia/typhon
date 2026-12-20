@@ -359,6 +359,15 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Changed
 
+- Captures read a response once, with a single-pass JSON scanner, instead
+  of decoding the whole body into a tree three times per capture: a
+  `json_pointer` capture on a 21 KB body takes about a tenth of the time
+  and 12 allocations instead of 5,900 (480 KB to 27 KB). The HTTP journey
+  probe (1,500 journeys/s x 5 steps, 4 captures) uses about 25% less
+  generator CPU (1.21-1.33 to 0.94-1.05 cores) and passes its validity
+  gates where it was INVALID before. Captured values are unchanged,
+  including duplicate keys (the last wins) and large integers.
+
 - While an open-loop scheduler runs, the process holds one P more than its
   `GOMAXPROCS` (the default, a value you set, or a `typhon local`
   worker's share) for the timing thread, and gives it back when the load

@@ -295,13 +295,13 @@ func (s *Session) dispatch(pc uint32) (Result, error) {
 			if s.outcome == nil || len(step.CaptureIndexes) == 0 || s.plan == nil {
 				return s.fail(0, detailBind)
 			}
-			raw := s.outcome.CapturesJson
+			doc := newCapDoc(s.outcome.CapturesJson)
 			for _, id := range step.CaptureIndexes {
 				if int(id) >= len(s.plan.Captures) || s.plan.Captures[id] == nil {
 					return s.fail(0, detailBind)
 				}
 				c := s.plan.Captures[id]
-				val, ok := applyCapture(c, raw)
+				val, ok := doc.apply(c)
 				if !ok {
 					return s.fail(0, detailBind)
 				}
@@ -489,13 +489,15 @@ func (s *Session) invoke(step *planv1.Step, stream bool) (Result, error, bool) {
 	// An op step's captures fill their slots from this outcome, the same
 	// way a bind step does, so a login step can capture its token.
 	if out.Status == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK && len(step.CaptureIndexes) > 0 && s.plan != nil {
+		// One response, read once for all of its captures.
+		doc := newCapDoc(out.CapturesJson)
 		for _, id := range step.CaptureIndexes {
 			if int(id) >= len(s.plan.Captures) || s.plan.Captures[id] == nil {
 				res, ferr := s.fail(0, detailBind)
 				return res, ferr, true
 			}
 			c := s.plan.Captures[id]
-			val, ok := applyCapture(c, out.CapturesJson)
+			val, ok := doc.apply(c)
 			if !ok {
 				res, ferr := s.fail(0, detailCaptureMissing)
 				return res, ferr, true
