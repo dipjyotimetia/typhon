@@ -69,6 +69,9 @@ type Adapter struct {
 	clock atomic.Pointer[port.Clock]
 
 	debug atomic.Pointer[debugHook] // --http-debug; see debug.go
+
+	// protos remembers the hosts that answered over HTTP/2 (resend.go).
+	protos protoCache
 }
 
 // SetClock selects the monotonic clock used for phase timestamps.
@@ -883,7 +886,10 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 	askedGzip := askGzip(req)
 
 	pt := httpobs.New(a.now)
-	req = req.WithContext(httptrace.WithClientTrace(req.Context(), pt.ClientTrace()))
+	req = req.WithContext(withTrace(httptrace.WithClientTrace(req.Context(), pt.ClientTrace()), pt))
+	// After every header is set: a reset is reported, not hidden by a
+	// silent resend (resend.go).
+	noResend(req, a.protos.h2(req.URL.Host), pt)
 
 	if err := a.authorize(req.Context(), req.URL); err != nil {
 		return a.finish(ctx, op, nil, err, pt, dispatched, nil), nil
@@ -899,6 +905,9 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 		CheckRedirect: a.checkRedirect,
 	}
 	resp, err := client.Do(req)
+	if resp != nil && resp.Request != nil && resp.Request.URL != nil {
+		a.protos.note(resp.Request.URL.Host, resp)
+	}
 	dbg := a.debugTake()
 	if err != nil {
 		if resp != nil && resp.Body != nil {
@@ -1035,6 +1044,9 @@ func (a *Adapter) checkRedirect(req *http.Request, via []*http.Request) error {
 	// follows at most that many redirects.
 	if len(via) > maxRedirects {
 		return errors.New("too many redirects")
+	}
+	if pt := traceFrom(req.Context()); pt != nil {
+		noResend(req, a.protos.h2(req.URL.Host), pt)
 	}
 	return a.authorize(req.Context(), req.URL)
 }

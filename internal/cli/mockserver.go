@@ -133,9 +133,10 @@ requests wait for a worker, or rejected them, is compared with the server's
 total time (queue and service, rejected requests included), since the
 client timed the wait too. One with hung requests (errors kind hang),
 which the client times to its own timeout, is compared on counts and
-errors only. A reset or hang closes the connection unanswered and a client
-may resend the request, so the server may count up to that many more
-requests (and errors) than the client; the row says so when it does.
+errors only. A reset or hang closes the connection unanswered; Typhon
+reports it as an error and does not resend, but another client may, so the
+server may count up to that many more requests (and errors) than the
+client; the row says so when it does.
 
 Reset the server's record before the run (POST /mock/reset) so it holds
 only that run. Exits 1 when anything differs.`,

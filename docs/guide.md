@@ -142,10 +142,11 @@ and `truncate`; `ws.connect` takes `status`, `reset` and `hang`;
 UNAVAILABLE, RESOURCE_EXHAUSTED, DEADLINE_EXCEEDED or INTERNAL) and
 `hang` (until the client's deadline, or `for`); `grpc.talk` takes those
 and `reset` (the frame is answered, then the stream ends UNAVAILABLE);
-Pub/Sub and Temporal take `status`. An HTTP client may resend an
+Pub/Sub and Temporal take `status`. Typhon reports a reset or a hang
+that ends in a close as an error and does not resend the request, so the
+server's count matches the run's. Other HTTP clients may resend an
 idempotent request (a GET) that was reset or hung up on, which the server
-then counts twice, so keep `reset` and `hang` to POST endpoints and gRPC
-when the counts must match. Each feature draws from its own stream of the
+then counts twice. Each feature draws from its own stream of the
 seed, so turning one on does not change the latency an endpoint draws.
 Pauses, bursts and warm-up run on a clock that starts with the server and
 restarts at `POST /mock/reset`, with the same schedule each time.
@@ -311,6 +312,21 @@ says which threshold stopped it.
 `set: {var: ...}` or a name under the scenario's `vars:`. The numbered
 form `{{N}}` (session slot N) still works. Every request also carries an
 `Idempotency-Key` header unique to the run and operation.
+
+Typhon sends each request once. When a reused connection is reset or
+closed by the server before the response starts, the op fails with error
+class `transport` and the request is not sent again, whatever its method
+and headers: a browser-like client resends it (Go's HTTP client does so
+for GET, HEAD, OPTIONS and TRACE, and for any request with an
+`Idempotency-Key`), so the target counts it twice and the client reports
+a success. Only a request none of which was written, or one an HTTP/2
+server refused unprocessed, is sent again on another connection. Over
+HTTP/1.1 the idempotency headers go out with lower-case names
+(`idempotency-key`), which servers read the same way (names are
+case-insensitive; HTTP/2 lower-cases every name). A server that closes
+idle connections sooner than `idleConnTimeout` can fail a request that
+raced the close; set `idleConnTimeout` below the server's keep-alive
+timeout.
 
 Values that come from slots or data are often not safe to paste into a
 URL or a JSON body: a search term with `&` splits a query parameter, and a

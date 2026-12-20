@@ -9,6 +9,19 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Upgrade notes
 
+- **HTTP requests are no longer resent after a reset or a hang**: when a
+  reused connection failed before the response, Go's HTTP client sent the
+  request again on a new connection, and because every request carries the
+  run's `Idempotency-Key` that included POSTs. The target counted the
+  request twice and the run reported one success, with no trace of the
+  reset (campaign R1: 23 resets and 5 hangs missing from the report). The
+  op now fails with error class `transport`, so error counts can rise
+  where they were hidden before, and the server's request count matches
+  the run's. Over HTTP/1.1 the `Idempotency-Key` and `X-Idempotency-Key`
+  headers are sent with lower-case names. If the target closes idle
+  connections sooner than the adapter's `idleConnTimeout` (default 10 s),
+  set it lower.
+
 - **A run whose generator was short of CPU is now INVALID (exit 2)**:
   `p99_wake_delay` is a default validity gate (5 ms; 10 ms with `--gate
   ci`; [ADR-037](docs/adr/ADR-037.md)). A run that passed before, with

@@ -360,3 +360,15 @@ func span(start, end int64) int64 {
 	}
 	return end - start
 }
+
+// Answered reports whether the current hop has its first response byte:
+// true after a response started arriving and until the next hop asks for
+// a connection. A transport resend of a request that failed on a reused
+// connection happens while it is false; a redirect is built while it is
+// true.
+func (p *Trace) Answered() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	h := p.cur()
+	return h != nil && h.first > 0 && p.state == stIdle
+}
