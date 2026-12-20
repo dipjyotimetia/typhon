@@ -30,6 +30,7 @@ const (
 	evWorkerReconnected = "worker.reconnected"
 	evWorkerLost        = "worker.lost"
 	evRunQuorum         = "run.quorum_start"
+	evRunSealed         = "run.sealed"
 	evRunRehydrated     = "run.rehydrated"
 	evWorkerAutonomous  = "worker.autonomous"
 	evWorkerFenced      = "worker.fenced"
@@ -62,6 +63,7 @@ const (
 	evHeartbeatAck       = "worker.heartbeat_ack"
 	evWorkerSessionEnded = "session.ended"
 	evWorkerPreflight    = "worker.preflight_refused"
+	evWorkerPrepare      = "worker.prepare_received"
 )
 
 // logger is the manager's logger: Options.Logger with component=controller

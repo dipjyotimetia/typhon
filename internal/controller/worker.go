@@ -251,6 +251,9 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 		Resources:         resources,
 		// RunWorker applies StartScenario.binding (quorum starts).
 		AcceptsStartBinding: true,
+		// RunWorker defers a strict preparation to PrepareScenario
+		// (strict quorums, ADR-031).
+		AcceptsSealedPrepare: true,
 	})
 	if err != nil {
 		if cfg.Spare && runEnded(err) {
@@ -310,12 +313,16 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 	if reg.GetPrepareBeforeStart() != strict {
 		return errors.New("controller: worker and controller disagree on prepared start; use the same pinned build")
 	}
+	// A strict quorum: the share is known only once the fleet is sealed.
+	sealedPrepare := strict && reg.GetPrepareOnSeal()
 	// Refuse before the fleet starts rather than after it: a share that
 	// cannot fit under this process's open-files limit would fail at
 	// Execute after the Start and leave the share unmeasured. Workers
 	// still connected decide the start; this one leaves now. (A strict
 	// worker refuses the same way during preparation, before the barrier.)
-	if err := preflightShare(plan, reg.GetBinding(), tune); err != nil {
+	if sealedPrepare {
+		// Checked for the sealed share below.
+	} else if err := preflightShare(plan, reg.GetBinding(), tune); err != nil {
 		logging.Event(log, slog.LevelError, evWorkerPreflight, "refused before the start: this worker's share does not fit its resources", slog.String("error", err.Error()))
 		return fmt.Errorf("controller: %w", err)
 	}
@@ -390,6 +397,45 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 			}
 		}
 	}()
+	// fence is the fencing token this worker acknowledges its preparation
+	// with and uploads with: the registered one, or the sealed one.
+	fence := reg.GetFencingToken()
+	// prepared is the sealed binding a strict quorum's worker prepared
+	// for; Start must carry the same shares.
+	var prepared *workerv0.RunBinding
+	if sealedPrepare {
+		logging.Event(log, slog.LevelInfo, evWorkerPrepare, "waiting for the controller to seal the fleet before preparing")
+		prep, err := sess.awaitPrepare(execCtx)
+		if err != nil {
+			if lost, ok := errors.AsType[*leaseLostError](context.Cause(execCtx)); ok {
+				return fmt.Errorf("controller: lease lost before the fleet was sealed: %w", lost.reason)
+			}
+			return err
+		}
+		if prep.GetFencingToken() <= fence {
+			return errors.New("controller: the sealed fencing token is not newer than the registered one; use the same pinned build")
+		}
+		sb := prep.GetBinding()
+		if sb == nil || sb.GetRunId() != binding.GetRunId() || !bytes.Equal(sb.GetPlanContentDigest(), sum[:]) {
+			return errors.New("controller: the sealed binding is for another run or plan")
+		}
+		binding = applyShards(reg.GetBinding(), sb)
+		if err := preflightShare(plan, binding, tune); err != nil {
+			logging.Event(log, slog.LevelError, evWorkerPreflight, "refused before preparing: this worker's sealed share does not fit its resources", slog.String("error", err.Error()))
+			return fmt.Errorf("controller: sealed share: %w", err)
+		}
+		fence = prep.GetFencingToken()
+		prepared = binding
+		shardID = binding.GetShardId()
+		shardCount = max(binding.GetShardCount(), 1)
+		scenarios = append([]uint32(nil), binding.GetScenarioIndices()...)
+		logging.Event(log, slog.LevelInfo, evWorkerPrepare, "fleet sealed; preparing for the sealed share",
+			scenariosAttr(scenarios),
+			slog.Uint64("shard", uint64(shardID)),
+			slog.Uint64("shard_count", uint64(shardCount)),
+			slog.Uint64("fence", fence),
+		)
+	}
 	// In strict mode, preparation and the barrier run under the lease
 	// watcher. A silent controller cannot leave prepared adapters open
 	// forever, even if the connection still renews its lease.
@@ -479,13 +525,16 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 			if err := ctx.Err(); err != nil {
 				return run.StartWindow{}, err
 			}
-			sess.preparedFence.Store(reg.GetFencingToken())
+			sess.preparedFence.Store(fence)
 			start, err := sess.awaitStart(ctx)
 			if err != nil {
 				return run.StartWindow{}, err
 			}
 			if start.GetMaxArrivals() != maxArrivals || time.Duration(start.GetHardEndUnixNano()-start.GetScheduledStartUnixNano()) != hard {
 				return run.StartWindow{}, errors.New("controller: Start differs from the prepared budget or duration")
+			}
+			if prepared != nil && !sameShards(start.GetBinding(), prepared) {
+				return run.StartWindow{}, errors.New("controller: Start differs from the prepared binding")
 			}
 			window, err := sess.waitWindow(ctx, start, true)
 			if err == nil {
@@ -531,7 +580,7 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 	req := &workerv0.UploadEvidenceRequest{
 		RunId:        binding.GetRunId(),
 		WorkerId:     reg.GetWorkerId(),
-		FencingToken: reg.GetFencingToken(),
+		FencingToken: fence,
 		Payload: &workerv0.UploadEvidenceRequest_BundleBytes{
 			BundleBytes: zipped,
 		},
@@ -608,6 +657,23 @@ func (s *workerSession) awaitStart(ctx context.Context) (*workerv0.StartScenario
 	}
 }
 
+// awaitPrepare waits for the PrepareScenario of a sealed strict quorum.
+func (s *workerSession) awaitPrepare(ctx context.Context) (*workerv0.PrepareScenario, error) {
+	select {
+	case <-ctx.Done():
+		return nil, context.Cause(ctx)
+	case <-s.done:
+		if s.err != nil {
+			return nil, fmt.Errorf("controller: session: %w", s.err)
+		}
+		return nil, errors.New("controller: session ended before the fleet was sealed")
+	case <-s.ctl.stopped:
+		return nil, errors.New("controller: worker stopped before the fleet was sealed")
+	case <-s.ctl.prepared:
+		return s.ctl.prepareCommand(), nil
+	}
+}
+
 // startWindow is start's window in the local clock, at the current
 // clock offset estimate.
 func (s *workerSession) startWindow(start *workerv0.StartScenario) run.StartWindow {
@@ -677,6 +743,13 @@ func startBinding(reg *workerv0.RunBinding, start *workerv0.StartScenario) *work
 	if sb == nil {
 		return reg
 	}
+	return applyShards(reg, sb)
+}
+
+// applyShards is reg with its scenario filter and shards replaced by sb's,
+// as StartScenario.binding (a quorum start) and PrepareScenario.binding (a
+// sealed strict quorum) carry them.
+func applyShards(reg, sb *workerv0.RunBinding) *workerv0.RunBinding {
 	out := &workerv0.RunBinding{}
 	if reg != nil {
 		out = proto.CloneOf(reg)
@@ -687,6 +760,17 @@ func startBinding(reg *workerv0.RunBinding, start *workerv0.StartScenario) *work
 	out.VuShardId, out.VuShardCount = sb.GetVuShardId(), sb.GetVuShardCount()
 	out.DataShardId, out.DataShardCount = sb.GetDataShardId(), sb.GetDataShardCount()
 	return out
+}
+
+// sameShards reports whether a and b give a worker the same share: the
+// scenario filter, open-loop shard, closed-loop user share and data rows.
+func sameShards(a, b *workerv0.RunBinding) bool {
+	return a != nil && b != nil &&
+		a.GetScenarioIndex() == b.GetScenarioIndex() &&
+		a.GetShardId() == b.GetShardId() && a.GetShardCount() == b.GetShardCount() &&
+		slices.Equal(a.GetScenarioIndices(), b.GetScenarioIndices()) &&
+		a.GetVuShardId() == b.GetVuShardId() && a.GetVuShardCount() == b.GetVuShardCount() &&
+		a.GetDataShardId() == b.GetDataShardId() && a.GetDataShardCount() == b.GetDataShardCount()
 }
 
 func dataShard(b *workerv0.RunBinding) (id, count uint32) {
@@ -1463,10 +1547,14 @@ type runControl struct {
 	paused  atomic.Bool
 	started chan struct{}
 	stopped chan struct{}
+	// prepare is the first PrepareScenario of a sealed strict quorum;
+	// prepared closes when it arrives.
+	prepare  *workerv0.PrepareScenario
+	prepared chan struct{}
 }
 
 func newRunControl() *runControl {
-	return &runControl{started: make(chan struct{}), stopped: make(chan struct{})}
+	return &runControl{started: make(chan struct{}), stopped: make(chan struct{}), prepared: make(chan struct{})}
 }
 
 // fresh records version v and reports whether state at v may be applied.
@@ -1494,6 +1582,8 @@ func (c *runControl) applyFrame(f *workerv0.SessionFrame) {
 		return
 	}
 	switch {
+	case cmd.GetPrepare() != nil:
+		c.prepareLocked(cmd.GetPrepare())
 	case cmd.GetStart() != nil:
 		c.startLocked(cmd.GetStart())
 	case cmd.GetPause() != nil:
@@ -1530,10 +1620,29 @@ func (c *runControl) applyAck(a *workerv0.HeartbeatAck) {
 		c.stopLocked("stop")
 		return
 	}
+	if a.GetPrepare() != nil {
+		c.prepareLocked(a.GetPrepare())
+	}
 	if a.GetStart() != nil {
 		c.startLocked(a.GetStart())
 		c.setPausedLocked(a.GetPaused())
 	}
+}
+
+// prepareLocked keeps the first PrepareScenario: the fleet is sealed
+// once, and a repeat (from an ack) carries the same binding and fence.
+func (c *runControl) prepareLocked(p *workerv0.PrepareScenario) {
+	if c.prepare != nil {
+		return
+	}
+	c.prepare = p
+	close(c.prepared)
+}
+
+func (c *runControl) prepareCommand() *workerv0.PrepareScenario {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.prepare
 }
 
 func (c *runControl) startLocked(s *workerv0.StartScenario) {

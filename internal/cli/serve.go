@@ -300,7 +300,7 @@ func newControllerSubmit() *cobra.Command {
 	var maxLost float64
 	var maxArrivals uint64
 	var allowHigh, allowPause, wait bool
-	var registerTimeout, finishGrace time.Duration
+	var registerTimeout, finishGrace, prepareTimeout time.Duration
 	var gates []string
 	cmd := &cobra.Command{
 		Use:   "submit <scenario.yaml> [file...]",
@@ -321,7 +321,12 @@ admits the run (or refuses it: exit 3) and prints:
 The tokens are good for this run only. Start --workers workers with the
 same scenario files and the join token. --wait then waits for the verdict
 and exits with its code (0 pass, 1 objectives failed, 2 invalid, 3 no
-verdict).`,
+verdict).
+
+With --execution-id, --min-workers K makes a strict quorum: the controller
+seals the fleet when every worker is registered, or when the register
+timeout passes with at least K, and the sealed workers then prepare within
+--prepare-timeout (ADR-031).`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if workers < 1 || minWorkers < 0 || minWorkers > workers {
@@ -356,6 +361,7 @@ verdict).`,
 				MaxArrivals:         maxArrivals,
 				RegisterTimeoutNano: int64(registerTimeout),
 				FinishGraceNano:     int64(finishGrace),
+				PrepareTimeoutNano:  int64(prepareTimeout),
 				AllowPause:          allowPause,
 				Gates:               gates,
 				Team:                team,
@@ -376,7 +382,7 @@ verdict).`,
 	cf.register(cmd)
 	f := cmd.Flags()
 	f.IntVar(&workers, "workers", 1, "worker slots the plan is sharded over")
-	f.IntVar(&minWorkers, "min-workers", 0, "start with at least this many workers when the register timeout passes (0: wait for every worker); not with --execution-id")
+	f.IntVar(&minWorkers, "min-workers", 0, "start with at least this many workers when the register timeout passes (0: wait for every worker); with --execution-id the controller seals the fleet first")
 	f.StringVar(&executionID, "execution-id", "", "strict profile: run as this execution (or set "+executionEnv+")")
 	f.StringVar(&team, "team", "", "label for the team that owns the run, shown in listings")
 	f.Float64Var(&maxLost, "max-lost-share", 0, maxLostShareHelp)
@@ -385,6 +391,7 @@ verdict).`,
 	f.BoolVar(&allowPause, "allow-pause", false, "let a run that was paused pass")
 	f.StringSliceVar(&gates, "gate", nil, "override one validity gate of the run's verdict, as controller --gate")
 	f.DurationVar(&registerTimeout, "register-timeout", 5*time.Minute, "how long the run waits for its workers")
+	f.DurationVar(&prepareTimeout, "prepare-timeout", 0, "strict with --min-workers: how long the sealed workers may take to prepare after the fleet is sealed (0: 5m)")
 	f.DurationVar(&finishGrace, "finish-grace", 0, "how long after the hard end the run waits for uploads (0: 2m plus 250ms per worker)")
 	f.BoolVar(&wait, "wait", false, "wait for the verdict and exit with its code")
 	return cmd

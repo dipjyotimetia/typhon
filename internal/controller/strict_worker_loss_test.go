@@ -251,19 +251,19 @@ func TestStrictFinalLostShareCoverage(t *testing.T) {
 		return &finalManifest{Schema: finalSchema, ExecutionID: "x", PlanDigest: "d", ExitCode: 0, Verdict: "PASS",
 			Slots: 1, MissingSlots: 1, Partial: true, LostLoadShare: share, Receipts: []uploadReceipt{}}
 	}
-	if err := checkFinal(root, adm, &startIntent{}, man(0.01)); err == nil {
+	if err := checkFinal(root, adm, &startIntent{}, man(0.01), 1); err == nil {
 		t.Fatal("pass with a missing slot and no admitted tolerance accepted")
 	}
 	adm.MaxLostShare = 0.05
-	if err := checkFinal(root, adm, &startIntent{}, man(0.06)); err == nil {
+	if err := checkFinal(root, adm, &startIntent{}, man(0.06), 1); err == nil {
 		t.Fatal("pass beyond the admitted tolerance accepted")
 	}
-	if err := checkFinal(root, adm, &startIntent{}, man(0)); err == nil {
+	if err := checkFinal(root, adm, &startIntent{}, man(0), 1); err == nil {
 		t.Fatal("pass with a missing slot and no stated lost share accepted")
 	}
 	// Past the coverage rule it goes on to check the merged files, which
 	// this fixture has none of.
-	if err := checkFinal(root, adm, &startIntent{}, man(0.01)); err == nil || strings.Contains(err.Error(), "coverage") {
+	if err := checkFinal(root, adm, &startIntent{}, man(0.01), 1); err == nil || strings.Contains(err.Error(), "coverage") {
 		t.Fatalf("tolerated pass refused for coverage: %v", err)
 	}
 }

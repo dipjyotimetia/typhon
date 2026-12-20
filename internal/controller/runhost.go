@@ -180,12 +180,14 @@ type hostedRun struct {
 	workers                      int
 	minWorkers                   int
 	registerTimeout, finishGrace time.Duration
-	planDir                      string
-	created                      time.Time
-	memRes, evRes                uint64
-	cancel                       chan struct{}
-	cancelOnce                   sync.Once
-	done                         chan struct{}
+	// prepareTimeout bounds a strict quorum's preparation after its seal.
+	prepareTimeout time.Duration
+	planDir        string
+	created        time.Time
+	memRes, evRes  uint64
+	cancel         chan struct{}
+	cancelOnce     sync.Once
+	done           chan struct{}
 
 	// Guarded by Host.mu.
 	finished time.Time
@@ -280,16 +282,13 @@ func (h *Host) CreateRun(req *workerv0.CreateRunRequest) (*workerv0.CreateRunRes
 		return nil, h.refuse("invalid", connect.CodeInvalidArgument, "max_lost_share must be at least 0 and under 1")
 	case !validTeam(req.GetTeam()):
 		return nil, h.refuse("invalid", connect.CodeInvalidArgument, "team must be at most 64 characters of [A-Za-z0-9._-]")
-	case req.GetRegisterTimeoutNano() < 0 || req.GetFinishGraceNano() < 0 || req.GetTokenTtlNano() < 0:
+	case req.GetRegisterTimeoutNano() < 0 || req.GetFinishGraceNano() < 0 || req.GetTokenTtlNano() < 0 || req.GetPrepareTimeoutNano() < 0:
 		return nil, h.refuse("invalid", connect.CodeInvalidArgument, "durations must not be negative")
 	}
 	execID := req.GetExecutionId()
 	if execID != "" {
 		if err := execid.Check(execID); err != nil {
 			return nil, h.refuse("invalid", connect.CodeInvalidArgument, err.Error())
-		}
-		if req.GetMinWorkers() > 0 && int(req.GetMinWorkers()) < workers {
-			return nil, h.refuse("invalid", connect.CodeInvalidArgument, "a strict execution starts with every slot; min_workers is not supported with execution_id")
 		}
 	}
 	var gates map[string]verdict.Gate
@@ -346,6 +345,7 @@ func (h *Host) CreateRun(req *workerv0.CreateRunRequest) (*workerv0.CreateRunRes
 		workers:         workers,
 		minWorkers:      int(req.GetMinWorkers()),
 		registerTimeout: durOr(req.GetRegisterTimeoutNano(), 5*time.Minute),
+		prepareTimeout:  durOr(req.GetPrepareTimeoutNano(), DefaultPrepareTimeout),
 		finishGrace:     durOr(req.GetFinishGraceNano(), DefaultFinishGrace(2*time.Minute, workers)),
 		planDir:         planDir,
 		created:         now,
@@ -703,24 +703,44 @@ func (h *Host) lifecycle(r *hostedRun) string {
 		}
 	}
 	regDeadline := h.now().Add(r.registerTimeout)
+	var prepDeadline time.Time
 	for {
 		now := h.now()
 		_ = mgr.Tick(now)
 		p := mgr.Progress(now)
+		if p.NeedsSeal && (p.Registered >= p.Slots || (now.After(regDeadline) && p.Registered >= r.minWorkers)) {
+			// A strict quorum (ADR-031): seal the fleet, then wait for the
+			// sealed workers to prepare.
+			if err := mgr.Seal(hostOperator, r.id); err != nil {
+				_ = mgr.Abort(hostOperator, r.id)
+				return "seal: " + err.Error()
+			}
+			p = mgr.Progress(now)
+			prepDeadline = now.Add(r.prepareTimeout)
+			logging.Event(h.log, slog.LevelWarn, "serve.fleet_sealed", "fleet sealed", slog.String(logging.KeyRunID, r.id),
+				slog.Int("sealed", p.Slots), slog.Int("planned", p.Planned), slog.Int("min_workers", r.minWorkers))
+		}
 		ready := p.Registered >= p.Slots
 		if p.RequiresPrepare {
-			ready = p.Prepared >= p.Slots
+			ready = !p.NeedsSeal && p.Prepared >= p.Slots
 		}
 		if ready {
 			break
 		}
-		if now.After(regDeadline) {
+		if p.Sealed && now.After(prepDeadline) {
+			_ = mgr.Abort(hostOperator, r.id)
+			return fmt.Sprintf("%d of %d sealed workers prepared within %s", p.Prepared, p.Slots, r.prepareTimeout)
+		}
+		if !p.Sealed && now.After(regDeadline) {
 			if r.minWorkers > 0 && !p.RequiresPrepare && p.Registered >= r.minWorkers {
 				logging.Event(h.log, slog.LevelWarn, "serve.quorum_start", "quorum start", slog.String(logging.KeyRunID, r.id),
 					slog.Int("registered", p.Registered), slog.Int("slots", p.Slots), slog.Int("min_workers", r.minWorkers))
 				break
 			}
 			_ = mgr.Abort(hostOperator, r.id)
+			if p.NeedsSeal {
+				return fmt.Sprintf("%d of %d workers registered within %s, under min_workers %d; the fleet was not sealed", p.Registered, p.Slots, r.registerTimeout, r.minWorkers)
+			}
 			if p.RequiresPrepare {
 				return fmt.Sprintf("%d of %d workers prepared within %s (%d registered)", p.Prepared, p.Slots, r.registerTimeout, p.Registered)
 			}

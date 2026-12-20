@@ -415,7 +415,7 @@ printed at the start.`,
 					}
 				}
 			}()
-			runErr := runAuto(autoCtx, cmd.Context(), cmd, mgr, op, runID, registerTimeout, finishGrace, func() int { return int(lost.Load()) }, minWorkers)
+			runErr := runAuto(autoCtx, cmd.Context(), cmd, mgr, op, runID, registerTimeout, finishGrace, func() int { return int(lost.Load()) }, minWorkers, 0)
 			if runErr != nil {
 				errMu.Lock()
 				werr := workerErr

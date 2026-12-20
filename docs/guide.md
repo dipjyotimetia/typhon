@@ -1075,7 +1075,13 @@ worker would refuse its shard.
 `provision --min-workers K` and `--spare-workers k` render a quorum start
 and standby worker pods (see [Lost workers, quorum and
 spares](#lost-workers-quorum-and-spares)); with `--min-workers` the worker
-pods are sized for a K-way share. Neither works with `--strict`.
+pods are sized for a K-way share. With `--strict`, `--min-workers` seals
+the fleet before the workers prepare and spares only fill a slot before the
+start. `provision --max-lost-share F` passes the tolerance to the
+controller, and `--prepare-timeout` a strict quorum's preparation bound. A
+strict render with spares, a quorum or `--max-lost-share` runs every worker
+pod with `--spare` and lets the worker Job outlive a failed pod, so one lost
+pod does not stop the rest of the fleet.
 
 Only the controller pod holds the secret. Worker pods hold a join token,
 which can do nothing but register workers of this one run; each pod
@@ -1234,13 +1240,24 @@ large fleets, on `controller`, `local` and (the last two) `provision`:
   rows), so the target still sees the full load from fewer generators.
   The verdict records `workers_started` and `fleet.json` `quorum`. Size
   each worker to carry the plan divided by K. Workers of an older build
-  are refused while a quorum start is possible. Not with `--execution-id`.
+  are refused while a quorum start is possible. With `--execution-id` the
+  controller seals the fleet first: the workers register but do not
+  prepare; when every slot is held, or the register timeout passes with at
+  least K, it writes `fleet-seal.json` (the started slot count and roster,
+  with new fencing tokens) and only then tells each sealed worker its
+  share. They prepare once, within `--prepare-timeout` (5m), and the run
+  starts with exactly the sealed roster. Fewer than K, or a sealed worker
+  that does not prepare, aborts the run before any load (exit 3). In
+  interactive mode type `seal`, then `start` (see [strict
+  executions](strict-execution.md#strict-quorum---min-workers)).
 - **Spare workers**: `worker --spare` keeps retrying registration until a
   slot fails over, takes it over as soon as the lease lapses, and exits 0
   when the run ends without it. `local --spare-workers k` and `provision
   --spare-workers k` start k of them. A takeover is still a failover in the
-  verdict, so pair spares with `--max-lost-share`. Not with
-  `--execution-id`.
+  verdict, so pair spares with `--max-lost-share`. In a strict execution a
+  spare only takes a slot before the start (a free one, or one whose
+  holder's lease lapsed; before the seal in a strict quorum), since a
+  started strict slot is never handed on; once the run starts it exits 0.
 
 Each worker is also judged on its own against the generator-health gates,
 so one saturated worker cannot hide in the merged numbers. A worker that

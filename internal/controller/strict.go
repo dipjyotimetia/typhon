@@ -94,6 +94,11 @@ type admissionRecord struct {
 	// here, before any load, so a result cannot be judged against a
 	// tolerance chosen afterwards.
 	MaxLostShare float64 `json:"max_lost_share,omitempty"`
+	// MinWorkers is the quorum a strict execution was admitted with
+	// (Options.MinWorkers below Slots); absent is none. With it the
+	// execution seals its fleet (fleet-seal.json) before any worker
+	// prepares, and its start needs that seal (ADR-031).
+	MinWorkers int `json:"min_workers,omitempty"`
 }
 
 // startIntent is start-intent.json. Once it exists the execution may have
@@ -138,16 +143,22 @@ type finalFile struct {
 
 // finalManifest is final.json, the commit point of an execution's result.
 type finalManifest struct {
-	Schema       string `json:"schema"`
-	ExecutionID  string `json:"execution_id"`
-	PlanDigest   string `json:"plan_digest"`
-	ExitCode     int    `json:"exit_code"`
-	Verdict      string `json:"verdict"`
-	Invalid      bool   `json:"invalid"`
-	Partial      bool   `json:"partial"`
-	Slots        int    `json:"slots"`
-	MissingSlots int    `json:"missing_slots"`
-	Failovers    int    `json:"failovers"`
+	Schema      string `json:"schema"`
+	ExecutionID string `json:"execution_id"`
+	PlanDigest  string `json:"plan_digest"`
+	ExitCode    int    `json:"exit_code"`
+	Verdict     string `json:"verdict"`
+	Invalid     bool   `json:"invalid"`
+	Partial     bool   `json:"partial"`
+	// Slots is the started slot count: the admitted one, or the sealed one
+	// for a strict quorum.
+	Slots int `json:"slots"`
+	// PlannedSlots is the admitted slot count when a strict quorum sealed
+	// fewer (ADR-031); absent otherwise. A collect that does not know it
+	// sees Slots differ from the admission and fails closed.
+	PlannedSlots int `json:"planned_slots,omitempty"`
+	MissingSlots int `json:"missing_slots"`
+	Failovers    int `json:"failovers"`
 	// LostLoadShare is the fleet's lost_load_share when slots are missing
 	// (see lossValidity); a pass or fail with missing slots is accepted
 	// only when it is within the admission's max_lost_share.
@@ -164,6 +175,9 @@ type strictInput struct {
 	planDigest string
 	partial    bool
 	receipts   []uploadReceipt
+	// planned is the admitted slot count of a sealed strict quorum; zero
+	// otherwise.
+	planned int
 }
 
 // execDir is the execution's directory; empty outside the strict
@@ -215,6 +229,7 @@ func (m *Manager) admit(plan *planv0.Plan, sum [32]byte, hard time.Duration) err
 		AdmittedUnixNano: m.now().UnixNano(),
 		HardEndNano:      int64(hard),
 		MaxLostShare:     m.maxLost,
+		MinWorkers:       m.admittedMinWorkers(),
 	}
 	raw, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
@@ -238,8 +253,14 @@ func (m *Manager) writeStartIntent(runID string) ([]startSlot, time.Time, error)
 	}
 	now := m.now()
 	var roster []startSlot
+	if err == nil && m.sealMode() && m.sealed == nil {
+		err = errors.New("controller: a strict execution with --min-workers starts only once its fleet is sealed (seal it first)")
+	}
 	if err == nil {
 		roster, err = m.preparedRosterLocked(now)
+	}
+	if err == nil {
+		err = m.checkSealedRosterLocked(roster)
 	}
 	lead := m.lead
 	m.unlock()
@@ -489,6 +510,9 @@ func (m *Manager) strictInputLocked(partial bool) *strictInput {
 		planDigest: hex.EncodeToString(m.digest),
 		partial:    partial,
 	}
+	if m.sealed != nil && m.sealed.SealedSlots < m.planned {
+		in.planned = m.planned
+	}
 	for _, rec := range m.receipts {
 		in.receipts = append(in.receipts, *rec)
 	}
@@ -513,6 +537,7 @@ func commitFinal(in *finishInput, run *mergedRun, now time.Time) error {
 		Invalid:           run.report.Invalid,
 		Partial:           s.partial,
 		Slots:             in.slots,
+		PlannedSlots:      s.planned,
 		MissingSlots:      in.missing,
 		Failovers:         in.failovers,
 		Receipts:          s.receipts,

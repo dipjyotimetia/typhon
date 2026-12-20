@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	evidencev0 "github.com/dipjyotimetia/typhon/contracts/evidence/v0"
@@ -61,6 +62,17 @@ type journal struct {
 	bundles  map[int]storedEvidence
 	outages  []resumeRecord
 	alive    int64
+	// seal is the fleet seal of a strict quorum (ADR-031); nil otherwise.
+	seal *fleetSeal
+}
+
+// admittedMinWorkers is the min_workers an admission record of this run
+// carries: the quorum for a strict quorum, zero otherwise.
+func (m *Manager) admittedMinWorkers() int {
+	if m.sealMode() {
+		return m.minWorkers
+	}
+	return 0
 }
 
 // resumable reports whether Open should resume the execution instead of
@@ -96,6 +108,8 @@ func (m *Manager) loadJournal(sum [32]byte, hard time.Duration) (*journal, error
 		return nil, fmt.Errorf("controller: resume %s: admitted with build %q, this is %q", m.execID, adm.EngineVersion, m.engineVersion)
 	case adm.Slots != m.expected || adm.HardEndNano != int64(hard) || adm.MaxLostShare != m.maxLost:
 		return nil, fmt.Errorf("controller: resume %s: worker count, hard end or --max-lost-share differ from the admission", m.execID)
+	case adm.MinWorkers != m.admittedMinWorkers():
+		return nil, fmt.Errorf("controller: resume %s: --min-workers differs from the admission (%d)", m.execID, adm.MinWorkers)
 	}
 	if _, err := os.Stat(filepath.Join(dir, finalManifestFile)); err == nil {
 		return nil, fmt.Errorf("controller: execution %s already committed its result; collect it", m.execID)
@@ -107,7 +121,26 @@ func (m *Manager) loadJournal(sum [32]byte, hard time.Duration) (*journal, error
 		}
 		return nil, fmt.Errorf("controller: resume %s: start intent: %w", m.execID, err)
 	}
-	if j.intent.Schema != intentSchema || j.intent.ExecutionID != m.execID || j.intent.ScheduledStartUnixNano <= 0 || len(j.intent.PreparedRoster) != adm.Slots {
+	slots := adm.Slots
+	if sealedQuorum(&adm) {
+		// A strict quorum started with the sealed fleet: resume exactly it.
+		var seal fleetSeal
+		if err := readJSON(filepath.Join(dir, fleetSealFile), &seal); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil, fmt.Errorf("controller: resume %s: admitted with --min-workers but has no fleet seal; collect it instead", m.execID)
+			}
+			return nil, fmt.Errorf("controller: resume %s: fleet seal: %w", m.execID, err)
+		}
+		if err := checkSealRecord(&seal, &adm); err != nil {
+			return nil, fmt.Errorf("controller: resume %s: %w", m.execID, err)
+		}
+		if !slices.Equal(seal.Roster, j.intent.PreparedRoster) {
+			return nil, fmt.Errorf("controller: resume %s: the start intent's roster is not the sealed fleet; collect it instead", m.execID)
+		}
+		j.seal = &seal
+		slots = seal.SealedSlots
+	}
+	if j.intent.Schema != intentSchema || j.intent.ExecutionID != m.execID || j.intent.ScheduledStartUnixNano <= 0 || len(j.intent.PreparedRoster) != slots {
 		return nil, fmt.Errorf("controller: resume %s: the start intent has no start instant or no complete roster (written by an older build?); collect it instead", m.execID)
 	}
 	for i, slot := range j.intent.PreparedRoster {
@@ -172,6 +205,15 @@ func (m *Manager) loadJournal(sum [32]byte, hard time.Duration) (*journal, error
 // take this controller's commands as newer. The caller holds m.mu.
 func (m *Manager) rehydrateLocked(j *journal) error {
 	now := m.now()
+	if j.seal != nil {
+		// Open already set the expected count and bindings for the sealed
+		// fleet.
+		seal := *j.seal
+		seal.Roster = slices.Clone(j.seal.Roster)
+		m.sealed = &seal
+		m.sealPublished = true
+		m.rebound = seal.SealedSlots < m.planned
+	}
 	m.startAt = time.Unix(0, j.intent.ScheduledStartUnixNano)
 	exp := now.Add(m.leaseTTL + reconnectGrace)
 	for i, slot := range j.intent.PreparedRoster {

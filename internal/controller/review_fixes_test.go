@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -145,5 +146,50 @@ func TestHostCancelRunningUsesHostClock(t *testing.T) {
 	got, err := admin.GetRun(ctx, &workerv0.GetRunRequest{RunId: "alpha"})
 	if err != nil || !strings.HasPrefix(got.GetError(), "cancelled") {
 		t.Fatalf("cancelled run: %v %v", got, err)
+	}
+}
+
+// A hosted strict quorum (ADR-031): three slots, min_workers two, two
+// workers come; the Host seals the fleet at the register timeout, the two
+// prepare and run, and the committed execution collects with two slots.
+func TestHostStrictQuorum(t *testing.T) {
+	th := newTestHost(t, nil)
+	ctx, admin := th.admin(t)
+	res, err := admin.CreateRun(ctx, &workerv0.CreateRunRequest{
+		Files:               []*workerv0.PlanFile{{Path: "plans/alpha.yaml", Content: []byte("alpha")}},
+		Workers:             3,
+		MinWorkers:          2,
+		ExecutionId:         "xhostquorum",
+		RegisterTimeoutNano: int64(2 * time.Second),
+		PrepareTimeoutNano:  int64(20 * time.Second),
+		FinishGraceNano:     int64(20 * time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+	defer cancel()
+	errs := make(chan error, 2)
+	for _, sub := range []string{"q1", "q2"} {
+		go func() {
+			errs <- RunWorker(wctx, WorkerConfig{Addr: th.addr, Plan: hostPlan("alpha"), Token: res.GetJoinToken(), InstanceID: sub,
+				ExecutionID: "xhostquorum", Exec: strictBundleExec(t, new(atomic.Int32))})
+		}()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := th.h.Wait(wctx, "xhostquorum"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := admin.GetRun(ctx, &workerv0.GetRunRequest{RunId: "xhostquorum"})
+	if err != nil || !got.GetVerdictReady() || got.GetError() != "" {
+		t.Fatalf("hosted strict quorum: %v %v", got, err)
+	}
+	vr, err := VerifyExecution(filepath.Join(th.dir, "xhostquorum"))
+	if err != nil || !vr.Committed || int32(vr.ExitCode) != got.GetExitCode() {
+		t.Fatalf("collect %+v %v; verdict %d", vr, err, got.GetExitCode())
 	}
 }

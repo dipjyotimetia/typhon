@@ -215,7 +215,10 @@ type Options struct {
 	// the plan over the workers that registered and sends each its new
 	// binding with StartScenario. Zero (or ExpectedWorkers) needs every
 	// slot. Workers that cannot apply a start binding are refused at
-	// Register while a quorum start is possible. Not with ExecutionID.
+	// Register while a quorum start is possible. With ExecutionID the
+	// fleet is sealed first (Seal, ADR-031): workers prepare only once the
+	// started slot count is fixed, and workers that cannot defer their
+	// preparation are refused at Register.
 	MinWorkers int
 	// LiveSteps is how many steps the live view (Watch, /api/status,
 	// /metrics, dashboard) shows fleet percentiles for: those with the
@@ -324,6 +327,13 @@ type Manager struct {
 	minWorkers int
 	planned    int
 	rebound    bool
+	// A strict quorum (sealMode) seals its fleet before preparation:
+	// sealing is set while Seal writes fleet-seal.json, sealPublished once
+	// it is on disk (Register then grants no slot), and sealed holds the
+	// seal once it has been applied.
+	sealing       bool
+	sealPublished bool
+	sealed        *fleetSeal
 	// resume is Options.Resume; outages are the controller outages this
 	// execution survived, and lastAlive when liveness was last journaled.
 	resume  bool
@@ -470,6 +480,10 @@ type workerState struct {
 	clockMeasured bool
 	// preparedFence belongs to one grant, never inherited by a replacement.
 	preparedFence uint64
+	// sealedFrom is the fencing token the worker held before the fleet
+	// seal gave it a new one: a Session opened under it adopts the sealed
+	// token at its next heartbeat. Zero when the worker was not sealed.
+	sealedFrom uint64
 }
 
 type delivery struct {
@@ -618,10 +632,6 @@ func (m *Manager) Open(id Identity, plan *planv0.Plan) error {
 	if err := CheckSecret(m.secret); err != nil {
 		return fmt.Errorf("controller: %w", err)
 	}
-	if m.execID != "" && m.minWorkers > 0 && m.minWorkers < m.expected {
-		// A strict execution binds its roster and shards at admission.
-		return errors.New("controller: a strict execution starts with every slot; --min-workers is not supported with --execution-id")
-	}
 	sum, err := canonical.Digest(plan)
 	if err != nil {
 		return fmt.Errorf("controller: plan digest: %w", err)
@@ -666,6 +676,17 @@ func (m *Manager) Open(id Identity, plan *planv0.Plan) error {
 			// that is gone; pick it up from its journal.
 			if resumed, err = m.loadJournal(sum, hard); err != nil {
 				return err
+			}
+			if resumed.seal != nil {
+				// A sealed strict quorum runs the sealed slot count.
+				k := resumed.seal.SealedSlots
+				bindings = nil
+				if k > 1 {
+					if bindings, err = planSlots(k, plan, hard); err != nil {
+						return err
+					}
+				}
+				m.expected = k
 			}
 		} else if err := m.admit(plan, sum, hard); err != nil {
 			return err
@@ -1184,13 +1205,26 @@ type Progress struct {
 	// Deadline is the hard end plus the plan's graceful stop, the last
 	// moment a worker may still run journeys; zero before Start.
 	Deadline time.Time
+	// NeedsSeal is set for a strict quorum (ADR-031) whose fleet is not
+	// sealed yet: no worker prepares until Seal, so a driver waits for
+	// registrations, seals, then waits for Prepared to reach Slots.
+	NeedsSeal bool
+	// Sealed is set once a strict quorum's fleet is sealed; Slots is then
+	// the sealed slot count.
+	Sealed bool
+	// Planned is the worker count the run was planned with (Slots before
+	// a quorum start or a seal).
+	Planned int
 }
 
 // Progress reports the run phase and how many worker slots are filled.
 func (m *Manager) Progress(now time.Time) Progress {
 	m.mu.Lock()
 	defer m.unlock()
-	p := Progress{Phase: m.phase, Slots: len(m.slots), Failovers: m.failovers, RequiresPrepare: m.execID != ""}
+	p := Progress{
+		Phase: m.phase, Slots: len(m.slots), Failovers: m.failovers, RequiresPrepare: m.execID != "",
+		NeedsSeal: m.sealMode() && m.sealed == nil && !m.sealPublished, Sealed: m.sealed != nil, Planned: m.planned,
+	}
 	if !m.startAt.IsZero() {
 		p.Deadline = m.startAt.Add(m.hardEnd + m.grace)
 	}
@@ -1351,6 +1385,11 @@ func (m *Manager) desiredStateLocked(w *workerState, ack *workerv0.HeartbeatAck)
 		return
 	}
 	switch m.phase {
+	case PhaseValidated:
+		if m.inSealedRosterLocked(w) {
+			// A sealed strict quorum: repeat what to prepare for.
+			ack.Prepare = m.prepareLocked(w)
+		}
 	case PhaseRunning, PhasePaused, PhaseFinalizing:
 		if !m.startAt.IsZero() && w.bound && !w.evicted {
 			ack.Start = m.startFrameLocked(w, m.startAt).GetScenarioCommand().GetStart()

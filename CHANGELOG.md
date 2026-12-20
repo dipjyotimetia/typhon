@@ -7,6 +7,58 @@ All notable changes to Typhon are listed here. The format follows
 
 ## Unreleased
 
+### Upgrade notes
+
+- A strict execution started with `--min-workers` below `--workers` refuses
+  workers built before this release at Register (they cannot defer their
+  preparation to the fleet seal); without `--min-workers` nothing changes
+  for them.
+- `typhon collect` of an earlier release calls a strict quorum that started
+  with fewer slots than planned invalid (exit 2): its `final.json` covers
+  the sealed slot count. Collect such executions with this release.
+- In a strict execution, a worker that registers after the start is now
+  told `run is started: ...` (FailedPrecondition, as before), which a
+  `worker --spare` takes as the end of its wait (exit 0).
+
+### Added
+
+- Strict quorum (ADR-031): `controller --execution-id --min-workers K`,
+  `controller submit --execution-id --min-workers K` and `provision --strict
+  --min-workers K` seal the fleet before the workers prepare. The
+  controller writes `fleet-seal.json` (started slot count and roster with
+  new fencing tokens) when every slot is held or the register timeout
+  passes with at least K, then the sealed workers prepare once for their
+  re-sharded share within `--prepare-timeout` (new, default 5m; also on
+  `controller submit` and `provision`) and the start intent must name
+  exactly the sealed roster. Interactive controllers gain a `seal`
+  command. `collect` and `--resume` understand sealed executions.
+- Strict spares: `worker --spare` and `provision --strict --spare-workers k`
+  now work with strict executions; a spare only takes a slot before the
+  start (before the seal in a quorum) and exits 0 once the run starts.
+- `provision --max-lost-share F` passes the tolerance to the controller. A
+  strict render with spares, a quorum or a tolerance runs every worker pod
+  with `--spare` and gives the worker Job the legacy retry shape, so one
+  failed pod no longer fails the Job and stops the rest of the fleet.
+- worker.v0 (additive): `RegisterRequest.accepts_sealed_prepare`,
+  `RegisterResponse.prepare_on_seal`, `PrepareScenario`,
+  `ScenarioCommand.prepare`, `HeartbeatAck.prepare`, and for `controller
+  serve` queueing `CreateRunRequest.no_queue`, `queue_timeout_nano`,
+  `prepare_timeout_nano` and `RunSummary.admitted_unix_nano`,
+  `queue_position`, `queue_reason`, `queue_deadline_unix_nano`.
+
+### Fixed
+
+- A worker registering on a failed run is refused (`run is failed`), so a
+  spare ends instead of waiting.
+- A strict `--resume` refuses an outage record (`resume-NNN.json`) it
+  cannot read or that belongs to another execution, instead of dropping it
+  from `controller_outage_seconds`.
+- `controller serve` refuses a strict execution id it already ran
+  (AlreadyExists) instead of dropping the finished run's listing for a run
+  that cannot open.
+- A cancelled hosted run waits for its uploads on the Host's clock and poll
+  ticker.
+
 ## [0.1.0] - 2026-12-20
 
 First public release.

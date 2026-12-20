@@ -188,6 +188,12 @@ func (m *Manager) register(ctx context.Context, req *workerv0.RegisterRequest) (
 		// would run its share of the larger fleet.
 		return nil, status.Error(codes.FailedPrecondition, "this run may start with fewer workers (--min-workers) and this worker cannot take a binding at start; run the controller's build")
 	}
+	if m.sealMode() && !req.GetAcceptsSealedPrepare() {
+		// A strict quorum prepares only once the fleet is sealed; a worker
+		// that prepares at Register would prepare for a share the sealed
+		// fleet may not run.
+		return nil, status.Error(codes.FailedPrecondition, "this strict execution seals its fleet before preparation (--min-workers) and this worker cannot defer its preparation; run the controller's build")
+	}
 	workerID := req.GetWorkerInstanceId()
 	join := id.Role == RoleJoin
 	if join {
@@ -215,8 +221,14 @@ func (m *Manager) register(ctx context.Context, req *workerv0.RegisterRequest) (
 	}
 	if m.execID != "" && m.startedLocked() {
 		// A worker resumes transport with Session, never a fresh grant
-		// after the prepared fleet has been committed.
-		return nil, status.Error(codes.FailedPrecondition, "strict execution already started; reconnect the existing session")
+		// after the prepared fleet has been committed. The answer starts
+		// "run is ", so a spare takes it as the end of its wait.
+		return nil, status.Error(codes.FailedPrecondition, "run is started: a strict execution grants no slot after its start; an existing worker reconnects its session")
+	}
+	if m.execID != "" && m.sealClosedLocked() {
+		// The started slot count is fixed; a spare keeps waiting, and
+		// learns at the start that it is not needed.
+		return nil, status.Error(codes.ResourceExhausted, "the fleet is sealed; no slot is granted before the start")
 	}
 	var sessionToken string
 	if join {
@@ -306,6 +318,8 @@ func (m *Manager) register(ctx context.Context, req *workerv0.RegisterRequest) (
 		FencingToken:        token,
 		LeaseExpiryUnixNano: exp.UnixNano(),
 		PrepareBeforeStart:  m.execID != "",
+		// A strict quorum: prepare only for the sealed binding.
+		PrepareOnSeal: m.sealMode(),
 		// A resumable strict execution never hands a started slot on, so
 		// a worker may keep its load through a controller outage.
 		AutonomousUntilHardEnd:  m.resume,
@@ -334,6 +348,10 @@ func (m *Manager) register(ctx context.Context, req *workerv0.RegisterRequest) (
 // notePreparedLocked only accepts an acknowledgment from the current
 // session for the current grant, after the lease has been renewed.
 func (m *Manager) notePreparedLocked(w *workerState, gen, token uint64, hb *workerv0.WorkerHeartbeat) {
+	if m.sealMode() && m.sealed == nil {
+		// A strict quorum prepares only for the sealed binding.
+		return
+	}
 	if m.execID == "" || m.phase != PhaseValidated || w.sessGen != gen || !w.bound || w.evicted ||
 		token == 0 || w.token != token || hb.GetPreparedFencingToken() != token || !hb.GetClockMeasured() {
 		return
@@ -584,6 +602,11 @@ func (m *Manager) Session(stream workerv0.WorkerControl_SessionServer) error {
 				w.clockOffset = time.Duration(hb.GetClockOffsetNano())
 				w.clockRTT = time.Duration(hb.GetClockRttNano())
 				w.clockMeasured = true
+			}
+			if w.token != token && w.sealedFrom == token {
+				// The fleet seal gave this worker a new fencing token
+				// while the stream was open under the old one.
+				token = w.token
 			}
 			m.unlock()
 			m.logHeartbeat(workerID, hb.WorkerHeartbeat, firstClock)
