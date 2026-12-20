@@ -64,7 +64,7 @@ func TestPastDeadlineTimesOut(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{WindowOps: 3}}})
+	send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{OpCount: 3}}})
 	send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Operation{Operation: &adapterv1.Operation{
 		OpId: 1, Kind: "echo", Payload: []byte("late"), DeadlineUnixNano: time.Now().Add(-time.Second).UnixNano(),
 	}}})
@@ -131,7 +131,7 @@ func TestOutcomesSentOneAtATime(t *testing.T) {
 
 	const n = 50
 	s := &serialStream{ctx: t.Context(), in: make(chan *adapterv1.ExecuteRequest, n+1), want: n, done: make(chan struct{})}
-	s.in <- &adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{WindowOps: n}}}
+	s.in <- &adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{OpCount: n}}}
 	for i := uint64(1); i <= n; i++ {
 		s.in <- &adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Operation{Operation: &adapterv1.Operation{OpId: i, Kind: "echo", Payload: []byte("x")}}}
 	}

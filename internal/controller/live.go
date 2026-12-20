@@ -17,15 +17,15 @@ const progressStale = 5 * time.Second
 func progressUpdate(p run.Progress) *workerv1.ProgressUpdate {
 	clamp := func(v int64) uint32 { return uint32(min(max(v, 0), math.MaxUint32)) }
 	return &workerv1.ProgressUpdate{
-		CompletedOps:  p.Requests,
-		Errors:        p.Errors,
-		Missed:        p.Missed,
-		InFlight:      clamp(p.InFlight),
-		Vus:           clamp(p.VUs),
-		WindowOps:     p.WindowRequests,
-		WindowErrors:  p.WindowErrors,
-		WindowNano:    int64(p.Window),
-		WindowP95Nano: int64(p.WindowP95),
+		CompletedOpCount: p.Requests,
+		ErrorCount:       p.Errors,
+		MissedCount:      p.Missed,
+		InFlightCount:    clamp(p.InFlight),
+		VuCount:          clamp(p.VUs),
+		WindowOpCount:    p.WindowRequests,
+		WindowErrorCount: p.WindowErrors,
+		WindowNano:       int64(p.Window),
+		WindowP95Nano:    int64(p.WindowP95),
 	}
 }
 
@@ -40,26 +40,26 @@ func (m *Manager) fleetProgressLocked(now time.Time) *workerv1.FleetProgress {
 		if p == nil {
 			continue
 		}
-		f.ReportingWorkers++
-		f.Requests += p.GetCompletedOps()
-		f.Errors += p.GetErrors()
-		f.Missed += p.GetMissed()
+		f.ReportingWorkerCount++
+		f.RequestCount += p.GetCompletedOpCount()
+		f.ErrorCount += p.GetErrorCount()
+		f.MissedCount += p.GetMissedCount()
 		if hb := w.lastHeartbeat.UnixNano(); !w.lastHeartbeat.IsZero() && hb > updated {
 			updated = hb
 		}
 		if w.evicted || now.Sub(w.lastHeartbeat) > progressStale {
 			continue
 		}
-		f.InFlight += p.GetInFlight()
-		f.Vus += p.GetVus()
+		f.InFlightCount += p.GetInFlightCount()
+		f.VuCount += p.GetVuCount()
 		if win := time.Duration(p.GetWindowNano()); win > 0 {
-			f.RequestsPerSecond += float64(p.GetWindowOps()) / win.Seconds()
-			f.ErrorsPerSecond += float64(p.GetWindowErrors()) / win.Seconds()
+			f.RequestsPerSecond += float64(p.GetWindowOpCount()) / win.Seconds()
+			f.ErrorsPerSecond += float64(p.GetWindowErrorCount()) / win.Seconds()
 		}
 		f.P95MaxNano = max(f.P95MaxNano, p.GetWindowP95Nano())
 	}
 	f.UpdateTime = pbtime.Timestamp(updated)
-	f.P50Nano, f.P95Nano, f.P99Nano, f.LatencySamples = m.liveLat.percentiles(now)
+	f.P50Nano, f.P95Nano, f.P99Nano, f.LatencySampleCount = m.liveLat.percentiles(now)
 	f.LatencyWindowNano = int64(liveLatencyWindow)
 	f.Steps = m.fleetStepsLocked(now)
 	return f

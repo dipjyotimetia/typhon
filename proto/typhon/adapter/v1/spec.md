@@ -8,14 +8,14 @@ service `typhon.adapter.v1.AdapterService`.
 
 On a single adapter instance the host MUST drive RPCs in this order:
 
-1. **Describe**: discover kinds and the session model before planning.
+1. **Describe**: discover kinds before planning.
    `DescribeResponse.adapter.contract_version` MUST have major version `1`.
 2. **Validate**: optional dry run of payloads and kind declarations. The
    request is valid when `ValidateResponse.problems` is empty.
 3. **Prepare**: one-time setup. **Secrets appear only in PrepareRequest** and
    MUST NOT be sent on Execute, ManageSessions or Subscribe.
-4. **ManageSessions** (when `session_model` is `SESSION_MODEL_SESSION`): open
-   sessions before operations that need them.
+4. **ManageSessions**: open sessions before operations that need them. An
+   adapter that keeps no sessions answers each open with `SessionReady`.
 5. **Execute**: bidirectional stream of operations until the scenario ends.
 6. **Subscribe**: optional push/event channels, may run concurrently with
    Execute.
@@ -55,9 +55,8 @@ Every enum has a zero value `<ENUM>_UNSPECIFIED` that means "not set".
 - When an outcome has no `error_class`, the host uses the status token:
   `ok`, `error`, `timeout`, `cancelled`, `rejected`, `generator_fault`,
   `adapter_fault`. These tokens name failure counters and are stable.
-- `OperationKind.interaction_shape`, `AdapterDescriptor.session_model` and
-  `CaptureRule.source` SHOULD be set; UNSPECIFIED means the adapter did not
-  say.
+- `OperationKind.interaction_shape` and `CaptureRule.source` SHOULD be set;
+  UNSPECIFIED means the adapter did not say.
 
 ## Credits
 

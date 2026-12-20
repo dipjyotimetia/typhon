@@ -27,7 +27,7 @@ All notable changes to Typhon are listed here. The format follows
   the migration table in [docs/adapters.md](docs/adapters.md). In short:
   `AdapterService`, `ManageSessions`, `DescribeResponse`,
   `ExecuteRequest`/`ExecuteResponse`, `SubscribeResponse`; enums for
-  status, interaction shape, session model and capture source;
+  status, interaction shape and capture source;
   `*_unix_nano` time fields; `Cancel.target`; `ValidateResponse.problems`;
   no `limits` and no credit echo. An outcome must set its status:
   `OUTCOME_STATUS_UNSPECIFIED` counts as `adapter_fault` with error class
@@ -45,16 +45,83 @@ All notable changes to Typhon are listed here. The format follows
   `accepts_sealed_prepare`, `upload_stream`): evidence is always uploaded in
   chunks (`UploadEvidence`), and a `--shared-upload-dir` reference uses
   `ImportEvidence`.
-- **`ListRuns` paginates** (`page_size` 0 for 100, at most 1000, larger is
-  `InvalidArgument`; `page_token`, `next_page_token`). `controller runs`
-  follows the pages. The worker contract carries protovalidate rules that
-  mirror refusals the controller already made; a request that breaks one
-  is answered `InvalidArgument`.
+- **`RunAdminService` (was `RunAdmin`) changed shape** for `controller
+  serve` clients: `GetRun` and `CancelRun` answer `GetRunResponse` and
+  `CancelRunResponse` with the summary under `run` (were a bare
+  `RunSummary`); `CreateRunRequest` renames `scenarios` to
+  `scenario_paths`, `workers` to `worker_count` and `min_workers` to
+  `min_worker_count`, and its `register_timeout`, `finish_grace`,
+  `token_ttl`, `queue_timeout` and `prepare_timeout` are Durations (JSON
+  `"90s"`, were `*_nano` integers); `CreateRunResponse.tokens_expire_time`
+  is a Timestamp. `RunSummary` (also `GET /api/runs` and
+  `GET /api/runs/{run}`) renames `workers`, `registered` and `uploaded` to
+  `workerCount`, `registeredCount` and `uploadedCount`, `error` to
+  `errorMessage`, and the `*UnixNano` times to RFC 3339 `createTime`,
+  `finishTime`, `admitTime` and `queueExpireTime` (`null` when unset);
+  `phase` is a `RUN_PHASE_*` enum name (was `queued`, `running`, ...);
+  `verdictReady` is gone and `exitCode` is absent until the verdict exists.
+  `GET /api/runs` is `{"runs": [...], "nextPageToken": ""}` and still lists
+  every run, in progress first.
+- **`ListRuns` paginates** (AIP-158): `page_size` 0 takes 100, a larger
+  value than 1000 is coerced to 1000, a negative one is `InvalidArgument`;
+  `page_token` and `next_page_token` are opaque. Pages follow a stable
+  order, newest `create_time` first and then run id, and a token carries
+  the last run's key, so runs that start or finish while you page are
+  neither repeated nor skipped. `controller runs` follows the pages and
+  still prints runs in progress first. A few `RunAdminService` fields
+  carry protovalidate rules that restate refusals the controller already
+  made (`worker_count` above 0, `max_lost_share` in [0, 1), `team`,
+  `page_size` not negative); a request that breaks one is answered
+  `InvalidArgument` and, for `CreateRun`, still counts in
+  `typhon_serve_runs_refused_total{reason="invalid"}`. A request the
+  controller answers in-band (an evidence receipt) is never refused by
+  the schema.
+- **`WatchRun` streams `WatchRunResponse`** with the status under
+  `status`, and its request `interval` is a Duration (JSON `"1s"`, was
+  `interval_nano`).
+- **Worker contract fields were renamed** for Google's API guidance (a
+  fleet runs one release, so this only matters to clients of
+  `/api/status`, `WatchRun` and the generated Go): counts end in `_count`
+  (`RunStatus.slot_count`, `uploaded_slot_count`, `prepared_slot_count`,
+  `failover_count`; `FleetProgress.request_count`, `error_count`,
+  `in_flight_count`, `vu_count`, `missed_count`, `reporting_worker_count`,
+  `latency_sample_count`; `FleetStepLatency.sample_count`,
+  `total_sample_count`; `ProgressUpdate.scheduled_op_count`,
+  `completed_op_count`, `error_count`, `missed_count`, `in_flight_count`,
+  `vu_count`, `window_op_count`, `window_error_count`,
+  `omitted_step_count`; `in_flight_op_count` on heartbeats and worker
+  status; `WorkerResources.cpu_core_count`); 0-based positions end in
+  `_index` (`shard_index`, `vu_shard_index`, `data_shard_index`, were
+  `*_shard_id`); `RunBinding.scenario_indices` is `scenario_indexes`, as
+  `Step.capture_indexes` is; `RunBinding.scenario_index` and
+  `WorkerStatus.scenario_index` are gone (`scenario_indexes` says which
+  scenarios a worker runs); `RunBinding.max_upload_bytes` is unsigned.
+  The dashboard reads the new keys.
+- **Adapter contract cleanup**: `AdapterDescriptor.session_model` and the
+  `SessionModel` enum are gone (the host never read them; it calls
+  `ManageSessions` when a journey needs a session), `Credit.window_ops` is
+  `op_count`, and `AdapterStats.in_flight` and `errors` are
+  `in_flight_count` and `error_count`. Remove `session_model` from your
+  `Describe` and regenerate.
+- **`pkg/adaptersdk`: an unset status with an error is now `ERROR`.** A
+  handler that leaves `Outcome.status` unset and returns an error other
+  than a context cancellation or deadline now reports
+  `OUTCOME_STATUS_ERROR`; in v0 the zero status was `OK`, so such
+  outcomes counted as successes. Set the status yourself when the error is
+  not a failure. An outcome with no status at all is classed
+  `status_unspecified` whatever `error_class` the adapter set, in process
+  and out.
 - **Plan files must be recompiled; every plan digest changed.** The plan
   loader refuses any contract but 1.x, an empty one included ("plan
   contract X is not supported (want 1.x); recompile the scenario"). Hooks
   and allowed hosts are `Plan.hooks` and `Plan.allowed_hosts`; the hard end
-  is `hard_end_offset_nano` (compiled) or an absolute `hard_end_unix_nano`.
+  is `hard_end_offset_nano` (compiled) or an absolute `hard_end_unix_nano`
+  (used when positive). The loader refuses an enum field the engine
+  cannot read: an unknown number anywhere, and UNSPECIFIED for a step's
+  opcode, a scenario's overload policy, a capture's source, a metric's
+  measure, a data source's format, a hook's phase and a threshold's
+  comparison and statistic (an SLO threshold carries its statistic in
+  `slo`).
   SLO thresholds keep their encoded statistic in `Threshold.slo`. A
   differential test over 17 example and test plans showed the v1 compiler
   emits exactly the v1 image of every v0 plan. `pkg/plan` returns
@@ -70,10 +137,12 @@ All notable changes to Typhon are listed here. The format follows
   `RUN_PHASE_*`; `startUnixNano`, `hardEndUnixNano`, `fleet.updatedUnixNano`
   and each worker's `leaseExpiryUnixNano` and `lastHeartbeatUnixNano` are
   RFC 3339 `startTime`, `hardEndTime`, `fleet.updateTime`,
-  `leaseExpireTime` and `lastHeartbeatTime`; a worker's `lease` is
-  `leaseState` (`LEASE_STATE_*`); `slot` is absent when a worker holds none
-  (was -1); `verdictReady` is gone and `exitCode` is absent until the
-  verdict exists. A worker's `progress.stepLatency[].metricIndex` is
+  `leaseExpireTime` and `lastHeartbeatTime`, and an unset time is `null`;
+  a worker's `lease` is `leaseState` (`LEASE_STATE_*`, and
+  `LEASE_STATE_UNSPECIFIED` when it has no lease); `slot` is absent when a
+  worker holds none (was -1); `verdictReady` is gone and `exitCode` is
+  absent until the verdict exists. Counts and positions were renamed (see
+  the worker contract note above). A worker's `progress.stepLatency[].metricIndex` is
   0-based (was 1-based `metricId`). The dashboard reads the new keys.
 - The mock server's bidi echo method and the grpcstream adapter's default
   method are `/typhon.stream.v1.EchoService/Talk` (were

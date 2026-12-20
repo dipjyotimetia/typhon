@@ -369,7 +369,6 @@ func (a *Adapter) Descriptor() *adapterv1.AdapterDescriptor {
 	return &adapterv1.AdapterDescriptor{
 		Name:            "http",
 		ContractVersion: contracts.Version,
-		SessionModel:    adapterv1.SessionModel_SESSION_MODEL_SESSION,
 		Kinds:           kinds,
 	}
 }

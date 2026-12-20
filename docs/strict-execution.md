@@ -176,7 +176,7 @@ The verifier checks new slot receipts against that recorded roster.
   not a fresh registration. Strict workers that receive Start after the
   barrier don't catch up or replay a shard. The fleet remains invalid if a
   partition or lost worker after commit prevents coverage.
-- `/api/status` reports `slots_prepared` and per-worker `prepared`; the
+- `/api/status` reports `preparedSlotCount` and per-worker `prepared`; the
   controller metric is `typhon_controller_slots_prepared`.
 - Use the same build for the strict controller and workers. Older peers can
   still use legacy mode, but cannot silently negotiate away the strict
@@ -212,7 +212,7 @@ submit`, `provision --strict --min-workers K`) admits the execution with
 
 The verdict records `workers_started` and fleet.json `quorum` when fewer
 than N started. In interactive mode type `seal`, wait for every sealed
-worker to prepare (`/api/status` `slots_prepared`), then `start`. With
+worker to prepare (`/api/status` `preparedSlotCount`), then `start`. With
 `--resume` a restarted controller resumes the sealed fleet; it refuses
 another `--min-workers`, and an execution admitted as a quorum that has no
 seal.

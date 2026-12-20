@@ -53,7 +53,7 @@ func TestCancelledQueuedOpDoesNotInflateCreditWindow(t *testing.T) {
 		return &adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Cancel{Cancel: &adapterv1.Cancel{Target: &adapterv1.Cancel_OpId{OpId: id}}}}
 	}
 	credit := func(n uint32) *adapterv1.ExecuteRequest {
-		return &adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{WindowOps: n}}}
+		return &adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{OpCount: n}}}
 	}
 	waitOutcome := func(id uint64) {
 		t.Helper()

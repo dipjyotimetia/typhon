@@ -161,21 +161,21 @@
     $("left").textContent = end ? Math.max(0, (end - Date.now()) / 1000).toFixed(0) + "s" : "-";
     const workers = st.workers || [];
     const f = st.fleet || {};
-    const reporting = num(f.reportingWorkers) > 0;
+    const reporting = num(f.reportingWorkerCount) > 0;
     $("rps").textContent = reporting ? fmt(num(f.requestsPerSecond)) : "-";
-    const req = num(f.requests), errs = num(f.errors);
+    const req = num(f.requestCount), errs = num(f.errorCount);
     $("errors").textContent = reporting ? errs.toLocaleString("en-US") + (req ? " (" + (100 * errs / req).toFixed(1) + "%)" : "") : "-";
     $("errors").className = "v" + (errs > 0 ? " bad" : "");
     $("p95").textContent = reporting ? ms(f.p95MaxNano) : "-";
-    const merged = num(f.latencySamples) > 0;
+    const merged = num(f.latencySampleCount) > 0;
     $("fp95").textContent = merged ? ms(f.p95Nano) : "-";
     $("fp99").textContent = merged ? ms(f.p99Nano) : "-";
-    $("inflight").textContent = reporting ? num(f.inFlight) + (num(f.vus) ? " / " + num(f.vus) : "") : "-";
-    $("missed").textContent = reporting ? num(f.missed).toLocaleString("en-US") : "-";
-    $("missed").className = "v" + (num(f.missed) > 0 ? " warn" : "");
+    $("inflight").textContent = reporting ? num(f.inFlightCount) + (num(f.vuCount) ? " / " + num(f.vuCount) : "") : "-";
+    $("missed").textContent = reporting ? num(f.missedCount).toLocaleString("en-US") : "-";
+    $("missed").className = "v" + (num(f.missedCount) > 0 ? " warn" : "");
     $("active").textContent = workers.filter((w) => w.leaseState === "LEASE_STATE_ACTIVE").length;
-    $("uploads").textContent = (st.slotsUploaded || 0) + (st.slots ? " / " + st.slots : "");
-    $("failovers").textContent = st.failovers || 0;
+    $("uploads").textContent = (st.uploadedSlotCount || 0) + (st.slotCount ? " / " + st.slotCount : "");
+    $("failovers").textContent = st.failoverCount || 0;
     // exitCode is absent until the verdict exists.
     const ready = st.exitCode !== undefined && st.exitCode !== null;
     const v = ready ? verdicts[st.exitCode] || ["exit " + st.exitCode, "warn"] : ["pending", ""];
@@ -194,11 +194,11 @@
       // A step marked partial may miss some workers' ops in the window.
       tr.append(
         cell(s.scenario + " / " + s.step + (s.partial ? " (partial)" : ""), "l" + (s.partial ? " warn" : "")),
-        cell(num(s.samples) ? ms(s.p50Nano) : "-"),
-        cell(num(s.samples) ? ms(s.p95Nano) : "-"),
-        cell(num(s.samples) ? ms(s.p99Nano) : "-"),
-        cell(num(s.samples).toLocaleString("en-US")),
-        cell(num(s.totalSamples).toLocaleString("en-US")));
+        cell(num(s.sampleCount) ? ms(s.p50Nano) : "-"),
+        cell(num(s.sampleCount) ? ms(s.p95Nano) : "-"),
+        cell(num(s.sampleCount) ? ms(s.p99Nano) : "-"),
+        cell(num(s.sampleCount).toLocaleString("en-US")),
+        cell(num(s.totalSampleCount).toLocaleString("en-US")));
       steps.append(tr);
     }
     const rows = $("rows");
@@ -212,13 +212,13 @@
         cell(w.workerId + (w.evicted ? " (replaced)" : "")),
         // slot is absent when the worker holds none.
         cell(w.slot !== undefined && w.slot !== null ? String(w.slot) : "-"),
-        cell((w.shardId || 0) + "/" + (w.shardCount || 1) + (w.vuShardCount ? " (vus " + (w.vuShardId || 0) + "/" + w.vuShardCount + ")" : "")),
+        cell((w.shardIndex || 0) + "/" + (w.shardCount || 1) + (w.vuShardCount ? " (vus " + (w.vuShardIndex || 0) + "/" + w.vuShardCount + ")" : "")),
         cell(lease || "-", "l " + (lease === "active" ? "ok" : (lease ? "warn" : ""))),
-        cell(p && win ? fmt(num(p.windowOps) / win) : "-"),
-        cell(p ? num(p.completedOps).toLocaleString("en-US") : "-"),
-        cell(p ? num(p.errors).toLocaleString("en-US") : "-", p && num(p.errors) ? "bad" : ""),
+        cell(p && win ? fmt(num(p.windowOpCount) / win) : "-"),
+        cell(p ? num(p.completedOpCount).toLocaleString("en-US") : "-"),
+        cell(p ? num(p.errorCount).toLocaleString("en-US") : "-", p && num(p.errorCount) ? "bad" : ""),
         cell(p ? ms(p.windowP95Nano) : "-"),
-        cell(p ? String(num(p.inFlight)) : "-"),
+        cell(p ? String(num(p.inFlightCount)) : "-"),
         cell(ago(w.lastHeartbeatTime)),
         cell(w.clockMeasured ? clock(w.clockOffsetNano, w.clockRttNano) : "-"),
         cell(w.uploaded ? "yes" : "no", w.uploaded ? "ok" : ""));

@@ -299,9 +299,9 @@ func (st *execLoop) send(frame *adapterv1.ExecuteResponse) error {
 func (st *execLoop) sendStats() error {
 	st.mu.Lock()
 	stats := &adapterv1.AdapterStats{
-		QueueDepth: st.queueDepth,
-		InFlight:   st.inFlight,
-		Errors:     st.errors,
+		QueueDepth:    st.queueDepth,
+		InFlightCount: st.inFlight,
+		ErrorCount:    st.errors,
 	}
 	st.mu.Unlock()
 	return st.send(&adapterv1.ExecuteResponse{Frame: &adapterv1.ExecuteResponse_Stats{Stats: stats}})
@@ -310,7 +310,7 @@ func (st *execLoop) sendStats() error {
 func (st *execLoop) addCredit(c *adapterv1.Credit) {
 	st.mu.Lock()
 	if c != nil {
-		n := c.GetWindowOps()
+		n := c.GetOpCount()
 		k := min(n, st.refund)
 		st.refund -= k
 		st.credits += n - k

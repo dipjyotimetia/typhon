@@ -258,13 +258,12 @@ func (m *Manager) shardBindingLocked(w *workerState) *workerv1.RunBinding {
 	return &workerv1.RunBinding{
 		RunId:             m.runID,
 		PlanContentDigest: append([]byte(nil), m.digest...),
-		ScenarioIndex:     w.scenario,
-		ShardId:           w.shard,
+		ShardIndex:        w.shard,
 		ShardCount:        w.count,
-		ScenarioIndices:   append([]uint32(nil), w.scenarios...),
-		VuShardId:         w.vuShard,
+		ScenarioIndexes:   append([]uint32(nil), w.scenarios...),
+		VuShardIndex:      w.vuShard,
 		VuShardCount:      w.vuCount,
-		DataShardId:       w.dataShard,
+		DataShardIndex:    w.dataShard,
 		DataShardCount:    w.dataCount,
 	}
 }

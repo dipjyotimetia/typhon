@@ -130,7 +130,7 @@ func TestExecuteCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{
-		Credit: &adapterv1.Credit{WindowOps: 1},
+		Credit: &adapterv1.Credit{OpCount: 1},
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestDeadlineIsTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	frames := []*adapterv1.ExecuteRequest{
-		{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{WindowOps: 2}}},
+		{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{OpCount: 2}}},
 		{Frame: &adapterv1.ExecuteRequest_Operation{Operation: &adapterv1.Operation{OpId: 1, Kind: "echo", DeadlineUnixNano: time.Now().Add(-time.Second).UnixNano()}}},
 		{Frame: &adapterv1.ExecuteRequest_Operation{Operation: &adapterv1.Operation{OpId: 2, Kind: "echo", DeadlineUnixNano: time.Now().Add(20 * time.Millisecond).UnixNano()}}},
 	}

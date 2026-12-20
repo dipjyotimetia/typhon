@@ -85,7 +85,8 @@ class AdapterServiceServicer:
 
     def ManageSessions(self, request_iterator, context):
         """ManageSessions opens and closes adapter sessions (connections, logins)
-        for adapters whose session_model needs them.
+        keyed by the host's session key. An adapter that keeps no sessions
+        answers every open with SessionReady.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

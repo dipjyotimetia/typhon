@@ -149,7 +149,7 @@ func executeCases(ctx context.Context, cli adapterv1.AdapterServiceClient, cases
 
 	window := uint32(len(cases))
 	if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{
-		Credit: &adapterv1.Credit{WindowOps: window},
+		Credit: &adapterv1.Credit{OpCount: window},
 	}}); err != nil {
 		return closeStream, fmt.Errorf("credit: %w", err)
 	}

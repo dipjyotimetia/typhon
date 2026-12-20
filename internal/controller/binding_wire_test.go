@@ -156,7 +156,7 @@ func TestFleetUniqueDataRowsAreDisjoint(t *testing.T) {
 			}
 			if prev, dup := seen[row["user"]]; dup {
 				t.Fatalf("row %s goes to both %s and %s (bindings: scenarios %v data shard %d/%d): a unique row is sent twice by the fleet",
-					row["user"], prev, w, b.GetScenarioIndices(), id, count)
+					row["user"], prev, w, b.GetScenarioIndexes(), id, count)
 			}
 			seen[row["user"]] = w
 		}

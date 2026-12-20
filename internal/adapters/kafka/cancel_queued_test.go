@@ -29,7 +29,7 @@ func TestCancelledQueuedProduceNotRun(t *testing.T) {
 	}}})
 	send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Cancel{Cancel: &adapterv1.Cancel{Target: &adapterv1.Cancel_OpId{OpId: 1}}}})
 	time.Sleep(50 * time.Millisecond)
-	send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{WindowOps: 1}}})
+	send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{OpCount: 1}}})
 	for {
 		fr, err := stream.Recv()
 		if err != nil {
@@ -66,7 +66,7 @@ func TestEmptyCancelNamesNoOp(t *testing.T) {
 	}}})
 	send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Cancel{Cancel: &adapterv1.Cancel{}}})
 	time.Sleep(50 * time.Millisecond)
-	send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{WindowOps: 1}}})
+	send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{OpCount: 1}}})
 	for {
 		fr, err := stream.Recv()
 		if err != nil {

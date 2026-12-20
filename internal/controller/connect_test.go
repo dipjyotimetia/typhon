@@ -117,7 +117,7 @@ func TestStatusMetricsAndDashboard(t *testing.T) {
 	var st struct {
 		RunID string `json:"runId"`
 		Phase string `json:"phase"`
-		Slots int    `json:"slots"`
+		Slots int    `json:"slotCount"`
 	}
 	if err := json.Unmarshal([]byte(body), &st); err != nil || st.RunID != "demo" || st.Phase != "RUN_PHASE_VALIDATED" || st.Slots != 2 {
 		t.Fatalf("status json %s %v", body, err)

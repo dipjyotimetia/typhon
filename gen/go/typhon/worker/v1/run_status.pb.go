@@ -4,6 +4,8 @@
 // 	protoc        (unknown)
 // source: typhon/worker/v1/run_status.proto
 
+// See worker_control.proto for the package's documentation.
+
 package workerv1
 
 import (
@@ -177,13 +179,13 @@ type RunStatus struct {
 	// Wall-clock hard end shared by every worker. Unset until the run starts.
 	HardEndTime *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=hard_end_time,json=hardEndTime,proto3" json:"hard_end_time,omitempty"`
 	// Worker slots the run needs. Zero for a single unpartitioned worker.
-	Slots uint32 `protobuf:"varint,5,opt,name=slots,proto3" json:"slots,omitempty"`
+	SlotCount uint32 `protobuf:"varint,5,opt,name=slot_count,json=slotCount,proto3" json:"slot_count,omitempty"`
 	// Slots whose holder has uploaded evidence. Without slots, the number of
 	// bundles received.
-	SlotsUploaded uint32 `protobuf:"varint,6,opt,name=slots_uploaded,json=slotsUploaded,proto3" json:"slots_uploaded,omitempty"`
+	UploadedSlotCount uint32 `protobuf:"varint,6,opt,name=uploaded_slot_count,json=uploadedSlotCount,proto3" json:"uploaded_slot_count,omitempty"`
 	// Times a slot moved to a replacement worker after its holder's lease
 	// expired. Any failover makes the fleet verdict invalid.
-	Failovers uint32 `protobuf:"varint,7,opt,name=failovers,proto3" json:"failovers,omitempty"`
+	FailoverCount uint32 `protobuf:"varint,7,opt,name=failover_count,json=failoverCount,proto3" json:"failover_count,omitempty"`
 	// Every worker that has registered, sorted by worker_id.
 	Workers []*WorkerStatus `protobuf:"bytes,8,rep,name=workers,proto3" json:"workers,omitempty"`
 	// The fleet verdict's process exit code (0 pass, 1 objectives failed,
@@ -193,9 +195,9 @@ type RunStatus struct {
 	// Live load across the workers' latest heartbeats.
 	Fleet *FleetProgress `protobuf:"bytes,10,opt,name=fleet,proto3" json:"fleet,omitempty"`
 	// Strict slots whose current live lease has acknowledged engine setup.
-	SlotsPrepared uint32 `protobuf:"varint,11,opt,name=slots_prepared,json=slotsPrepared,proto3" json:"slots_prepared,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	PreparedSlotCount uint32 `protobuf:"varint,11,opt,name=prepared_slot_count,json=preparedSlotCount,proto3" json:"prepared_slot_count,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *RunStatus) Reset() {
@@ -256,23 +258,23 @@ func (x *RunStatus) GetHardEndTime() *timestamppb.Timestamp {
 	return nil
 }
 
-func (x *RunStatus) GetSlots() uint32 {
+func (x *RunStatus) GetSlotCount() uint32 {
 	if x != nil {
-		return x.Slots
+		return x.SlotCount
 	}
 	return 0
 }
 
-func (x *RunStatus) GetSlotsUploaded() uint32 {
+func (x *RunStatus) GetUploadedSlotCount() uint32 {
 	if x != nil {
-		return x.SlotsUploaded
+		return x.UploadedSlotCount
 	}
 	return 0
 }
 
-func (x *RunStatus) GetFailovers() uint32 {
+func (x *RunStatus) GetFailoverCount() uint32 {
 	if x != nil {
-		return x.Failovers
+		return x.FailoverCount
 	}
 	return 0
 }
@@ -298,9 +300,9 @@ func (x *RunStatus) GetFleet() *FleetProgress {
 	return nil
 }
 
-func (x *RunStatus) GetSlotsPrepared() uint32 {
+func (x *RunStatus) GetPreparedSlotCount() uint32 {
 	if x != nil {
-		return x.SlotsPrepared
+		return x.PreparedSlotCount
 	}
 	return 0
 }
@@ -313,9 +315,9 @@ func (x *RunStatus) GetSlotsPrepared() uint32 {
 type FleetProgress struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Operations sent so far across the fleet.
-	Requests uint64 `protobuf:"varint,1,opt,name=requests,proto3" json:"requests,omitempty"`
+	RequestCount uint64 `protobuf:"varint,1,opt,name=request_count,json=requestCount,proto3" json:"request_count,omitempty"`
 	// Operations that failed so far across the fleet.
-	Errors uint64 `protobuf:"varint,2,opt,name=errors,proto3" json:"errors,omitempty"`
+	ErrorCount uint64 `protobuf:"varint,2,opt,name=error_count,json=errorCount,proto3" json:"error_count,omitempty"`
 	// Sum of the workers' last-window operation rates.
 	RequestsPerSecond float64 `protobuf:"fixed64,3,opt,name=requests_per_second,json=requestsPerSecond,proto3" json:"requests_per_second,omitempty"`
 	// Sum of the workers' last-window failure rates.
@@ -325,13 +327,13 @@ type FleetProgress struct {
 	// p95_nano).
 	P95MaxNano int64 `protobuf:"varint,5,opt,name=p95_max_nano,json=p95MaxNano,proto3" json:"p95_max_nano,omitempty"`
 	// Journeys running now across the fleet.
-	InFlight uint32 `protobuf:"varint,6,opt,name=in_flight,json=inFlight,proto3" json:"in_flight,omitempty"`
+	InFlightCount uint32 `protobuf:"varint,6,opt,name=in_flight_count,json=inFlightCount,proto3" json:"in_flight_count,omitempty"`
 	// Closed-loop users active now across the fleet.
-	Vus uint32 `protobuf:"varint,7,opt,name=vus,proto3" json:"vus,omitempty"`
+	VuCount uint32 `protobuf:"varint,7,opt,name=vu_count,json=vuCount,proto3" json:"vu_count,omitempty"`
 	// Arrivals the fleet could not send on time.
-	Missed uint64 `protobuf:"varint,8,opt,name=missed,proto3" json:"missed,omitempty"`
+	MissedCount uint64 `protobuf:"varint,8,opt,name=missed_count,json=missedCount,proto3" json:"missed_count,omitempty"`
 	// Workers whose heartbeat carried a ProgressUpdate.
-	ReportingWorkers uint32 `protobuf:"varint,9,opt,name=reporting_workers,json=reportingWorkers,proto3" json:"reporting_workers,omitempty"`
+	ReportingWorkerCount uint32 `protobuf:"varint,9,opt,name=reporting_worker_count,json=reportingWorkerCount,proto3" json:"reporting_worker_count,omitempty"`
 	// When the controller computed this sum.
 	UpdateTime *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=update_time,json=updateTime,proto3" json:"update_time,omitempty"`
 	// Fleet p50 latency in nanoseconds over the last latency_window_nano,
@@ -346,7 +348,7 @@ type FleetProgress struct {
 	// How far back p50_nano, p95_nano and p99_nano reach, in nanoseconds.
 	LatencyWindowNano int64 `protobuf:"varint,14,opt,name=latency_window_nano,json=latencyWindowNano,proto3" json:"latency_window_nano,omitempty"`
 	// How many operations the window's percentiles are over.
-	LatencySamples uint64 `protobuf:"varint,15,opt,name=latency_samples,json=latencySamples,proto3" json:"latency_samples,omitempty"`
+	LatencySampleCount uint64 `protobuf:"varint,15,opt,name=latency_sample_count,json=latencySampleCount,proto3" json:"latency_sample_count,omitempty"`
 	// Per-step fleet percentiles over the same window, for at most the
 	// controller's --live-steps steps: those with the most operations since
 	// the start, ordered by that volume (so the set changes only when one
@@ -387,16 +389,16 @@ func (*FleetProgress) Descriptor() ([]byte, []int) {
 	return file_typhon_worker_v1_run_status_proto_rawDescGZIP(), []int{1}
 }
 
-func (x *FleetProgress) GetRequests() uint64 {
+func (x *FleetProgress) GetRequestCount() uint64 {
 	if x != nil {
-		return x.Requests
+		return x.RequestCount
 	}
 	return 0
 }
 
-func (x *FleetProgress) GetErrors() uint64 {
+func (x *FleetProgress) GetErrorCount() uint64 {
 	if x != nil {
-		return x.Errors
+		return x.ErrorCount
 	}
 	return 0
 }
@@ -422,30 +424,30 @@ func (x *FleetProgress) GetP95MaxNano() int64 {
 	return 0
 }
 
-func (x *FleetProgress) GetInFlight() uint32 {
+func (x *FleetProgress) GetInFlightCount() uint32 {
 	if x != nil {
-		return x.InFlight
+		return x.InFlightCount
 	}
 	return 0
 }
 
-func (x *FleetProgress) GetVus() uint32 {
+func (x *FleetProgress) GetVuCount() uint32 {
 	if x != nil {
-		return x.Vus
+		return x.VuCount
 	}
 	return 0
 }
 
-func (x *FleetProgress) GetMissed() uint64 {
+func (x *FleetProgress) GetMissedCount() uint64 {
 	if x != nil {
-		return x.Missed
+		return x.MissedCount
 	}
 	return 0
 }
 
-func (x *FleetProgress) GetReportingWorkers() uint32 {
+func (x *FleetProgress) GetReportingWorkerCount() uint32 {
 	if x != nil {
-		return x.ReportingWorkers
+		return x.ReportingWorkerCount
 	}
 	return 0
 }
@@ -485,9 +487,9 @@ func (x *FleetProgress) GetLatencyWindowNano() int64 {
 	return 0
 }
 
-func (x *FleetProgress) GetLatencySamples() uint64 {
+func (x *FleetProgress) GetLatencySampleCount() uint64 {
 	if x != nil {
-		return x.LatencySamples
+		return x.LatencySampleCount
 	}
 	return 0
 }
@@ -516,7 +518,7 @@ type FleetStepLatency struct {
 	// The step's fleet p99 latency over the window; see p50_nano.
 	P99Nano int64 `protobuf:"varint,5,opt,name=p99_nano,json=p99Nano,proto3" json:"p99_nano,omitempty"`
 	// How many of the step's operations the percentiles are over.
-	Samples uint64 `protobuf:"varint,6,opt,name=samples,proto3" json:"samples,omitempty"`
+	SampleCount uint64 `protobuf:"varint,6,opt,name=sample_count,json=sampleCount,proto3" json:"sample_count,omitempty"`
 	// Set when, in the window, some worker had operations of more steps
 	// than it may send (RunBinding.live_step_limit) and left some out: this
 	// step's percentiles then may miss that worker's operations of it in
@@ -525,9 +527,9 @@ type FleetStepLatency struct {
 	Partial bool `protobuf:"varint,7,opt,name=partial,proto3" json:"partial,omitempty"`
 	// Operations of the step since the start, across the fleet, as the
 	// workers' histograms counted them: the volume the steps are ranked by.
-	TotalSamples  uint64 `protobuf:"varint,8,opt,name=total_samples,json=totalSamples,proto3" json:"total_samples,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	TotalSampleCount uint64 `protobuf:"varint,8,opt,name=total_sample_count,json=totalSampleCount,proto3" json:"total_sample_count,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *FleetStepLatency) Reset() {
@@ -595,9 +597,9 @@ func (x *FleetStepLatency) GetP99Nano() int64 {
 	return 0
 }
 
-func (x *FleetStepLatency) GetSamples() uint64 {
+func (x *FleetStepLatency) GetSampleCount() uint64 {
 	if x != nil {
-		return x.Samples
+		return x.SampleCount
 	}
 	return 0
 }
@@ -609,9 +611,9 @@ func (x *FleetStepLatency) GetPartial() bool {
 	return false
 }
 
-func (x *FleetStepLatency) GetTotalSamples() uint64 {
+func (x *FleetStepLatency) GetTotalSampleCount() uint64 {
 	if x != nil {
-		return x.TotalSamples
+		return x.TotalSampleCount
 	}
 	return 0
 }
@@ -682,21 +684,21 @@ func (x *LatencyBuckets) GetCounts() []uint64 {
 type ProgressUpdate struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Arrivals the scheduler has produced so far.
-	ScheduledOps uint64 `protobuf:"varint,1,opt,name=scheduled_ops,json=scheduledOps,proto3" json:"scheduled_ops,omitempty"`
+	ScheduledOpCount uint64 `protobuf:"varint,1,opt,name=scheduled_op_count,json=scheduledOpCount,proto3" json:"scheduled_op_count,omitempty"`
 	// Operations sent so far, failed ones included.
-	CompletedOps uint64 `protobuf:"varint,2,opt,name=completed_ops,json=completedOps,proto3" json:"completed_ops,omitempty"`
+	CompletedOpCount uint64 `protobuf:"varint,2,opt,name=completed_op_count,json=completedOpCount,proto3" json:"completed_op_count,omitempty"`
 	// Operations that failed so far.
-	Errors uint64 `protobuf:"varint,3,opt,name=errors,proto3" json:"errors,omitempty"`
+	ErrorCount uint64 `protobuf:"varint,3,opt,name=error_count,json=errorCount,proto3" json:"error_count,omitempty"`
 	// Arrivals the worker could not send on time.
-	Missed uint64 `protobuf:"varint,4,opt,name=missed,proto3" json:"missed,omitempty"`
+	MissedCount uint64 `protobuf:"varint,4,opt,name=missed_count,json=missedCount,proto3" json:"missed_count,omitempty"`
 	// Journeys running now.
-	InFlight uint32 `protobuf:"varint,5,opt,name=in_flight,json=inFlight,proto3" json:"in_flight,omitempty"`
+	InFlightCount uint32 `protobuf:"varint,5,opt,name=in_flight_count,json=inFlightCount,proto3" json:"in_flight_count,omitempty"`
 	// Closed-loop users active now.
-	Vus uint32 `protobuf:"varint,6,opt,name=vus,proto3" json:"vus,omitempty"`
+	VuCount uint32 `protobuf:"varint,6,opt,name=vu_count,json=vuCount,proto3" json:"vu_count,omitempty"`
 	// Operations in the last window (about a second).
-	WindowOps uint64 `protobuf:"varint,7,opt,name=window_ops,json=windowOps,proto3" json:"window_ops,omitempty"`
+	WindowOpCount uint64 `protobuf:"varint,7,opt,name=window_op_count,json=windowOpCount,proto3" json:"window_op_count,omitempty"`
 	// Failures in the last window.
-	WindowErrors uint64 `protobuf:"varint,8,opt,name=window_errors,json=windowErrors,proto3" json:"window_errors,omitempty"`
+	WindowErrorCount uint64 `protobuf:"varint,8,opt,name=window_error_count,json=windowErrorCount,proto3" json:"window_error_count,omitempty"`
 	// The last window's length in nanoseconds.
 	WindowNano int64 `protobuf:"varint,9,opt,name=window_nano,json=windowNano,proto3" json:"window_nano,omitempty"`
 	// The p95 latency of the last window's operations, in nanoseconds. Zero
@@ -712,9 +714,9 @@ type ProgressUpdate struct {
 	StepLatency []*StepLatency `protobuf:"bytes,12,rep,name=step_latency,json=stepLatency,proto3" json:"step_latency,omitempty"`
 	// Steps that had operations in the window but were left out of
 	// step_latency for want of room. Zero when none were.
-	StepLatencyOmitted uint32 `protobuf:"varint,13,opt,name=step_latency_omitted,json=stepLatencyOmitted,proto3" json:"step_latency_omitted,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	OmittedStepCount uint32 `protobuf:"varint,13,opt,name=omitted_step_count,json=omittedStepCount,proto3" json:"omitted_step_count,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *ProgressUpdate) Reset() {
@@ -747,58 +749,58 @@ func (*ProgressUpdate) Descriptor() ([]byte, []int) {
 	return file_typhon_worker_v1_run_status_proto_rawDescGZIP(), []int{4}
 }
 
-func (x *ProgressUpdate) GetScheduledOps() uint64 {
+func (x *ProgressUpdate) GetScheduledOpCount() uint64 {
 	if x != nil {
-		return x.ScheduledOps
+		return x.ScheduledOpCount
 	}
 	return 0
 }
 
-func (x *ProgressUpdate) GetCompletedOps() uint64 {
+func (x *ProgressUpdate) GetCompletedOpCount() uint64 {
 	if x != nil {
-		return x.CompletedOps
+		return x.CompletedOpCount
 	}
 	return 0
 }
 
-func (x *ProgressUpdate) GetErrors() uint64 {
+func (x *ProgressUpdate) GetErrorCount() uint64 {
 	if x != nil {
-		return x.Errors
+		return x.ErrorCount
 	}
 	return 0
 }
 
-func (x *ProgressUpdate) GetMissed() uint64 {
+func (x *ProgressUpdate) GetMissedCount() uint64 {
 	if x != nil {
-		return x.Missed
+		return x.MissedCount
 	}
 	return 0
 }
 
-func (x *ProgressUpdate) GetInFlight() uint32 {
+func (x *ProgressUpdate) GetInFlightCount() uint32 {
 	if x != nil {
-		return x.InFlight
+		return x.InFlightCount
 	}
 	return 0
 }
 
-func (x *ProgressUpdate) GetVus() uint32 {
+func (x *ProgressUpdate) GetVuCount() uint32 {
 	if x != nil {
-		return x.Vus
+		return x.VuCount
 	}
 	return 0
 }
 
-func (x *ProgressUpdate) GetWindowOps() uint64 {
+func (x *ProgressUpdate) GetWindowOpCount() uint64 {
 	if x != nil {
-		return x.WindowOps
+		return x.WindowOpCount
 	}
 	return 0
 }
 
-func (x *ProgressUpdate) GetWindowErrors() uint64 {
+func (x *ProgressUpdate) GetWindowErrorCount() uint64 {
 	if x != nil {
-		return x.WindowErrors
+		return x.WindowErrorCount
 	}
 	return 0
 }
@@ -831,9 +833,9 @@ func (x *ProgressUpdate) GetStepLatency() []*StepLatency {
 	return nil
 }
 
-func (x *ProgressUpdate) GetStepLatencyOmitted() uint32 {
+func (x *ProgressUpdate) GetOmittedStepCount() uint32 {
 	if x != nil {
-		return x.StepLatencyOmitted
+		return x.OmittedStepCount
 	}
 	return 0
 }
@@ -902,44 +904,42 @@ type WorkerStatus struct {
 	WorkerId string `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
 	// The worker's slot. Unset when it holds none.
 	Slot *uint32 `protobuf:"varint,2,opt,name=slot,proto3,oneof" json:"slot,omitempty"`
-	// The first scenario the worker runs (see RunBinding.scenario_index).
-	ScenarioIndex uint32 `protobuf:"varint,3,opt,name=scenario_index,json=scenarioIndex,proto3" json:"scenario_index,omitempty"`
-	// The worker's open-loop shard (see RunBinding.shard_id).
-	ShardId uint32 `protobuf:"varint,4,opt,name=shard_id,json=shardId,proto3" json:"shard_id,omitempty"`
+	// The worker's open-loop shard, 0-based (see RunBinding.shard_index).
+	ShardIndex uint32 `protobuf:"varint,3,opt,name=shard_index,json=shardIndex,proto3" json:"shard_index,omitempty"`
 	// The number of open-loop shards (see RunBinding.shard_count).
-	ShardCount uint32 `protobuf:"varint,5,opt,name=shard_count,json=shardCount,proto3" json:"shard_count,omitempty"`
+	ShardCount uint32 `protobuf:"varint,4,opt,name=shard_count,json=shardCount,proto3" json:"shard_count,omitempty"`
 	// The worker's lease. LEASE_STATE_UNSPECIFIED when it has none.
-	LeaseState LeaseState `protobuf:"varint,6,opt,name=lease_state,json=leaseState,proto3,enum=typhon.worker.v1.LeaseState" json:"lease_state,omitempty"`
+	LeaseState LeaseState `protobuf:"varint,5,opt,name=lease_state,json=leaseState,proto3,enum=typhon.worker.v1.LeaseState" json:"lease_state,omitempty"`
 	// When the lease runs out unless a heartbeat renews it.
-	LeaseExpireTime *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=lease_expire_time,json=leaseExpireTime,proto3" json:"lease_expire_time,omitempty"`
+	LeaseExpireTime *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=lease_expire_time,json=leaseExpireTime,proto3" json:"lease_expire_time,omitempty"`
 	// The controller has stored this worker's evidence.
-	Uploaded bool `protobuf:"varint,8,opt,name=uploaded,proto3" json:"uploaded,omitempty"`
+	Uploaded bool `protobuf:"varint,7,opt,name=uploaded,proto3" json:"uploaded,omitempty"`
 	// The worker lost its slot to a replacement and must stop.
-	Evicted bool `protobuf:"varint,9,opt,name=evicted,proto3" json:"evicted,omitempty"`
+	Evicted bool `protobuf:"varint,8,opt,name=evicted,proto3" json:"evicted,omitempty"`
 	// When the controller received the worker's latest heartbeat. Unset
 	// before the first.
-	LastHeartbeatTime *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=last_heartbeat_time,json=lastHeartbeatTime,proto3" json:"last_heartbeat_time,omitempty"`
+	LastHeartbeatTime *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=last_heartbeat_time,json=lastHeartbeatTime,proto3" json:"last_heartbeat_time,omitempty"`
 	// Operations in flight at the latest heartbeat.
-	InFlightOps uint32 `protobuf:"varint,11,opt,name=in_flight_ops,json=inFlightOps,proto3" json:"in_flight_ops,omitempty"`
+	InFlightOpCount uint32 `protobuf:"varint,10,opt,name=in_flight_op_count,json=inFlightOpCount,proto3" json:"in_flight_op_count,omitempty"`
 	// Process CPU use at the latest heartbeat, as a fraction of one core.
-	CpuUtilization float64 `protobuf:"fixed64,12,opt,name=cpu_utilization,json=cpuUtilization,proto3" json:"cpu_utilization,omitempty"`
+	CpuUtilization float64 `protobuf:"fixed64,11,opt,name=cpu_utilization,json=cpuUtilization,proto3" json:"cpu_utilization,omitempty"`
 	// The controller's wall clock minus the worker's in nanoseconds, as the
 	// worker last measured it.
-	ClockOffsetNano int64 `protobuf:"varint,13,opt,name=clock_offset_nano,json=clockOffsetNano,proto3" json:"clock_offset_nano,omitempty"`
+	ClockOffsetNano int64 `protobuf:"varint,12,opt,name=clock_offset_nano,json=clockOffsetNano,proto3" json:"clock_offset_nano,omitempty"`
 	// The round trip of the sample behind clock_offset_nano, in nanoseconds;
 	// it bounds the measurement.
-	ClockRttNano int64 `protobuf:"varint,14,opt,name=clock_rtt_nano,json=clockRttNano,proto3" json:"clock_rtt_nano,omitempty"`
+	ClockRttNano int64 `protobuf:"varint,13,opt,name=clock_rtt_nano,json=clockRttNano,proto3" json:"clock_rtt_nano,omitempty"`
 	// True once clock_offset_nano holds a measurement.
-	ClockMeasured bool `protobuf:"varint,15,opt,name=clock_measured,json=clockMeasured,proto3" json:"clock_measured,omitempty"`
+	ClockMeasured bool `protobuf:"varint,14,opt,name=clock_measured,json=clockMeasured,proto3" json:"clock_measured,omitempty"`
 	// The worker's latest live progress, from its heartbeat.
-	Progress *ProgressUpdate `protobuf:"bytes,16,opt,name=progress,proto3" json:"progress,omitempty"`
-	// The worker's share of every closed-loop (vus) scenario's users (see
-	// RunBinding.vu_shard_id); zero count when it runs none.
-	VuShardId uint32 `protobuf:"varint,17,opt,name=vu_shard_id,json=vuShardId,proto3" json:"vu_shard_id,omitempty"`
+	Progress *ProgressUpdate `protobuf:"bytes,15,opt,name=progress,proto3" json:"progress,omitempty"`
+	// The worker's share of every closed-loop (vus) scenario's users, 0-based
+	// (see RunBinding.vu_shard_index); zero count when it runs none.
+	VuShardIndex uint32 `protobuf:"varint,16,opt,name=vu_shard_index,json=vuShardIndex,proto3" json:"vu_shard_index,omitempty"`
 	// The number of closed-loop shards (see RunBinding.vu_shard_count).
-	VuShardCount uint32 `protobuf:"varint,18,opt,name=vu_shard_count,json=vuShardCount,proto3" json:"vu_shard_count,omitempty"`
+	VuShardCount uint32 `protobuf:"varint,17,opt,name=vu_shard_count,json=vuShardCount,proto3" json:"vu_shard_count,omitempty"`
 	// The worker acknowledged setup for its current, still-live grant.
-	Prepared      bool `protobuf:"varint,19,opt,name=prepared,proto3" json:"prepared,omitempty"`
+	Prepared      bool `protobuf:"varint,18,opt,name=prepared,proto3" json:"prepared,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -988,16 +988,9 @@ func (x *WorkerStatus) GetSlot() uint32 {
 	return 0
 }
 
-func (x *WorkerStatus) GetScenarioIndex() uint32 {
+func (x *WorkerStatus) GetShardIndex() uint32 {
 	if x != nil {
-		return x.ScenarioIndex
-	}
-	return 0
-}
-
-func (x *WorkerStatus) GetShardId() uint32 {
-	if x != nil {
-		return x.ShardId
+		return x.ShardIndex
 	}
 	return 0
 }
@@ -1044,9 +1037,9 @@ func (x *WorkerStatus) GetLastHeartbeatTime() *timestamppb.Timestamp {
 	return nil
 }
 
-func (x *WorkerStatus) GetInFlightOps() uint32 {
+func (x *WorkerStatus) GetInFlightOpCount() uint32 {
 	if x != nil {
-		return x.InFlightOps
+		return x.InFlightOpCount
 	}
 	return 0
 }
@@ -1086,9 +1079,9 @@ func (x *WorkerStatus) GetProgress() *ProgressUpdate {
 	return nil
 }
 
-func (x *WorkerStatus) GetVuShardId() uint32 {
+func (x *WorkerStatus) GetVuShardIndex() uint32 {
 	if x != nil {
-		return x.VuShardId
+		return x.VuShardIndex
 	}
 	return 0
 }
@@ -1114,49 +1107,49 @@ type RunBinding struct {
 	RunId string `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
 	// The plan digest the fleet runs.
 	PlanContentDigest []byte `protobuf:"bytes,2,opt,name=plan_content_digest,json=planContentDigest,proto3" json:"plan_content_digest,omitempty"`
-	// The first scenario in scenario_indices.
-	ScenarioIndex uint32 `protobuf:"varint,3,opt,name=scenario_index,json=scenarioIndex,proto3" json:"scenario_index,omitempty"`
 	// How often to send WorkerHeartbeat. The lease lasts several intervals.
-	HeartbeatInterval *durationpb.Duration `protobuf:"bytes,4,opt,name=heartbeat_interval,json=heartbeatInterval,proto3" json:"heartbeat_interval,omitempty"`
+	HeartbeatInterval *durationpb.Duration `protobuf:"bytes,3,opt,name=heartbeat_interval,json=heartbeatInterval,proto3" json:"heartbeat_interval,omitempty"`
 	// This worker's shard of the open-loop scenarios' arrivals and, unless
 	// data_shard_count is set, of the plan's data rows, from 0 to
 	// shard_count - 1.
-	ShardId uint32 `protobuf:"varint,5,opt,name=shard_id,json=shardId,proto3" json:"shard_id,omitempty"`
+	ShardIndex uint32 `protobuf:"varint,4,opt,name=shard_index,json=shardIndex,proto3" json:"shard_index,omitempty"`
 	// The number of open-loop shards. Zero or one means unsharded.
-	ShardCount uint32 `protobuf:"varint,6,opt,name=shard_count,json=shardCount,proto3" json:"shard_count,omitempty"`
-	// scenario_indices lists every scenario this worker must run.
-	// Empty means the whole plan (a single unpartitioned worker).
-	ScenarioIndices []uint32 `protobuf:"varint,7,rep,packed,name=scenario_indices,json=scenarioIndices,proto3" json:"scenario_indices,omitempty"`
-	// max_upload_bytes is the largest evidence upload the controller takes.
-	// Zero means the worker does not check before upload.
-	MaxUploadBytes int64 `protobuf:"varint,8,opt,name=max_upload_bytes,json=maxUploadBytes,proto3" json:"max_upload_bytes,omitempty"`
-	// vu_shard_id and vu_shard_count split the users of every closed-loop
-	// (vus) scenario in scenario_indices across the fleet. shard_id and
-	// shard_count then apply to the open-loop scenarios and data. A zero
-	// vu_shard_count means shard_id and shard_count apply to the closed-loop
-	// scenarios too.
-	VuShardId uint32 `protobuf:"varint,9,opt,name=vu_shard_id,json=vuShardId,proto3" json:"vu_shard_id,omitempty"`
-	// The number of closed-loop shards; see vu_shard_id.
-	VuShardCount uint32 `protobuf:"varint,10,opt,name=vu_shard_count,json=vuShardCount,proto3" json:"vu_shard_count,omitempty"`
-	// data_shard_id and data_shard_count partition the plan's data rows
+	ShardCount uint32 `protobuf:"varint,5,opt,name=shard_count,json=shardCount,proto3" json:"shard_count,omitempty"`
+	// The 0-based indexes into Plan.scenarios of every scenario this worker
+	// must run, in ascending order. Empty means the whole plan (a single
+	// unpartitioned worker).
+	ScenarioIndexes []uint32 `protobuf:"varint,6,rep,packed,name=scenario_indexes,json=scenarioIndexes,proto3" json:"scenario_indexes,omitempty"`
+	// The largest evidence upload the controller takes, in bytes. The worker
+	// refuses to send a larger bundle. Zero: the worker checks against its
+	// default limit.
+	MaxUploadBytes uint64 `protobuf:"varint,7,opt,name=max_upload_bytes,json=maxUploadBytes,proto3" json:"max_upload_bytes,omitempty"`
+	// vu_shard_index and vu_shard_count split the users of every
+	// closed-loop (vus) scenario in scenario_indexes across the fleet.
+	// shard_index and shard_count then apply to the open-loop scenarios and
+	// data. A zero vu_shard_count means shard_index and shard_count apply to
+	// the closed-loop scenarios too.
+	VuShardIndex uint32 `protobuf:"varint,8,opt,name=vu_shard_index,json=vuShardIndex,proto3" json:"vu_shard_index,omitempty"`
+	// The number of closed-loop shards; see vu_shard_index.
+	VuShardCount uint32 `protobuf:"varint,9,opt,name=vu_shard_count,json=vuShardCount,proto3" json:"vu_shard_count,omitempty"`
+	// data_shard_index and data_shard_count partition the plan's data rows
 	// across the whole fleet: this worker's slot, from 0 to
 	// data_shard_count - 1, and the number of slots. They then replace
-	// shard_id and shard_count for data, so that `selection: unique` rows
+	// shard_index and shard_count for data, so that `selection: unique` rows
 	// are disjoint between workers that run different scenarios. A zero
-	// data_shard_count means shard_id and shard_count apply to data.
-	DataShardId uint32 `protobuf:"varint,11,opt,name=data_shard_id,json=dataShardId,proto3" json:"data_shard_id,omitempty"`
-	// The number of data shards; see data_shard_id.
-	DataShardCount uint32 `protobuf:"varint,12,opt,name=data_shard_count,json=dataShardCount,proto3" json:"data_shard_count,omitempty"`
+	// data_shard_count means shard_index and shard_count apply to data.
+	DataShardIndex uint32 `protobuf:"varint,10,opt,name=data_shard_index,json=dataShardIndex,proto3" json:"data_shard_index,omitempty"`
+	// The number of data shards; see data_shard_index.
+	DataShardCount uint32 `protobuf:"varint,11,opt,name=data_shard_count,json=dataShardCount,proto3" json:"data_shard_count,omitempty"`
 	// A directory the controller reads bundles from (controller
 	// --shared-upload-dir), for workers that mount the same volume at the
 	// same path: such a worker writes its bundle there and passes its
 	// file:// URI to ImportEvidence with its SHA-256. Empty: no shared
 	// directory; upload the bytes with UploadEvidence.
-	SharedUploadDir string `protobuf:"bytes,13,opt,name=shared_upload_dir,json=sharedUploadDir,proto3" json:"shared_upload_dir,omitempty"`
+	SharedUploadDir string `protobuf:"bytes,12,opt,name=shared_upload_dir,json=sharedUploadDir,proto3" json:"shared_upload_dir,omitempty"`
 	// How many per-step latency histograms the worker may send with each
 	// heartbeat (ProgressUpdate.step_latency), for the controller's live
 	// per-step percentiles. Zero: send none.
-	LiveStepLimit uint32 `protobuf:"varint,14,opt,name=live_step_limit,json=liveStepLimit,proto3" json:"live_step_limit,omitempty"`
+	LiveStepLimit uint32 `protobuf:"varint,13,opt,name=live_step_limit,json=liveStepLimit,proto3" json:"live_step_limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1205,13 +1198,6 @@ func (x *RunBinding) GetPlanContentDigest() []byte {
 	return nil
 }
 
-func (x *RunBinding) GetScenarioIndex() uint32 {
-	if x != nil {
-		return x.ScenarioIndex
-	}
-	return 0
-}
-
 func (x *RunBinding) GetHeartbeatInterval() *durationpb.Duration {
 	if x != nil {
 		return x.HeartbeatInterval
@@ -1219,9 +1205,9 @@ func (x *RunBinding) GetHeartbeatInterval() *durationpb.Duration {
 	return nil
 }
 
-func (x *RunBinding) GetShardId() uint32 {
+func (x *RunBinding) GetShardIndex() uint32 {
 	if x != nil {
-		return x.ShardId
+		return x.ShardIndex
 	}
 	return 0
 }
@@ -1233,23 +1219,23 @@ func (x *RunBinding) GetShardCount() uint32 {
 	return 0
 }
 
-func (x *RunBinding) GetScenarioIndices() []uint32 {
+func (x *RunBinding) GetScenarioIndexes() []uint32 {
 	if x != nil {
-		return x.ScenarioIndices
+		return x.ScenarioIndexes
 	}
 	return nil
 }
 
-func (x *RunBinding) GetMaxUploadBytes() int64 {
+func (x *RunBinding) GetMaxUploadBytes() uint64 {
 	if x != nil {
 		return x.MaxUploadBytes
 	}
 	return 0
 }
 
-func (x *RunBinding) GetVuShardId() uint32 {
+func (x *RunBinding) GetVuShardIndex() uint32 {
 	if x != nil {
-		return x.VuShardId
+		return x.VuShardIndex
 	}
 	return 0
 }
@@ -1261,9 +1247,9 @@ func (x *RunBinding) GetVuShardCount() uint32 {
 	return 0
 }
 
-func (x *RunBinding) GetDataShardId() uint32 {
+func (x *RunBinding) GetDataShardIndex() uint32 {
 	if x != nil {
-		return x.DataShardId
+		return x.DataShardIndex
 	}
 	return 0
 }
@@ -1293,117 +1279,119 @@ var File_typhon_worker_v1_run_status_proto protoreflect.FileDescriptor
 
 const file_typhon_worker_v1_run_status_proto_rawDesc = "" +
 	"\n" +
-	"!typhon/worker/v1/run_status.proto\x12\x10typhon.worker.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xf2\x03\n" +
+	"!typhon/worker/v1/run_status.proto\x12\x10typhon.worker.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x96\x04\n" +
 	"\tRunStatus\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x120\n" +
 	"\x05phase\x18\x02 \x01(\x0e2\x1a.typhon.worker.v1.RunPhaseR\x05phase\x129\n" +
 	"\n" +
 	"start_time\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tstartTime\x12>\n" +
-	"\rhard_end_time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\vhardEndTime\x12\x14\n" +
-	"\x05slots\x18\x05 \x01(\rR\x05slots\x12%\n" +
-	"\x0eslots_uploaded\x18\x06 \x01(\rR\rslotsUploaded\x12\x1c\n" +
-	"\tfailovers\x18\a \x01(\rR\tfailovers\x128\n" +
+	"\rhard_end_time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\vhardEndTime\x12\x1d\n" +
+	"\n" +
+	"slot_count\x18\x05 \x01(\rR\tslotCount\x12.\n" +
+	"\x13uploaded_slot_count\x18\x06 \x01(\rR\x11uploadedSlotCount\x12%\n" +
+	"\x0efailover_count\x18\a \x01(\rR\rfailoverCount\x128\n" +
 	"\aworkers\x18\b \x03(\v2\x1e.typhon.worker.v1.WorkerStatusR\aworkers\x12 \n" +
 	"\texit_code\x18\t \x01(\x05H\x00R\bexitCode\x88\x01\x01\x125\n" +
 	"\x05fleet\x18\n" +
-	" \x01(\v2\x1f.typhon.worker.v1.FleetProgressR\x05fleet\x12%\n" +
-	"\x0eslots_prepared\x18\v \x01(\rR\rslotsPreparedB\f\n" +
+	" \x01(\v2\x1f.typhon.worker.v1.FleetProgressR\x05fleet\x12.\n" +
+	"\x13prepared_slot_count\x18\v \x01(\rR\x11preparedSlotCountB\f\n" +
 	"\n" +
-	"_exit_code\"\xd6\x04\n" +
-	"\rFleetProgress\x12\x1a\n" +
-	"\brequests\x18\x01 \x01(\x04R\brequests\x12\x16\n" +
-	"\x06errors\x18\x02 \x01(\x04R\x06errors\x12.\n" +
+	"_exit_code\"\x99\x05\n" +
+	"\rFleetProgress\x12#\n" +
+	"\rrequest_count\x18\x01 \x01(\x04R\frequestCount\x12\x1f\n" +
+	"\verror_count\x18\x02 \x01(\x04R\n" +
+	"errorCount\x12.\n" +
 	"\x13requests_per_second\x18\x03 \x01(\x01R\x11requestsPerSecond\x12*\n" +
 	"\x11errors_per_second\x18\x04 \x01(\x01R\x0ferrorsPerSecond\x12 \n" +
 	"\fp95_max_nano\x18\x05 \x01(\x03R\n" +
-	"p95MaxNano\x12\x1b\n" +
-	"\tin_flight\x18\x06 \x01(\rR\binFlight\x12\x10\n" +
-	"\x03vus\x18\a \x01(\rR\x03vus\x12\x16\n" +
-	"\x06missed\x18\b \x01(\x04R\x06missed\x12+\n" +
-	"\x11reporting_workers\x18\t \x01(\rR\x10reportingWorkers\x12;\n" +
+	"p95MaxNano\x12&\n" +
+	"\x0fin_flight_count\x18\x06 \x01(\rR\rinFlightCount\x12\x19\n" +
+	"\bvu_count\x18\a \x01(\rR\avuCount\x12!\n" +
+	"\fmissed_count\x18\b \x01(\x04R\vmissedCount\x124\n" +
+	"\x16reporting_worker_count\x18\t \x01(\rR\x14reportingWorkerCount\x12;\n" +
 	"\vupdate_time\x18\n" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"updateTime\x12\x19\n" +
 	"\bp50_nano\x18\v \x01(\x03R\ap50Nano\x12\x19\n" +
 	"\bp95_nano\x18\f \x01(\x03R\ap95Nano\x12\x19\n" +
 	"\bp99_nano\x18\r \x01(\x03R\ap99Nano\x12.\n" +
-	"\x13latency_window_nano\x18\x0e \x01(\x03R\x11latencyWindowNano\x12'\n" +
-	"\x0flatency_samples\x18\x0f \x01(\x04R\x0elatencySamples\x128\n" +
-	"\x05steps\x18\x10 \x03(\v2\".typhon.worker.v1.FleetStepLatencyR\x05steps\"\xec\x01\n" +
+	"\x13latency_window_nano\x18\x0e \x01(\x03R\x11latencyWindowNano\x120\n" +
+	"\x14latency_sample_count\x18\x0f \x01(\x04R\x12latencySampleCount\x128\n" +
+	"\x05steps\x18\x10 \x03(\v2\".typhon.worker.v1.FleetStepLatencyR\x05steps\"\xfe\x01\n" +
 	"\x10FleetStepLatency\x12\x1a\n" +
 	"\bscenario\x18\x01 \x01(\tR\bscenario\x12\x12\n" +
 	"\x04step\x18\x02 \x01(\tR\x04step\x12\x19\n" +
 	"\bp50_nano\x18\x03 \x01(\x03R\ap50Nano\x12\x19\n" +
 	"\bp95_nano\x18\x04 \x01(\x03R\ap95Nano\x12\x19\n" +
-	"\bp99_nano\x18\x05 \x01(\x03R\ap99Nano\x12\x18\n" +
-	"\asamples\x18\x06 \x01(\x04R\asamples\x12\x18\n" +
-	"\apartial\x18\a \x01(\bR\apartial\x12#\n" +
-	"\rtotal_samples\x18\b \x01(\x04R\ftotalSamples\"K\n" +
+	"\bp99_nano\x18\x05 \x01(\x03R\ap99Nano\x12!\n" +
+	"\fsample_count\x18\x06 \x01(\x04R\vsampleCount\x12\x18\n" +
+	"\apartial\x18\a \x01(\bR\apartial\x12,\n" +
+	"\x12total_sample_count\x18\b \x01(\x04R\x10totalSampleCount\"K\n" +
 	"\x0eLatencyBuckets\x12!\n" +
 	"\findex_deltas\x18\x01 \x03(\rR\vindexDeltas\x12\x16\n" +
-	"\x06counts\x18\x02 \x03(\x04R\x06counts\"\x83\x04\n" +
-	"\x0eProgressUpdate\x12#\n" +
-	"\rscheduled_ops\x18\x01 \x01(\x04R\fscheduledOps\x12#\n" +
-	"\rcompleted_ops\x18\x02 \x01(\x04R\fcompletedOps\x12\x16\n" +
-	"\x06errors\x18\x03 \x01(\x04R\x06errors\x12\x16\n" +
-	"\x06missed\x18\x04 \x01(\x04R\x06missed\x12\x1b\n" +
-	"\tin_flight\x18\x05 \x01(\rR\binFlight\x12\x10\n" +
-	"\x03vus\x18\x06 \x01(\rR\x03vus\x12\x1d\n" +
-	"\n" +
-	"window_ops\x18\a \x01(\x04R\twindowOps\x12#\n" +
-	"\rwindow_errors\x18\b \x01(\x04R\fwindowErrors\x12\x1f\n" +
+	"\x06counts\x18\x02 \x03(\x04R\x06counts\"\xcb\x04\n" +
+	"\x0eProgressUpdate\x12,\n" +
+	"\x12scheduled_op_count\x18\x01 \x01(\x04R\x10scheduledOpCount\x12,\n" +
+	"\x12completed_op_count\x18\x02 \x01(\x04R\x10completedOpCount\x12\x1f\n" +
+	"\verror_count\x18\x03 \x01(\x04R\n" +
+	"errorCount\x12!\n" +
+	"\fmissed_count\x18\x04 \x01(\x04R\vmissedCount\x12&\n" +
+	"\x0fin_flight_count\x18\x05 \x01(\rR\rinFlightCount\x12\x19\n" +
+	"\bvu_count\x18\x06 \x01(\rR\avuCount\x12&\n" +
+	"\x0fwindow_op_count\x18\a \x01(\x04R\rwindowOpCount\x12,\n" +
+	"\x12window_error_count\x18\b \x01(\x04R\x10windowErrorCount\x12\x1f\n" +
 	"\vwindow_nano\x18\t \x01(\x03R\n" +
 	"windowNano\x12&\n" +
 	"\x0fwindow_p95_nano\x18\n" +
 	" \x01(\x03R\rwindowP95Nano\x12G\n" +
 	"\x0ewindow_latency\x18\v \x01(\v2 .typhon.worker.v1.LatencyBucketsR\rwindowLatency\x12@\n" +
-	"\fstep_latency\x18\f \x03(\v2\x1d.typhon.worker.v1.StepLatencyR\vstepLatency\x120\n" +
-	"\x14step_latency_omitted\x18\r \x01(\rR\x12stepLatencyOmitted\"l\n" +
+	"\fstep_latency\x18\f \x03(\v2\x1d.typhon.worker.v1.StepLatencyR\vstepLatency\x12,\n" +
+	"\x12omitted_step_count\x18\r \x01(\rR\x10omittedStepCount\"l\n" +
 	"\vStepLatency\x12!\n" +
 	"\fmetric_index\x18\x01 \x01(\rR\vmetricIndex\x12:\n" +
-	"\alatency\x18\x02 \x01(\v2 .typhon.worker.v1.LatencyBucketsR\alatency\"\x9f\x06\n" +
+	"\alatency\x18\x02 \x01(\v2 .typhon.worker.v1.LatencyBucketsR\alatency\"\x8d\x06\n" +
 	"\fWorkerStatus\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x17\n" +
-	"\x04slot\x18\x02 \x01(\rH\x00R\x04slot\x88\x01\x01\x12%\n" +
-	"\x0escenario_index\x18\x03 \x01(\rR\rscenarioIndex\x12\x19\n" +
-	"\bshard_id\x18\x04 \x01(\rR\ashardId\x12\x1f\n" +
-	"\vshard_count\x18\x05 \x01(\rR\n" +
+	"\x04slot\x18\x02 \x01(\rH\x00R\x04slot\x88\x01\x01\x12\x1f\n" +
+	"\vshard_index\x18\x03 \x01(\rR\n" +
+	"shardIndex\x12\x1f\n" +
+	"\vshard_count\x18\x04 \x01(\rR\n" +
 	"shardCount\x12=\n" +
-	"\vlease_state\x18\x06 \x01(\x0e2\x1c.typhon.worker.v1.LeaseStateR\n" +
+	"\vlease_state\x18\x05 \x01(\x0e2\x1c.typhon.worker.v1.LeaseStateR\n" +
 	"leaseState\x12F\n" +
-	"\x11lease_expire_time\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x0fleaseExpireTime\x12\x1a\n" +
-	"\buploaded\x18\b \x01(\bR\buploaded\x12\x18\n" +
-	"\aevicted\x18\t \x01(\bR\aevicted\x12J\n" +
-	"\x13last_heartbeat_time\x18\n" +
-	" \x01(\v2\x1a.google.protobuf.TimestampR\x11lastHeartbeatTime\x12\"\n" +
-	"\rin_flight_ops\x18\v \x01(\rR\vinFlightOps\x12'\n" +
-	"\x0fcpu_utilization\x18\f \x01(\x01R\x0ecpuUtilization\x12*\n" +
-	"\x11clock_offset_nano\x18\r \x01(\x03R\x0fclockOffsetNano\x12$\n" +
-	"\x0eclock_rtt_nano\x18\x0e \x01(\x03R\fclockRttNano\x12%\n" +
-	"\x0eclock_measured\x18\x0f \x01(\bR\rclockMeasured\x12<\n" +
-	"\bprogress\x18\x10 \x01(\v2 .typhon.worker.v1.ProgressUpdateR\bprogress\x12\x1e\n" +
-	"\vvu_shard_id\x18\x11 \x01(\rR\tvuShardId\x12$\n" +
-	"\x0evu_shard_count\x18\x12 \x01(\rR\fvuShardCount\x12\x1a\n" +
-	"\bprepared\x18\x13 \x01(\bR\bpreparedB\a\n" +
-	"\x05_slot\"\xbd\x04\n" +
+	"\x11lease_expire_time\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x0fleaseExpireTime\x12\x1a\n" +
+	"\buploaded\x18\a \x01(\bR\buploaded\x12\x18\n" +
+	"\aevicted\x18\b \x01(\bR\aevicted\x12J\n" +
+	"\x13last_heartbeat_time\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\x11lastHeartbeatTime\x12+\n" +
+	"\x12in_flight_op_count\x18\n" +
+	" \x01(\rR\x0finFlightOpCount\x12'\n" +
+	"\x0fcpu_utilization\x18\v \x01(\x01R\x0ecpuUtilization\x12*\n" +
+	"\x11clock_offset_nano\x18\f \x01(\x03R\x0fclockOffsetNano\x12$\n" +
+	"\x0eclock_rtt_nano\x18\r \x01(\x03R\fclockRttNano\x12%\n" +
+	"\x0eclock_measured\x18\x0e \x01(\bR\rclockMeasured\x12<\n" +
+	"\bprogress\x18\x0f \x01(\v2 .typhon.worker.v1.ProgressUpdateR\bprogress\x12$\n" +
+	"\x0evu_shard_index\x18\x10 \x01(\rR\fvuShardIndex\x12$\n" +
+	"\x0evu_shard_count\x18\x11 \x01(\rR\fvuShardCount\x12\x1a\n" +
+	"\bprepared\x18\x12 \x01(\bR\bpreparedB\a\n" +
+	"\x05_slot\"\xa8\x04\n" +
 	"\n" +
 	"RunBinding\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12.\n" +
-	"\x13plan_content_digest\x18\x02 \x01(\fR\x11planContentDigest\x12%\n" +
-	"\x0escenario_index\x18\x03 \x01(\rR\rscenarioIndex\x12H\n" +
-	"\x12heartbeat_interval\x18\x04 \x01(\v2\x19.google.protobuf.DurationR\x11heartbeatInterval\x12\x19\n" +
-	"\bshard_id\x18\x05 \x01(\rR\ashardId\x12\x1f\n" +
-	"\vshard_count\x18\x06 \x01(\rR\n" +
+	"\x13plan_content_digest\x18\x02 \x01(\fR\x11planContentDigest\x12H\n" +
+	"\x12heartbeat_interval\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\x11heartbeatInterval\x12\x1f\n" +
+	"\vshard_index\x18\x04 \x01(\rR\n" +
+	"shardIndex\x12\x1f\n" +
+	"\vshard_count\x18\x05 \x01(\rR\n" +
 	"shardCount\x12)\n" +
-	"\x10scenario_indices\x18\a \x03(\rR\x0fscenarioIndices\x12(\n" +
-	"\x10max_upload_bytes\x18\b \x01(\x03R\x0emaxUploadBytes\x12\x1e\n" +
-	"\vvu_shard_id\x18\t \x01(\rR\tvuShardId\x12$\n" +
-	"\x0evu_shard_count\x18\n" +
-	" \x01(\rR\fvuShardCount\x12\"\n" +
-	"\rdata_shard_id\x18\v \x01(\rR\vdataShardId\x12(\n" +
-	"\x10data_shard_count\x18\f \x01(\rR\x0edataShardCount\x12*\n" +
-	"\x11shared_upload_dir\x18\r \x01(\tR\x0fsharedUploadDir\x12&\n" +
-	"\x0flive_step_limit\x18\x0e \x01(\rR\rliveStepLimit*\xf8\x01\n" +
+	"\x10scenario_indexes\x18\x06 \x03(\rR\x0fscenarioIndexes\x12(\n" +
+	"\x10max_upload_bytes\x18\a \x01(\x04R\x0emaxUploadBytes\x12$\n" +
+	"\x0evu_shard_index\x18\b \x01(\rR\fvuShardIndex\x12$\n" +
+	"\x0evu_shard_count\x18\t \x01(\rR\fvuShardCount\x12(\n" +
+	"\x10data_shard_index\x18\n" +
+	" \x01(\rR\x0edataShardIndex\x12(\n" +
+	"\x10data_shard_count\x18\v \x01(\rR\x0edataShardCount\x12*\n" +
+	"\x11shared_upload_dir\x18\f \x01(\tR\x0fsharedUploadDir\x12&\n" +
+	"\x0flive_step_limit\x18\r \x01(\rR\rliveStepLimit*\xf8\x01\n" +
 	"\bRunPhase\x12\x19\n" +
 	"\x15RUN_PHASE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10RUN_PHASE_QUEUED\x10\x01\x12\x15\n" +

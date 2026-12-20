@@ -99,7 +99,6 @@ func (s *handler) Describe(context.Context) (*adapterv1.AdapterDescriptor, error
 	return &adapterv1.AdapterDescriptor{
 		Name:            "kafka",
 		ContractVersion: contracts.Version,
-		SessionModel:    adapterv1.SessionModel_SESSION_MODEL_SESSION,
 		Kinds: []*adapterv1.OperationKind{
 			{Name: "produce", InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_SEND, JsonSchema: produceSchema},
 			{Name: "consume", InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_SUBSCRIBE, JsonSchema: consumeSchema},

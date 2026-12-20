@@ -334,7 +334,7 @@ verdict use the exact merged evidence.
 
 | Where | Fields |
 | --- | --- |
-| `/api/status`, `WatchRun` (`typhon.worker.v1` protojson) | `fleet.p50Nano`, `p95Nano`, `p99Nano`, `latencyWindowNano`, `latencySamples`; `fleet.steps[]` with `scenario`, `step`, `p50Nano`, `p95Nano`, `p99Nano`, `samples`, `partial`, `totalSamples` |
+| `/api/status` (`typhon.worker.v1.RunStatus` protojson); `WatchRun` streams `WatchRunResponse` with it under `status` | `fleet.p50Nano`, `p95Nano`, `p99Nano`, `latencyWindowNano`, `latencySampleCount`; `fleet.steps[]` with `scenario`, `step`, `p50Nano`, `p95Nano`, `p99Nano`, `sampleCount`, `partial`, `totalSampleCount` |
 | `/metrics` | `typhon_controller_fleet_latency_seconds{quantile="0.5\|0.95\|0.99"}`, `typhon_controller_fleet_latency_samples`, `typhon_controller_worst_worker_p95_seconds`, `typhon_controller_fleet_step_latency_seconds{scenario,step,quantile}`, `typhon_controller_fleet_step_latency_samples{scenario,step}` |
 
 The status is built at most every 250 ms, so it may be that old.

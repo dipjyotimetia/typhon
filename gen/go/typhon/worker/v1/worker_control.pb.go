@@ -867,7 +867,7 @@ func (x *WatchRunResponse) GetStatus() *RunStatus {
 type WorkerResources struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// CPU cores available to the worker.
-	CpuCores uint32 `protobuf:"varint,1,opt,name=cpu_cores,json=cpuCores,proto3" json:"cpu_cores,omitempty"`
+	CpuCoreCount uint32 `protobuf:"varint,1,opt,name=cpu_core_count,json=cpuCoreCount,proto3" json:"cpu_core_count,omitempty"`
 	// Memory available to the worker, in bytes.
 	MemoryBytes uint64 `protobuf:"varint,2,opt,name=memory_bytes,json=memoryBytes,proto3" json:"memory_bytes,omitempty"`
 	// The most closed-loop users the worker will run. Zero means no limit.
@@ -906,9 +906,9 @@ func (*WorkerResources) Descriptor() ([]byte, []int) {
 	return file_typhon_worker_v1_worker_control_proto_rawDescGZIP(), []int{10}
 }
 
-func (x *WorkerResources) GetCpuCores() uint32 {
+func (x *WorkerResources) GetCpuCoreCount() uint32 {
 	if x != nil {
-		return x.CpuCores
+		return x.CpuCoreCount
 	}
 	return 0
 }
@@ -934,7 +934,7 @@ type WorkerHeartbeat struct {
 	// estimation.
 	SendTime *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=send_time,json=sendTime,proto3" json:"send_time,omitempty"`
 	// Operations in flight now.
-	InFlightOps uint32 `protobuf:"varint,2,opt,name=in_flight_ops,json=inFlightOps,proto3" json:"in_flight_ops,omitempty"`
+	InFlightOpCount uint32 `protobuf:"varint,2,opt,name=in_flight_op_count,json=inFlightOpCount,proto3" json:"in_flight_op_count,omitempty"`
 	// Process CPU use as a fraction of one core.
 	CpuUtilization float64 `protobuf:"fixed64,3,opt,name=cpu_utilization,json=cpuUtilization,proto3" json:"cpu_utilization,omitempty"`
 	// Process memory in use, in bytes. Zero when not measured.
@@ -994,9 +994,9 @@ func (x *WorkerHeartbeat) GetSendTime() *timestamppb.Timestamp {
 	return nil
 }
 
-func (x *WorkerHeartbeat) GetInFlightOps() uint32 {
+func (x *WorkerHeartbeat) GetInFlightOpCount() uint32 {
 	if x != nil {
-		return x.InFlightOps
+		return x.InFlightOpCount
 	}
 	return 0
 }
@@ -1317,7 +1317,7 @@ func (*ScenarioCommand_Abort) isScenarioCommand_Command() {}
 func (*ScenarioCommand_Prepare) isScenarioCommand_Command() {}
 
 // StartScenario starts the worker's scenarios: every scenario in its
-// RunBinding.scenario_indices.
+// RunBinding.scenario_indexes.
 type StartScenario struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Wall-clock start shared by every worker, on the controller's clock.
@@ -1333,7 +1333,7 @@ type StartScenario struct {
 	// open-loop, closed-loop and data shards of
 	// RegisterWorkerResponse.binding: a quorum start (controller
 	// --min-workers) re-shards the plan over the workers that registered, so
-	// shard_count is the started fleet's size and the shard ids this
+	// shard_count is the started fleet's size and the shard indexes this
 	// worker's index in it. Its run id, plan digest, heartbeat interval and
 	// upload limit are those of the register binding. Unset: the register
 	// binding stands.
@@ -1791,14 +1791,14 @@ const file_typhon_worker_v1_worker_control_proto_rawDesc = "" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x125\n" +
 	"\binterval\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\binterval\"G\n" +
 	"\x10WatchRunResponse\x123\n" +
-	"\x06status\x18\x01 \x01(\v2\x1b.typhon.worker.v1.RunStatusR\x06status\"}\n" +
-	"\x0fWorkerResources\x12\x1b\n" +
-	"\tcpu_cores\x18\x01 \x01(\rR\bcpuCores\x12!\n" +
+	"\x06status\x18\x01 \x01(\v2\x1b.typhon.worker.v1.RunStatusR\x06status\"\x86\x01\n" +
+	"\x0fWorkerResources\x12$\n" +
+	"\x0ecpu_core_count\x18\x01 \x01(\rR\fcpuCoreCount\x12!\n" +
 	"\fmemory_bytes\x18\x02 \x01(\x04R\vmemoryBytes\x12*\n" +
-	"\x11max_virtual_users\x18\x03 \x01(\rR\x0fmaxVirtualUsers\"\xa7\x03\n" +
+	"\x11max_virtual_users\x18\x03 \x01(\rR\x0fmaxVirtualUsers\"\xb0\x03\n" +
 	"\x0fWorkerHeartbeat\x127\n" +
-	"\tsend_time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\bsendTime\x12\"\n" +
-	"\rin_flight_ops\x18\x02 \x01(\rR\vinFlightOps\x12'\n" +
+	"\tsend_time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\bsendTime\x12+\n" +
+	"\x12in_flight_op_count\x18\x02 \x01(\rR\x0finFlightOpCount\x12'\n" +
 	"\x0fcpu_utilization\x18\x03 \x01(\x01R\x0ecpuUtilization\x12!\n" +
 	"\fmemory_bytes\x18\x04 \x01(\x04R\vmemoryBytes\x12*\n" +
 	"\x11clock_offset_nano\x18\x05 \x01(\x03R\x0fclockOffsetNano\x12$\n" +

@@ -49,7 +49,7 @@ func TestProduceHonoursOpDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{WindowOps: 1}}})
+	_ = stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{OpCount: 1}}})
 	body, _ := json.Marshal(map[string]string{"topic": "t", "value": "v"})
 	deadline := time.Now().Add(100 * time.Millisecond).UnixNano()
 	_ = stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Operation{Operation: &adapterv1.Operation{

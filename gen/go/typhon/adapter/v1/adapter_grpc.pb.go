@@ -59,7 +59,8 @@ type AdapterServiceClient interface {
 	// and a message saying why.
 	Prepare(ctx context.Context, in *PrepareRequest, opts ...grpc.CallOption) (*PrepareResponse, error)
 	// ManageSessions opens and closes adapter sessions (connections, logins)
-	// for adapters whose session_model needs them.
+	// keyed by the host's session key. An adapter that keeps no sessions
+	// answers every open with SessionReady.
 	ManageSessions(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ManageSessionsRequest, ManageSessionsResponse], error)
 	// Execute is the operation stream: the host sends operations, cancels and
 	// credits; the adapter answers with one Outcome per operation and
@@ -185,7 +186,8 @@ type AdapterServiceServer interface {
 	// and a message saying why.
 	Prepare(context.Context, *PrepareRequest) (*PrepareResponse, error)
 	// ManageSessions opens and closes adapter sessions (connections, logins)
-	// for adapters whose session_model needs them.
+	// keyed by the host's session key. An adapter that keeps no sessions
+	// answers every open with SessionReady.
 	ManageSessions(grpc.BidiStreamingServer[ManageSessionsRequest, ManageSessionsResponse]) error
 	// Execute is the operation stream: the host sends operations, cancels and
 	// credits; the adapter answers with one Outcome per operation and

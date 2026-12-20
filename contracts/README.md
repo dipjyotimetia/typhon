@@ -103,8 +103,14 @@ the generated package (`gen/go/typhon/adapter/v1`) or `pkg/adaptersdk`.
   own `XxxRequest` and `XxxResponse`, streams included. Failures are
   canonical gRPC/Connect status codes.
 - **Validation.** `typhon.worker.v1` carries protovalidate rules that
-  mirror a refusal the controller makes anyway; a Connect interceptor
-  answers `InvalidArgument`. Adapter, plan and evidence carry none.
+  mirror a refusal the controller makes anyway, with the same code; a
+  Connect interceptor answers `InvalidArgument`. A request the controller
+  accepts or answers in-band (an evidence receipt) never breaks a rule.
+  Adapter, plan and evidence carry none; the plan loader checks enums
+  itself (`plantoken.CheckPlan`).
+- **Pagination** follows AIP-158: `page_size` 0 is the default, above the
+  maximum is coerced, and `page_token` is an opaque keyset cursor over a
+  stable order.
 
 ## Deliberate deviations from Buf and Google AIPs
 
@@ -116,7 +122,6 @@ the generated package (`gen/go/typhon/adapter/v1`) or `pkg/adaptersdk`.
 | Buf: avoid streaming | bidi, client and server streams stay | credits, heartbeats and chunked uploads are flow-controlled sessions |
 | AIP-121/122/131-135 resources | plain `run_id`, `worker_id`; no `google.api` annotations | not a REST resource API, no transcoding, no googleapis dependency; required/output-only is in comments |
 | AIP-131 return the resource | `GetRunResponse` wraps `RunSummary` | Buf's unique-response rule is enforced |
-| AIP-158 coerce large `page_size` | `ListRuns` refuses `page_size` above 1000 | it mirrors the protovalidate rule; the client never asks for more |
 | AIP-193 errors in status | `EvidenceReceipt.accepted` / `rejection_reason` in the response | a refused upload is a final, fenced protocol outcome on the strict path |
 | AIP-151 long-running operations | none | `GetRun`, `WatchRun` and `CancelRun` give the same capabilities |
 | Structured fields | `Scenario.workload_model`, `Step.kind`, `Threshold.window`, the generator spec in `DataSource.location` stay strings | parsing them is on the measurement path; a follow-up ADR |

@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -465,8 +466,8 @@ func TestExpectedWorkersAssignment(t *testing.T) {
 		if int64(pbtime.AsDuration(resp.GetBinding().GetHeartbeatInterval())) != int64(time.Second) {
 			t.Fatalf("heartbeat %d", pbtime.AsDuration(resp.GetBinding().GetHeartbeatInterval()))
 		}
-		if resp.GetBinding().GetScenarioIndex() != want[i].ScenarioIndex {
-			t.Fatalf("scenario %d want %d", resp.GetBinding().GetScenarioIndex(), want[i].ScenarioIndex)
+		if !slices.Contains(resp.GetBinding().GetScenarioIndexes(), want[i].ScenarioIndex) {
+			t.Fatalf("scenarios %v want %d among them", resp.GetBinding().GetScenarioIndexes(), want[i].ScenarioIndex)
 		}
 		sc, sh, n, ok := m.WorkerAssignment(sub)
 		if !ok || sc != want[i].ScenarioIndex || sh != want[i].ShardID || n != want[i].ShardCount {
@@ -716,7 +717,7 @@ func TestRunWorkerBufconn(t *testing.T) {
 		Addr:      "passthrough:///bufnet",
 		Plan:      plan,
 		Token:     token,
-		Resources: &workerv1.WorkerResources{CpuCores: 1},
+		Resources: &workerv1.WorkerResources{CpuCoreCount: 1},
 		Dial:      func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) },
 		Exec:      exec,
 	})
@@ -833,7 +834,7 @@ func TestFewerWorkersCoverEveryScenario(t *testing.T) {
 		if resp.GetBinding().GetShardCount() != 1 {
 			t.Fatalf("shard count %d", resp.GetBinding().GetShardCount())
 		}
-		idxs := resp.GetBinding().GetScenarioIndices()
+		idxs := resp.GetBinding().GetScenarioIndexes()
 		if len(idxs) != 2 {
 			t.Fatalf("%s scenarios %v", sub, idxs)
 		}

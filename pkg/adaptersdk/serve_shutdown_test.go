@@ -47,7 +47,7 @@ func TestServeReturnsWithOpenExecuteStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	// One credit round trip proves the stream is open on the server.
-	if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{WindowOps: 1}}}); err != nil {
+	if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{OpCount: 1}}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := stream.Recv(); err != nil {

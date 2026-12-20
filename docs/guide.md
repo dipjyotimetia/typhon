@@ -1227,20 +1227,29 @@ larger data into the image).
 While a run is live, the controller's address also serves a dashboard at
 `/` (paste a token from `typhon token --role viewer --subject you`), `GET /api/status` as JSON, and Prometheus gauges at
 `/metrics`. Operators can stream the same status with the `WatchRun` RPC
-from any Connect or gRPC client, for example:
+from any Connect or gRPC client. Each message is a `WatchRunResponse` with
+the status under `status`; the request's `interval` is a Duration (`"1s"`,
+the default; at least 50ms), for example:
 
 ```bash
 buf curl --protocol grpc --header "Authorization: Bearer $TOKEN" \
+  --data '{"interval": "1s"}' \
   http://ctrl:9090/typhon.worker.v1.WorkerControlService/WatchRun
 ```
 
-`/api/status` and `WatchRun` carry `typhon.worker.v1.RunStatus` in protojson
-form: `phase` is an enum name such as `RUN_PHASE_RUNNING`, times are RFC
+`/api/status` (and each `WatchRunResponse.status`) is
+`typhon.worker.v1.RunStatus` in protojson form, with every field present:
+`phase` is an enum name such as `RUN_PHASE_RUNNING`, times are RFC
 3339 strings (`startTime`, `hardEndTime`, each worker's `leaseExpireTime`
 and `lastHeartbeatTime`), each worker's lease is `leaseState`
 (`LEASE_STATE_ACTIVE`, `LEASE_STATE_EXPIRED`, `LEASE_STATE_RELEASED`), a
-worker's `slot` is absent when it holds none, and `exitCode` is absent
-until the verdict exists.
+worker's `slot` is absent when it holds none, an unset time is `null`, a
+worker without a lease has `leaseState` `LEASE_STATE_UNSPECIFIED`, and
+`exitCode` is absent until the verdict exists. Counts end in `Count`
+(`slotCount`, `uploadedSlotCount`, `preparedSlotCount`, `failoverCount`,
+`fleet.requestCount`, `fleet.errorCount`, a worker's
+`progress.completedOpCount`) and 0-based positions in `Index`
+(`shardIndex`, `vuShardIndex`).
 
 The dashboard shows the fleet's true p50, p95 and p99 over the last 10
 seconds, merged from latency histograms the workers send with their

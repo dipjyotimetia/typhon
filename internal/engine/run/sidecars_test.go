@@ -32,7 +32,7 @@ type lookupAdapter struct {
 }
 
 func (l *lookupAdapter) Describe(context.Context) (*adapterv1.AdapterDescriptor, error) {
-	return &adapterv1.AdapterDescriptor{Name: "lookup", ContractVersion: contracts.Version, SessionModel: adapterv1.SessionModel_SESSION_MODEL_NONE,
+	return &adapterv1.AdapterDescriptor{Name: "lookup", ContractVersion: contracts.Version,
 		Kinds: []*adapterv1.OperationKind{{Name: "lookup", InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_CALL}}}, nil
 }
 

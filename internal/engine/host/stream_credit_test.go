@@ -89,7 +89,7 @@ func TestStreamOpenedByExpiredOpStillSendsCredit(t *testing.T) {
 			installed++
 			select {
 			case f := <-client.stream.sent:
-				if got := f.GetCredit().GetWindowOps(); got != 4 {
+				if got := f.GetCredit().GetOpCount(); got != 4 {
 					t.Fatalf("first frame credit = %d, want 4 (frame %v)", got, f)
 				}
 			case <-time.After(2 * time.Second):

@@ -15,8 +15,19 @@ at least one minor release and a changelog entry:
 | Exit codes | 0 pass, 1 objective failure, 2 invalid run, 3 tool error (a failed setup or teardown hook counts as one). |
 | `summary.json` | `schema_version` is checked; existing keys keep their meaning. |
 | CLI | The commands under *Write and run a test*, *Results* and *Distributed runs* in `typhon --help`, and their documented flags, except those marked experimental. |
-| Plan contract | `typhon.plan.v1` is beta: a 0.x minor release may break it, with an upgrade note in the changelog (and new digests); frozen on the wire from 1.0. A given release compiles the same plan to the same digest. |
-| Adapter contract | `typhon.adapter.v1` is beta: a 0.x minor release may break it, with an upgrade note in the changelog and an ADR; frozen on the wire from 1.0, so sidecars built then keep working. |
+
+## Beta contracts
+
+The protobuf contracts are at v1 and beta until Typhon 1.0. A 0.x minor
+release may break them without a deprecation period, but never silently:
+the change carries an upgrade note in the changelog, and a break of the
+plan or adapter contract also needs an ADR in [docs/adr](docs/adr). From
+1.0 they change only by adding fields.
+
+| Surface | What is promised |
+| --- | --- |
+| Plan contract | `typhon.plan.v1`. A break changes every plan digest, so plans are recompiled. A given release compiles the same plan to the same digest. |
+| Adapter contract | `typhon.adapter.v1`. A break means sidecars are regenerated and rebuilt; from 1.0, sidecars built then keep working. |
 
 ## Experimental
 

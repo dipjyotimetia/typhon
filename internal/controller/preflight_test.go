@@ -46,7 +46,7 @@ func TestWorkerPreflightShare(t *testing.T) {
 		t.Fatalf("--allow-low-fd-limit: %v", err)
 	}
 	// An eighth of the users on each of eight workers fits.
-	share := &workerv1.RunBinding{ShardCount: 8, VuShardId: 3, VuShardCount: 8}
+	share := &workerv1.RunBinding{ShardCount: 8, VuShardIndex: 3, VuShardCount: 8}
 	if err := preflightShare(plan, share, nil); err != nil {
 		t.Fatalf("an eighth share: %v", err)
 	}

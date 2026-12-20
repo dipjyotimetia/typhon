@@ -47,7 +47,6 @@ func (s *Server) Describe(context.Context) (*adapterv1.AdapterDescriptor, error)
 	return &adapterv1.AdapterDescriptor{
 		Name:            "typhon-echo",
 		ContractVersion: contracts.Version,
-		SessionModel:    adapterv1.SessionModel_SESSION_MODEL_NONE,
 		Kinds: []*adapterv1.OperationKind{
 			{Name: "echo", InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_CALL, JsonSchema: `{"type":"object","properties":{"payload":{"type":"string"}}}`},
 		},

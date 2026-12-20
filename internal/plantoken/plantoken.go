@@ -139,10 +139,6 @@ var (
 		adapterv1.InteractionShape_INTERACTION_SHAPE_SUBSCRIBE: "Subscribe",
 		adapterv1.InteractionShape_INTERACTION_SHAPE_STREAM:    "Stream",
 	})
-	sessionModels = newTable(map[adapterv1.SessionModel]string{
-		adapterv1.SessionModel_SESSION_MODEL_NONE:    "none",
-		adapterv1.SessionModel_SESSION_MODEL_SESSION: "session",
-	})
 	adapterCaptureSources = newTable(map[adapterv1.CaptureSource]string{
 		adapterv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER: "json_pointer",
 		adapterv1.CaptureSource_CAPTURE_SOURCE_HEADER:       "header",
@@ -253,14 +249,6 @@ func InteractionShapeToken(v adapterv1.InteractionShape) string {
 // ParseInteractionShape is the inverse of InteractionShapeToken.
 func ParseInteractionShape(tok string) (adapterv1.InteractionShape, bool) {
 	return interactionShapes.parse(tok)
-}
-
-// SessionModelToken returns none or session.
-func SessionModelToken(v adapterv1.SessionModel) string { return sessionModels.token(v) }
-
-// ParseSessionModel is the inverse of SessionModelToken.
-func ParseSessionModel(tok string) (adapterv1.SessionModel, bool) {
-	return sessionModels.parse(tok)
 }
 
 // AdapterCaptureSourceToken returns json_pointer, header, body or regex,

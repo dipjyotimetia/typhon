@@ -346,11 +346,11 @@ func (h *Host) CreateRun(req *workerv1.CreateRunRequest) (*workerv1.CreateRunRes
 	workers := int(req.GetWorkerCount())
 	switch {
 	case workers < 1:
-		return nil, h.refuse("invalid", connect.CodeInvalidArgument, "workers must be at least 1")
+		return nil, h.refuse("invalid", connect.CodeInvalidArgument, "worker_count must be at least 1")
 	case workers > h.opts.MaxWorkersPerRun:
-		return nil, h.refuse("workers", connect.CodeResourceExhausted, fmt.Sprintf("workers %d exceed the per-run limit %d", workers, h.opts.MaxWorkersPerRun))
+		return nil, h.refuse("workers", connect.CodeResourceExhausted, fmt.Sprintf("worker_count %d exceeds the per-run limit %d", workers, h.opts.MaxWorkersPerRun))
 	case int(req.GetMinWorkerCount()) > workers:
-		return nil, h.refuse("invalid", connect.CodeInvalidArgument, "min_workers exceeds workers")
+		return nil, h.refuse("invalid", connect.CodeInvalidArgument, "min_worker_count exceeds worker_count")
 	case !(req.GetMaxLostShare() >= 0 && req.GetMaxLostShare() < 1):
 		return nil, h.refuse("invalid", connect.CodeInvalidArgument, "max_lost_share must be at least 0 and under 1")
 	case !validTeam(req.GetTeam()):
@@ -807,7 +807,7 @@ func (h *Host) lifecycle(r *hostedRun) string {
 			}
 			_ = mgr.Abort(hostOperator, r.id)
 			if p.NeedsSeal {
-				return fmt.Sprintf("%d of %d workers registered within %s, under min_workers %d; the fleet was not sealed", p.Registered, p.Slots, r.registerTimeout, r.minWorkers)
+				return fmt.Sprintf("%d of %d workers registered within %s, under min_worker_count %d; the fleet was not sealed", p.Registered, p.Slots, r.registerTimeout, r.minWorkers)
 			}
 			if p.RequiresPrepare {
 				return fmt.Sprintf("%d of %d workers prepared within %s (%d registered)", p.Prepared, p.Slots, r.registerTimeout, p.Registered)

@@ -172,59 +172,6 @@ func (InteractionShape) EnumDescriptor() ([]byte, []int) {
 	return file_typhon_adapter_v1_adapter_proto_rawDescGZIP(), []int{1}
 }
 
-// SessionModel says whether an adapter's operations need sessions.
-type SessionModel int32
-
-const (
-	// Not set.
-	SessionModel_SESSION_MODEL_UNSPECIFIED SessionModel = 0
-	// Operations need no session.
-	SessionModel_SESSION_MODEL_NONE SessionModel = 1
-	// Operations run inside sessions opened on ManageSessions.
-	SessionModel_SESSION_MODEL_SESSION SessionModel = 2
-)
-
-// Enum value maps for SessionModel.
-var (
-	SessionModel_name = map[int32]string{
-		0: "SESSION_MODEL_UNSPECIFIED",
-		1: "SESSION_MODEL_NONE",
-		2: "SESSION_MODEL_SESSION",
-	}
-	SessionModel_value = map[string]int32{
-		"SESSION_MODEL_UNSPECIFIED": 0,
-		"SESSION_MODEL_NONE":        1,
-		"SESSION_MODEL_SESSION":     2,
-	}
-)
-
-func (x SessionModel) Enum() *SessionModel {
-	p := new(SessionModel)
-	*p = x
-	return p
-}
-
-func (x SessionModel) String() string {
-	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
-}
-
-func (SessionModel) Descriptor() protoreflect.EnumDescriptor {
-	return file_typhon_adapter_v1_adapter_proto_enumTypes[2].Descriptor()
-}
-
-func (SessionModel) Type() protoreflect.EnumType {
-	return &file_typhon_adapter_v1_adapter_proto_enumTypes[2]
-}
-
-func (x SessionModel) Number() protoreflect.EnumNumber {
-	return protoreflect.EnumNumber(x)
-}
-
-// Deprecated: Use SessionModel.Descriptor instead.
-func (SessionModel) EnumDescriptor() ([]byte, []int) {
-	return file_typhon_adapter_v1_adapter_proto_rawDescGZIP(), []int{2}
-}
-
 // CaptureSource is where a capture rule reads its value.
 type CaptureSource int32
 
@@ -270,11 +217,11 @@ func (x CaptureSource) String() string {
 }
 
 func (CaptureSource) Descriptor() protoreflect.EnumDescriptor {
-	return file_typhon_adapter_v1_adapter_proto_enumTypes[3].Descriptor()
+	return file_typhon_adapter_v1_adapter_proto_enumTypes[2].Descriptor()
 }
 
 func (CaptureSource) Type() protoreflect.EnumType {
-	return &file_typhon_adapter_v1_adapter_proto_enumTypes[3]
+	return &file_typhon_adapter_v1_adapter_proto_enumTypes[2]
 }
 
 func (x CaptureSource) Number() protoreflect.EnumNumber {
@@ -283,7 +230,7 @@ func (x CaptureSource) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CaptureSource.Descriptor instead.
 func (CaptureSource) EnumDescriptor() ([]byte, []int) {
-	return file_typhon_adapter_v1_adapter_proto_rawDescGZIP(), []int{3}
+	return file_typhon_adapter_v1_adapter_proto_rawDescGZIP(), []int{2}
 }
 
 // DescribeRequest asks for the adapter's descriptor.
@@ -1198,9 +1145,7 @@ type AdapterDescriptor struct {
 	ContractVersion string `protobuf:"bytes,2,opt,name=contract_version,json=contractVersion,proto3" json:"contract_version,omitempty"`
 	// The operation kinds it executes. It must not register the reserved
 	// kind "step", which is for engine-internal drivers (ADR-008).
-	Kinds []*OperationKind `protobuf:"bytes,3,rep,name=kinds,proto3" json:"kinds,omitempty"`
-	// Whether operations run inside sessions opened on ManageSessions.
-	SessionModel  SessionModel `protobuf:"varint,4,opt,name=session_model,json=sessionModel,proto3,enum=typhon.adapter.v1.SessionModel" json:"session_model,omitempty"`
+	Kinds         []*OperationKind `protobuf:"bytes,3,rep,name=kinds,proto3" json:"kinds,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1254,13 +1199,6 @@ func (x *AdapterDescriptor) GetKinds() []*OperationKind {
 		return x.Kinds
 	}
 	return nil
-}
-
-func (x *AdapterDescriptor) GetSessionModel() SessionModel {
-	if x != nil {
-		return x.SessionModel
-	}
-	return SessionModel_SESSION_MODEL_UNSPECIFIED
 }
 
 // OperationKind is one operation the adapter can execute.
@@ -1818,7 +1756,7 @@ func (*Cancel_UpToOpId) isCancel_Target() {}
 type Credit struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Operations granted by this frame.
-	WindowOps     uint32 `protobuf:"varint,1,opt,name=window_ops,json=windowOps,proto3" json:"window_ops,omitempty"`
+	OpCount       uint32 `protobuf:"varint,1,opt,name=op_count,json=opCount,proto3" json:"op_count,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1853,9 +1791,9 @@ func (*Credit) Descriptor() ([]byte, []int) {
 	return file_typhon_adapter_v1_adapter_proto_rawDescGZIP(), []int{24}
 }
 
-func (x *Credit) GetWindowOps() uint32 {
+func (x *Credit) GetOpCount() uint32 {
 	if x != nil {
-		return x.WindowOps
+		return x.OpCount
 	}
 	return 0
 }
@@ -2080,9 +2018,9 @@ type AdapterStats struct {
 	// Operations queued and not yet sent.
 	QueueDepth uint32 `protobuf:"varint,1,opt,name=queue_depth,json=queueDepth,proto3" json:"queue_depth,omitempty"`
 	// Operations sent and not yet answered.
-	InFlight uint32 `protobuf:"varint,2,opt,name=in_flight,json=inFlight,proto3" json:"in_flight,omitempty"`
+	InFlightCount uint32 `protobuf:"varint,2,opt,name=in_flight_count,json=inFlightCount,proto3" json:"in_flight_count,omitempty"`
 	// Failures since the stream opened.
-	Errors        uint64 `protobuf:"varint,3,opt,name=errors,proto3" json:"errors,omitempty"`
+	ErrorCount    uint64 `protobuf:"varint,3,opt,name=error_count,json=errorCount,proto3" json:"error_count,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2124,16 +2062,16 @@ func (x *AdapterStats) GetQueueDepth() uint32 {
 	return 0
 }
 
-func (x *AdapterStats) GetInFlight() uint32 {
+func (x *AdapterStats) GetInFlightCount() uint32 {
 	if x != nil {
-		return x.InFlight
+		return x.InFlightCount
 	}
 	return 0
 }
 
-func (x *AdapterStats) GetErrors() uint64 {
+func (x *AdapterStats) GetErrorCount() uint64 {
 	if x != nil {
-		return x.Errors
+		return x.ErrorCount
 	}
 	return 0
 }
@@ -2192,12 +2130,11 @@ const file_typhon_adapter_v1_adapter_proto_rawDesc = "" +
 	"\x16receive_time_unix_nano\x18\x03 \x01(\x03R\x13receiveTimeUnixNano\")\n" +
 	"\x0fShutdownRequest\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"\x12\n" +
-	"\x10ShutdownResponse\"\xd0\x01\n" +
+	"\x10ShutdownResponse\"\x8a\x01\n" +
 	"\x11AdapterDescriptor\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12)\n" +
 	"\x10contract_version\x18\x02 \x01(\tR\x0fcontractVersion\x126\n" +
-	"\x05kinds\x18\x03 \x03(\v2 .typhon.adapter.v1.OperationKindR\x05kinds\x12D\n" +
-	"\rsession_model\x18\x04 \x01(\x0e2\x1f.typhon.adapter.v1.SessionModelR\fsessionModel\"\x96\x01\n" +
+	"\x05kinds\x18\x03 \x03(\v2 .typhon.adapter.v1.OperationKindR\x05kinds\"\x96\x01\n" +
 	"\rOperationKind\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12P\n" +
 	"\x11interaction_shape\x18\x02 \x01(\x0e2#.typhon.adapter.v1.InteractionShapeR\x10interactionShape\x12\x1f\n" +
@@ -2241,10 +2178,9 @@ const file_typhon_adapter_v1_adapter_proto_rawDesc = "" +
 	"\x06Cancel\x12\x15\n" +
 	"\x05op_id\x18\x01 \x01(\x04H\x00R\x04opId\x12\x1f\n" +
 	"\vup_to_op_id\x18\x02 \x01(\x04H\x00R\bupToOpIdB\b\n" +
-	"\x06target\"'\n" +
-	"\x06Credit\x12\x1d\n" +
-	"\n" +
-	"window_ops\x18\x01 \x01(\rR\twindowOps\"[\n" +
+	"\x06target\"#\n" +
+	"\x06Credit\x12\x19\n" +
+	"\bop_count\x18\x01 \x01(\rR\aopCount\"[\n" +
 	"\vCaptureRule\x128\n" +
 	"\x06source\x18\x01 \x01(\x0e2 .typhon.adapter.v1.CaptureSourceR\x06source\x12\x12\n" +
 	"\x04rule\x18\x02 \x01(\tR\x04rule\"\xde\x04\n" +
@@ -2268,12 +2204,13 @@ const file_typhon_adapter_v1_adapter_proto_rawDesc = "" +
 	"\x0ebytes_received\x18\f \x01(\x03R\rbytesReceived\x1a=\n" +
 	"\x0fPhasesNanoEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01\"d\n" +
+	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01\"x\n" +
 	"\fAdapterStats\x12\x1f\n" +
 	"\vqueue_depth\x18\x01 \x01(\rR\n" +
-	"queueDepth\x12\x1b\n" +
-	"\tin_flight\x18\x02 \x01(\rR\binFlight\x12\x16\n" +
-	"\x06errors\x18\x03 \x01(\x04R\x06errors*\xfd\x01\n" +
+	"queueDepth\x12&\n" +
+	"\x0fin_flight_count\x18\x02 \x01(\rR\rinFlightCount\x12\x1f\n" +
+	"\verror_count\x18\x03 \x01(\x04R\n" +
+	"errorCount*\xfd\x01\n" +
 	"\rOutcomeStatus\x12\x1e\n" +
 	"\x1aOUTCOME_STATUS_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11OUTCOME_STATUS_OK\x10\x01\x12\x18\n" +
@@ -2288,11 +2225,7 @@ const file_typhon_adapter_v1_adapter_proto_rawDesc = "" +
 	"\x16INTERACTION_SHAPE_CALL\x10\x01\x12\x1a\n" +
 	"\x16INTERACTION_SHAPE_SEND\x10\x02\x12\x1f\n" +
 	"\x1bINTERACTION_SHAPE_SUBSCRIBE\x10\x03\x12\x1c\n" +
-	"\x18INTERACTION_SHAPE_STREAM\x10\x04*`\n" +
-	"\fSessionModel\x12\x1d\n" +
-	"\x19SESSION_MODEL_UNSPECIFIED\x10\x00\x12\x16\n" +
-	"\x12SESSION_MODEL_NONE\x10\x01\x12\x19\n" +
-	"\x15SESSION_MODEL_SESSION\x10\x02*\x9e\x01\n" +
+	"\x18INTERACTION_SHAPE_STREAM\x10\x04*\x9e\x01\n" +
 	"\rCaptureSource\x12\x1e\n" +
 	"\x1aCAPTURE_SOURCE_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bCAPTURE_SOURCE_JSON_POINTER\x10\x01\x12\x19\n" +
@@ -2321,91 +2254,89 @@ func file_typhon_adapter_v1_adapter_proto_rawDescGZIP() []byte {
 	return file_typhon_adapter_v1_adapter_proto_rawDescData
 }
 
-var file_typhon_adapter_v1_adapter_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_typhon_adapter_v1_adapter_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
 var file_typhon_adapter_v1_adapter_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
 var file_typhon_adapter_v1_adapter_proto_goTypes = []any{
 	(OutcomeStatus)(0),             // 0: typhon.adapter.v1.OutcomeStatus
 	(InteractionShape)(0),          // 1: typhon.adapter.v1.InteractionShape
-	(SessionModel)(0),              // 2: typhon.adapter.v1.SessionModel
-	(CaptureSource)(0),             // 3: typhon.adapter.v1.CaptureSource
-	(*DescribeRequest)(nil),        // 4: typhon.adapter.v1.DescribeRequest
-	(*DescribeResponse)(nil),       // 5: typhon.adapter.v1.DescribeResponse
-	(*ValidateRequest)(nil),        // 6: typhon.adapter.v1.ValidateRequest
-	(*ValidateResponse)(nil),       // 7: typhon.adapter.v1.ValidateResponse
-	(*PrepareRequest)(nil),         // 8: typhon.adapter.v1.PrepareRequest
-	(*PrepareResponse)(nil),        // 9: typhon.adapter.v1.PrepareResponse
-	(*ManageSessionsRequest)(nil),  // 10: typhon.adapter.v1.ManageSessionsRequest
-	(*ManageSessionsResponse)(nil), // 11: typhon.adapter.v1.ManageSessionsResponse
-	(*ExecuteRequest)(nil),         // 12: typhon.adapter.v1.ExecuteRequest
-	(*ExecuteResponse)(nil),        // 13: typhon.adapter.v1.ExecuteResponse
-	(*SubscribeRequest)(nil),       // 14: typhon.adapter.v1.SubscribeRequest
-	(*SubscribeResponse)(nil),      // 15: typhon.adapter.v1.SubscribeResponse
-	(*ShutdownRequest)(nil),        // 16: typhon.adapter.v1.ShutdownRequest
-	(*ShutdownResponse)(nil),       // 17: typhon.adapter.v1.ShutdownResponse
-	(*AdapterDescriptor)(nil),      // 18: typhon.adapter.v1.AdapterDescriptor
-	(*OperationKind)(nil),          // 19: typhon.adapter.v1.OperationKind
-	(*SessionOpen)(nil),            // 20: typhon.adapter.v1.SessionOpen
-	(*SessionClose)(nil),           // 21: typhon.adapter.v1.SessionClose
-	(*SessionPing)(nil),            // 22: typhon.adapter.v1.SessionPing
-	(*SessionReady)(nil),           // 23: typhon.adapter.v1.SessionReady
-	(*SessionFailed)(nil),          // 24: typhon.adapter.v1.SessionFailed
-	(*SessionPong)(nil),            // 25: typhon.adapter.v1.SessionPong
-	(*Operation)(nil),              // 26: typhon.adapter.v1.Operation
-	(*Cancel)(nil),                 // 27: typhon.adapter.v1.Cancel
-	(*Credit)(nil),                 // 28: typhon.adapter.v1.Credit
-	(*CaptureRule)(nil),            // 29: typhon.adapter.v1.CaptureRule
-	(*Outcome)(nil),                // 30: typhon.adapter.v1.Outcome
-	(*AdapterStats)(nil),           // 31: typhon.adapter.v1.AdapterStats
-	nil,                            // 32: typhon.adapter.v1.PrepareRequest.SecretsEntry
-	nil,                            // 33: typhon.adapter.v1.PrepareRequest.ConfigEntry
-	nil,                            // 34: typhon.adapter.v1.SessionOpen.AttributesEntry
-	nil,                            // 35: typhon.adapter.v1.Operation.TraceContextEntry
-	nil,                            // 36: typhon.adapter.v1.Outcome.PhasesNanoEntry
+	(CaptureSource)(0),             // 2: typhon.adapter.v1.CaptureSource
+	(*DescribeRequest)(nil),        // 3: typhon.adapter.v1.DescribeRequest
+	(*DescribeResponse)(nil),       // 4: typhon.adapter.v1.DescribeResponse
+	(*ValidateRequest)(nil),        // 5: typhon.adapter.v1.ValidateRequest
+	(*ValidateResponse)(nil),       // 6: typhon.adapter.v1.ValidateResponse
+	(*PrepareRequest)(nil),         // 7: typhon.adapter.v1.PrepareRequest
+	(*PrepareResponse)(nil),        // 8: typhon.adapter.v1.PrepareResponse
+	(*ManageSessionsRequest)(nil),  // 9: typhon.adapter.v1.ManageSessionsRequest
+	(*ManageSessionsResponse)(nil), // 10: typhon.adapter.v1.ManageSessionsResponse
+	(*ExecuteRequest)(nil),         // 11: typhon.adapter.v1.ExecuteRequest
+	(*ExecuteResponse)(nil),        // 12: typhon.adapter.v1.ExecuteResponse
+	(*SubscribeRequest)(nil),       // 13: typhon.adapter.v1.SubscribeRequest
+	(*SubscribeResponse)(nil),      // 14: typhon.adapter.v1.SubscribeResponse
+	(*ShutdownRequest)(nil),        // 15: typhon.adapter.v1.ShutdownRequest
+	(*ShutdownResponse)(nil),       // 16: typhon.adapter.v1.ShutdownResponse
+	(*AdapterDescriptor)(nil),      // 17: typhon.adapter.v1.AdapterDescriptor
+	(*OperationKind)(nil),          // 18: typhon.adapter.v1.OperationKind
+	(*SessionOpen)(nil),            // 19: typhon.adapter.v1.SessionOpen
+	(*SessionClose)(nil),           // 20: typhon.adapter.v1.SessionClose
+	(*SessionPing)(nil),            // 21: typhon.adapter.v1.SessionPing
+	(*SessionReady)(nil),           // 22: typhon.adapter.v1.SessionReady
+	(*SessionFailed)(nil),          // 23: typhon.adapter.v1.SessionFailed
+	(*SessionPong)(nil),            // 24: typhon.adapter.v1.SessionPong
+	(*Operation)(nil),              // 25: typhon.adapter.v1.Operation
+	(*Cancel)(nil),                 // 26: typhon.adapter.v1.Cancel
+	(*Credit)(nil),                 // 27: typhon.adapter.v1.Credit
+	(*CaptureRule)(nil),            // 28: typhon.adapter.v1.CaptureRule
+	(*Outcome)(nil),                // 29: typhon.adapter.v1.Outcome
+	(*AdapterStats)(nil),           // 30: typhon.adapter.v1.AdapterStats
+	nil,                            // 31: typhon.adapter.v1.PrepareRequest.SecretsEntry
+	nil,                            // 32: typhon.adapter.v1.PrepareRequest.ConfigEntry
+	nil,                            // 33: typhon.adapter.v1.SessionOpen.AttributesEntry
+	nil,                            // 34: typhon.adapter.v1.Operation.TraceContextEntry
+	nil,                            // 35: typhon.adapter.v1.Outcome.PhasesNanoEntry
 }
 var file_typhon_adapter_v1_adapter_proto_depIdxs = []int32{
-	18, // 0: typhon.adapter.v1.DescribeResponse.adapter:type_name -> typhon.adapter.v1.AdapterDescriptor
-	19, // 1: typhon.adapter.v1.ValidateRequest.kinds:type_name -> typhon.adapter.v1.OperationKind
-	32, // 2: typhon.adapter.v1.PrepareRequest.secrets:type_name -> typhon.adapter.v1.PrepareRequest.SecretsEntry
-	33, // 3: typhon.adapter.v1.PrepareRequest.config:type_name -> typhon.adapter.v1.PrepareRequest.ConfigEntry
-	20, // 4: typhon.adapter.v1.ManageSessionsRequest.open:type_name -> typhon.adapter.v1.SessionOpen
-	21, // 5: typhon.adapter.v1.ManageSessionsRequest.close:type_name -> typhon.adapter.v1.SessionClose
-	22, // 6: typhon.adapter.v1.ManageSessionsRequest.ping:type_name -> typhon.adapter.v1.SessionPing
-	23, // 7: typhon.adapter.v1.ManageSessionsResponse.ready:type_name -> typhon.adapter.v1.SessionReady
-	24, // 8: typhon.adapter.v1.ManageSessionsResponse.failed:type_name -> typhon.adapter.v1.SessionFailed
-	25, // 9: typhon.adapter.v1.ManageSessionsResponse.pong:type_name -> typhon.adapter.v1.SessionPong
-	26, // 10: typhon.adapter.v1.ExecuteRequest.operation:type_name -> typhon.adapter.v1.Operation
-	27, // 11: typhon.adapter.v1.ExecuteRequest.cancel:type_name -> typhon.adapter.v1.Cancel
-	28, // 12: typhon.adapter.v1.ExecuteRequest.credit:type_name -> typhon.adapter.v1.Credit
-	30, // 13: typhon.adapter.v1.ExecuteResponse.outcome:type_name -> typhon.adapter.v1.Outcome
-	31, // 14: typhon.adapter.v1.ExecuteResponse.stats:type_name -> typhon.adapter.v1.AdapterStats
-	19, // 15: typhon.adapter.v1.AdapterDescriptor.kinds:type_name -> typhon.adapter.v1.OperationKind
-	2,  // 16: typhon.adapter.v1.AdapterDescriptor.session_model:type_name -> typhon.adapter.v1.SessionModel
-	1,  // 17: typhon.adapter.v1.OperationKind.interaction_shape:type_name -> typhon.adapter.v1.InteractionShape
-	34, // 18: typhon.adapter.v1.SessionOpen.attributes:type_name -> typhon.adapter.v1.SessionOpen.AttributesEntry
-	29, // 19: typhon.adapter.v1.Operation.captures:type_name -> typhon.adapter.v1.CaptureRule
-	35, // 20: typhon.adapter.v1.Operation.trace_context:type_name -> typhon.adapter.v1.Operation.TraceContextEntry
-	3,  // 21: typhon.adapter.v1.CaptureRule.source:type_name -> typhon.adapter.v1.CaptureSource
-	0,  // 22: typhon.adapter.v1.Outcome.status:type_name -> typhon.adapter.v1.OutcomeStatus
-	36, // 23: typhon.adapter.v1.Outcome.phases_nano:type_name -> typhon.adapter.v1.Outcome.PhasesNanoEntry
-	4,  // 24: typhon.adapter.v1.AdapterService.Describe:input_type -> typhon.adapter.v1.DescribeRequest
-	6,  // 25: typhon.adapter.v1.AdapterService.Validate:input_type -> typhon.adapter.v1.ValidateRequest
-	8,  // 26: typhon.adapter.v1.AdapterService.Prepare:input_type -> typhon.adapter.v1.PrepareRequest
-	10, // 27: typhon.adapter.v1.AdapterService.ManageSessions:input_type -> typhon.adapter.v1.ManageSessionsRequest
-	12, // 28: typhon.adapter.v1.AdapterService.Execute:input_type -> typhon.adapter.v1.ExecuteRequest
-	14, // 29: typhon.adapter.v1.AdapterService.Subscribe:input_type -> typhon.adapter.v1.SubscribeRequest
-	16, // 30: typhon.adapter.v1.AdapterService.Shutdown:input_type -> typhon.adapter.v1.ShutdownRequest
-	5,  // 31: typhon.adapter.v1.AdapterService.Describe:output_type -> typhon.adapter.v1.DescribeResponse
-	7,  // 32: typhon.adapter.v1.AdapterService.Validate:output_type -> typhon.adapter.v1.ValidateResponse
-	9,  // 33: typhon.adapter.v1.AdapterService.Prepare:output_type -> typhon.adapter.v1.PrepareResponse
-	11, // 34: typhon.adapter.v1.AdapterService.ManageSessions:output_type -> typhon.adapter.v1.ManageSessionsResponse
-	13, // 35: typhon.adapter.v1.AdapterService.Execute:output_type -> typhon.adapter.v1.ExecuteResponse
-	15, // 36: typhon.adapter.v1.AdapterService.Subscribe:output_type -> typhon.adapter.v1.SubscribeResponse
-	17, // 37: typhon.adapter.v1.AdapterService.Shutdown:output_type -> typhon.adapter.v1.ShutdownResponse
-	31, // [31:38] is the sub-list for method output_type
-	24, // [24:31] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	24, // [24:24] is the sub-list for extension extendee
-	0,  // [0:24] is the sub-list for field type_name
+	17, // 0: typhon.adapter.v1.DescribeResponse.adapter:type_name -> typhon.adapter.v1.AdapterDescriptor
+	18, // 1: typhon.adapter.v1.ValidateRequest.kinds:type_name -> typhon.adapter.v1.OperationKind
+	31, // 2: typhon.adapter.v1.PrepareRequest.secrets:type_name -> typhon.adapter.v1.PrepareRequest.SecretsEntry
+	32, // 3: typhon.adapter.v1.PrepareRequest.config:type_name -> typhon.adapter.v1.PrepareRequest.ConfigEntry
+	19, // 4: typhon.adapter.v1.ManageSessionsRequest.open:type_name -> typhon.adapter.v1.SessionOpen
+	20, // 5: typhon.adapter.v1.ManageSessionsRequest.close:type_name -> typhon.adapter.v1.SessionClose
+	21, // 6: typhon.adapter.v1.ManageSessionsRequest.ping:type_name -> typhon.adapter.v1.SessionPing
+	22, // 7: typhon.adapter.v1.ManageSessionsResponse.ready:type_name -> typhon.adapter.v1.SessionReady
+	23, // 8: typhon.adapter.v1.ManageSessionsResponse.failed:type_name -> typhon.adapter.v1.SessionFailed
+	24, // 9: typhon.adapter.v1.ManageSessionsResponse.pong:type_name -> typhon.adapter.v1.SessionPong
+	25, // 10: typhon.adapter.v1.ExecuteRequest.operation:type_name -> typhon.adapter.v1.Operation
+	26, // 11: typhon.adapter.v1.ExecuteRequest.cancel:type_name -> typhon.adapter.v1.Cancel
+	27, // 12: typhon.adapter.v1.ExecuteRequest.credit:type_name -> typhon.adapter.v1.Credit
+	29, // 13: typhon.adapter.v1.ExecuteResponse.outcome:type_name -> typhon.adapter.v1.Outcome
+	30, // 14: typhon.adapter.v1.ExecuteResponse.stats:type_name -> typhon.adapter.v1.AdapterStats
+	18, // 15: typhon.adapter.v1.AdapterDescriptor.kinds:type_name -> typhon.adapter.v1.OperationKind
+	1,  // 16: typhon.adapter.v1.OperationKind.interaction_shape:type_name -> typhon.adapter.v1.InteractionShape
+	33, // 17: typhon.adapter.v1.SessionOpen.attributes:type_name -> typhon.adapter.v1.SessionOpen.AttributesEntry
+	28, // 18: typhon.adapter.v1.Operation.captures:type_name -> typhon.adapter.v1.CaptureRule
+	34, // 19: typhon.adapter.v1.Operation.trace_context:type_name -> typhon.adapter.v1.Operation.TraceContextEntry
+	2,  // 20: typhon.adapter.v1.CaptureRule.source:type_name -> typhon.adapter.v1.CaptureSource
+	0,  // 21: typhon.adapter.v1.Outcome.status:type_name -> typhon.adapter.v1.OutcomeStatus
+	35, // 22: typhon.adapter.v1.Outcome.phases_nano:type_name -> typhon.adapter.v1.Outcome.PhasesNanoEntry
+	3,  // 23: typhon.adapter.v1.AdapterService.Describe:input_type -> typhon.adapter.v1.DescribeRequest
+	5,  // 24: typhon.adapter.v1.AdapterService.Validate:input_type -> typhon.adapter.v1.ValidateRequest
+	7,  // 25: typhon.adapter.v1.AdapterService.Prepare:input_type -> typhon.adapter.v1.PrepareRequest
+	9,  // 26: typhon.adapter.v1.AdapterService.ManageSessions:input_type -> typhon.adapter.v1.ManageSessionsRequest
+	11, // 27: typhon.adapter.v1.AdapterService.Execute:input_type -> typhon.adapter.v1.ExecuteRequest
+	13, // 28: typhon.adapter.v1.AdapterService.Subscribe:input_type -> typhon.adapter.v1.SubscribeRequest
+	15, // 29: typhon.adapter.v1.AdapterService.Shutdown:input_type -> typhon.adapter.v1.ShutdownRequest
+	4,  // 30: typhon.adapter.v1.AdapterService.Describe:output_type -> typhon.adapter.v1.DescribeResponse
+	6,  // 31: typhon.adapter.v1.AdapterService.Validate:output_type -> typhon.adapter.v1.ValidateResponse
+	8,  // 32: typhon.adapter.v1.AdapterService.Prepare:output_type -> typhon.adapter.v1.PrepareResponse
+	10, // 33: typhon.adapter.v1.AdapterService.ManageSessions:output_type -> typhon.adapter.v1.ManageSessionsResponse
+	12, // 34: typhon.adapter.v1.AdapterService.Execute:output_type -> typhon.adapter.v1.ExecuteResponse
+	14, // 35: typhon.adapter.v1.AdapterService.Subscribe:output_type -> typhon.adapter.v1.SubscribeResponse
+	16, // 36: typhon.adapter.v1.AdapterService.Shutdown:output_type -> typhon.adapter.v1.ShutdownResponse
+	30, // [30:37] is the sub-list for method output_type
+	23, // [23:30] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_typhon_adapter_v1_adapter_proto_init() }
@@ -2441,7 +2372,7 @@ func file_typhon_adapter_v1_adapter_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_typhon_adapter_v1_adapter_proto_rawDesc), len(file_typhon_adapter_v1_adapter_proto_rawDesc)),
-			NumEnums:      4,
+			NumEnums:      3,
 			NumMessages:   33,
 			NumExtensions: 0,
 			NumServices:   1,

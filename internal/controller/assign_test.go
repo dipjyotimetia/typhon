@@ -173,9 +173,9 @@ func TestRegisterBindsClosedLoopShare(t *testing.T) {
 			plan:    vuPlan("constant:30/s", "vus:15"),
 			workers: 3,
 			want: []*workerv1.RunBinding{
-				{ScenarioIndex: 0, ShardId: 0, ShardCount: 3, ScenarioIndices: []uint32{0, 1}, VuShardId: 0, VuShardCount: 3, DataShardId: 0, DataShardCount: 3},
-				{ScenarioIndex: 0, ShardId: 1, ShardCount: 3, ScenarioIndices: []uint32{0, 1}, VuShardId: 1, VuShardCount: 3, DataShardId: 1, DataShardCount: 3},
-				{ScenarioIndex: 0, ShardId: 2, ShardCount: 3, ScenarioIndices: []uint32{0, 1}, VuShardId: 2, VuShardCount: 3, DataShardId: 2, DataShardCount: 3},
+				{ShardIndex: 0, ShardCount: 3, ScenarioIndexes: []uint32{0, 1}, VuShardIndex: 0, VuShardCount: 3, DataShardIndex: 0, DataShardCount: 3},
+				{ShardIndex: 1, ShardCount: 3, ScenarioIndexes: []uint32{0, 1}, VuShardIndex: 1, VuShardCount: 3, DataShardIndex: 1, DataShardCount: 3},
+				{ShardIndex: 2, ShardCount: 3, ScenarioIndexes: []uint32{0, 1}, VuShardIndex: 2, VuShardCount: 3, DataShardIndex: 2, DataShardCount: 3},
 			},
 		},
 		{
@@ -183,15 +183,15 @@ func TestRegisterBindsClosedLoopShare(t *testing.T) {
 			plan:    vuPlan("vus:4", "vus:2,think=1s"),
 			workers: 2,
 			want: []*workerv1.RunBinding{
-				{ScenarioIndex: 0, ShardId: 0, ShardCount: 2, ScenarioIndices: []uint32{0, 1}, VuShardId: 0, VuShardCount: 2, DataShardId: 0, DataShardCount: 2},
-				{ScenarioIndex: 0, ShardId: 1, ShardCount: 2, ScenarioIndices: []uint32{0, 1}, VuShardId: 1, VuShardCount: 2, DataShardId: 1, DataShardCount: 2},
+				{ShardIndex: 0, ShardCount: 2, ScenarioIndexes: []uint32{0, 1}, VuShardIndex: 0, VuShardCount: 2, DataShardIndex: 0, DataShardCount: 2},
+				{ShardIndex: 1, ShardCount: 2, ScenarioIndexes: []uint32{0, 1}, VuShardIndex: 1, VuShardCount: 2, DataShardIndex: 1, DataShardCount: 2},
 			},
 		},
 		{
 			name:    "single worker runs the whole plan",
 			plan:    vuPlan("constant:30/s", "vus:15"),
 			workers: 1,
-			want:    []*workerv1.RunBinding{{ScenarioIndex: 0, ShardId: 0, ShardCount: 1}},
+			want:    []*workerv1.RunBinding{{ShardIndex: 0, ShardCount: 1}},
 		},
 	}
 	for _, tc := range cases {
@@ -211,8 +211,8 @@ func TestRegisterBindsClosedLoopShare(t *testing.T) {
 			}
 			st := f.m.Status(time.Now())
 			for i, ws := range st.GetWorkers() {
-				if ws.GetVuShardId() != tc.want[i].GetVuShardId() || ws.GetVuShardCount() != tc.want[i].GetVuShardCount() {
-					t.Fatalf("status %v, want vu shard %d/%d", ws, tc.want[i].GetVuShardId(), tc.want[i].GetVuShardCount())
+				if ws.GetVuShardIndex() != tc.want[i].GetVuShardIndex() || ws.GetVuShardCount() != tc.want[i].GetVuShardCount() {
+					t.Fatalf("status %v, want vu shard %d/%d", ws, tc.want[i].GetVuShardIndex(), tc.want[i].GetVuShardCount())
 				}
 			}
 		})
@@ -245,12 +245,12 @@ func TestFailoverKeepsClosedLoopShare(t *testing.T) {
 		t.Fatalf("replacement: %v", err)
 	}
 	old, got := regs["b"].GetBinding(), d.GetBinding()
-	if got.GetVuShardId() != 1 || got.GetVuShardCount() != 3 {
-		t.Fatalf("replacement vu shard %d/%d, want 1/3", got.GetVuShardId(), got.GetVuShardCount())
+	if got.GetVuShardIndex() != 1 || got.GetVuShardCount() != 3 {
+		t.Fatalf("replacement vu shard %d/%d, want 1/3", got.GetVuShardIndex(), got.GetVuShardCount())
 	}
-	if got.GetScenarioIndex() != old.GetScenarioIndex() || got.GetShardId() != old.GetShardId() || got.GetShardCount() != old.GetShardCount() ||
-		got.GetVuShardId() != old.GetVuShardId() || got.GetVuShardCount() != old.GetVuShardCount() ||
-		!reflect.DeepEqual(got.GetScenarioIndices(), old.GetScenarioIndices()) {
+	if got.GetShardIndex() != old.GetShardIndex() || got.GetShardCount() != old.GetShardCount() ||
+		got.GetVuShardIndex() != old.GetVuShardIndex() || got.GetVuShardCount() != old.GetVuShardCount() ||
+		!reflect.DeepEqual(got.GetScenarioIndexes(), old.GetScenarioIndexes()) {
 		t.Fatalf("replacement got %v, want b's %v", got, old)
 	}
 	if d.GetFencingToken() <= regs["b"].GetFencingToken() {

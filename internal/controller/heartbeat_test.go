@@ -17,19 +17,19 @@ func TestHeartbeatReportsInFlightAndCPU(t *testing.T) {
 		x += i
 	}
 	hb := s.heartbeat().GetHeartbeat()
-	if hb.GetInFlightOps() != 7 {
-		t.Fatalf("in_flight_ops %d, want 7", hb.GetInFlightOps())
+	if hb.GetInFlightOpCount() != 7 {
+		t.Fatalf("in_flight_op_count %d, want 7", hb.GetInFlightOpCount())
 	}
 	if u := hb.GetCpuUtilization(); u < 0 || u > 1 {
 		t.Fatalf("cpu_utilization %g out of range (%d)", u, x)
 	}
 	live.AddInFlight(-7)
-	if n := s.heartbeat().GetHeartbeat().GetInFlightOps(); n != 0 {
-		t.Fatalf("in_flight_ops %d after drain", n)
+	if n := s.heartbeat().GetHeartbeat().GetInFlightOpCount(); n != 0 {
+		t.Fatalf("in_flight_op_count %d after drain", n)
 	}
 	// A session without a run reports zeros, not a panic.
 	empty := (&workerSession{}).heartbeat().GetHeartbeat()
-	if empty.GetInFlightOps() != 0 || empty.GetCpuUtilization() != 0 {
+	if empty.GetInFlightOpCount() != 0 || empty.GetCpuUtilization() != 0 {
 		t.Fatalf("empty heartbeat %+v", empty)
 	}
 }

@@ -160,7 +160,6 @@ func (a *Adapter) Descriptor() *adapterv1.AdapterDescriptor {
 	return &adapterv1.AdapterDescriptor{
 		Name:            "grpc",
 		ContractVersion: contracts.Version,
-		SessionModel:    adapterv1.SessionModel_SESSION_MODEL_SESSION,
 		Kinds: []*adapterv1.OperationKind{{
 			Name:             "unary",
 			InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_CALL,

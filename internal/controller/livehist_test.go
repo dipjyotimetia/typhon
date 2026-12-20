@@ -73,8 +73,8 @@ func TestFleetPercentilesMergeHistograms(t *testing.T) {
 	if f.GetP95MaxNano() < int64(400*time.Millisecond) || f.GetP95Nano() > int64(20*time.Millisecond) {
 		t.Fatalf("worst worker p95 %d, fleet p95 %d", f.GetP95MaxNano(), f.GetP95Nano())
 	}
-	if f.GetLatencySamples() != 9100 {
-		t.Fatalf("samples %d", f.GetLatencySamples())
+	if f.GetLatencySampleCount() != 9100 {
+		t.Fatalf("samples %d", f.GetLatencySampleCount())
 	}
 	// The window rolls: eleven seconds later nothing is left.
 	if _, _, _, n := m.liveLat.percentiles(now.Add(11 * time.Second)); n != 0 {

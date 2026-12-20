@@ -64,10 +64,10 @@ func (m *Manager) Status(now time.Time) *workerv1.RunStatus {
 	m.mu.Lock()
 	defer m.unlock()
 	st := &workerv1.RunStatus{
-		RunId:     m.runID,
-		Phase:     m.phase.proto(),
-		Slots:     uint32(len(m.slots)),
-		Failovers: uint32(m.failovers),
+		RunId:         m.runID,
+		Phase:         m.phase.proto(),
+		SlotCount:     uint32(len(m.slots)),
+		FailoverCount: uint32(m.failovers),
 	}
 	if !m.startAt.IsZero() {
 		st.StartTime = pbtime.Timestamp(m.startAt.UnixNano())
@@ -75,11 +75,11 @@ func (m *Manager) Status(now time.Time) *workerv1.RunStatus {
 	}
 	for _, sl := range m.slots {
 		if sl.uploaded {
-			st.SlotsUploaded++
+			st.UploadedSlotCount++
 		}
 	}
 	if len(m.slots) == 0 {
-		st.SlotsUploaded = uint32(len(m.bundles))
+		st.UploadedSlotCount = uint32(len(m.bundles))
 	}
 	ids := make([]string, 0, len(m.workers))
 	for id := range m.workers {
@@ -90,13 +90,12 @@ func (m *Manager) Status(now time.Time) *workerv1.RunStatus {
 		w := m.workers[id]
 		ws := &workerv1.WorkerStatus{
 			WorkerId:        id,
-			ScenarioIndex:   w.scenario,
-			ShardId:         w.shard,
+			ShardIndex:      w.shard,
 			ShardCount:      w.count,
-			VuShardId:       w.vuShard,
+			VuShardIndex:    w.vuShard,
 			VuShardCount:    w.vuCount,
 			Evicted:         w.evicted,
-			InFlightOps:     w.inFlight,
+			InFlightOpCount: w.inFlight,
 			CpuUtilization:  w.cpu,
 			ClockMeasured:   w.clockMeasured,
 			ClockOffsetNano: int64(w.clockOffset),
@@ -120,7 +119,7 @@ func (m *Manager) Status(now time.Time) *workerv1.RunStatus {
 		ws.LeaseState, _ = plantoken.ParseLeaseState(lease)
 		if !w.evicted && lease == leaseActive && readyForStart(w) {
 			ws.Prepared = true
-			st.SlotsPrepared++
+			st.PreparedSlotCount++
 		}
 		if _, ok := m.bundles[id]; ok {
 			ws.Uploaded = true
@@ -284,11 +283,11 @@ func (m *Manager) serveMetrics(w http.ResponseWriter, _ *http.Request) {
 			active++
 		}
 	}
-	gauge("typhon_controller_slots", "Expected worker slots.", float64(st.GetSlots()), "")
-	gauge("typhon_controller_slots_prepared", "Strict worker slots that acknowledged engine setup.", float64(st.GetSlotsPrepared()), "")
-	gauge("typhon_controller_slots_uploaded", "Slots whose holder uploaded evidence.", float64(st.GetSlotsUploaded()), "")
+	gauge("typhon_controller_slots", "Expected worker slots.", float64(st.GetSlotCount()), "")
+	gauge("typhon_controller_slots_prepared", "Strict worker slots that acknowledged engine setup.", float64(st.GetPreparedSlotCount()), "")
+	gauge("typhon_controller_slots_uploaded", "Slots whose holder uploaded evidence.", float64(st.GetUploadedSlotCount()), "")
 	gauge("typhon_controller_workers_active", "Workers holding a live lease.", float64(active), "")
-	gauge("typhon_controller_failovers", "Slots handed to a replacement worker.", float64(st.GetFailovers()), "")
+	gauge("typhon_controller_failovers", "Slots handed to a replacement worker.", float64(st.GetFailoverCount()), "")
 	var worstOffset, worstRTT float64
 	for _, ws := range st.GetWorkers() {
 		if !ws.GetClockMeasured() {
@@ -304,7 +303,7 @@ func (m *Manager) serveMetrics(w http.ResponseWriter, _ *http.Request) {
 	gauge("typhon_controller_clock_offset_max_seconds", "Largest |controller minus worker| wall-clock offset any worker measured.", worstOffset, "")
 	gauge("typhon_controller_clock_rtt_max_seconds", "Largest heartbeat round trip behind a worker's clock measurement.", worstRTT, "")
 	if f := st.GetFleet(); f != nil {
-		if f.GetLatencySamples() > 0 {
+		if f.GetLatencySampleCount() > 0 {
 			fmt.Fprintf(&b, "# HELP typhon_controller_fleet_latency_seconds Fleet operation latency over the last %s, merged from the workers' histograms.\n# TYPE typhon_controller_fleet_latency_seconds gauge\n", time.Duration(f.GetLatencyWindowNano()))
 			for _, q := range []struct {
 				label string
@@ -313,12 +312,12 @@ func (m *Manager) serveMetrics(w http.ResponseWriter, _ *http.Request) {
 				fmt.Fprintf(&b, "typhon_controller_fleet_latency_seconds{quantile=%q} %g\n", q.label, float64(q.v)/1e9)
 			}
 		}
-		gauge("typhon_controller_fleet_latency_samples", "Operations the fleet latency quantiles are over.", float64(f.GetLatencySamples()), "")
+		gauge("typhon_controller_fleet_latency_samples", "Operations the fleet latency quantiles are over.", float64(f.GetLatencySampleCount()), "")
 		if steps := f.GetSteps(); len(steps) > 0 {
 			// At most --live-steps steps, so the series stay bounded.
 			fmt.Fprintf(&b, "# HELP typhon_controller_fleet_step_latency_seconds Per-step fleet operation latency over the last %s, for the steps with the most operations (--live-steps).\n# TYPE typhon_controller_fleet_step_latency_seconds gauge\n", time.Duration(f.GetLatencyWindowNano()))
 			for _, s := range steps {
-				if s.GetSamples() == 0 {
+				if s.GetSampleCount() == 0 {
 					continue
 				}
 				lbl := "scenario=" + quoteLabel(s.GetScenario()) + ",step=" + quoteLabel(s.GetStep())
@@ -331,7 +330,7 @@ func (m *Manager) serveMetrics(w http.ResponseWriter, _ *http.Request) {
 			}
 			fmt.Fprintf(&b, "# HELP typhon_controller_fleet_step_latency_samples Operations each step's live quantiles are over.\n# TYPE typhon_controller_fleet_step_latency_samples gauge\n")
 			for _, s := range steps {
-				fmt.Fprintf(&b, "typhon_controller_fleet_step_latency_samples{scenario=%s,step=%s} %d\n", quoteLabel(s.GetScenario()), quoteLabel(s.GetStep()), s.GetSamples())
+				fmt.Fprintf(&b, "typhon_controller_fleet_step_latency_samples{scenario=%s,step=%s} %d\n", quoteLabel(s.GetScenario()), quoteLabel(s.GetStep()), s.GetSampleCount())
 			}
 		}
 		gauge("typhon_controller_worst_worker_p95_seconds", "The slowest worker's last-second p95 latency (not the fleet's p95).", float64(f.GetP95MaxNano())/1e9, "")

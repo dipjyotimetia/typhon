@@ -245,7 +245,7 @@ func TestCreditFrame(t *testing.T) {
 		in   int
 		want uint32
 	}{{-3, 0}, {0, 0}, {5, 5}} {
-		if got := creditFrame(tt.in).GetCredit().GetWindowOps(); got != tt.want {
+		if got := creditFrame(tt.in).GetCredit().GetOpCount(); got != tt.want {
 			t.Fatalf("creditFrame(%d) = %d, want %d", tt.in, got, tt.want)
 		}
 	}

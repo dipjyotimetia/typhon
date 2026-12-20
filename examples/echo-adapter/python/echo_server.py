@@ -46,7 +46,6 @@ class EchoAdapter(pb_grpc.AdapterServiceServicer):
             adapter=pb.AdapterDescriptor(
                 name="typhon-echo-python",
                 contract_version=CONTRACT_VERSION,
-                session_model=pb.SESSION_MODEL_NONE,
                 kinds=[
                     pb.OperationKind(
                         name="echo",
@@ -103,8 +102,8 @@ class EchoAdapter(pb_grpc.AdapterServiceServicer):
                 return pb.ExecuteResponse(
                     stats=pb.AdapterStats(
                         queue_depth=len(pending),
-                        in_flight=len(active),
-                        errors=errors,
+                        in_flight_count=len(active),
+                        error_count=errors,
                     )
                 )
 
@@ -164,7 +163,7 @@ class EchoAdapter(pb_grpc.AdapterServiceServicer):
                     which = frame.WhichOneof("frame")
                     if which == "credit":
                         with lock:
-                            credits += frame.credit.window_ops
+                            credits += frame.credit.op_count
                     elif which == "cancel":
                         with lock:
                             for op_id, evt in list(active.items()):

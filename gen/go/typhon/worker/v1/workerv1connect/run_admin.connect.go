@@ -2,6 +2,7 @@
 //
 // Source: typhon/worker/v1/run_admin.proto
 
+// See worker_control.proto for the package's documentation.
 package workerv1connect
 
 import (

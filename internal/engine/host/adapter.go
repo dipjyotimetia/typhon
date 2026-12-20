@@ -1111,5 +1111,5 @@ func creditFrame(window int) *adapterv1.ExecuteRequest {
 	if window < 0 {
 		window = 0
 	}
-	return &adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{WindowOps: uint32(window)}}}
+	return &adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{OpCount: uint32(window)}}}
 }

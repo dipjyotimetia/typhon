@@ -222,7 +222,7 @@ message WatchRunResponse {
 // WorkerResources describes the worker's host.
 message WorkerResources {
   // CPU cores available to the worker.
-  uint32 cpu_cores = 1;
+  uint32 cpu_core_count = 1;
   // Memory available to the worker, in bytes.
   uint64 memory_bytes = 2;
   // The most closed-loop users the worker will run. Zero means no limit.
@@ -235,7 +235,7 @@ message WorkerHeartbeat {
   // estimation.
   google.protobuf.Timestamp send_time = 1;
   // Operations in flight now.
-  uint32 in_flight_ops = 2;
+  uint32 in_flight_op_count = 2;
   // Process CPU use as a fraction of one core.
   double cpu_utilization = 3;
   // Process memory in use, in bytes. Zero when not measured.
@@ -306,7 +306,7 @@ message ScenarioCommand {
 }
 
 // StartScenario starts the worker's scenarios: every scenario in its
-// RunBinding.scenario_indices.
+// RunBinding.scenario_indexes.
 message StartScenario {
   // Wall-clock start shared by every worker, on the controller's clock.
   // Workers shift it by their measured clock offset.
@@ -321,7 +321,7 @@ message StartScenario {
   // open-loop, closed-loop and data shards of
   // RegisterWorkerResponse.binding: a quorum start (controller
   // --min-workers) re-shards the plan over the workers that registered, so
-  // shard_count is the started fleet's size and the shard ids this
+  // shard_count is the started fleet's size and the shard indexes this
   // worker's index in it. Its run id, plan digest, heartbeat interval and
   // upload limit are those of the register binding. Unset: the register
   // binding stands.

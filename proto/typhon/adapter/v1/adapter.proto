@@ -28,7 +28,8 @@ service AdapterService {
   // and a message saying why.
   rpc Prepare(PrepareRequest) returns (PrepareResponse);
   // ManageSessions opens and closes adapter sessions (connections, logins)
-  // for adapters whose session_model needs them.
+  // keyed by the host's session key. An adapter that keeps no sessions
+  // answers every open with SessionReady.
   rpc ManageSessions(stream ManageSessionsRequest) returns (stream ManageSessionsResponse);
   // Execute is the operation stream: the host sends operations, cancels and
   // credits; the adapter answers with one Outcome per operation and
@@ -175,8 +176,6 @@ message AdapterDescriptor {
   // The operation kinds it executes. It must not register the reserved
   // kind "step", which is for engine-internal drivers (ADR-008).
   repeated OperationKind kinds = 3;
-  // Whether operations run inside sessions opened on ManageSessions.
-  SessionModel session_model = 4;
 }
 
 // OperationKind is one operation the adapter can execute.
@@ -267,7 +266,7 @@ message Cancel {
 // operations at once than the credits it holds.
 message Credit {
   // Operations granted by this frame.
-  uint32 window_ops = 1;
+  uint32 op_count = 1;
 }
 
 // CaptureRule extracts one value from an operation's response.
@@ -325,9 +324,9 @@ message AdapterStats {
   // Operations queued and not yet sent.
   uint32 queue_depth = 1;
   // Operations sent and not yet answered.
-  uint32 in_flight = 2;
+  uint32 in_flight_count = 2;
   // Failures since the stream opened.
-  uint64 errors = 3;
+  uint64 error_count = 3;
 }
 
 // OutcomeStatus is an operation's result class. The engine counts every
@@ -366,16 +365,6 @@ enum InteractionShape {
   INTERACTION_SHAPE_SUBSCRIBE = 3;
   // A stream opened, written and read by STREAM_* steps.
   INTERACTION_SHAPE_STREAM = 4;
-}
-
-// SessionModel says whether an adapter's operations need sessions.
-enum SessionModel {
-  // Not set.
-  SESSION_MODEL_UNSPECIFIED = 0;
-  // Operations need no session.
-  SESSION_MODEL_NONE = 1;
-  // Operations run inside sessions opened on ManageSessions.
-  SESSION_MODEL_SESSION = 2;
 }
 
 // CaptureSource is where a capture rule reads its value.

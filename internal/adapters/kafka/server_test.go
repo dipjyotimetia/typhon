@@ -64,7 +64,7 @@ func produce(t *testing.T, c adapterv1.AdapterServiceClient, kind string, payloa
 		t.Fatal(err)
 	}
 	if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{
-		Credit: &adapterv1.Credit{WindowOps: 8},
+		Credit: &adapterv1.Credit{OpCount: 8},
 	}}); err != nil {
 		t.Fatal(err)
 	}

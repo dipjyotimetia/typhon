@@ -1,5 +1,6 @@
 syntax = "proto3";
 
+// See worker_control.proto for the package's documentation.
 package typhon.worker.v1;
 
 import "buf/validate/validate.proto";

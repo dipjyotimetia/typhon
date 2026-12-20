@@ -129,7 +129,6 @@ func (a *Adapter) Describe(context.Context) (*adapterv1.AdapterDescriptor, error
 	return &adapterv1.AdapterDescriptor{
 		Name:            a.opt.Name,
 		ContractVersion: contracts.Version,
-		SessionModel:    adapterv1.SessionModel_SESSION_MODEL_NONE,
 		Kinds: []*adapterv1.OperationKind{
 			{Name: KindQuery, InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_CALL, JsonSchema: `{"type":"object","required":["sql"],"properties":{"sql":{"type":"string"},"args":{},"maxRows":{"type":"integer"}}}`},
 			{Name: KindExec, InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_CALL, JsonSchema: `{"type":"object","required":["sql"],"properties":{"sql":{"type":"string"},"args":{}}}`},

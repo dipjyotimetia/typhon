@@ -41,7 +41,7 @@ type liveSteps struct {
 	steps   map[uint32]*liveStep
 	tracked int
 	// partial holds, per one-second slot, the second in which some worker
-	// left steps out of its heartbeat (step_latency_omitted).
+	// left steps out of its heartbeat (omitted_step_count).
 	partial [liveSlots]int64
 }
 
@@ -159,8 +159,8 @@ func (m *Manager) fleetStepsLocked(now time.Time) []*workerv1.FleetStepLatency {
 		p50, p95, p99, n := s.lat.percentiles(now)
 		out = append(out, &workerv1.FleetStepLatency{
 			Scenario: def.GetScenario(), Step: def.GetStep(),
-			P50Nano: p50, P95Nano: p95, P99Nano: p99, Samples: n,
-			Partial: partial, TotalSamples: s.total,
+			P50Nano: p50, P95Nano: p95, P99Nano: p99, SampleCount: n,
+			Partial: partial, TotalSampleCount: s.total,
 		})
 	}
 	return out

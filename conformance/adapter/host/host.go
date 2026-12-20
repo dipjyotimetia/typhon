@@ -173,7 +173,7 @@ func exerciseExecute(ctx context.Context, cli adapterv1.AdapterServiceClient, ki
 	}()
 
 	const creditWindow = 4
-	if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{WindowOps: creditWindow}}}); err != nil {
+	if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{OpCount: creditWindow}}}); err != nil {
 		return err
 	}
 
@@ -222,13 +222,13 @@ func exerciseExecute(ctx context.Context, cli adapterv1.AdapterServiceClient, ki
 	}
 	mu.Unlock()
 
-	if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{WindowOps: 2}}}); err != nil {
+	if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{OpCount: 2}}}); err != nil {
 		return err
 	}
 	_ = stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Operation{Operation: &adapterv1.Operation{
 		OpId: 100, Kind: main.Name, Payload: main.Payload, DeadlineUnixNano: deadline,
 	}}})
-	if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{WindowOps: uint32(2 + len(kinds) - 1)}}}); err != nil {
+	if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{OpCount: uint32(2 + len(kinds) - 1)}}}); err != nil {
 		return err
 	}
 	cancelCheck := main.SlowPayload != nil

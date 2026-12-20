@@ -46,7 +46,7 @@ func TestStrictPreparedFenceDoesNotFollowAReplacement(t *testing.T) {
 	m.mu.Lock()
 	m.notePreparedLocked(w, w.sessGen, r.fence["fresh"], &workerv1.WorkerHeartbeat{ClockMeasured: true, PreparedFencingToken: r.fence["fresh"]})
 	m.mu.Unlock()
-	if status := m.Status(time.Now()); status.GetSlotsPrepared() != 1 {
+	if status := m.Status(time.Now()); status.GetPreparedSlotCount() != 1 {
 		t.Fatalf("prepared slot not exposed in status: %v", status)
 	}
 	if err := m.Start(operator(), r.id); err != nil {

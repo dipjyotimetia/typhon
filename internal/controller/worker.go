@@ -275,8 +275,8 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 		ctx = logging.NewContext(ctx, log)
 	}
 	logging.Event(log, slog.LevelInfo, evWorkerRegistered, "registered with the controller",
-		scenariosAttr(reg.GetBinding().GetScenarioIndices()),
-		slog.Uint64("shard", uint64(reg.GetBinding().GetShardId())),
+		scenariosAttr(reg.GetBinding().GetScenarioIndexes()),
+		slog.Uint64("shard", uint64(reg.GetBinding().GetShardIndex())),
 		slog.Uint64("shard_count", uint64(reg.GetBinding().GetShardCount())),
 		slog.Uint64("fence", reg.GetFencingToken()),
 		logging.Millis("heartbeat_ms", interval),
@@ -349,12 +349,12 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 			return fmt.Errorf("controller: re-sharded share: %w", err)
 		}
 	}
-	shardID := binding.GetShardId()
+	shardID := binding.GetShardIndex()
 	shardCount := binding.GetShardCount()
 	if shardCount == 0 {
 		shardCount = 1
 	}
-	scenarios := append([]uint32(nil), binding.GetScenarioIndices()...)
+	scenarios := append([]uint32(nil), binding.GetScenarioIndexes()...)
 	hard := hardEndDuration(plan)
 	// execCtx ends the load. When this worker may no longer generate load
 	// its cause is a *leaseLostError: the session gave up, or the lease
@@ -440,9 +440,9 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 		fence = prep.GetFencingToken()
 		sealedTimeout = pbtime.AsDuration(prep.GetPreparationTimeout())
 		prepared = binding
-		shardID = binding.GetShardId()
+		shardID = binding.GetShardIndex()
 		shardCount = max(binding.GetShardCount(), 1)
-		scenarios = append([]uint32(nil), binding.GetScenarioIndices()...)
+		scenarios = append([]uint32(nil), binding.GetScenarioIndexes()...)
 		logging.Event(log, slog.LevelInfo, evWorkerPrepare, "fleet sealed; preparing for the sealed share",
 			scenariosAttr(scenarios),
 			slog.Uint64("shard", uint64(shardID)),
@@ -475,7 +475,7 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 		Plan:           plan,
 		ShardID:        shardID,
 		ShardCount:     shardCount,
-		VUShardID:      binding.GetVuShardId(),
+		VUShardID:      binding.GetVuShardIndex(),
 		VUShardCount:   binding.GetVuShardCount(),
 		DataShardID:    dataID,
 		DataShardCount: dataCount,
@@ -584,11 +584,11 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 	if err != nil {
 		return fmt.Errorf("controller: zip bundle: %w", err)
 	}
-	limit := int(binding.GetMaxUploadBytes())
-	if limit <= 0 {
+	limit := binding.GetMaxUploadBytes()
+	if limit == 0 {
 		limit = DefaultMaxUploadBytes
 	}
-	if len(zipped) > limit {
+	if uint64(len(zipped)) > limit {
 		return fmt.Errorf("controller: evidence bundle is %d bytes, over the controller's %d byte upload limit", len(zipped), limit)
 	}
 	req := &evidenceUpload{
@@ -651,7 +651,7 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 }
 
 // dataShard is the shard the worker's engine partitions the plan's data
-// rows by: the binding's fleet-wide data shard, or shard_id and
+// rows by: the binding's fleet-wide data shard, or shard_index and
 // shard_count from a controller that does not send one.
 // A prepared worker will give up if no matching Start arrives. A
 // controller running --auto generally sends Abort before this bound.
@@ -747,11 +747,11 @@ func (s *workerSession) waitWindow(ctx context.Context, start *workerv1.StartSce
 func preflightShare(plan *planv1.Plan, binding *workerv1.RunBinding, tune func(*run.Config)) error {
 	rc := run.Config{
 		Plan:         plan,
-		ShardID:      binding.GetShardId(),
+		ShardID:      binding.GetShardIndex(),
 		ShardCount:   max(binding.GetShardCount(), 1),
-		VUShardID:    binding.GetVuShardId(),
+		VUShardID:    binding.GetVuShardIndex(),
 		VUShardCount: binding.GetVuShardCount(),
-		Scenarios:    append([]uint32(nil), binding.GetScenarioIndices()...),
+		Scenarios:    append([]uint32(nil), binding.GetScenarioIndexes()...),
 	}
 	if tune != nil {
 		tune(&rc)
@@ -777,11 +777,10 @@ func applyShards(reg, sb *workerv1.RunBinding) *workerv1.RunBinding {
 	if reg != nil {
 		out = proto.CloneOf(reg)
 	}
-	out.ScenarioIndex = sb.GetScenarioIndex()
-	out.ShardId, out.ShardCount = sb.GetShardId(), sb.GetShardCount()
-	out.ScenarioIndices = append([]uint32(nil), sb.GetScenarioIndices()...)
-	out.VuShardId, out.VuShardCount = sb.GetVuShardId(), sb.GetVuShardCount()
-	out.DataShardId, out.DataShardCount = sb.GetDataShardId(), sb.GetDataShardCount()
+	out.ShardIndex, out.ShardCount = sb.GetShardIndex(), sb.GetShardCount()
+	out.ScenarioIndexes = append([]uint32(nil), sb.GetScenarioIndexes()...)
+	out.VuShardIndex, out.VuShardCount = sb.GetVuShardIndex(), sb.GetVuShardCount()
+	out.DataShardIndex, out.DataShardCount = sb.GetDataShardIndex(), sb.GetDataShardCount()
 	return out
 }
 
@@ -789,18 +788,17 @@ func applyShards(reg, sb *workerv1.RunBinding) *workerv1.RunBinding {
 // scenario filter, open-loop shard, closed-loop user share and data rows.
 func sameShards(a, b *workerv1.RunBinding) bool {
 	return a != nil && b != nil &&
-		a.GetScenarioIndex() == b.GetScenarioIndex() &&
-		a.GetShardId() == b.GetShardId() && a.GetShardCount() == b.GetShardCount() &&
-		slices.Equal(a.GetScenarioIndices(), b.GetScenarioIndices()) &&
-		a.GetVuShardId() == b.GetVuShardId() && a.GetVuShardCount() == b.GetVuShardCount() &&
-		a.GetDataShardId() == b.GetDataShardId() && a.GetDataShardCount() == b.GetDataShardCount()
+		a.GetShardIndex() == b.GetShardIndex() && a.GetShardCount() == b.GetShardCount() &&
+		slices.Equal(a.GetScenarioIndexes(), b.GetScenarioIndexes()) &&
+		a.GetVuShardIndex() == b.GetVuShardIndex() && a.GetVuShardCount() == b.GetVuShardCount() &&
+		a.GetDataShardIndex() == b.GetDataShardIndex() && a.GetDataShardCount() == b.GetDataShardCount()
 }
 
 func dataShard(b *workerv1.RunBinding) (id, count uint32) {
 	if b.GetDataShardCount() > 0 {
-		return b.GetDataShardId(), b.GetDataShardCount()
+		return b.GetDataShardIndex(), b.GetDataShardCount()
 	}
-	return b.GetShardId(), b.GetShardCount()
+	return b.GetShardIndex(), b.GetShardCount()
 }
 
 // newWorkerClient builds the worker's ConnectRPC client. OpenSession is a bidi
@@ -1043,7 +1041,7 @@ func (s *workerSession) noteProgress(p run.Progress) {
 // takeStepLatency returns the per-step latency not yet sent, at most
 // stepLimit steps (those with the most ops), and how many steps were left
 // out, and clears it. A step left out is dropped, not carried over: the
-// next heartbeat says by step_latency_omitted that steps were missing.
+// next heartbeat says by omitted_step_count that steps were missing.
 func (s *workerSession) takeStepLatency() ([]*workerv1.StepLatency, uint32) {
 	s.pendingMu.Lock()
 	steps := s.pendingSteps
@@ -1449,7 +1447,7 @@ func (s *workerSession) once(ctx context.Context) (delivered bool, err error) {
 func (s *workerSession) heartbeat() *workerv1.OpenSessionRequest {
 	hb := &workerv1.WorkerHeartbeat{SendTime: pbtime.Timestamp(time.Now().UnixNano())}
 	if n := s.live.InFlight(); n > 0 {
-		hb.InFlightOps = uint32(min(n, math.MaxUint32))
+		hb.InFlightOpCount = uint32(min(n, math.MaxUint32))
 	}
 	// Process CPU since the previous heartbeat, as a fraction of all
 	// cores; 0 on platforms without getrusage.
@@ -1468,7 +1466,7 @@ func (s *workerSession) heartbeat() *workerv1.OpenSessionRequest {
 		p := proto.CloneOf(hb.Progress)
 		p.WindowLatency = lat
 		p.StepLatency = steps
-		p.StepLatencyOmitted = omitted
+		p.OmittedStepCount = omitted
 		hb.Progress = p
 	}
 	hb.PreparedFencingToken = s.preparedFence.Load()

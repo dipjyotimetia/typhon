@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -168,7 +169,7 @@ func TestDeadWorkerSlotIsReassigned(t *testing.T) {
 	if err != nil {
 		t.Fatalf("replacement: %v", err)
 	}
-	if c.GetBinding().GetScenarioIndex() != a.GetBinding().GetScenarioIndex() || c.GetBinding().GetShardId() != a.GetBinding().GetShardId() {
+	if !slices.Equal(c.GetBinding().GetScenarioIndexes(), a.GetBinding().GetScenarioIndexes()) || c.GetBinding().GetShardIndex() != a.GetBinding().GetShardIndex() {
 		t.Fatalf("replacement got %+v, want a's %+v", c.GetBinding(), a.GetBinding())
 	}
 	if c.GetFencingToken() <= a.GetFencingToken() {

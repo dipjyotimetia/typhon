@@ -23,7 +23,7 @@ import (
 
 func TestDescriptor(t *testing.T) {
 	d := New().Descriptor()
-	if d.GetName() != "grpc" || d.GetContractVersion() != "1.0.0" || d.GetSessionModel() != adapterv1.SessionModel_SESSION_MODEL_SESSION {
+	if d.GetName() != "grpc" || d.GetContractVersion() != "1.0.0" {
 		t.Fatalf("descriptor %+v", d)
 	}
 	kinds := d.GetKinds()

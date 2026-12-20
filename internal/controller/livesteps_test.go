@@ -80,7 +80,7 @@ func TestLiveStepPercentiles(t *testing.T) {
 		t.Fatalf("steps %v", steps)
 	}
 	login := steps[1]
-	if login.GetSamples() != 100 || login.GetTotalSamples() != 100 || login.GetPartial() {
+	if login.GetSampleCount() != 100 || login.GetTotalSampleCount() != 100 || login.GetPartial() {
 		t.Fatalf("login %+v", login)
 	}
 	// 90 of 100 at 10 ms: p50 is 10 ms (merged), not either worker's alone;

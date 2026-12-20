@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -81,7 +82,7 @@ func TestManagerClockDrivesLeasesAndWindow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("c after a's lease lapsed: %v", err)
 	}
-	if c.GetBinding().GetScenarioIndex() != a.GetBinding().GetScenarioIndex() {
+	if !slices.Equal(c.GetBinding().GetScenarioIndexes(), a.GetBinding().GetScenarioIndexes()) {
 		t.Fatalf("c binding %v, want a's %v", c.GetBinding(), a.GetBinding())
 	}
 	if up := f.upload("c", c.GetFencingToken(), fakeBundle{counters: map[string]uint64{"scheduled": 1}}); !up.GetAccepted() {

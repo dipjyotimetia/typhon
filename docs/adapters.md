@@ -215,7 +215,12 @@ In Go, implement [`adaptersdk.Handler`](../pkg/adaptersdk/sdk.go)
 `adaptersdk.Serve` on the `-socket` path the engine passes. The SDK owns the
 stream, credits, cancellation and deadlines. It sets `OUTCOME_STATUS_OK` on
 an outcome whose handler returned no error and left the status unset, and
-turns a `Prepare` error into the `FAILED_PRECONDITION` status the host
+`OUTCOME_STATUS_ERROR` on one whose handler left the status unset and
+returned an error other than a context cancellation or deadline (those
+become `CANCELLED` and `TIMEOUT`). In v0 an unset status with such an error
+went out as OK (the zero value), so a handler that relied on that now
+reports failures; set the status yourself when the error is not a
+failure. It also turns a `Prepare` error into the `FAILED_PRECONDITION` status the host
 expects. Report phases in
 `Outcome.PhasesNano` and the bytes moved, and use the provider's error codes
 as `ErrorClass`. Credentials come from `Prepare` (secrets) or the SDK's own
@@ -252,7 +257,7 @@ contract 1.x". Regenerate the stubs from `adapter.proto` and apply:
 | package `typhon.adapter.v0`, service `Adapter` | package `typhon.adapter.v1`, service `AdapterService` |
 | `Describe` returns `AdapterDescriptor` | `Describe` returns `DescribeResponse { adapter }` |
 | `AdapterDescriptor.contract_version` `0.1.0` | `1.0.0` (any 1.x) |
-| `AdapterDescriptor.session_model` string (`none`, `session`) | `SessionModel` enum (`SESSION_MODEL_NONE`, `SESSION_MODEL_SESSION`) |
+| `AdapterDescriptor.session_model` string (`none`, `session`) | removed: the host never read it. `ManageSessions` is called when a journey needs a session; an adapter without sessions answers each open with `SessionReady` (the Go SDK does) |
 | `AdapterDescriptor.limits` | removed (the credit window is a host setting; send stats every second) |
 | `OperationKind.interaction_shape` string (`Call`, `Send`, `Subscribe`, `Stream`) | `InteractionShape` enum (`INTERACTION_SHAPE_CALL`, ...) |
 | `ValidateResponse.ok` + `errors` | `ValidateResponse.problems`: valid when empty |
@@ -262,6 +267,8 @@ contract 1.x". Regenerate the stubs from `adapter.proto` and apply:
 | `SessionPing.mono_nano` / `SessionPong.mono_nano` | `SessionPing.send_time_unix_nano` / `SessionPong.ping_send_time_unix_nano` (echo it) |
 | `Execute(stream ExecuteFrame) returns (stream OutcomeFrame)` | `Execute(stream ExecuteRequest) returns (stream ExecuteResponse)` |
 | `ExecuteFrame.op` | `ExecuteRequest.operation` |
+| `Credit.window_ops` | `Credit.op_count` |
+| `AdapterStats.in_flight`, `errors` | `AdapterStats.in_flight_count`, `error_count` |
 | `Operation.deadline_mono_nano` | `Operation.deadline_unix_nano` (same value: Unix nanoseconds on the host clock) |
 | `Cancel.op_id` + `cancel_bound` | `Cancel.target` oneof: `op_id` (one operation) or `up_to_op_id` (every operation at or below it) |
 | `CaptureRule.rule_type` string, `json_pointer` | `CaptureRule.source` (`CaptureSource` enum) and `rule` |

@@ -324,16 +324,15 @@ func (m *Manager) register(ctx context.Context, req *workerv1.RegisterWorkerRequ
 		Binding: &workerv1.RunBinding{
 			RunId:             m.runID,
 			PlanContentDigest: append([]byte(nil), m.digest...),
-			ScenarioIndex:     w.scenario,
-			ShardId:           w.shard,
+			ShardIndex:        w.shard,
 			ShardCount:        w.count,
-			ScenarioIndices:   append([]uint32(nil), w.scenarios...),
-			VuShardId:         w.vuShard,
+			ScenarioIndexes:   append([]uint32(nil), w.scenarios...),
+			VuShardIndex:      w.vuShard,
 			VuShardCount:      w.vuCount,
-			DataShardId:       w.dataShard,
+			DataShardIndex:    w.dataShard,
 			DataShardCount:    w.dataCount,
 			HeartbeatInterval: pbtime.Duration(m.hbEvery),
-			MaxUploadBytes:    int64(m.maxUploadLocked()),
+			MaxUploadBytes:    uint64(m.maxUploadLocked()),
 			SharedUploadDir:   m.sharedUploadDir,
 			LiveStepLimit:     uint32(min(m.liveStepsN*liveStepHeadroom, maxLiveStepLimit)),
 		},
@@ -576,7 +575,7 @@ func (m *Manager) OpenSession(stream workerv1.WorkerControlService_OpenSessionSe
 			now := hb.recv
 			m.mu.Lock()
 			w.lastHeartbeat = now
-			w.inFlight = hb.GetInFlightOps()
+			w.inFlight = hb.GetInFlightOpCount()
 			w.cpu = hb.GetCpuUtilization()
 			if p := hb.GetProgress(); p != nil {
 				if lat := p.GetWindowLatency(); lat != nil {
@@ -586,9 +585,9 @@ func (m *Manager) OpenSession(stream workerv1.WorkerControlService_OpenSessionSe
 					// Kept out of the stored progress: it was counted.
 					p.WindowLatency = nil
 				}
-				if len(p.GetStepLatency()) > 0 || p.GetStepLatencyOmitted() > 0 {
+				if len(p.GetStepLatency()) > 0 || p.GetOmittedStepCount() > 0 {
 					if !w.evicted && m.liveStepsN > 0 {
-						m.liveSteps.add(p.GetStepLatency(), p.GetStepLatencyOmitted(), len(m.plan.GetMetrics()), m.liveStepsN*liveStepHeadroom, now)
+						m.liveSteps.add(p.GetStepLatency(), p.GetOmittedStepCount(), len(m.plan.GetMetrics()), m.liveStepsN*liveStepHeadroom, now)
 					}
 					p.StepLatency = nil
 				}
@@ -663,7 +662,7 @@ func (m *Manager) logHeartbeat(workerID string, hb *workerv1.WorkerHeartbeat, fi
 	}
 	attrs := []slog.Attr{
 		workerAttr(workerID),
-		slog.Uint64("in_flight", uint64(hb.GetInFlightOps())),
+		slog.Uint64("in_flight", uint64(hb.GetInFlightOpCount())),
 		slog.Float64("cpu", hb.GetCpuUtilization()),
 	}
 	if hb.GetClockMeasured() {
