@@ -151,7 +151,7 @@ It holds:
 
 ![Scenario and step tables, errors by class, status and step](images/report-tables-errors.png)
 
-![Correctness: arrivals, scheduler lag and queue wait](images/report-correctness.png)
+![Correctness: arrivals, scheduler lag, queue wait and wake delay](images/report-correctness.png)
 
 ![Workers in a distributed run](images/report-workers.png)
 
