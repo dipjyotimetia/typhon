@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 )
 
@@ -30,7 +30,7 @@ func TestWorkerSendsTopStepsAndCountsOmitted(t *testing.T) {
 		3: stepBuckets(map[int64]uint64{3e6: 20}),
 	}
 	steps, omitted := s.takeStepLatency()
-	if len(steps) != 2 || steps[0].GetMetricId() != 2 || steps[1].GetMetricId() != 3 || omitted != 1 {
+	if len(steps) != 2 || steps[0].GetMetricIndex()+1 != 2 || steps[1].GetMetricIndex()+1 != 3 || omitted != 1 {
 		t.Fatalf("steps %v omitted %d", steps, omitted)
 	}
 	if steps, omitted := s.takeStepLatency(); steps != nil || omitted != 0 {
@@ -61,9 +61,9 @@ func TestLiveStepPercentiles(t *testing.T) {
 	}
 	now := time.Now()
 	send := func(omitted uint32, steps map[uint32]map[int64]uint64) {
-		var out []*workerv0.StepLatency
+		var out []*workerv1.StepLatency
 		for id, vals := range steps {
-			out = append(out, &workerv0.StepLatency{MetricId: id, Latency: encodeBuckets(stepBuckets(vals))})
+			out = append(out, &workerv1.StepLatency{MetricIndex: id - 1, Latency: encodeBuckets(stepBuckets(vals))})
 		}
 		m.mu.Lock()
 		m.liveSteps.add(out, omitted, len(m.plan.GetMetrics()), m.liveStepsN*liveStepHeadroom, now)
@@ -137,7 +137,7 @@ func TestLiveStepTrackingIsBounded(t *testing.T) {
 	var l liveSteps
 	now := time.Now()
 	add := func(id uint32, n uint64) {
-		l.add([]*workerv0.StepLatency{{MetricId: id, Latency: encodeBuckets(map[int]uint64{100: n})}}, 0, 10, 2, now)
+		l.add([]*workerv1.StepLatency{{MetricIndex: id - 1, Latency: encodeBuckets(map[int]uint64{100: n})}}, 0, 10, 2, now)
 	}
 	add(1, 5)
 	add(2, 3)

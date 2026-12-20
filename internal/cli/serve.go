@@ -15,14 +15,16 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 	"github.com/dipjyotimetia/typhon/internal/controller"
 	"github.com/dipjyotimetia/typhon/internal/engine/data"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/envvar"
 	"github.com/dipjyotimetia/typhon/internal/logging"
+	"github.com/dipjyotimetia/typhon/internal/pbtime"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 	"github.com/spf13/cobra"
 )
 
@@ -59,7 +61,7 @@ them (typhon controller cancel). It is good on no run's worker API.
 
 Each admitted run gets a random secret of its own and three tokens scoped
 to it: a join token for its workers (typhon worker --token), a viewer token
-(Watch, /api/status, /runs/<run>/ dashboard) and an operator token (also
+(WatchRun, /api/status, /runs/<run>/ dashboard) and an operator token (also
 cancels the run). The controller routes every worker call by the run its
 token names and checks the token against that run's secret, so a token of
 one run can never register, upload or read on another. The run id is the
@@ -327,10 +329,10 @@ func (f *adminClientFlags) register(cmd *cobra.Command) {
 }
 
 func (f *adminClientFlags) client(ctx context.Context) (context.Context, interface {
-	CreateRun(context.Context, *workerv0.CreateRunRequest) (*workerv0.CreateRunResponse, error)
-	ListRuns(context.Context, *workerv0.ListRunsRequest) (*workerv0.ListRunsResponse, error)
-	GetRun(context.Context, *workerv0.GetRunRequest) (*workerv0.RunSummary, error)
-	CancelRun(context.Context, *workerv0.CancelRunRequest) (*workerv0.RunSummary, error)
+	CreateRun(context.Context, *workerv1.CreateRunRequest) (*workerv1.CreateRunResponse, error)
+	ListRuns(context.Context, *workerv1.ListRunsRequest) (*workerv1.ListRunsResponse, error)
+	GetRun(context.Context, *workerv1.GetRunRequest) (*workerv1.GetRunResponse, error)
+	CancelRun(context.Context, *workerv1.CancelRunRequest) (*workerv1.CancelRunResponse, error)
 }, func(), error) {
 	tok := f.token
 	if tok == "" {
@@ -377,7 +379,7 @@ admits the run (or refuses it: exit 3) and prints:
   run_id        the run id the workers register for
   evidence_id   the run's directory under the controller's evidence root
   join_token    for the run's workers: typhon worker --token <join_token>
-  viewer_token  for Watch, /api/status and /runs/<run_id>/
+  viewer_token  for WatchRun, /api/status and /runs/<run_id>/
   operator_token  also cancels the run (typhon controller cancel)
 
 The tokens are good for this run only. Start --workers workers with the
@@ -428,22 +430,22 @@ timeout passes with at least K, and the sealed workers then prepare within
 				return &ExitError{Code: 3, Err: fmt.Errorf("controller submit: %w", err)}
 			}
 			defer closeIdle()
-			res, err := client.CreateRun(ctx, &workerv0.CreateRunRequest{
-				Files:               files,
-				Scenarios:           scenarios,
-				Workers:             uint32(workers),
-				MinWorkers:          uint32(minWorkers),
-				ExecutionId:         executionID,
-				MaxLostShare:        maxLost,
-				MaxArrivals:         maxArrivals,
-				RegisterTimeoutNano: int64(registerTimeout),
-				FinishGraceNano:     int64(finishGrace),
-				PrepareTimeoutNano:  int64(prepareTimeout),
-				AllowPause:          allowPause,
-				Gates:               gates,
-				Team:                team,
-				NoQueue:             noQueue,
-				QueueTimeoutNano:    int64(queueTimeout),
+			res, err := client.CreateRun(ctx, &workerv1.CreateRunRequest{
+				Files:           files,
+				ScenarioPaths:   scenarios,
+				WorkerCount:     uint32(workers),
+				MinWorkerCount:  uint32(minWorkers),
+				ExecutionId:     executionID,
+				MaxLostShare:    maxLost,
+				MaxArrivals:     maxArrivals,
+				RegisterTimeout: pbtime.Duration(registerTimeout),
+				FinishGrace:     pbtime.Duration(finishGrace),
+				PrepareTimeout:  pbtime.Duration(prepareTimeout),
+				AllowPause:      allowPause,
+				Gates:           gates,
+				Team:            team,
+				NoQueue:         noQueue,
+				QueueTimeout:    pbtime.Duration(queueTimeout),
 			})
 			if err != nil {
 				return &ExitError{Code: 3, Err: fmt.Errorf("controller submit: %w", err)}
@@ -451,12 +453,12 @@ timeout passes with at least K, and the sealed workers then prepare within
 			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "run_id %s\nevidence_id %s\njoin_token %s\nviewer_token %s\noperator_token %s\n",
 				res.GetRunId(), res.GetEvidenceId(), res.GetJoinToken(), res.GetViewerToken(), res.GetOperatorToken())
-			if s := res.GetRun(); s.GetPhase() == string(controller.PhaseQueued) {
+			if s := res.GetRun(); s.GetPhase() == workerv1.RunPhase_RUN_PHASE_QUEUED {
 				fmt.Fprintf(cmd.ErrOrStderr(), "controller submit: run %s is queued (%s)\n", res.GetRunId(), queueText(s))
 			}
 			octx := controller.WithBearer(cmd.Context(), res.GetOperatorToken())
 			if waitAdmitted {
-				if err := waitForAdmission(octx, cmd, client, res.GetRunId(), res.GetRun().GetPhase() == string(controller.PhaseQueued)); err != nil {
+				if err := waitForAdmission(octx, cmd, client, res.GetRunId(), res.GetRun().GetPhase() == workerv1.RunPhase_RUN_PHASE_QUEUED); err != nil {
 					return err
 				}
 			}
@@ -489,12 +491,12 @@ timeout passes with at least K, and the sealed workers then prepare within
 
 // planFiles reads args as a plan's files, relative to the first one's
 // directory, and names the scenarios among them.
-func planFiles(args []string) ([]*workerv0.PlanFile, []string, error) {
+func planFiles(args []string) ([]*workerv1.PlanFile, []string, error) {
 	base, err := filepath.Abs(filepath.Dir(args[0]))
 	if err != nil {
 		return nil, nil, err
 	}
-	var files []*workerv0.PlanFile
+	var files []*workerv1.PlanFile
 	var scenarios []string
 	for _, a := range args {
 		abs, err := filepath.Abs(a)
@@ -510,7 +512,7 @@ func planFiles(args []string) ([]*workerv0.PlanFile, []string, error) {
 			return nil, nil, err
 		}
 		p := filepath.ToSlash(rel)
-		files = append(files, &workerv0.PlanFile{Path: p, Content: b})
+		files = append(files, &workerv1.PlanFile{Path: p, Content: b})
 		if ext := filepath.Ext(p); ext == ".yaml" || ext == ".yml" {
 			scenarios = append(scenarios, p)
 		}
@@ -524,19 +526,20 @@ func planFiles(args []string) ([]*workerv0.PlanFile, []string, error) {
 // waitForRun polls a run until it has finished and returns its verdict
 // code as the exit code.
 func waitForRun(ctx context.Context, cmd *cobra.Command, client interface {
-	GetRun(context.Context, *workerv0.GetRunRequest) (*workerv0.RunSummary, error)
+	GetRun(context.Context, *workerv1.GetRunRequest) (*workerv1.GetRunResponse, error)
 }, runID string) error {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	for {
-		s, err := client.GetRun(ctx, &workerv0.GetRunRequest{RunId: runID})
+		res, err := client.GetRun(ctx, &workerv1.GetRunRequest{RunId: runID})
 		if err != nil {
 			return &ExitError{Code: 3, Err: fmt.Errorf("controller submit: %w", err)}
 		}
-		if s.GetFinishedUnixNano() != 0 {
+		s := res.GetRun()
+		if s.GetFinishTime() != nil {
 			printHostedRun(cmd.OutOrStdout(), s)
-			if !s.GetVerdictReady() {
-				return &ExitError{Code: 3, Err: fmt.Errorf("run %s ended in phase %s without a verdict: %s", runID, s.GetPhase(), s.GetError())}
+			if s.ExitCode == nil {
+				return &ExitError{Code: 3, Err: fmt.Errorf("run %s ended in phase %s without a verdict: %s", runID, phaseToken(s), s.GetErrorMessage())}
 			}
 			if s.GetExitCode() != 0 {
 				return &ExitError{Code: int(s.GetExitCode())}
@@ -555,25 +558,24 @@ func waitForRun(ctx context.Context, cmd *cobra.Command, client interface {
 // run once admitted and returns nil, or an exit-3 error when the run left
 // the queue without being admitted (timed out, cancelled, the controller
 // stopped). queued says whether the submission answered phase queued.
-// A controller older than the queue never sets admitted_unix_nano and
-// never answers queued: a run that was never seen queued was admitted
-// when it was submitted.
+// A run that was never seen queued was admitted when it was submitted.
 func waitForAdmission(ctx context.Context, cmd *cobra.Command, client interface {
-	GetRun(context.Context, *workerv0.GetRunRequest) (*workerv0.RunSummary, error)
+	GetRun(context.Context, *workerv1.GetRunRequest) (*workerv1.GetRunResponse, error)
 }, runID string, queued bool) error {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	for {
-		s, err := client.GetRun(ctx, &workerv0.GetRunRequest{RunId: runID})
+		res, err := client.GetRun(ctx, &workerv1.GetRunRequest{RunId: runID})
 		if err != nil {
 			return &ExitError{Code: 3, Err: fmt.Errorf("controller submit: %w", err)}
 		}
-		if s.GetPhase() == string(controller.PhaseQueued) {
+		s := res.GetRun()
+		if s.GetPhase() == workerv1.RunPhase_RUN_PHASE_QUEUED {
 			queued = true
 		} else {
 			printHostedRun(cmd.OutOrStdout(), s)
-			if s.GetAdmittedUnixNano() == 0 && queued {
-				return &ExitError{Code: 3, Err: fmt.Errorf("run %s left the queue without being admitted (phase %s): %s", runID, s.GetPhase(), s.GetError())}
+			if s.GetAdmitTime() == nil && queued {
+				return &ExitError{Code: 3, Err: fmt.Errorf("run %s left the queue without being admitted (phase %s): %s", runID, phaseToken(s), s.GetErrorMessage())}
 			}
 			return nil
 		}
@@ -587,7 +589,7 @@ func waitForAdmission(ctx context.Context, cmd *cobra.Command, client interface 
 
 // queueText describes a queued run's place: its position, what it waits
 // for and when it leaves the queue unadmitted.
-func queueText(s *workerv0.RunSummary) string {
+func queueText(s *workerv1.RunSummary) string {
 	parts := []string{}
 	if p := s.GetQueuePosition(); p > 0 {
 		parts = append(parts, fmt.Sprintf("position %d", p))
@@ -595,7 +597,7 @@ func queueText(s *workerv0.RunSummary) string {
 	if r := s.GetQueueReason(); r != "" {
 		parts = append(parts, "waiting for "+r)
 	}
-	if d := s.GetQueueDeadlineUnixNano(); d > 0 {
+	if d := pbtime.UnixNano(s.GetQueueExpireTime()); d > 0 {
 		parts = append(parts, "times out "+time.Unix(0, d).UTC().Format(time.RFC3339))
 	}
 	if len(parts) == 0 {
@@ -604,24 +606,34 @@ func queueText(s *workerv0.RunSummary) string {
 	return strings.Join(parts, ", ")
 }
 
-func printHostedRun(w io.Writer, s *workerv0.RunSummary) {
+// phaseToken is s's phase as the CLI prints it: the controller's
+// lowercase phase name.
+func phaseToken(s *workerv1.RunSummary) string {
+	return plantoken.RunPhaseToken(s.GetPhase())
+}
+
+func printHostedRun(w io.Writer, s *workerv1.RunSummary) {
 	verdict := "-"
-	if s.GetVerdictReady() {
+	if s.ExitCode != nil {
 		verdict = fmt.Sprintf("exit=%d", s.GetExitCode())
 	}
 	team := s.GetTeam()
 	if team == "" {
 		team = "-"
 	}
-	line := fmt.Sprintf("%s\t%s\t%s\tworkers=%d registered=%d uploaded=%d\tverdict %s\t%s", s.GetRunId(), team, s.GetPhase(), s.GetWorkers(), s.GetRegistered(), s.GetUploaded(), verdict, s.GetEvidenceId())
-	if s.GetPhase() == string(controller.PhaseQueued) {
+	line := fmt.Sprintf("%s\t%s\t%s\tworkers=%d registered=%d uploaded=%d\tverdict %s\t%s", s.GetRunId(), team, phaseToken(s), s.GetWorkerCount(), s.GetRegisteredCount(), s.GetUploadedCount(), verdict, s.GetEvidenceId())
+	if s.GetPhase() == workerv1.RunPhase_RUN_PHASE_QUEUED {
 		line += "\tqueued: " + queueText(s)
 	}
-	if e := s.GetError(); e != "" {
+	if e := s.GetErrorMessage(); e != "" {
 		line += "\t" + e
 	}
 	fmt.Fprintln(w, line)
 }
+
+// runsPageSize is the ListRuns page size `controller runs` asks for; 0
+// takes the controller's default. A variable so a test can page.
+var runsPageSize int32
 
 // newControllerRuns is `typhon controller runs`.
 func newControllerRuns() *cobra.Command {
@@ -643,21 +655,27 @@ viewer or operator token is then enough).`,
 			}
 			defer closeIdle()
 			if len(args) == 1 {
-				s, err := client.GetRun(ctx, &workerv0.GetRunRequest{RunId: args[0]})
+				res, err := client.GetRun(ctx, &workerv1.GetRunRequest{RunId: args[0]})
 				if err != nil {
 					return &ExitError{Code: 3, Err: fmt.Errorf("controller runs: %w", err)}
 				}
-				printHostedRun(cmd.OutOrStdout(), s)
+				printHostedRun(cmd.OutOrStdout(), res.GetRun())
 				return nil
 			}
-			res, err := client.ListRuns(ctx, &workerv0.ListRunsRequest{})
-			if err != nil {
-				return &ExitError{Code: 3, Err: fmt.Errorf("controller runs: %w", err)}
+			// Follow the pages to the end: the listing is every run.
+			var token string
+			for {
+				res, err := client.ListRuns(ctx, &workerv1.ListRunsRequest{PageSize: runsPageSize, PageToken: token})
+				if err != nil {
+					return &ExitError{Code: 3, Err: fmt.Errorf("controller runs: %w", err)}
+				}
+				for _, s := range res.GetRuns() {
+					printHostedRun(cmd.OutOrStdout(), s)
+				}
+				if token = res.GetNextPageToken(); token == "" {
+					return nil
+				}
 			}
-			for _, s := range res.GetRuns() {
-				printHostedRun(cmd.OutOrStdout(), s)
-			}
-			return nil
 		},
 	}
 	cf.register(cmd)
@@ -682,14 +700,14 @@ partially, so its verdict is invalid.`,
 				return &ExitError{Code: 3, Err: fmt.Errorf("controller cancel: %w", err)}
 			}
 			defer closeIdle()
-			s, err := client.CancelRun(ctx, &workerv0.CancelRunRequest{RunId: args[0]})
+			s, err := client.CancelRun(ctx, &workerv1.CancelRunRequest{RunId: args[0]})
 			if err != nil {
 				if connect.CodeOf(err) == connect.CodeNotFound {
 					return &ExitError{Code: 3, Err: fmt.Errorf("controller cancel: no run %q", args[0])}
 				}
 				return &ExitError{Code: 3, Err: fmt.Errorf("controller cancel: %w", err)}
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "cancel requested: %s\n", strings.TrimSpace(s.GetRunId()))
+			fmt.Fprintf(cmd.OutOrStdout(), "cancel requested: %s\n", strings.TrimSpace(s.GetRun().GetRunId()))
 			return nil
 		},
 	}

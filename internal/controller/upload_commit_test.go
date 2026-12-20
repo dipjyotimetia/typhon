@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 )
 
@@ -20,9 +20,9 @@ func TestUploadCommitDoesNotBlockRenewals(t *testing.T) {
 		t.Fatal(err)
 	}
 	sum, _ := canonical.Digest(plan)
-	reg := map[string]*workerv0.RegisterResponse{}
+	reg := map[string]*workerv1.RegisterWorkerResponse{}
 	for _, w := range []string{"a", "b"} {
-		r, err := m.Register(incomingAuth(IssueToken(testSecret, RoleWorker, w)), &workerv0.RegisterRequest{RunId: "demo", WorkerInstanceId: w, PlanContentDigest: sum[:]})
+		r, err := m.RegisterWorker(incomingAuth(IssueToken(testSecret, RoleWorker, w)), &workerv1.RegisterWorkerRequest{RunId: "demo", WorkerInstanceId: w, PlanContentDigest: sum[:]})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -38,9 +38,9 @@ func TestUploadCommitDoesNotBlockRenewals(t *testing.T) {
 	defer func() { renameFile = os.Rename }()
 	done := make(chan error, 1)
 	go func() {
-		up, err := m.UploadEvidence(incomingAuth(IssueToken(testSecret, RoleWorker, "a")), &workerv0.UploadEvidenceRequest{
+		up, err := uploadBundle(incomingAuth(IssueToken(testSecret, RoleWorker, "a")), m, &testUpload{
 			RunId: "demo", WorkerId: "a", FencingToken: reg["a"].GetFencingToken(),
-			Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: minimalBundle(t)},
+			Bundle: minimalBundle(t),
 		})
 		if err == nil && !up.GetAccepted() {
 			err = os.ErrInvalid

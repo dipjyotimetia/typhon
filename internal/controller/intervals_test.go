@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/report"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
@@ -158,7 +158,7 @@ func TestFinishWritesMergedTimeSeries(t *testing.T) {
 	start := time.Now()
 	for i, sub := range []string{"a", "b"} {
 		tok := IssueToken(testSecret, RoleWorker, sub)
-		resp, err := m.Register(incomingAuth(tok), &workerv0.RegisterRequest{
+		resp, err := m.RegisterWorker(incomingAuth(tok), &workerv1.RegisterWorkerRequest{
 			RunId: "demo", WorkerInstanceId: sub, PlanContentDigest: sum[:],
 		})
 		if err != nil {
@@ -167,9 +167,9 @@ func TestFinishWritesMergedTimeSeries(t *testing.T) {
 		ivs := workerSeries(t, start, 3, uint64(10*(i+1)), time.Duration(i+1)*10*time.Millisecond)
 		ops := uint64(30 * (i + 1))
 		body := zipWithIntervals(t, map[string]uint64{"ops.total": ops, ivSeries + ".total": ops}, ivs)
-		up, err := m.UploadEvidence(incomingAuth(tok), &workerv0.UploadEvidenceRequest{
+		up, err := uploadBundle(incomingAuth(tok), m, &testUpload{
 			RunId: "demo", WorkerId: sub, FencingToken: resp.GetFencingToken(),
-			Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: body},
+			Bundle: body,
 		})
 		if err != nil || !up.GetAccepted() {
 			t.Fatalf("upload %s %+v %v", sub, up, err)

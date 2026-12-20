@@ -30,7 +30,7 @@ func TestStatusSnapshotIsShared(t *testing.T) {
 	if err := m.Start(operator(), "demo"); err != nil {
 		t.Fatal(err)
 	}
-	if st := m.sharedStatus(now.Add(2 * time.Second)); st == first || st.GetPhase() != string(PhaseRunning) {
+	if st := m.sharedStatus(now.Add(2 * time.Second)); st == first || st.GetPhase() != PhaseRunning.proto() {
 		t.Fatalf("stale snapshot after a phase change: %s", st.GetPhase())
 	}
 }

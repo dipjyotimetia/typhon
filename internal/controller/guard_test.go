@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dipjyotimetia/typhon/contracts/worker/v0/workerv0connect"
+	"github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1/workerv1connect"
 )
 
 // An unauthenticated upload is refused from its headers, before the
@@ -34,13 +34,13 @@ func TestGuardBodies(t *testing.T) {
 		return resp.StatusCode
 	}
 	big := bytes.Repeat([]byte{0}, 2<<20)
-	if code := post(workerv0connect.WorkerControlUploadEvidenceProcedure, "", big); code != http.StatusUnauthorized {
+	if code := post(workerv1connect.WorkerControlServiceUploadEvidenceProcedure, "", big); code != http.StatusUnauthorized {
 		t.Fatalf("anonymous upload: %d", code)
 	}
-	if code := post(workerv0connect.WorkerControlUploadEvidenceProcedure, "worker:w:bad", big); code != http.StatusUnauthorized {
+	if code := post(workerv1connect.WorkerControlServiceUploadEvidenceProcedure, "worker:w:bad", big); code != http.StatusUnauthorized {
 		t.Fatalf("forged upload: %d", code)
 	}
-	if code := post(workerv0connect.WorkerControlRegisterProcedure, IssueToken(testSecret, RoleWorker, "w"), big); code == http.StatusOK {
+	if code := post(workerv1connect.WorkerControlServiceRegisterWorkerProcedure, IssueToken(testSecret, RoleWorker, "w"), big); code == http.StatusOK {
 		t.Fatalf("2 MiB register accepted: %d", code)
 	}
 }

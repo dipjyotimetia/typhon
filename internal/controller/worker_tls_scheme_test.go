@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 )
 
 // A worker configured for TLS never sends its bearer token in cleartext,
@@ -36,7 +36,7 @@ func TestWorkerTLSConfigNeverSendsTokenOverHTTP(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	ctx = withToken(ctx, "join:nonce|demo|1797000000:"+"ab")
-	_, _ = client.Register(ctx, &workerv0.RegisterRequest{RunId: "demo", WorkerInstanceId: "w1"})
+	_, _ = client.RegisterWorker(ctx, &workerv1.RegisterWorkerRequest{RunId: "demo", WorkerInstanceId: "w1"})
 	err := RunWorker(ctx, WorkerConfig{Addr: srv.URL, Plan: testPlan("demo", int64(time.Minute), 1), Token: "join:nonce|demo|1797000000:ab", TLS: &tls.Config{MinVersion: tls.VersionTLS12}})
 	if err == nil || !strings.Contains(err.Error(), "http://") {
 		t.Fatalf("RunWorker with TLS and an http:// controller: %v, want a startup error", err)

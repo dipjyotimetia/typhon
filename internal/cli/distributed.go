@@ -857,7 +857,7 @@ func newWorker() *cobra.Command {
 		Short: "Register with a controller and execute the assigned shard",
 		Long: `Register with a controller and execute the shard it assigns.
 
-A worker retries Register for two minutes while the controller is not up
+A worker retries RegisterWorker for two minutes while the controller is not up
 or every slot is held. --spare makes it a standby (N+k): it keeps retrying
 about every second until the run reaches its hard end, takes over the
 first slot that fails over (its holder's lease lapsed), and exits 0 if the
@@ -994,7 +994,7 @@ spare exits 0.`,
 	cmd.Flags().StringVar(&tlsServerName, "tls-server-name", "", "name to verify on the controller certificate")
 	cmd.Flags().StringVar(&sharedUploads, "shared-upload-dir", "", "where this worker mounts the controller's --shared-upload-dir volume; when the paths match the bundle is written there and uploaded as a file:// reference")
 	cmd.Flags().StringVar(&executionID, "execution-id", "", "strict profile: the execution to join (or set "+executionEnv+"); must match the controller's")
-	cmd.Flags().BoolVar(&spare, "spare", false, "standby worker: keep retrying Register until a slot fails over or the run ends (then exit 0); in a strict execution only until the start; see above")
+	cmd.Flags().BoolVar(&spare, "spare", false, "standby worker: keep retrying RegisterWorker until a slot fails over or the run ends (then exit 0); in a strict execution only until the start; see above")
 	cmd.Flags().Uint32Var(&shard, "shard", 0, "ignored; the controller binding sets the shard id")
 	cmd.Flags().Uint32Var(&count, "shard-count", 1, "ignored; the controller binding sets the shard count")
 	return cmd
@@ -1308,7 +1308,7 @@ func newToken() *cobra.Command {
 		Use:   "token",
 		Short: "Print a bearer token for the controller (viewer, operator, worker or join)",
 		Long: `Print a bearer token signed with the run secret (--secret or ` + secretEnv + `).
-A viewer token reads the dashboard, /api/status and the Watch stream; an
+A viewer token reads the dashboard, /api/status and the WatchRun stream; an
 operator token can also drive the run. A worker token is one worker's identity.
 --ttl gives a viewer, operator or worker token an expiry (0, the default,
 never expires).

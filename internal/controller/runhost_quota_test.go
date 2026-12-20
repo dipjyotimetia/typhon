@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/dipjyotimetia/typhon/internal/pbtime"
 )
 
 func TestParseQuotas(t *testing.T) {
@@ -113,20 +115,20 @@ func TestHostSetQuotas(t *testing.T) {
 	h.SetQuotas(&Quotas{Teams: map[string]Quota{"a": {MaxRuns: &two, Weight: 1}, "b": {MaxRuns: &zero, Weight: 1}}})
 	waitAdmitted(t, h, "a2")
 	for _, id := range []string{"b1", "b2"} {
-		if s := runSummary(t, h, id); s.GetPhase() == string(PhaseQueued) || s.GetPhase() == string(PhaseAborted) {
+		if s := runSummary(t, h, id); s.GetPhase() == PhaseQueued.proto() || s.GetPhase() == PhaseAborted.proto() {
 			t.Fatalf("%s, in progress, was touched by the new quotas: %+v", id, s)
 		}
 	}
 	mustCreate(t, h, queueReq("a3", "a", 1))
-	if s := runSummary(t, h, "a3"); s.GetPhase() != string(PhaseQueued) {
+	if s := runSummary(t, h, "a3"); s.GetPhase() != PhaseQueued.proto() {
 		t.Fatalf("a3 %+v", s)
 	}
 	h.SetQuotas(&Quotas{Teams: map[string]Quota{"a": {MaxRuns: &zero, Weight: 1}}})
 	s := runSummary(t, h, "a3")
-	if s.GetPhase() != string(PhaseAborted) || !strings.Contains(s.GetError(), "quotas reloaded") || !strings.Contains(s.GetError(), "max_runs 0") {
+	if s.GetPhase() != PhaseAborted.proto() || !strings.Contains(s.GetErrorMessage(), "quotas reloaded") || !strings.Contains(s.GetErrorMessage(), "max_runs 0") {
 		t.Fatalf("a3 after its team's quota went to 0: %+v", s)
 	}
-	if s := runSummary(t, h, "a1"); s.GetPhase() == string(PhaseAborted) {
+	if s := runSummary(t, h, "a1"); s.GetPhase() == PhaseAborted.proto() {
 		t.Fatalf("a1, in progress, was aborted by a quota change: %+v", s)
 	}
 }
@@ -188,7 +190,7 @@ func TestHostQueueRace(t *testing.T) {
 		wg.Go(func() {
 			for i := range 6 {
 				req := queueReq(fmt.Sprintf("r%d", g), fmt.Sprintf("t%d", i%3), 1)
-				req.RegisterTimeoutNano = int64(50 * time.Millisecond)
+				req.RegisterTimeout = pbtime.Duration(50 * time.Millisecond)
 				res, err := h.CreateRun(req)
 				if err != nil {
 					continue
@@ -231,10 +233,10 @@ func TestHostQueueRace(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	for _, s := range h.listRuns().GetRuns() {
-		if s.GetFinishedUnixNano() == 0 {
+		if s.GetFinishTime() == nil {
 			t.Fatalf("run not finished: %+v", s)
 		}
-		if s.GetPhase() == string(PhaseQueued) {
+		if s.GetPhase() == PhaseQueued.proto() {
 			t.Fatalf("finished run listed as queued: %+v", s)
 		}
 	}

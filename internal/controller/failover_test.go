@@ -12,12 +12,13 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
+	"github.com/dipjyotimetia/typhon/internal/pbtime"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
@@ -102,17 +103,17 @@ func newFleet(t *testing.T, plan *planv1.Plan, workers int) *fleet {
 	return &fleet{t: t, m: m, sum: sum}
 }
 
-func (f *fleet) register(sub string) (*workerv0.RegisterResponse, error) {
-	return f.m.Register(incomingAuth(IssueToken(testSecret, RoleWorker, sub)), &workerv0.RegisterRequest{
+func (f *fleet) register(sub string) (*workerv1.RegisterWorkerResponse, error) {
+	return f.m.RegisterWorker(incomingAuth(IssueToken(testSecret, RoleWorker, sub)), &workerv1.RegisterWorkerRequest{
 		RunId: "demo", WorkerInstanceId: sub, PlanContentDigest: f.sum[:],
 	})
 }
 
-func (f *fleet) upload(sub string, token uint64, b fakeBundle) *workerv0.UploadEvidenceResponse {
+func (f *fleet) upload(sub string, token uint64, b fakeBundle) *workerv1.EvidenceReceipt {
 	f.t.Helper()
-	up, err := f.m.UploadEvidence(incomingAuth(IssueToken(testSecret, RoleWorker, sub)), &workerv0.UploadEvidenceRequest{
+	up, err := uploadBundle(incomingAuth(IssueToken(testSecret, RoleWorker, sub)), f.m, &testUpload{
 		RunId: "demo", WorkerId: sub, FencingToken: token,
-		Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: b.zip(f.t)},
+		Bundle: b.zip(f.t),
 	})
 	if err != nil {
 		f.t.Fatal(err)
@@ -176,7 +177,7 @@ func TestDeadWorkerSlotIsReassigned(t *testing.T) {
 	// The replacement is told to start, with the run's original start and hard end.
 	if fr, ok := f.m.workers["c"].inbox.pop(); ok {
 		st := fr.GetScenarioCommand().GetStart()
-		if st == nil || st.GetHardEndUnixNano() != f.m.startAt.Add(time.Minute).UnixNano() {
+		if st == nil || pbtime.UnixNano(st.GetHardEndTime()) != f.m.startAt.Add(time.Minute).UnixNano() {
 			t.Fatalf("start frame %+v", fr)
 		}
 	} else {

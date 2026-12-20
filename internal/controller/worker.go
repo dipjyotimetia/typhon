@@ -27,15 +27,16 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
-	"github.com/dipjyotimetia/typhon/contracts/worker/v0/workerv0connect"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
+	"github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1/workerv1connect"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/data"
 	"github.com/dipjyotimetia/typhon/internal/engine/export"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/execid"
 	"github.com/dipjyotimetia/typhon/internal/logging"
+	"github.com/dipjyotimetia/typhon/internal/pbtime"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -58,7 +59,7 @@ type WorkerConfig struct {
 	// a fleet that mixes builds. The CLI passes its release version.
 	EngineVersion string
 	// Resources is reported at Register; nil reports none.
-	Resources *workerv0.WorkerResources
+	Resources *workerv1.WorkerResources
 	// TLS dials the controller over TLS (HTTP/2) instead of plaintext h2c.
 	// Build it with ClientTLS.
 	TLS *tls.Config
@@ -135,7 +136,7 @@ type workerRetries struct {
 	// failed in transit. The controller accepts the upload only while the
 	// lease is live, so retrying past it is pointless.
 	upload retryPolicy
-	// session bounds how long a worker keeps reopening a broken Session
+	// session bounds how long a worker keeps reopening a broken OpenSession
 	// stream. The lease lapses after its TTL without heartbeats, and the
 	// controller then fails the slot over, so retrying far past that only
 	// delays the error.
@@ -168,7 +169,7 @@ func defaultWorkerRetries() workerRetries {
 // runs cfg.Exec, and uploads a zip of the evidence directory.
 // It speaks ConnectRPC over HTTP/2 (h2c in plaintext, HTTP/2 over TLS with
 // cfg.TLS).
-// A Session stream that breaks is reopened with the same worker id, so a
+// An OpenSession stream that breaks is reopened with the same worker id, so a
 // network blip does not cost the worker its Stop, Pause or Abort frames.
 // Shard id, shard count, and the scenario filter come from the register
 // binding. HardEnd is the plan deadline with no extra cap.
@@ -242,18 +243,13 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 	}
 	logging.Event(log, slog.LevelDebug, evWorkerRegistering, "registering with the controller",
 		slog.String("controller", redactURL(controllerURL(addr, cfg.TLS != nil))))
-	reg, err := registerWithRetry(ctx, client, auth, retries.register, &workerv0.RegisterRequest{
+	reg, err := registerWithRetry(ctx, client, auth, retries.register, &workerv1.RegisterWorkerRequest{
 		RunId:             runID,
 		WorkerInstanceId:  subject,
 		PlanContentDigest: append([]byte(nil), sum[:]...),
 		EngineVersion:     cfg.EngineVersion,
 		DataDigest:        dataSum,
 		Resources:         resources,
-		// RunWorker applies StartScenario.binding (quorum starts).
-		AcceptsStartBinding: true,
-		// RunWorker defers a strict preparation to PrepareScenario
-		// (strict quorums, ADR-031).
-		AcceptsSealedPrepare: true,
 	})
 	if err != nil {
 		if cfg.Spare && runEnded(err) {
@@ -270,7 +266,7 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 	}
 	sessHeader.Set("Worker-Id", reg.GetWorkerId())
 
-	interval := time.Duration(reg.GetBinding().GetHeartbeatIntervalNano())
+	interval := pbtime.AsDuration(reg.GetBinding().GetHeartbeatInterval())
 	if interval <= 0 {
 		interval = defaultHeartbeat
 	}
@@ -284,7 +280,7 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 		slog.Uint64("shard_count", uint64(reg.GetBinding().GetShardCount())),
 		slog.Uint64("fence", reg.GetFencingToken()),
 		logging.Millis("heartbeat_ms", interval),
-		slog.Time("lease_expiry", time.Unix(0, reg.GetLeaseExpiryUnixNano())),
+		slog.Time("lease_expiry", time.Unix(0, pbtime.UnixNano(reg.GetLeaseExpireTime()))),
 		slog.Bool("join", reg.GetSessionToken() != ""),
 	)
 	ctl := newRunControl()
@@ -301,7 +297,7 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 		live:       export.NewRegistry(runID, reg.GetWorkerId()),
 		cpu:        export.NewCPUSampler(),
 	}
-	sess.setLease(reg.GetLeaseExpiryUnixNano())
+	sess.setLease(pbtime.UnixNano(reg.GetLeaseExpireTime()))
 	sessCtx, sessCancel := context.WithCancel(ctx)
 	go sess.run(sessCtx)
 	defer func() {
@@ -327,7 +323,7 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 		return fmt.Errorf("controller: %w", err)
 	}
 	maxArrivals := reg.GetPreparationMaxArrivals()
-	var start *workerv0.StartScenario
+	var start *workerv1.StartScenario
 	if !strict {
 		start, err = sess.awaitStart(ctx)
 		if err != nil {
@@ -416,7 +412,7 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 	fence := reg.GetFencingToken()
 	// prepared is the sealed binding a strict quorum's worker prepared
 	// for; Start must carry the same shares.
-	var prepared *workerv0.RunBinding
+	var prepared *workerv1.RunBinding
 	// sealedTimeout is the controller's preparation bound for a sealed
 	// worker (PrepareScenario.preparation_timeout_nano); zero otherwise.
 	var sealedTimeout time.Duration
@@ -442,7 +438,7 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 			return fmt.Errorf("controller: sealed share: %w", err)
 		}
 		fence = prep.GetFencingToken()
-		sealedTimeout = time.Duration(prep.GetPreparationTimeoutNano())
+		sealedTimeout = pbtime.AsDuration(prep.GetPreparationTimeout())
 		prepared = binding
 		shardID = binding.GetShardId()
 		shardCount = max(binding.GetShardCount(), 1)
@@ -459,7 +455,7 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 	// forever, even if the connection still renews its lease.
 	var window run.StartWindow
 	if strict {
-		hard = time.Duration(reg.GetPreparationDurationNano())
+		hard = pbtime.AsDuration(reg.GetPreparationDuration())
 		if hard <= 0 {
 			return errors.New("controller: missing preparation duration")
 		}
@@ -548,7 +544,7 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 			if err != nil {
 				return run.StartWindow{}, err
 			}
-			if start.GetMaxArrivals() != maxArrivals || time.Duration(start.GetHardEndUnixNano()-start.GetScheduledStartUnixNano()) != hard {
+			if start.GetMaxArrivals() != maxArrivals || time.Duration(pbtime.UnixNano(start.GetHardEndTime())-pbtime.UnixNano(start.GetScheduledStartTime())) != hard {
 				return run.StartWindow{}, errors.New("controller: Start differs from the prepared budget or duration")
 			}
 			if prepared != nil && !sameShards(start.GetBinding(), prepared) {
@@ -595,21 +591,16 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 	if len(zipped) > limit {
 		return fmt.Errorf("controller: evidence bundle is %d bytes, over the controller's %d byte upload limit", len(zipped), limit)
 	}
-	req := &workerv0.UploadEvidenceRequest{
-		RunId:        binding.GetRunId(),
-		WorkerId:     reg.GetWorkerId(),
-		FencingToken: fence,
-		Payload: &workerv0.UploadEvidenceRequest_BundleBytes{
-			BundleBytes: zipped,
-		},
+	req := &evidenceUpload{
+		runID:    binding.GetRunId(),
+		workerID: reg.GetWorkerId(),
+		fence:    fence,
+		body:     zipped,
 	}
-	mode := "bytes"
+	mode := "stream"
 	if uri, sum, ok := writeSharedBundle(log, cfg.SharedUploadDir, binding.GetSharedUploadDir(), runID, reg.GetWorkerId(), zipped); ok {
-		req.Payload = &workerv0.UploadEvidenceRequest_BundleUri{BundleUri: uri}
-		req.BundleSha256 = sum
+		req.uri, req.sha256 = uri, sum
 		mode = "file"
-	} else if binding.GetUploadStream() {
-		mode = "stream"
 	}
 	upStart := time.Now()
 	// A first SIGINT/SIGTERM cancels ctx, but the engine has still written
@@ -625,8 +616,8 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 	}
 	upCtx, upCancel := context.WithTimeout(context.WithoutCancel(ctx), upPolicy.giveUpAfter)
 	defer upCancel()
-	up, err := uploadWithRetry(upCtx, client, sessHeader, upPolicy, req, mode == "stream", sess)
-	if uri := req.GetBundleUri(); uri != "" {
+	up, err := uploadWithRetry(upCtx, client, sessHeader, upPolicy, req, sess)
+	if uri := req.uri; uri != "" {
 		// The controller has read it (or never will); it keeps its own copy.
 		if u, perr := url.Parse(uri); perr == nil {
 			_ = os.Remove(u.Path)
@@ -673,7 +664,7 @@ func preparationTimeout(fromController time.Duration) time.Duration {
 	return max(defaultPreparationTimeout, fromController)
 }
 
-func (s *workerSession) awaitStart(ctx context.Context) (*workerv0.StartScenario, error) {
+func (s *workerSession) awaitStart(ctx context.Context) (*workerv1.StartScenario, error) {
 	select {
 	case <-ctx.Done():
 		return nil, context.Cause(ctx)
@@ -690,7 +681,7 @@ func (s *workerSession) awaitStart(ctx context.Context) (*workerv0.StartScenario
 }
 
 // awaitPrepare waits for the PrepareScenario of a sealed strict quorum.
-func (s *workerSession) awaitPrepare(ctx context.Context) (*workerv0.PrepareScenario, error) {
+func (s *workerSession) awaitPrepare(ctx context.Context) (*workerv1.PrepareScenario, error) {
 	select {
 	case <-ctx.Done():
 		return nil, context.Cause(ctx)
@@ -708,15 +699,15 @@ func (s *workerSession) awaitPrepare(ctx context.Context) (*workerv0.PrepareScen
 
 // startWindow is start's window in the local clock, at the current
 // clock offset estimate.
-func (s *workerSession) startWindow(start *workerv0.StartScenario) run.StartWindow {
+func (s *workerSession) startWindow(start *workerv1.StartScenario) run.StartWindow {
 	offset := s.clock.offset()
 	return run.StartWindow{
-		StartUnixNano:   toLocalClock(start.GetScheduledStartUnixNano(), offset),
-		HardEndUnixNano: toLocalClock(start.GetHardEndUnixNano(), offset),
+		StartUnixNano:   toLocalClock(pbtime.UnixNano(start.GetScheduledStartTime()), offset),
+		HardEndUnixNano: toLocalClock(pbtime.UnixNano(start.GetHardEndTime()), offset),
 	}
 }
 
-func (s *workerSession) waitWindow(ctx context.Context, start *workerv0.StartScenario, prepared bool) (run.StartWindow, error) {
+func (s *workerSession) waitWindow(ctx context.Context, start *workerv1.StartScenario, prepared bool) (run.StartWindow, error) {
 	if err := ctx.Err(); err != nil {
 		return run.StartWindow{}, context.Cause(ctx)
 	}
@@ -728,8 +719,8 @@ func (s *workerSession) waitWindow(ctx context.Context, start *workerv0.StartSce
 	wait := startDelay(window.StartUnixNano, time.Now())
 	logging.Event(s.logger(), slog.LevelInfo, evWorkerStart, "start received",
 		logging.Millis("start_wait_ms", wait),
-		slog.Time("scheduled_start", time.Unix(0, start.GetScheduledStartUnixNano())),
-		slog.Time("hard_end", time.Unix(0, start.GetHardEndUnixNano())),
+		slog.Time("scheduled_start", time.Unix(0, pbtime.UnixNano(start.GetScheduledStartTime()))),
+		slog.Time("hard_end", time.Unix(0, pbtime.UnixNano(start.GetHardEndTime()))),
 		slog.Uint64("max_arrivals", start.GetMaxArrivals()),
 	)
 	if wait > 0 {
@@ -753,7 +744,7 @@ func (s *workerSession) waitWindow(ctx context.Context, start *workerv0.StartSce
 // after a quorum start re-sharded the plan.
 // preflightShare runs the engine's resource preflight (run.Preflight) on
 // the share binding gives this worker, with the operator's tuning.
-func preflightShare(plan *planv1.Plan, binding *workerv0.RunBinding, tune func(*run.Config)) error {
+func preflightShare(plan *planv1.Plan, binding *workerv1.RunBinding, tune func(*run.Config)) error {
 	rc := run.Config{
 		Plan:         plan,
 		ShardID:      binding.GetShardId(),
@@ -770,7 +761,7 @@ func preflightShare(plan *planv1.Plan, binding *workerv0.RunBinding, tune func(*
 	return run.Preflight(rc)
 }
 
-func startBinding(reg *workerv0.RunBinding, start *workerv0.StartScenario) *workerv0.RunBinding {
+func startBinding(reg *workerv1.RunBinding, start *workerv1.StartScenario) *workerv1.RunBinding {
 	sb := start.GetBinding()
 	if sb == nil {
 		return reg
@@ -781,8 +772,8 @@ func startBinding(reg *workerv0.RunBinding, start *workerv0.StartScenario) *work
 // applyShards is reg with its scenario filter and shards replaced by sb's,
 // as StartScenario.binding (a quorum start) and PrepareScenario.binding (a
 // sealed strict quorum) carry them.
-func applyShards(reg, sb *workerv0.RunBinding) *workerv0.RunBinding {
-	out := &workerv0.RunBinding{}
+func applyShards(reg, sb *workerv1.RunBinding) *workerv1.RunBinding {
+	out := &workerv1.RunBinding{}
 	if reg != nil {
 		out = proto.CloneOf(reg)
 	}
@@ -796,7 +787,7 @@ func applyShards(reg, sb *workerv0.RunBinding) *workerv0.RunBinding {
 
 // sameShards reports whether a and b give a worker the same share: the
 // scenario filter, open-loop shard, closed-loop user share and data rows.
-func sameShards(a, b *workerv0.RunBinding) bool {
+func sameShards(a, b *workerv1.RunBinding) bool {
 	return a != nil && b != nil &&
 		a.GetScenarioIndex() == b.GetScenarioIndex() &&
 		a.GetShardId() == b.GetShardId() && a.GetShardCount() == b.GetShardCount() &&
@@ -805,18 +796,18 @@ func sameShards(a, b *workerv0.RunBinding) bool {
 		a.GetDataShardId() == b.GetDataShardId() && a.GetDataShardCount() == b.GetDataShardCount()
 }
 
-func dataShard(b *workerv0.RunBinding) (id, count uint32) {
+func dataShard(b *workerv1.RunBinding) (id, count uint32) {
 	if b.GetDataShardCount() > 0 {
 		return b.GetDataShardId(), b.GetDataShardCount()
 	}
 	return b.GetShardId(), b.GetShardCount()
 }
 
-// newWorkerClient builds the worker's ConnectRPC client. Session is a bidi
+// newWorkerClient builds the worker's ConnectRPC client. OpenSession is a bidi
 // stream, which needs HTTP/2: prior-knowledge h2c in plaintext, or HTTP/2
 // negotiated over TLS. HTTP/2 pings find a dead connection so a broken
 // stream errors out and the session reconnects.
-func newWorkerClient(addr string, tlsCfg *tls.Config, dial DialFunc) (workerv0connect.WorkerControlClient, func()) {
+func newWorkerClient(addr string, tlsCfg *tls.Config, dial DialFunc) (workerv1connect.WorkerControlServiceClient, func()) {
 	tr := &http.Transport{
 		Proxy:               nil,
 		ForceAttemptHTTP2:   true,
@@ -846,7 +837,7 @@ func newWorkerClient(addr string, tlsCfg *tls.Config, dial DialFunc) (workerv0co
 		httpClient.Transport = httpsOnly{tr}
 	}
 	base := controllerURL(addr, tlsCfg != nil)
-	client := workerv0connect.NewWorkerControlClient(connect.NewClient(connecthttp.NewTransport(httpClient, base)))
+	client := workerv1connect.NewWorkerControlServiceClient(connect.NewClient(connecthttp.NewTransport(httpClient, base)))
 	return client, tr.CloseIdleConnections
 }
 
@@ -918,7 +909,7 @@ func toLocalClock(unixNano int64, offset time.Duration) int64 {
 	return unixNano - int64(offset)
 }
 
-// workerSession keeps a Session stream open for the life of the worker:
+// workerSession keeps an OpenSession stream open for the life of the worker:
 // it heartbeats, folds acknowledgements into the clock estimate, applies
 // commands and acknowledged run state to ctl, and reopens the stream when
 // it breaks.
@@ -926,7 +917,7 @@ func toLocalClock(unixNano int64, offset time.Duration) int64 {
 type workerSession struct {
 	// log receives session events; nil logs nothing.
 	log      *slog.Logger
-	client   workerv0connect.WorkerControlClient
+	client   workerv1connect.WorkerControlServiceClient
 	header   http.Header
 	interval time.Duration
 	// retry is how the session reopens a broken stream.
@@ -950,7 +941,7 @@ type workerSession struct {
 	live *export.Registry
 	cpu  *export.CPUSampler
 	// progress is the run's latest live progress, sent with heartbeats.
-	progress atomic.Pointer[workerv0.ProgressUpdate]
+	progress atomic.Pointer[workerv1.ProgressUpdate]
 	// pendingMu guards pending: the latency of the windows not yet sent,
 	// merged, so each op reaches the controller's live percentiles once
 	// even when two progress windows fall between heartbeats.
@@ -996,11 +987,11 @@ func (s *workerSession) persisting(now time.Time) bool {
 }
 
 // grantAutonomy arms autonomy for a run window when reg grants it.
-func (s *workerSession) grantAutonomy(reg *workerv0.RegisterResponse, window run.StartWindow, grace time.Duration) {
+func (s *workerSession) grantAutonomy(reg *workerv1.RegisterWorkerResponse, window run.StartWindow, grace time.Duration) {
 	if !reg.GetAutonomousUntilHardEnd() || window.HardEndUnixNano <= 0 {
 		return
 	}
-	upload := time.Duration(reg.GetAutonomousUploadWindowNano())
+	upload := pbtime.AsDuration(reg.GetAutonomousUploadWindow())
 	if upload <= 0 {
 		upload = defaultAutonomousUploadWindow
 	}
@@ -1053,7 +1044,7 @@ func (s *workerSession) noteProgress(p run.Progress) {
 // stepLimit steps (those with the most ops), and how many steps were left
 // out, and clears it. A step left out is dropped, not carried over: the
 // next heartbeat says by step_latency_omitted that steps were missing.
-func (s *workerSession) takeStepLatency() ([]*workerv0.StepLatency, uint32) {
+func (s *workerSession) takeStepLatency() ([]*workerv1.StepLatency, uint32) {
 	s.pendingMu.Lock()
 	steps := s.pendingSteps
 	s.pendingSteps = nil
@@ -1072,7 +1063,8 @@ func (s *workerSession) takeStepLatency() ([]*workerv0.StepLatency, uint32) {
 		for _, v := range b {
 			n += v
 		}
-		if n > 0 {
+		// Metric id 0 is no metric: the controller never counted it.
+		if n > 0 && id > 0 {
 			all = append(all, entry{id, n})
 		}
 	}
@@ -1087,15 +1079,17 @@ func (s *workerSession) takeStepLatency() ([]*workerv0.StepLatency, uint32) {
 		omitted = len(all) - limit
 		all = all[:limit]
 	}
-	out := make([]*workerv0.StepLatency, 0, len(all))
+	out := make([]*workerv1.StepLatency, 0, len(all))
 	for _, e := range all {
-		out = append(out, &workerv0.StepLatency{MetricId: e.id, Latency: encodeBuckets(steps[e.id])})
+		// e.id is the engine's 1-based metric id; the wire carries the
+		// 0-based index into Plan.metrics.
+		out = append(out, &workerv1.StepLatency{MetricIndex: e.id - 1, Latency: encodeBuckets(steps[e.id])})
 	}
 	return out, uint32(omitted)
 }
 
 // takeLatency returns the latency not yet sent, encoded, and clears it.
-func (s *workerSession) takeLatency() *workerv0.LatencyBuckets {
+func (s *workerSession) takeLatency() *workerv1.LatencyBuckets {
 	s.pendingMu.Lock()
 	b := s.pending
 	s.pending = nil
@@ -1152,14 +1146,35 @@ func leaseCheckEvery(interval time.Duration) time.Duration {
 	return max(interval/4, 50*time.Millisecond)
 }
 
+// evidenceUpload is a worker's bundle on its way to the controller: sent
+// in chunks with UploadEvidence, or, when uri is set, written to the
+// shared upload directory and named with ImportEvidence.
+type evidenceUpload struct {
+	runID    string
+	workerID string
+	fence    uint64
+	body     []byte
+	// uri and sha256 name the bundle in the shared upload directory.
+	uri    string
+	sha256 []byte
+}
+
 // uploadWithRetry uploads req, retrying transient failures by policy for
 // as long as sess's lease outlives the wait.
-func uploadWithRetry(ctx context.Context, client workerv0connect.WorkerControlClient, header http.Header, policy retryPolicy, req *workerv0.UploadEvidenceRequest, stream bool, sess *workerSession) (*workerv0.UploadEvidenceResponse, error) {
-	call := func(ctx context.Context) (*workerv0.UploadEvidenceResponse, error) {
-		if stream {
-			return uploadStream(withHeader(ctx, header), client, req)
+func uploadWithRetry(ctx context.Context, client workerv1connect.WorkerControlServiceClient, header http.Header, policy retryPolicy, req *evidenceUpload, sess *workerSession) (*workerv1.EvidenceReceipt, error) {
+	call := func(ctx context.Context) (*workerv1.EvidenceReceipt, error) {
+		if req.uri != "" {
+			res, err := client.ImportEvidence(withHeader(ctx, header), &workerv1.ImportEvidenceRequest{
+				RunId:        req.runID,
+				WorkerId:     req.workerID,
+				FencingToken: req.fence,
+				BundleUri:    req.uri,
+				BundleSha256: req.sha256,
+			})
+			return res.GetReceipt(), err
 		}
-		return client.UploadEvidence(withHeader(ctx, header), req)
+		res, err := uploadStream(withHeader(ctx, header), client, req)
+		return res.GetReceipt(), err
 	}
 	return retry(ctx, policy, call, func(err error, wait time.Duration) bool {
 		switch connect.CodeOf(err) {
@@ -1186,11 +1201,11 @@ func uploadWithRetry(ctx context.Context, client workerv0connect.WorkerControlCl
 	})
 }
 
-// uploadStream sends req's bundle with UploadEvidenceStream: chunks of
+// uploadStream sends req's bundle with UploadEvidence: chunks of
 // uploadChunkBytes with their checksums, the whole bundle's on the last.
-func uploadStream(ctx context.Context, client workerv0connect.WorkerControlClient, req *workerv0.UploadEvidenceRequest) (*workerv0.UploadEvidenceResponse, error) {
-	body := req.GetBundleBytes()
-	st, err := client.UploadEvidenceStream(ctx)
+func uploadStream(ctx context.Context, client workerv1connect.WorkerControlServiceClient, req *evidenceUpload) (*workerv1.UploadEvidenceResponse, error) {
+	body := req.body
+	st, err := client.UploadEvidence(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1199,9 +1214,9 @@ func uploadStream(ctx context.Context, client workerv0connect.WorkerControlClien
 		end := min(off+uploadChunkBytes, len(body))
 		data := body[off:end]
 		sum := sha256.Sum256(data)
-		c := &workerv0.UploadEvidenceChunk{Offset: uint64(off), Data: data, DataSha256: sum[:]}
+		c := &workerv1.UploadEvidenceRequest{Offset: uint64(off), Data: data, DataSha256: sum[:]}
 		if off == 0 {
-			c.RunId, c.WorkerId, c.FencingToken, c.TotalSize = req.GetRunId(), req.GetWorkerId(), req.GetFencingToken(), uint64(len(body))
+			c.RunId, c.WorkerId, c.FencingToken, c.TotalSize = req.runID, req.workerID, req.fence, uint64(len(body))
 		}
 		if end == len(body) {
 			c.BundleSha256 = whole[:]
@@ -1221,7 +1236,7 @@ func uploadStream(ctx context.Context, client workerv0connect.WorkerControlClien
 // writeSharedBundle writes the bundle into the controller's shared upload
 // directory when this worker mounts it (mine equals the advertised one)
 // and returns its file:// URI and SHA-256. Any failure falls back to
-// sending the bytes.
+// streaming the bytes.
 func writeSharedBundle(log *slog.Logger, mine, advertised, runID, workerID string, body []byte) (string, []byte, bool) {
 	if mine == "" || advertised == "" || filepath.Clean(mine) != filepath.Clean(advertised) {
 		return "", nil, false
@@ -1356,12 +1371,12 @@ func (s *workerSession) run(ctx context.Context) {
 	}
 }
 
-// once runs one Session stream until it fails. delivered reports whether
+// once runs one OpenSession stream until it fails. delivered reports whether
 // the controller answered at least once, which marks the stream as healthy.
 func (s *workerSession) once(ctx context.Context) (delivered bool, err error) {
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stream, err := s.client.Session(withHeader(sctx, s.header))
+	stream, err := s.client.OpenSession(withHeader(sctx, s.header))
 	if err != nil {
 		return false, err
 	}
@@ -1406,8 +1421,8 @@ func (s *workerSession) once(ctx context.Context) (delivered bool, err error) {
 		}
 		delivered = true
 		if ack := frame.GetHeartbeatAck(); ack != nil {
-			s.clock.observe(ack.GetMonoNano(), ack.GetControllerUnixNano(), time.Now().UnixNano())
-			s.setLease(ack.GetLeaseExpiryUnixNano())
+			s.clock.observe(pbtime.UnixNano(ack.GetWorkerSendTime()), pbtime.UnixNano(ack.GetControllerReceiveTime()), time.Now().UnixNano())
+			s.setLease(pbtime.UnixNano(ack.GetLeaseExpireTime()))
 			if s.clockReady != nil {
 				if off, rtt, ok := s.clock.best(); ok {
 					s.clockOnce.Do(func() {
@@ -1420,7 +1435,7 @@ func (s *workerSession) once(ctx context.Context) (delivered bool, err error) {
 			if l := s.logger(); l.Enabled(ctx, slog.LevelDebug) {
 				off, rtt, _ := s.clock.best()
 				logging.Event(l, slog.LevelDebug, evHeartbeatAck, "heartbeat acknowledged",
-					slog.Time("lease_expiry", time.Unix(0, ack.GetLeaseExpiryUnixNano())),
+					slog.Time("lease_expiry", time.Unix(0, pbtime.UnixNano(ack.GetLeaseExpireTime()))),
 					logging.Millis("clock_offset_ms", off), logging.Millis("clock_rtt_ms", rtt),
 					slog.Uint64("state_version", ack.GetStateVersion()))
 			}
@@ -1431,8 +1446,8 @@ func (s *workerSession) once(ctx context.Context) (delivered bool, err error) {
 	}
 }
 
-func (s *workerSession) heartbeat() *workerv0.SessionFrame {
-	hb := &workerv0.WorkerHeartbeat{MonoNano: time.Now().UnixNano()}
+func (s *workerSession) heartbeat() *workerv1.OpenSessionRequest {
+	hb := &workerv1.WorkerHeartbeat{SendTime: pbtime.Timestamp(time.Now().UnixNano())}
 	if n := s.live.InFlight(); n > 0 {
 		hb.InFlightOps = uint32(min(n, math.MaxUint32))
 	}
@@ -1457,7 +1472,7 @@ func (s *workerSession) heartbeat() *workerv0.SessionFrame {
 		hb.Progress = p
 	}
 	hb.PreparedFencingToken = s.preparedFence.Load()
-	return &workerv0.SessionFrame{Frame: &workerv0.SessionFrame_Heartbeat{Heartbeat: hb}}
+	return &workerv1.OpenSessionRequest{Frame: &workerv1.OpenSessionRequest_Heartbeat{Heartbeat: hb}}
 }
 
 // permanentSessionError reports errors a reconnect cannot fix: bad or
@@ -1482,9 +1497,9 @@ func permanentSessionError(err error) bool {
 // its own, after which the run answers "run is aborted" and the wait
 // ends; and the run's register timeout starts when it leaves the queue,
 // so the worker must not be deep in a backoff then.
-func registerWithRetry(ctx context.Context, client workerv0connect.WorkerControlClient, header http.Header, policy retryPolicy, req *workerv0.RegisterRequest) (*workerv0.RegisterResponse, error) {
-	call := func(ctx context.Context) (*workerv0.RegisterResponse, error) {
-		return client.Register(withHeader(ctx, header), req)
+func registerWithRetry(ctx context.Context, client workerv1connect.WorkerControlServiceClient, header http.Header, policy retryPolicy, req *workerv1.RegisterWorkerRequest) (*workerv1.RegisterWorkerResponse, error) {
+	call := func(ctx context.Context) (*workerv1.RegisterWorkerResponse, error) {
+		return client.RegisterWorker(withHeader(ctx, header), req)
 	}
 	toldQueued := false
 	for {
@@ -1617,13 +1632,13 @@ type runControl struct {
 	log     *slog.Logger
 	mu      sync.Mutex
 	version uint64
-	start   *workerv0.StartScenario
+	start   *workerv1.StartScenario
 	paused  atomic.Bool
 	started chan struct{}
 	stopped chan struct{}
 	// prepare is the first PrepareScenario of a sealed strict quorum;
 	// prepared closes when it arrives.
-	prepare  *workerv0.PrepareScenario
+	prepare  *workerv1.PrepareScenario
 	prepared chan struct{}
 }
 
@@ -1644,7 +1659,7 @@ func (c *runControl) freshLocked(v uint64) bool {
 	return true
 }
 
-func (c *runControl) applyFrame(f *workerv0.SessionFrame) {
+func (c *runControl) applyFrame(f *workerv1.OpenSessionResponse) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if st := f.GetStop(); st != nil {
@@ -1681,7 +1696,7 @@ func (c *runControl) setPausedLocked(p bool) {
 	}
 }
 
-func (c *runControl) applyAck(a *workerv0.HeartbeatAck) {
+func (c *runControl) applyAck(a *workerv1.HeartbeatAck) {
 	if a.GetStateVersion() == 0 {
 		return
 	}
@@ -1705,7 +1720,7 @@ func (c *runControl) applyAck(a *workerv0.HeartbeatAck) {
 
 // prepareLocked keeps the first PrepareScenario: the fleet is sealed
 // once, and a repeat (from an ack) carries the same binding and fence.
-func (c *runControl) prepareLocked(p *workerv0.PrepareScenario) {
+func (c *runControl) prepareLocked(p *workerv1.PrepareScenario) {
 	if c.prepare != nil {
 		return
 	}
@@ -1713,13 +1728,13 @@ func (c *runControl) prepareLocked(p *workerv0.PrepareScenario) {
 	close(c.prepared)
 }
 
-func (c *runControl) prepareCommand() *workerv0.PrepareScenario {
+func (c *runControl) prepareCommand() *workerv1.PrepareScenario {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.prepare
 }
 
-func (c *runControl) startLocked(s *workerv0.StartScenario) {
+func (c *runControl) startLocked(s *workerv1.StartScenario) {
 	if c.start != nil {
 		return
 	}
@@ -1736,7 +1751,7 @@ func (c *runControl) stopLocked(reason string) {
 	}
 }
 
-func (c *runControl) startCommand() *workerv0.StartScenario {
+func (c *runControl) startCommand() *workerv1.StartScenario {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.start

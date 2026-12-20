@@ -182,3 +182,60 @@ func fieldOf(out, name string) string {
 	}
 	return ""
 }
+
+// `controller runs` follows next_page_token to the last page, so it lists
+// every run however small the controller's pages are.
+func TestControllerRunsFollowsPages(t *testing.T) {
+	dir := t.TempDir()
+	if code := Execute([]string{"init", dir}); code != 0 {
+		t.Fatalf("init %d", code)
+	}
+	const secret = "runs-pages-test-secret-0123456789abcdef"
+	host, err := controller.NewHost(controller.HostOptions{
+		Secret: secret, Dir: t.TempDir(), Compile: compileHostedPlan,
+		MaxRuns: 1, MaxQueued: 3, Poll: 20 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = host.Serve(lis) }()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+		defer cancel()
+		_ = host.Shutdown(ctx)
+	})
+	admin := controller.IssueToken(secret, controller.RoleOperator, "admin")
+	base := []string{"--controller", lis.Addr().String(), "--token", admin}
+	scenario := filepath.Join(dir, "scenario.yaml")
+	ids := map[string]bool{}
+	for range 3 {
+		out, code := runCLI(t, append([]string{"controller", "submit", scenario, "--register-timeout", "1h"}, base...)...)
+		if code != 0 {
+			t.Fatalf("submit: exit %d %s", code, out)
+		}
+		ids[fieldOf(out, "run_id")] = true
+	}
+	old := runsPageSize
+	runsPageSize = 1
+	defer func() { runsPageSize = old }()
+	out, code := runCLI(t, append([]string{"controller", "runs"}, base...)...)
+	if code != 0 {
+		t.Fatalf("runs: exit %d %s", code, out)
+	}
+	listed := map[string]bool{}
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
+		listed[strings.Split(line, "\t")[0]] = true
+	}
+	if len(listed) != len(ids) {
+		t.Fatalf("listed %d runs, want %d:\n%s", len(listed), len(ids), out)
+	}
+	for id := range ids {
+		if !listed[id] {
+			t.Fatalf("run %s not listed:\n%s", id, out)
+		}
+	}
+}

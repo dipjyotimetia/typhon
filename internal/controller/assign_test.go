@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/proto"
@@ -166,13 +166,13 @@ func TestRegisterBindsClosedLoopShare(t *testing.T) {
 		name    string
 		plan    *planv1.Plan
 		workers int
-		want    []*workerv0.RunBinding
+		want    []*workerv1.RunBinding
 	}{
 		{
 			name:    "mixed",
 			plan:    vuPlan("constant:30/s", "vus:15"),
 			workers: 3,
-			want: []*workerv0.RunBinding{
+			want: []*workerv1.RunBinding{
 				{ScenarioIndex: 0, ShardId: 0, ShardCount: 3, ScenarioIndices: []uint32{0, 1}, VuShardId: 0, VuShardCount: 3, DataShardId: 0, DataShardCount: 3},
 				{ScenarioIndex: 0, ShardId: 1, ShardCount: 3, ScenarioIndices: []uint32{0, 1}, VuShardId: 1, VuShardCount: 3, DataShardId: 1, DataShardCount: 3},
 				{ScenarioIndex: 0, ShardId: 2, ShardCount: 3, ScenarioIndices: []uint32{0, 1}, VuShardId: 2, VuShardCount: 3, DataShardId: 2, DataShardCount: 3},
@@ -182,7 +182,7 @@ func TestRegisterBindsClosedLoopShare(t *testing.T) {
 			name:    "all vus",
 			plan:    vuPlan("vus:4", "vus:2,think=1s"),
 			workers: 2,
-			want: []*workerv0.RunBinding{
+			want: []*workerv1.RunBinding{
 				{ScenarioIndex: 0, ShardId: 0, ShardCount: 2, ScenarioIndices: []uint32{0, 1}, VuShardId: 0, VuShardCount: 2, DataShardId: 0, DataShardCount: 2},
 				{ScenarioIndex: 0, ShardId: 1, ShardCount: 2, ScenarioIndices: []uint32{0, 1}, VuShardId: 1, VuShardCount: 2, DataShardId: 1, DataShardCount: 2},
 			},
@@ -191,7 +191,7 @@ func TestRegisterBindsClosedLoopShare(t *testing.T) {
 			name:    "single worker runs the whole plan",
 			plan:    vuPlan("constant:30/s", "vus:15"),
 			workers: 1,
-			want:    []*workerv0.RunBinding{{ScenarioIndex: 0, ShardId: 0, ShardCount: 1}},
+			want:    []*workerv1.RunBinding{{ScenarioIndex: 0, ShardId: 0, ShardCount: 1}},
 		},
 	}
 	for _, tc := range cases {
@@ -204,7 +204,7 @@ func TestRegisterBindsClosedLoopShare(t *testing.T) {
 					t.Fatal(err)
 				}
 				got := proto.CloneOf(reg.GetBinding())
-				got.RunId, got.PlanContentDigest, got.HeartbeatIntervalNano, got.MaxUploadBytes, got.UploadStream, got.LiveStepLimit = "", nil, 0, 0, false, 0
+				got.RunId, got.PlanContentDigest, got.HeartbeatInterval, got.MaxUploadBytes, got.LiveStepLimit = "", nil, nil, 0, 0
 				if !proto.Equal(got, want) {
 					t.Fatalf("worker %s binding %v, want %v", sub, got, want)
 				}
@@ -223,7 +223,7 @@ func TestRegisterBindsClosedLoopShare(t *testing.T) {
 // closed-loop share included.
 func TestFailoverKeepsClosedLoopShare(t *testing.T) {
 	f := newFleet(t, vuPlan("constant:10/s", "constant:10/s", "vus:9"), 3)
-	regs := map[string]*workerv0.RegisterResponse{}
+	regs := map[string]*workerv1.RegisterWorkerResponse{}
 	for _, sub := range []string{"a", "b", "c"} {
 		reg, err := f.register(sub)
 		if err != nil {

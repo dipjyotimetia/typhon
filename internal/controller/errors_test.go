@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -103,7 +103,7 @@ func TestRegisterHoldsFleetToFirstBuildAndData(t *testing.T) {
 	sum, _ := canonical.Digest(plan)
 	reg := func(worker, version string, data []byte) error {
 		ctx := incomingAuth(IssueToken(testSecret, RoleWorker, worker))
-		_, err := m.Register(ctx, &workerv0.RegisterRequest{
+		_, err := m.RegisterWorker(ctx, &workerv1.RegisterWorkerRequest{
 			RunId: "fleet", WorkerInstanceId: worker, PlanContentDigest: sum[:],
 			EngineVersion: version, DataDigest: data,
 		})

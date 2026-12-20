@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 )
 
 // quorumPossibleLocked reports whether this run may start with fewer
@@ -93,8 +93,8 @@ func (m *Manager) quorumRebind(runID string) error {
 // startFrameLocked is w's StartScenario: the shared start, the hard end,
 // the fleet's arrival budget and, after a quorum start re-sharded the
 // plan or a strict quorum sealed its fleet, w's binding.
-func (m *Manager) startFrameLocked(w *workerState, at time.Time) *workerv0.SessionFrame {
-	f := startFrame(w.scenario, at, m.hardEnd, m.budget)
+func (m *Manager) startFrameLocked(w *workerState, at time.Time) *workerv1.OpenSessionResponse {
+	f := startFrame(at, m.hardEnd, m.budget)
 	if (m.rebound || m.sealed != nil) && w.bound {
 		f.GetScenarioCommand().GetStart().Binding = m.shardBindingLocked(w)
 	}

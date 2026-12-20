@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 )
 
 // Watch streams "until the run ends". An aborted or failed run has ended
@@ -22,7 +22,7 @@ func TestWatchEndsForAbortedRun(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	sends := 0
-	_ = m.watch(ctx, 50*time.Millisecond, func(*workerv0.RunStatus) error { sends++; return nil })
+	_ = m.watch(ctx, 50*time.Millisecond, func(*workerv1.RunStatus) error { sends++; return nil })
 	if ctx.Err() != nil {
 		t.Fatalf("watch of an aborted run did not end on its own (ran until the caller's deadline; %d status sent)", sends)
 	}
@@ -38,7 +38,7 @@ func TestWatchEndsForFailedRun(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
-	_ = m.watch(ctx, 50*time.Millisecond, func(*workerv0.RunStatus) error { return nil })
+	_ = m.watch(ctx, 50*time.Millisecond, func(*workerv1.RunStatus) error { return nil })
 	if ctx.Err() != nil {
 		t.Fatal("watch of a failed run did not end on its own")
 	}

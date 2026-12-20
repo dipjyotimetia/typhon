@@ -12,11 +12,12 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
-	"github.com/dipjyotimetia/typhon/contracts/worker/v0/workerv0connect"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
+	"github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1/workerv1connect"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
+	"github.com/dipjyotimetia/typhon/internal/pbtime"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
@@ -63,8 +64,8 @@ func TestManagerClockDrivesLeasesAndWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := clk.Now().Add(5 * time.Second).UnixNano(); a.GetLeaseExpiryUnixNano() != want {
-		t.Fatalf("lease expiry %d, want %d", a.GetLeaseExpiryUnixNano(), want)
+	if want := clk.Now().Add(5 * time.Second).UnixNano(); pbtime.UnixNano(a.GetLeaseExpireTime()) != want {
+		t.Fatalf("lease expiry %d, want %d", pbtime.UnixNano(a.GetLeaseExpireTime()), want)
 	}
 	if err := m.Start(operator(), "demo"); err != nil {
 		t.Fatal(err)
@@ -209,21 +210,22 @@ func TestRetryPolicyNext(t *testing.T) {
 	}
 }
 
-// stubClient answers Register and UploadEvidence with err, counting calls.
+// stubClient answers RegisterWorker and UploadEvidence with err, counting
+// calls.
 type stubClient struct {
-	workerv0connect.WorkerControlClient
+	workerv1connect.WorkerControlServiceClient
 	err   error
 	calls int
 }
 
-func (s *stubClient) Register(context.Context, *workerv0.RegisterRequest) (*workerv0.RegisterResponse, error) {
+func (s *stubClient) RegisterWorker(context.Context, *workerv1.RegisterWorkerRequest) (*workerv1.RegisterWorkerResponse, error) {
 	s.calls++
 	return nil, s.err
 }
 
-func (s *stubClient) UploadEvidence(context.Context, *workerv0.UploadEvidenceRequest) (*workerv0.UploadEvidenceResponse, error) {
+func (s *stubClient) UploadEvidence(context.Context) (workerv1connect.WorkerControlServiceUploadEvidenceClientStream, error) {
 	s.calls++
-	return nil, s.err
+	return workerv1connect.WorkerControlServiceUploadEvidenceClientStream{}, s.err
 }
 
 func TestRetryLoops(t *testing.T) {
@@ -239,7 +241,7 @@ func TestRetryLoops(t *testing.T) {
 	for _, tc := range cases {
 		t.Run("register "+tc.name, func(t *testing.T) {
 			c := &stubClient{err: tc.err}
-			if _, err := registerWithRetry(t.Context(), c, nil, quick, &workerv0.RegisterRequest{}); connect.CodeOf(err) != connect.CodeOf(tc.err) {
+			if _, err := registerWithRetry(t.Context(), c, nil, quick, &workerv1.RegisterWorkerRequest{}); connect.CodeOf(err) != connect.CodeOf(tc.err) {
 				t.Fatalf("err %v", err)
 			}
 			if (c.calls > 1) != tc.wantRetry {
@@ -248,7 +250,7 @@ func TestRetryLoops(t *testing.T) {
 		})
 		t.Run("upload "+tc.name, func(t *testing.T) {
 			c := &stubClient{err: tc.err}
-			if _, err := uploadWithRetry(t.Context(), c, nil, quick, &workerv0.UploadEvidenceRequest{}, false, nil); connect.CodeOf(err) != connect.CodeOf(tc.err) {
+			if _, err := uploadWithRetry(t.Context(), c, nil, quick, &evidenceUpload{}, nil); connect.CodeOf(err) != connect.CodeOf(tc.err) {
 				t.Fatalf("err %v", err)
 			}
 			if (c.calls > 1) != tc.wantRetry {
@@ -261,10 +263,10 @@ func TestRetryLoops(t *testing.T) {
 		cancel()
 		slow := retryPolicy{giveUpAfter: time.Hour, first: time.Hour, growBelow: time.Hour}
 		c := &stubClient{err: connect.NewError(connect.CodeUnavailable, "down")}
-		if _, err := registerWithRetry(ctx, c, nil, slow, &workerv0.RegisterRequest{}); !errors.Is(err, context.Canceled) {
+		if _, err := registerWithRetry(ctx, c, nil, slow, &workerv1.RegisterWorkerRequest{}); !errors.Is(err, context.Canceled) {
 			t.Fatalf("register err %v", err)
 		}
-		if _, err := uploadWithRetry(ctx, c, nil, slow, &workerv0.UploadEvidenceRequest{}, false, nil); !errors.Is(err, context.Canceled) {
+		if _, err := uploadWithRetry(ctx, c, nil, slow, &evidenceUpload{}, nil); !errors.Is(err, context.Canceled) {
 			t.Fatalf("upload err %v", err)
 		}
 	})

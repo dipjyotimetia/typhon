@@ -15,9 +15,10 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
+	"github.com/dipjyotimetia/typhon/internal/pbtime"
 	"google.golang.org/grpc/test/bufconn"
 )
 
@@ -30,8 +31,8 @@ func TestStrictPreparedFenceDoesNotFollowAReplacement(t *testing.T) {
 	m := r.m
 	m.mu.Lock()
 	w := m.workers["fresh"]
-	m.notePreparedLocked(w, w.sessGen, r.fence["fresh"], &workerv0.WorkerHeartbeat{ClockMeasured: true, PreparedFencingToken: old})
-	m.notePreparedLocked(w, w.sessGen, r.fence["fresh"], &workerv0.WorkerHeartbeat{PreparedFencingToken: r.fence["fresh"]})
+	m.notePreparedLocked(w, w.sessGen, r.fence["fresh"], &workerv1.WorkerHeartbeat{ClockMeasured: true, PreparedFencingToken: old})
+	m.notePreparedLocked(w, w.sessGen, r.fence["fresh"], &workerv1.WorkerHeartbeat{PreparedFencingToken: r.fence["fresh"]})
 	m.mu.Unlock()
 	if p := m.Progress(time.Now()); p.Registered != 1 || p.Prepared != 0 {
 		t.Fatalf("stale or unmeasured readiness: %+v", p)
@@ -43,7 +44,7 @@ func TestStrictPreparedFenceDoesNotFollowAReplacement(t *testing.T) {
 		t.Fatalf("unprepared replacement wrote intent: %v", err)
 	}
 	m.mu.Lock()
-	m.notePreparedLocked(w, w.sessGen, r.fence["fresh"], &workerv0.WorkerHeartbeat{ClockMeasured: true, PreparedFencingToken: r.fence["fresh"]})
+	m.notePreparedLocked(w, w.sessGen, r.fence["fresh"], &workerv1.WorkerHeartbeat{ClockMeasured: true, PreparedFencingToken: r.fence["fresh"]})
 	m.mu.Unlock()
 	if status := m.Status(time.Now()); status.GetSlotsPrepared() != 1 {
 		t.Fatalf("prepared slot not exposed in status: %v", status)
@@ -210,7 +211,7 @@ func TestStrictCommittedRosterRejectsFreshGrant(t *testing.T) {
 	if err := r.m.Start(operator(), r.id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.m.Register(incomingAuth(IssueToken(testSecret, RoleWorker, "a")), &workerv0.RegisterRequest{
+	if _, err := r.m.RegisterWorker(incomingAuth(IssueToken(testSecret, RoleWorker, "a")), &workerv1.RegisterWorkerRequest{
 		RunId: r.id, WorkerInstanceId: "a", PlanContentDigest: r.sum,
 	}); err == nil {
 		t.Fatal("registration changed a committed slot grant")
@@ -236,9 +237,9 @@ func TestDistributedControllerRejectsAbsoluteHardEndBeforeAdmission(t *testing.T
 func TestStrictWorkerRefusesLateStartFrame(t *testing.T) {
 	s := &workerSession{ctl: newRunControl()}
 	now := time.Now()
-	if _, err := s.waitWindow(t.Context(), &workerv0.StartScenario{
-		ScheduledStartUnixNano: now.Add(-time.Millisecond).UnixNano(),
-		HardEndUnixNano:        now.Add(time.Second).UnixNano(),
+	if _, err := s.waitWindow(t.Context(), &workerv1.StartScenario{
+		ScheduledStartTime: pbtime.Timestamp(now.Add(-time.Millisecond).UnixNano()),
+		HardEndTime:        pbtime.Timestamp(now.Add(time.Second).UnixNano()),
 	}, true); err == nil {
 		t.Fatal("strict worker accepted a late Start frame")
 	}

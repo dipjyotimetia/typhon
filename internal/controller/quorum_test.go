@@ -10,43 +10,9 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 )
-
-// A worker that cannot take a binding at start is refused while a quorum
-// start is possible, and accepted when every slot is required.
-func TestQuorumRefusesOldWorkers(t *testing.T) {
-	plan := vuPlan("constant:10/s")
-	m := New(Options{Secret: testSecret, Dir: t.TempDir(), ExpectedWorkers: 3, MinWorkers: 2, StartLead: -1})
-	if err := m.Open(operator(), plan); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := registerAs(t, m, plan, "old"); status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("old worker: %v, want FailedPrecondition", err)
-	}
-	all := New(Options{Secret: testSecret, Dir: t.TempDir(), ExpectedWorkers: 3, StartLead: -1})
-	if err := all.Open(operator(), plan); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := registerAs(t, all, plan, "old"); err != nil {
-		t.Fatalf("old worker without --min-workers: %v", err)
-	}
-	strict := New(Options{Secret: testSecret, Dir: t.TempDir(), ExpectedWorkers: 3, MinWorkers: 2, ExecutionID: "xq", Image: "img@sha256:" + strings.Repeat("a", 64)})
-	if err := strict.Open(operator(), plan); err != nil {
-		t.Fatalf("strict quorum: %v", err)
-	}
-	// A strict quorum seals its fleet first (ADR-031): a worker that
-	// cannot defer its preparation is refused too.
-	if _, err := strict.Register(incomingAuth(IssueToken(testSecret, RoleWorker, "old")), &workerv0.RegisterRequest{
-		RunId: "xq", WorkerInstanceId: "old", PlanContentDigest: func() []byte { d := digestOf(t, plan); return d[:] }(), AcceptsStartBinding: true,
-	}); status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("old worker in a strict quorum: %v, want FailedPrecondition", err)
-	}
-}
 
 // End to end over the worker protocol: three slots, two workers come, the
 // run starts with them; each runs half of the plan (open-loop shards,

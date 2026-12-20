@@ -21,7 +21,8 @@ import (
 	"slices"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
+	"github.com/dipjyotimetia/typhon/internal/pbtime"
 )
 
 // DefaultPrepareTimeout is how long a driver waits for the sealed workers
@@ -176,9 +177,9 @@ func (m *Manager) Seal(id Identity, runID string) error {
 		w := m.workers[s.WorkerID]
 		// Every heartbeat ack repeats the prepare command, so a frame that
 		// does not fit a full inbox now still arrives within a heartbeat.
-		w.inbox.push(scenarioFrame(&workerv0.ScenarioCommand{
+		w.inbox.push(scenarioFrame(&workerv1.ScenarioCommand{
 			StateVersion: m.stateVersion,
-			Command:      &workerv0.ScenarioCommand_Prepare{Prepare: m.prepareLocked(w)},
+			Command:      &workerv1.ScenarioCommand_Prepare{Prepare: m.prepareLocked(w)},
 		}))
 	}
 	m.eventLocked(slog.LevelWarn, evRunSealed, "fleet sealed; the sealed workers prepare for their bindings",
@@ -240,21 +241,21 @@ func (m *Manager) applySealLocked(rec *fleetSeal, bindings []slotBinding) {
 }
 
 // prepareLocked is w's PrepareScenario: its sealed binding and fence.
-func (m *Manager) prepareLocked(w *workerState) *workerv0.PrepareScenario {
-	return &workerv0.PrepareScenario{
+func (m *Manager) prepareLocked(w *workerState) *workerv1.PrepareScenario {
+	return &workerv1.PrepareScenario{
 		Binding:      m.shardBindingLocked(w),
 		FencingToken: w.token,
 		// The driver waits up to prepTimeout for every sealed worker to
 		// prepare, then starts with the start lead: a worker that gave
 		// up sooner would lose the sealed execution.
-		PreparationTimeoutNano: int64(m.prepTimeout + m.lead + prepareMargin),
+		PreparationTimeout: pbtime.Duration(m.prepTimeout + m.lead + prepareMargin),
 	}
 }
 
 // shardBindingLocked is the part of w's binding a re-shard changes, as
 // StartScenario.binding and PrepareScenario.binding carry it.
-func (m *Manager) shardBindingLocked(w *workerState) *workerv0.RunBinding {
-	return &workerv0.RunBinding{
+func (m *Manager) shardBindingLocked(w *workerState) *workerv1.RunBinding {
+	return &workerv1.RunBinding{
 		RunId:             m.runID,
 		PlanContentDigest: append([]byte(nil), m.digest...),
 		ScenarioIndex:     w.scenario,

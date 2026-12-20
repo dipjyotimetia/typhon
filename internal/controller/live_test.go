@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 )
 
@@ -39,7 +39,7 @@ func TestStatusFleetProgress(t *testing.T) {
 	if f.GetInFlight() != 5 || f.GetVus() != 2 || f.GetP95MaxNano() != int64(80*time.Millisecond) {
 		t.Fatalf("fleet live %+v", f)
 	}
-	var got *workerv0.WorkerStatus
+	var got *workerv1.WorkerStatus
 	for _, w := range st.GetWorkers() {
 		if w.GetWorkerId() == "a" {
 			got = w

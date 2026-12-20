@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 )
 
 // lapse makes one worker's lease run out an hour ago.
@@ -62,7 +62,7 @@ func TestStrictWorkerLossStopsTheFleet(t *testing.T) {
 		t.Fatalf("progress lost %d, want 1", p.Lost)
 	}
 	// A replacement may not take the started slot.
-	if _, err := r.m.Register(incomingAuth(IssueToken(testSecret, RoleWorker, "c")), &workerv0.RegisterRequest{
+	if _, err := r.m.RegisterWorker(incomingAuth(IssueToken(testSecret, RoleWorker, "c")), &workerv1.RegisterWorkerRequest{
 		RunId: r.id, WorkerInstanceId: "c", PlanContentDigest: r.sum,
 	}); err == nil {
 		t.Fatal("a replacement registered into a started strict run")
@@ -145,7 +145,7 @@ func TestStrictWorkerLossHeartbeatsSayStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.m.mu.Lock()
-	ack := &workerv0.HeartbeatAck{}
+	ack := &workerv1.HeartbeatAck{}
 	r.m.desiredStateLocked(r.m.workers["b"], ack)
 	r.m.mu.Unlock()
 	if !ack.GetStop() || ack.GetStart() != nil {

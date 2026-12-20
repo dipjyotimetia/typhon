@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
@@ -447,8 +447,8 @@ func TestResumableRunQuorum(t *testing.T) {
 	}
 	tokens := map[string]uint64{}
 	for _, id := range []string{"w0", "w1"} {
-		r, err := f.m.Register(incomingAuth(IssueToken(testSecret, RoleWorker, id)), &workerv0.RegisterRequest{
-			RunId: "demo", WorkerInstanceId: id, PlanContentDigest: f.sum[:], AcceptsStartBinding: true,
+		r, err := f.m.RegisterWorker(incomingAuth(IssueToken(testSecret, RoleWorker, id)), &workerv1.RegisterWorkerRequest{
+			RunId: "demo", WorkerInstanceId: id, PlanContentDigest: f.sum[:],
 		})
 		if err != nil {
 			t.Fatal(err)

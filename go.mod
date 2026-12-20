@@ -4,6 +4,7 @@ go 1.27.5
 
 require (
 	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20261204210525-474a40234d2e.2
+	buf.build/go/protovalidate v1.4.1
 	cel.dev/cel-go v0.33.4
 	connectrpc.com/connect/v2 v2.2.0
 	github.com/HdrHistogram/hdrhistogram-go v1.4.0

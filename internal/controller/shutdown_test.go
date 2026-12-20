@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -25,11 +25,11 @@ func TestShutdownEndsSessionsAndLetsUploadsFinish(t *testing.T) {
 	defer cancel()
 	auth := metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+IssueToken(testSecret, RoleWorker, "w"))
 	sum := digestOf(t, plan)
-	reg, err := client.Register(auth, &workerv0.RegisterRequest{RunId: "demo", WorkerInstanceId: "w", PlanContentDigest: sum[:]})
+	reg, err := client.RegisterWorker(auth, &workerv1.RegisterWorkerRequest{RunId: "demo", WorkerInstanceId: "w", PlanContentDigest: sum[:]})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, err := client.Session(auth)
+	sess, err := client.OpenSession(auth)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,14 +48,14 @@ func TestShutdownEndsSessionsAndLetsUploadsFinish(t *testing.T) {
 	// Hold the only upload slot, so the upload waits inside the handler.
 	m.uploads <- struct{}{}
 	type upResult struct {
-		res *workerv0.UploadEvidenceResponse
+		res *workerv1.EvidenceReceipt
 		err error
 	}
 	upDone := make(chan upResult, 1)
 	go func() {
-		res, err := client.UploadEvidence(auth, &workerv0.UploadEvidenceRequest{
+		res, err := uploadBundleClient(auth, client, &testUpload{
 			RunId: "demo", WorkerId: "w", FencingToken: reg.GetFencingToken(),
-			Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: minimalBundle(t)},
+			Bundle: minimalBundle(t),
 		})
 		upDone <- upResult{res, err}
 	}()

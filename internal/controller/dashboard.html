@@ -105,11 +105,16 @@
     const m = (v) => num(v) / 1e6;
     return (m(off) >= 0 ? "+" : "") + m(off).toFixed(1) + " ms ±" + (m(rtt) / 2).toFixed(1);
   };
-  const ago = (ns) => {
-    if (!ns || ns === "0") return "-";
-    const s = (Date.now() - Number(BigInt(ns) / 1000000n)) / 1000;
+  // when is an RFC 3339 timestamp (google.protobuf.Timestamp), or null.
+  const ago = (when) => {
+    const t = when ? Date.parse(when) : NaN;
+    if (!(t > 0)) return "-";
+    const s = (Date.now() - t) / 1000;
     return s < 1 ? "now" : s.toFixed(0) + "s ago";
   };
+  // enumToken is an enum value name without its prefix, in lower case:
+  // RUN_PHASE_RUNNING is "running", LEASE_STATE_ACTIVE is "active".
+  const enumToken = (v, prefix) => v && v !== prefix + "UNSPECIFIED" ? v.replace(prefix, "").toLowerCase() : "";
   const cell = (text, cls) => { const td = document.createElement("td"); td.textContent = text; if (cls) td.className = cls; return td; };
   const NS = "http://www.w3.org/2000/svg";
   const el = (name, attrs, text) => { const n = document.createElementNS(NS, name); for (const k in attrs) n.setAttribute(k, attrs[k]); if (text != null) n.textContent = text; return n; };
@@ -150,8 +155,9 @@
   }
   function render(st) {
     $("sub").textContent = "Run " + (st.runId || "-");
-    $("phase").textContent = st.phase || "-";
-    const end = Number(BigInt(st.hardEndUnixNano || "0") / 1000000n);
+    const phase = enumToken(st.phase, "RUN_PHASE_");
+    $("phase").textContent = phase || "-";
+    const end = st.hardEndTime ? Date.parse(st.hardEndTime) : 0;
     $("left").textContent = end ? Math.max(0, (end - Date.now()) / 1000).toFixed(0) + "s" : "-";
     const workers = st.workers || [];
     const f = st.fleet || {};
@@ -167,13 +173,15 @@
     $("inflight").textContent = reporting ? num(f.inFlight) + (num(f.vus) ? " / " + num(f.vus) : "") : "-";
     $("missed").textContent = reporting ? num(f.missed).toLocaleString("en-US") : "-";
     $("missed").className = "v" + (num(f.missed) > 0 ? " warn" : "");
-    $("active").textContent = workers.filter((w) => w.lease === "active").length;
+    $("active").textContent = workers.filter((w) => w.leaseState === "LEASE_STATE_ACTIVE").length;
     $("uploads").textContent = (st.slotsUploaded || 0) + (st.slots ? " / " + st.slots : "");
     $("failovers").textContent = st.failovers || 0;
-    const v = st.verdictReady ? verdicts[st.exitCode] || ["exit " + st.exitCode, "warn"] : ["pending", ""];
+    // exitCode is absent until the verdict exists.
+    const ready = st.exitCode !== undefined && st.exitCode !== null;
+    const v = ready ? verdicts[st.exitCode] || ["exit " + st.exitCode, "warn"] : ["pending", ""];
     $("verdict").textContent = v[0];
     $("verdict").className = "v " + v[1];
-    if (reporting && (st.phase === "running" || st.phase === "paused" || st.phase === "finalizing")) {
+    if (reporting && (phase === "running" || phase === "paused" || phase === "finalizing")) {
       hist.push({t: Date.now(), rps: num(f.requestsPerSecond), eps: num(f.errorsPerSecond), p95: num(f.p95MaxNano) / 1e6 || null, fp95: num(f.p95Nano) / 1e6 || null});
       if (hist.length > keep) hist.shift();
     }
@@ -198,18 +206,20 @@
     for (const w of workers) {
       const p = w.progress || null;
       const win = p ? num(p.windowNano) / 1e9 : 0;
+      const lease = enumToken(w.leaseState, "LEASE_STATE_");
       const tr = document.createElement("tr");
       tr.append(
         cell(w.workerId + (w.evicted ? " (replaced)" : "")),
-        cell(w.slot >= 0 ? String(w.slot) : "-"),
+        // slot is absent when the worker holds none.
+        cell(w.slot !== undefined && w.slot !== null ? String(w.slot) : "-"),
         cell((w.shardId || 0) + "/" + (w.shardCount || 1) + (w.vuShardCount ? " (vus " + (w.vuShardId || 0) + "/" + w.vuShardCount + ")" : "")),
-        cell(w.lease || "-", "l " + (w.lease === "active" ? "ok" : (w.lease ? "warn" : ""))),
+        cell(lease || "-", "l " + (lease === "active" ? "ok" : (lease ? "warn" : ""))),
         cell(p && win ? fmt(num(p.windowOps) / win) : "-"),
         cell(p ? num(p.completedOps).toLocaleString("en-US") : "-"),
         cell(p ? num(p.errors).toLocaleString("en-US") : "-", p && num(p.errors) ? "bad" : ""),
         cell(p ? ms(p.windowP95Nano) : "-"),
         cell(p ? String(num(p.inFlight)) : "-"),
-        cell(ago(w.lastHeartbeatUnixNano)),
+        cell(ago(w.lastHeartbeatTime)),
         cell(w.clockMeasured ? clock(w.clockOffsetNano, w.clockRttNano) : "-"),
         cell(w.uploaded ? "yes" : "no", w.uploaded ? "ok" : ""));
       rows.append(tr);
@@ -224,7 +234,7 @@
       $("err").textContent = "";
       const st = await r.json();
       render(st);
-      if (st.verdictReady) return;
+      if (st.exitCode !== undefined && st.exitCode !== null) return;
     } catch (e) {
       $("err").textContent = String(e.message || e);
     }

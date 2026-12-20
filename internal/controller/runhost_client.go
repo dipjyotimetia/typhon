@@ -9,14 +9,14 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
-	"github.com/dipjyotimetia/typhon/contracts/worker/v0/workerv0connect"
+	"github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1/workerv1connect"
 )
 
 // NewRunAdminClient dials a multi-run controller's RunAdmin service at
 // addr (host:port or a URL), over TLS when tlsCfg is set. Pass the admin
 // or a run's token in the Authorization header of each call. The returned
 // func closes idle connections.
-func NewRunAdminClient(addr string, tlsCfg *tls.Config) (workerv0connect.RunAdminClient, func(), error) {
+func NewRunAdminClient(addr string, tlsCfg *tls.Config) (workerv1connect.RunAdminServiceClient, func(), error) {
 	if err := checkControllerScheme(addr, tlsCfg != nil); err != nil {
 		return nil, nil, err
 	}
@@ -36,7 +36,7 @@ func NewRunAdminClient(addr string, tlsCfg *tls.Config) (workerv0connect.RunAdmi
 		rt = httpsOnly{tr}
 	}
 	base := controllerURL(addr, tlsCfg != nil)
-	client := workerv0connect.NewRunAdminClient(connect.NewClient(connecthttp.NewTransport(&http.Client{Transport: rt}, base)))
+	client := workerv1connect.NewRunAdminServiceClient(connect.NewClient(connecthttp.NewTransport(&http.Client{Transport: rt}, base)))
 	return client, tr.CloseIdleConnections, nil
 }
 

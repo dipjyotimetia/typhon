@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/data"
 	"google.golang.org/protobuf/proto"
@@ -79,7 +79,7 @@ func TestUploadAtAdvertisedLimitIsAccepted(t *testing.T) {
 	defer cancel()
 	ctx = withToken(ctx, IssueToken(testSecret, RoleWorker, "w1"))
 	sum, _ := canonical.Digest(plan)
-	reg, err := client.Register(ctx, &workerv0.RegisterRequest{RunId: "demo", WorkerInstanceId: "w1", PlanContentDigest: sum[:]})
+	reg, err := client.RegisterWorker(ctx, &workerv1.RegisterWorkerRequest{RunId: "demo", WorkerInstanceId: "w1", PlanContentDigest: sum[:]})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,20 +92,20 @@ func TestUploadAtAdvertisedLimitIsAccepted(t *testing.T) {
 	}
 	// The worker's own check (len(zipped) > limit) lets this bundle through.
 	body := zipOfSize(t, adv)
-	up, err := client.UploadEvidence(ctx, &workerv0.UploadEvidenceRequest{
-		RunId: reg.GetBinding().GetRunId(), WorkerId: reg.GetWorkerId(), FencingToken: reg.GetFencingToken(),
-		Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: body},
+	up, err := uploadStream(ctx, client, &evidenceUpload{
+		runID: reg.GetBinding().GetRunId(), workerID: reg.GetWorkerId(), fence: reg.GetFencingToken(),
+		body: body,
 	})
 	if err != nil {
 		t.Fatalf("a %d-byte bundle (the advertised max_upload_bytes) was refused: code %s: %v", len(body), connect.CodeOf(err), err)
 	}
-	if !up.GetAccepted() {
-		t.Fatalf("rejected: %s", up.GetRejectionReason())
+	if !up.GetReceipt().GetAccepted() {
+		t.Fatalf("rejected: %s", up.GetReceipt().GetRejectionReason())
 	}
 	over := zipOfSize(t, adv+1)
-	_, err = client.UploadEvidence(ctx, &workerv0.UploadEvidenceRequest{
-		RunId: reg.GetBinding().GetRunId(), WorkerId: reg.GetWorkerId(), FencingToken: reg.GetFencingToken(),
-		Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: over},
+	_, err = uploadStream(ctx, client, &evidenceUpload{
+		runID: reg.GetBinding().GetRunId(), workerID: reg.GetWorkerId(), fence: reg.GetFencingToken(),
+		body: over,
 	})
 	if connect.CodeOf(err) != connect.CodeResourceExhausted {
 		t.Fatalf("a %d-byte bundle (one over max_upload_bytes): %v, want resource_exhausted", len(over), err)
@@ -136,7 +136,7 @@ func TestFleetUniqueDataRowsAreDisjoint(t *testing.T) {
 	sum, _ := canonical.Digest(plan)
 	seen := map[string]string{}
 	for _, w := range []string{"w1", "w2"} {
-		reg, err := client.Register(withToken(ctx, IssueToken(testSecret, RoleWorker, w)), &workerv0.RegisterRequest{
+		reg, err := client.RegisterWorker(withToken(ctx, IssueToken(testSecret, RoleWorker, w)), &workerv1.RegisterWorkerRequest{
 			RunId: "demo", WorkerInstanceId: w, PlanContentDigest: sum[:],
 		})
 		if err != nil {

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/sysres"
@@ -38,7 +38,7 @@ func TestWorkerPreflightShare(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compile: %v %v", err, diags)
 	}
-	whole := &workerv0.RunBinding{ShardCount: 1, VuShardCount: 1}
+	whole := &workerv1.RunBinding{ShardCount: 1, VuShardCount: 1}
 	if err := preflightShare(plan, whole, nil); err == nil || !strings.Contains(err.Error(), "open-files limit") {
 		t.Fatalf("err %v, want an open-files refusal", err)
 	}
@@ -46,7 +46,7 @@ func TestWorkerPreflightShare(t *testing.T) {
 		t.Fatalf("--allow-low-fd-limit: %v", err)
 	}
 	// An eighth of the users on each of eight workers fits.
-	share := &workerv0.RunBinding{ShardCount: 8, VuShardId: 3, VuShardCount: 8}
+	share := &workerv1.RunBinding{ShardCount: 8, VuShardId: 3, VuShardCount: 8}
 	if err := preflightShare(plan, share, nil); err != nil {
 		t.Fatalf("an eighth share: %v", err)
 	}
@@ -71,8 +71,8 @@ func TestWorkerPreflightsReshardedShare(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compile: %v %v", err, diags)
 	}
-	if preflightShare(plan, &workerv0.RunBinding{ShardCount: 3, VuShardCount: 3}, nil) != nil ||
-		preflightShare(plan, &workerv0.RunBinding{ShardCount: 2, VuShardCount: 2}, nil) == nil {
+	if preflightShare(plan, &workerv1.RunBinding{ShardCount: 3, VuShardCount: 3}, nil) != nil ||
+		preflightShare(plan, &workerv1.RunBinding{ShardCount: 2, VuShardCount: 2}, nil) == nil {
 		t.Skip("this open-files limit does not separate a third from a half share")
 	}
 	op := operator()

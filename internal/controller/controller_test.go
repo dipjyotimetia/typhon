@@ -13,11 +13,12 @@ import (
 	"testing"
 	"time"
 
-	workerv0 "github.com/dipjyotimetia/typhon/contracts/worker/v0"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
+	"github.com/dipjyotimetia/typhon/internal/pbtime"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -329,9 +330,9 @@ func TestLeases(t *testing.T) {
 		t.Fatal("renew after expiry succeeded")
 	}
 	ctx := incomingAuth(IssueToken(testSecret, RoleWorker, "w"))
-	rejected, err := m.UploadEvidence(ctx, &workerv0.UploadEvidenceRequest{
+	rejected, err := uploadBundle(ctx, m, &testUpload{
 		RunId: "r", WorkerId: "w",
-		Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: []byte("stale")},
+		Bundle: []byte("stale"),
 	})
 	if err != nil || rejected.GetAccepted() {
 		t.Fatalf("expired upload %+v %v", rejected, err)
@@ -357,17 +358,17 @@ func TestLeases(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctxA := incomingAuth(IssueToken(testSecret, RoleWorker, "a"))
-	old, err := m.UploadEvidence(ctxA, &workerv0.UploadEvidenceRequest{
+	old, err := uploadBundle(ctxA, m, &testUpload{
 		RunId: "r", WorkerId: "a",
-		Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: []byte("old")},
+		Bundle: []byte("old"),
 	})
 	if err != nil || old.GetAccepted() {
 		t.Fatalf("released upload %+v %v token %d", old, err, tokA)
 	}
 	ctxB := incomingAuth(IssueToken(testSecret, RoleWorker, "b"))
-	fresh, err := m.UploadEvidence(ctxB, &workerv0.UploadEvidenceRequest{
+	fresh, err := uploadBundle(ctxB, m, &testUpload{
 		RunId: "r", WorkerId: "b", FencingToken: tokB,
-		Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: minimalBundle(t)},
+		Bundle: minimalBundle(t),
 	})
 	if err != nil || !fresh.GetAccepted() {
 		t.Fatalf("new grant upload %+v %v", fresh, err)
@@ -453,7 +454,7 @@ func TestExpectedWorkersAssignment(t *testing.T) {
 	}
 	for i, sub := range []string{"a", "b", "c"} {
 		tok := IssueToken(testSecret, RoleWorker, sub)
-		resp, err := m.Register(incomingAuth(tok), &workerv0.RegisterRequest{
+		resp, err := m.RegisterWorker(incomingAuth(tok), &workerv1.RegisterWorkerRequest{
 			RunId:             "demo",
 			WorkerInstanceId:  sub,
 			PlanContentDigest: sum[:],
@@ -461,8 +462,8 @@ func TestExpectedWorkersAssignment(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if resp.GetBinding().GetHeartbeatIntervalNano() != int64(time.Second) {
-			t.Fatalf("heartbeat %d", resp.GetBinding().GetHeartbeatIntervalNano())
+		if int64(pbtime.AsDuration(resp.GetBinding().GetHeartbeatInterval())) != int64(time.Second) {
+			t.Fatalf("heartbeat %d", pbtime.AsDuration(resp.GetBinding().GetHeartbeatInterval()))
 		}
 		if resp.GetBinding().GetScenarioIndex() != want[i].ScenarioIndex {
 			t.Fatalf("scenario %d want %d", resp.GetBinding().GetScenarioIndex(), want[i].ScenarioIndex)
@@ -492,7 +493,7 @@ func TestWorkerGRPC(t *testing.T) {
 	defer cancel()
 	auth := metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
 
-	_, err = client.Register(auth, &workerv0.RegisterRequest{
+	_, err = client.RegisterWorker(auth, &workerv1.RegisterWorkerRequest{
 		RunId:             "demo",
 		WorkerInstanceId:  "w1",
 		PlanContentDigest: []byte{1, 2, 3},
@@ -510,7 +511,7 @@ func TestWorkerGRPC(t *testing.T) {
 	if forged[len(forged)-1] == '0' {
 		fb[len(fb)-1] = '1'
 	}
-	_, err = client.Register(metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+string(fb)), &workerv0.RegisterRequest{
+	_, err = client.RegisterWorker(metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+string(fb)), &workerv1.RegisterWorkerRequest{
 		RunId:             "demo",
 		WorkerInstanceId:  "forged",
 		PlanContentDigest: sum[:],
@@ -519,7 +520,7 @@ func TestWorkerGRPC(t *testing.T) {
 		t.Fatalf("forged register: %v", err)
 	}
 
-	reg, err := client.Register(auth, &workerv0.RegisterRequest{
+	reg, err := client.RegisterWorker(auth, &workerv1.RegisterWorkerRequest{
 		RunId:             "demo",
 		WorkerInstanceId:  "w1",
 		PlanContentDigest: sum[:],
@@ -530,16 +531,16 @@ func TestWorkerGRPC(t *testing.T) {
 	if reg.GetWorkerId() != "w1" || reg.GetFencingToken() != 1 {
 		t.Fatalf("register %+v", reg)
 	}
-	if reg.GetBinding().GetHeartbeatIntervalNano() != int64(time.Second) {
-		t.Fatalf("interval %d", reg.GetBinding().GetHeartbeatIntervalNano())
+	if int64(pbtime.AsDuration(reg.GetBinding().GetHeartbeatInterval())) != int64(time.Second) {
+		t.Fatalf("interval %d", pbtime.AsDuration(reg.GetBinding().GetHeartbeatInterval()))
 	}
 
 	sessCtx := metadata.AppendToOutgoingContext(auth, "worker-id", reg.GetWorkerId())
-	stream, err := client.Session(sessCtx)
+	stream, err := client.OpenSession(sessCtx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := stream.Send(&workerv0.SessionFrame{Frame: &workerv0.SessionFrame_Heartbeat{Heartbeat: &workerv0.WorkerHeartbeat{MonoNano: 7}}}); err != nil {
+	if err := stream.Send(&workerv1.OpenSessionRequest{Frame: &workerv1.OpenSessionRequest_Heartbeat{Heartbeat: &workerv1.WorkerHeartbeat{SendTime: pbtime.Timestamp(7)}}}); err != nil {
 		t.Fatal(err)
 	}
 	ackFrame, err := stream.Recv()
@@ -547,7 +548,7 @@ func TestWorkerGRPC(t *testing.T) {
 		t.Fatal(err)
 	}
 	ack := ackFrame.GetHeartbeatAck()
-	if ack == nil || ack.GetMonoNano() != 7 || ack.GetLeaseExpiryUnixNano() <= time.Now().UnixNano() {
+	if ack == nil || pbtime.UnixNano(ack.GetWorkerSendTime()) != 7 || pbtime.UnixNano(ack.GetLeaseExpireTime()) <= time.Now().UnixNano() {
 		t.Fatalf("ack %+v", ack)
 	}
 	if err := m.Start(op, "demo"); err != nil {
@@ -592,30 +593,30 @@ func TestUploadAndRevoke(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	auth := metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
-	reg, err := client.Register(auth, &workerv0.RegisterRequest{
+	reg, err := client.RegisterWorker(auth, &workerv1.RegisterWorkerRequest{
 		RunId: "demo", WorkerInstanceId: "w1", PlanContentDigest: sum[:],
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	uri, err := client.UploadEvidence(auth, &workerv0.UploadEvidenceRequest{
+	uri, err := client.ImportEvidence(auth, &workerv1.ImportEvidenceRequest{
 		RunId: "demo", WorkerId: "w1", FencingToken: reg.GetFencingToken(),
-		Payload: &workerv0.UploadEvidenceRequest_BundleUri{BundleUri: "file:///tmp/nope"},
+		BundleUri: "file:///tmp/nope", BundleSha256: make([]byte, sha256.Size),
 	})
-	if err != nil || uri.GetAccepted() {
+	if err != nil || uri.GetReceipt().GetAccepted() {
 		t.Fatalf("uri %+v %v", uri, err)
 	}
 	payload := minimalBundle(t)
-	up, err := client.UploadEvidence(auth, &workerv0.UploadEvidenceRequest{
+	up, err := uploadBundleClient(auth, client, &testUpload{
 		RunId: "demo", WorkerId: "w1", FencingToken: reg.GetFencingToken(),
-		Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: payload},
+		Bundle: payload,
 	})
 	if err != nil || !up.GetAccepted() {
 		t.Fatalf("upload %+v %v", up, err)
 	}
 	digest := sha256.Sum256(payload)
-	if !bytes.Equal(up.GetStoredManifestDigest(), digest[:]) {
-		t.Fatalf("digest %x", up.GetStoredManifestDigest())
+	if !bytes.Equal(up.GetStoredBundleSha256(), digest[:]) {
+		t.Fatalf("digest %x", up.GetStoredBundleSha256())
 	}
 	path := filepath.Join(filepath.Dir(m.MergedDir()), "workers", "w1", "bundle.bin")
 	disk, err := os.ReadFile(path)
@@ -623,9 +624,9 @@ func TestUploadAndRevoke(t *testing.T) {
 		t.Fatalf("disk %q %v", disk, err)
 	}
 	m.Revoke("w1")
-	again, err := client.UploadEvidence(auth, &workerv0.UploadEvidenceRequest{
+	again, err := uploadBundleClient(auth, client, &testUpload{
 		RunId: "demo", WorkerId: "w1",
-		Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: []byte("changed")},
+		Bundle: []byte("changed"),
 	})
 	if err != nil || again.GetAccepted() {
 		t.Fatalf("revoked upload %+v %v", again, err)
@@ -653,7 +654,7 @@ func TestMaxWorkers(t *testing.T) {
 	reg := func(subject string) error {
 		tok := IssueToken(testSecret, RoleWorker, subject)
 		auth := metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+tok)
-		_, err := client.Register(auth, &workerv0.RegisterRequest{
+		_, err := client.RegisterWorker(auth, &workerv1.RegisterWorkerRequest{
 			RunId: "demo", WorkerInstanceId: subject, PlanContentDigest: sum[:],
 		})
 		return err
@@ -715,7 +716,7 @@ func TestRunWorkerBufconn(t *testing.T) {
 		Addr:      "passthrough:///bufnet",
 		Plan:      plan,
 		Token:     token,
-		Resources: &workerv0.WorkerResources{CpuCores: 1},
+		Resources: &workerv1.WorkerResources{CpuCores: 1},
 		Dial:      func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) },
 		Exec:      exec,
 	})
@@ -753,12 +754,12 @@ func TestAbortSendsStop(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	auth := metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token, "worker-id", "w1")
-	if _, err := client.Register(auth, &workerv0.RegisterRequest{
+	if _, err := client.RegisterWorker(auth, &workerv1.RegisterWorkerRequest{
 		RunId: "demo", WorkerInstanceId: "w1", PlanContentDigest: sum[:],
 	}); err != nil {
 		t.Fatal(err)
 	}
-	stream, err := client.Session(auth)
+	stream, err := client.OpenSession(auth)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -783,7 +784,7 @@ func TestAbortSendsStop(t *testing.T) {
 	}
 }
 
-func bufClient(t *testing.T, m *Manager) workerv0.WorkerControlClient {
+func bufClient(t *testing.T, m *Manager) workerv1.WorkerControlServiceClient {
 	t.Helper()
 	lis := bufconn.Listen(1 << 20)
 	go func() { _ = m.Serve(lis) }()
@@ -802,7 +803,7 @@ func bufClient(t *testing.T, m *Manager) workerv0.WorkerControlClient {
 		m.Stop()
 		_ = lis.Close()
 	})
-	return workerv0.NewWorkerControlClient(conn)
+	return workerv1.NewWorkerControlServiceClient(conn)
 }
 
 func incomingAuth(token string) context.Context {
@@ -823,7 +824,7 @@ func TestFewerWorkersCoverEveryScenario(t *testing.T) {
 	seen := map[uint32]int{}
 	for _, sub := range []string{"a", "b"} {
 		tok := IssueToken(testSecret, RoleWorker, sub)
-		resp, err := m.Register(incomingAuth(tok), &workerv0.RegisterRequest{
+		resp, err := m.RegisterWorker(incomingAuth(tok), &workerv1.RegisterWorkerRequest{
 			RunId: "demo", WorkerInstanceId: sub, PlanContentDigest: sum[:],
 		})
 		if err != nil {
@@ -849,7 +850,7 @@ func TestFewerWorkersCoverEveryScenario(t *testing.T) {
 		}
 	}
 	tok := IssueToken(testSecret, RoleWorker, "c")
-	_, err = m.Register(incomingAuth(tok), &workerv0.RegisterRequest{
+	_, err = m.RegisterWorker(incomingAuth(tok), &workerv1.RegisterWorkerRequest{
 		RunId: "demo", WorkerInstanceId: "c", PlanContentDigest: sum[:],
 	})
 	if status.Code(err) != codes.ResourceExhausted {
@@ -909,9 +910,9 @@ func TestStaleFencingTokenRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := incomingAuth(IssueToken(testSecret, RoleWorker, "w"))
-	stale, err := m.UploadEvidence(ctx, &workerv0.UploadEvidenceRequest{
+	stale, err := uploadBundle(ctx, m, &testUpload{
 		RunId: "r", WorkerId: "w", FencingToken: tok - 1,
-		Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: []byte("no")},
+		Bundle: []byte("no"),
 	})
 	if err != nil || stale.GetAccepted() || stale.GetRejectionReason() != "stale fencing token" {
 		t.Fatalf("stale %+v %v", stale, err)
@@ -919,9 +920,9 @@ func TestStaleFencingTokenRejected(t *testing.T) {
 	if _, err := os.Stat(m.bundlePath("r", "w")); !os.IsNotExist(err) {
 		t.Fatalf("stale upload wrote a file: %v", err)
 	}
-	ok, err := m.UploadEvidence(ctx, &workerv0.UploadEvidenceRequest{
+	ok, err := uploadBundle(ctx, m, &testUpload{
 		RunId: "r", WorkerId: "w", FencingToken: tok,
-		Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: minimalBundle(t)},
+		Bundle: minimalBundle(t),
 	})
 	if err != nil || !ok.GetAccepted() {
 		t.Fatalf("current token %+v %v", ok, err)
@@ -946,16 +947,16 @@ func TestFinishMergesCounters(t *testing.T) {
 	planBytes := []byte("same-plan")
 	for i, sub := range []string{"a", "b"} {
 		tok := IssueToken(testSecret, RoleWorker, sub)
-		resp, err := m.Register(incomingAuth(tok), &workerv0.RegisterRequest{
+		resp, err := m.RegisterWorker(incomingAuth(tok), &workerv1.RegisterWorkerRequest{
 			RunId: "demo", WorkerInstanceId: sub, PlanContentDigest: sum[:],
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		body := zipBundle(t, map[string]uint64{"ops.completed": uint64(i + 1)}, planBytes)
-		up, err := m.UploadEvidence(incomingAuth(tok), &workerv0.UploadEvidenceRequest{
+		up, err := uploadBundle(incomingAuth(tok), m, &testUpload{
 			RunId: "demo", WorkerId: sub, FencingToken: resp.GetFencingToken(),
-			Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: body},
+			Bundle: body,
 		})
 		if err != nil || !up.GetAccepted() {
 			t.Fatalf("upload %s %+v %v", sub, up, err)
@@ -997,16 +998,16 @@ func TestFinishRejectsPlanConflict(t *testing.T) {
 	}
 	for i, sub := range []string{"a", "b"} {
 		tok := IssueToken(testSecret, RoleWorker, sub)
-		resp, err := m.Register(incomingAuth(tok), &workerv0.RegisterRequest{
+		resp, err := m.RegisterWorker(incomingAuth(tok), &workerv1.RegisterWorkerRequest{
 			RunId: "demo", WorkerInstanceId: sub, PlanContentDigest: sum[:],
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		body := zipBundle(t, map[string]uint64{"ops.completed": 1}, []byte{byte(i)})
-		up, err := m.UploadEvidence(incomingAuth(tok), &workerv0.UploadEvidenceRequest{
+		up, err := uploadBundle(incomingAuth(tok), m, &testUpload{
 			RunId: "demo", WorkerId: sub, FencingToken: resp.GetFencingToken(),
-			Payload: &workerv0.UploadEvidenceRequest_BundleBytes{BundleBytes: body},
+			Bundle: body,
 		})
 		if err != nil || !up.GetAccepted() {
 			t.Fatalf("upload %s %+v %v", sub, up, err)
@@ -1033,7 +1034,7 @@ func TestStartFailsWhenInboxFull(t *testing.T) {
 		t.Fatal(err)
 	}
 	tok := IssueToken(testSecret, RoleWorker, "a")
-	if _, err := m.Register(incomingAuth(tok), &workerv0.RegisterRequest{
+	if _, err := m.RegisterWorker(incomingAuth(tok), &workerv1.RegisterWorkerRequest{
 		RunId: "demo", WorkerInstanceId: "a", PlanContentDigest: sum[:],
 	}); err != nil {
 		t.Fatal(err)
