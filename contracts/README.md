@@ -56,7 +56,7 @@ What is promised differs by package (see [STABILITY.md](../STABILITY.md)).
 |---|---|---|
 | `buf lint` | CI `buf` job, `make proto-lint` | STANDARD and COMMENTS, with no `except` and no `ignore`; inline `buf:lint:ignore` comments are refused |
 | `buf format` | CI `buf` job, `make proto-lint` | canonical formatting |
-| `buf breaking` | CI `buf` job (against the PR's base), `make proto-lint` (against `main`) | FILE category: wire, JSON and generated-code compatibility. A declared break uses the `buf skip breaking` label |
+| `buf breaking` | `buf` job in .github/workflows/buf.yml (against the PR's base), `make proto-lint` (against `main`) | FILE category: wire, JSON and generated-code compatibility. A declared break uses the `buf skip breaking` label |
 | generated code freshness | CI `proto` job, `make proto-check`, `scripts/check.sh` | regenerates and fails on any diff |
 | conformance | CI `conformance` job, `make conformance` | adapter, plan and evidence fixtures; strict protojson of the evidence JSON members |
 
