@@ -197,6 +197,8 @@ const (
 
 // hostedRun is one run of a Host.
 type hostedRun struct {
+	// id and evidenceID are set once, under Host.mu, before the run is
+	// listed, and never written again, so they are read without the lock.
 	id, evidenceID, team, execID string
 	mgr                          *Manager
 	handler                      http.Handler
@@ -233,6 +235,12 @@ type hostedRun struct {
 	admittedAt    time.Time
 	queueReason   string
 	queueMsg      string
+	// globalBlocked is set once the dispatch chose this queued run and
+	// the controller's memory or evidence budget kept it out. Until it
+	// leaves the queue it is a barrier: no run submitted after it is
+	// admitted first, so fair share between teams never starves a large
+	// run.
+	globalBlocked bool
 	// finalPhase is the phase of a run that ended without a Manager.
 	finalPhase Phase
 	finished   time.Time
@@ -462,10 +470,14 @@ func (h *Host) CreateRun(req *workerv0.CreateRunRequest) (*workerv0.CreateRunRes
 	runID := execID
 	if runID == "" {
 		runID = h.freeRunIDLocked(PlanRunID(plan))
-	} else if old, ok := h.runs[runID]; ok {
+	} else if old, ok := h.runs[runID]; ok && (old.state != runFinished || old.mgr != nil) {
 		// A strict execution never runs twice: its claim on the evidence
 		// volume would refuse it at Open, so refuse it here, before the
 		// finished run's listing is dropped for a run that cannot open.
+		// One that ended in the queue (cancelled, timed out) never
+		// opened a Manager and claimed nothing: it may be submitted
+		// again, and its stale listing is dropped below. (The check of
+		// the evidence volume above refuses one whose Open claimed it.)
 		h.refused["duplicate"]++
 		h.unlock()
 		if old.state != runFinished {
@@ -1190,7 +1202,10 @@ type rejectWorkerControl struct {
 	workerv0connect.UnimplementedWorkerControlHandler
 }
 
-var errNoRun = connect.NewError(connect.CodeUnauthenticated, ("bad token: it names no run of this controller"))
+// errNoRun is word for word what a run's own Manager answers a forged
+// token (Unauthenticated, ErrBadToken), so the answer does not tell a
+// caller without credentials which run ids are active.
+var errNoRun = connect.NewError(connect.CodeUnauthenticated, ErrBadToken.Error())
 
 func (rejectWorkerControl) Register(context.Context, *workerv0.RegisterRequest) (*workerv0.RegisterResponse, error) {
 	return nil, errNoRun

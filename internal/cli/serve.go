@@ -90,16 +90,21 @@ plan compiled and its run id, evidence id and tokens, but no evidence
 directory, claim or reservation until it leaves the queue; its register
 timeout counts from then. Each team's runs leave in submission order;
 between teams, the team with the fewest runs in progress for its weight
-goes first. A run that the controller's own limits keep out is never
-overtaken by a run behind it; a run that only its team's quota keeps out
+goes first. A run that the memory or evidence budget keeps out when its
+turn comes is never overtaken: no run submitted after it is admitted
+first. A run held by --max-runs waits like any other, and the fair order
+picks the next when a run ends. A run that only its team's quota keeps out
 holds up only its team. A run leaves the queue unadmitted (aborted, no
 verdict) after --queue-timeout or a submit's shorter --queue-timeout, when
-it is cancelled, or when the controller stops. Workers started for a
+it is cancelled, or when the controller stops; a strict execution that
+ended in the queue may be submitted again. Workers started for a
 queued run keep retrying their registration until it is admitted. The
 queue is in memory: a controller that restarts loses it.
 
 Quotas (--quota-file, YAML, reloaded on SIGHUP; a file that does not
-parse is refused at start and ignored with an error logged on reload):
+parse, holds more than one document, or sets no default and lists no
+team, such as an empty one, is refused at start and ignored with an error
+logged on reload, so a file caught half rewritten never lifts a quota):
   default: {max_runs: 2, max_workers: 200, memory_mib: 2048, evidence_mib: 20480, max_queued: 5}
   teams:
     payments: {max_runs: 4, max_workers: 1000, weight: 2}
@@ -384,8 +389,9 @@ When the controller queues runs (serve --max-queued) and this one does not
 fit now, it is queued: submit says so on stderr with its place and what it
 waits for, and the tokens are good for the queue wait too. Workers started
 now keep retrying until the run leaves the queue; --wait-admitted instead
-blocks until it does (exit 0, or 3 if it left the queue unadmitted), so
-the workers can be started after. --no-queue refuses the run when it does
+blocks until it does (exit 0, or 3 if it left the queue unadmitted; with
+a controller older than the queue, once the run is past queued), so the
+workers can be started after. --no-queue refuses the run when it does
 not fit now; --queue-timeout shortens the controller's queue timeout.
 
 With --execution-id, --min-workers K makes a strict quorum: the controller
@@ -450,7 +456,7 @@ timeout passes with at least K, and the sealed workers then prepare within
 			}
 			octx := controller.WithBearer(cmd.Context(), res.GetOperatorToken())
 			if waitAdmitted {
-				if err := waitForAdmission(octx, cmd, client, res.GetRunId()); err != nil {
+				if err := waitForAdmission(octx, cmd, client, res.GetRunId(), res.GetRun().GetPhase() == string(controller.PhaseQueued)); err != nil {
 					return err
 				}
 			}
@@ -548,10 +554,13 @@ func waitForRun(ctx context.Context, cmd *cobra.Command, client interface {
 // waitForAdmission polls a run until it has left the queue. It prints the
 // run once admitted and returns nil, or an exit-3 error when the run left
 // the queue without being admitted (timed out, cancelled, the controller
-// stopped).
+// stopped). queued says whether the submission answered phase queued.
+// A controller older than the queue never sets admitted_unix_nano and
+// never answers queued: a run that was never seen queued was admitted
+// when it was submitted.
 func waitForAdmission(ctx context.Context, cmd *cobra.Command, client interface {
 	GetRun(context.Context, *workerv0.GetRunRequest) (*workerv0.RunSummary, error)
-}, runID string) error {
+}, runID string, queued bool) error {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	for {
@@ -559,9 +568,11 @@ func waitForAdmission(ctx context.Context, cmd *cobra.Command, client interface 
 		if err != nil {
 			return &ExitError{Code: 3, Err: fmt.Errorf("controller submit: %w", err)}
 		}
-		if s.GetPhase() != string(controller.PhaseQueued) {
+		if s.GetPhase() == string(controller.PhaseQueued) {
+			queued = true
+		} else {
 			printHostedRun(cmd.OutOrStdout(), s)
-			if s.GetAdmittedUnixNano() == 0 {
+			if s.GetAdmittedUnixNano() == 0 && queued {
 				return &ExitError{Code: 3, Err: fmt.Errorf("run %s left the queue without being admitted (phase %s): %s", runID, s.GetPhase(), s.GetError())}
 			}
 			return nil

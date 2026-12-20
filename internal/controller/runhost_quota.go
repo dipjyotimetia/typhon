@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/goccy/go-yaml"
+	"github.com/goccy/go-yaml/parser"
 )
 
 // Quotas are a multi-run controller's per-team limits (controller serve
@@ -53,12 +54,26 @@ type quotaFile struct {
 }
 
 type quotaEntry struct {
-	MaxRuns     *quotaCount `yaml:"max_runs"`
-	MaxWorkers  *quotaCount `yaml:"max_workers"`
-	MemoryMiB   *quotaCount `yaml:"memory_mib"`
-	EvidenceMiB *quotaCount `yaml:"evidence_mib"`
-	MaxQueued   *quotaCount `yaml:"max_queued"`
-	Weight      *float64    `yaml:"weight"`
+	MaxRuns     *quotaCount  `yaml:"max_runs"`
+	MaxWorkers  *quotaCount  `yaml:"max_workers"`
+	MemoryMiB   *quotaCount  `yaml:"memory_mib"`
+	EvidenceMiB *quotaCount  `yaml:"evidence_mib"`
+	MaxQueued   *quotaCount  `yaml:"max_queued"`
+	Weight      *quotaWeight `yaml:"weight"`
+}
+
+// quotaWeight is a weight written as a plain YAML number: a quoted "2" is
+// refused rather than read as a number.
+type quotaWeight struct{ v float64 }
+
+func (w *quotaWeight) UnmarshalYAML(b []byte) error {
+	s := strings.TrimSpace(string(b))
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return fmt.Errorf("weight: want a plain number, got %q", s)
+	}
+	w.v = v
+	return nil
 }
 
 // quotaCount is a whole number of at least zero, written as a plain YAML
@@ -103,7 +118,20 @@ func LoadQuotas(path string) (*Quotas, error) {
 // whole number of at least zero, an empty (null) value, a team name that
 // a run could not carry, or a weight that is not above zero is an error.
 // An omitted limit is unlimited and an explicit 0 allows none.
+//
+// It fails closed: a file that sets no default and lists no team (empty,
+// only comments, or a bare "---", as a file being rewritten may read
+// when SIGHUP reloads it) is an error, not "no quotas", and so is a file
+// of more than one YAML document, whose later documents would otherwise
+// be ignored.
 func ParseQuotas(raw []byte) (*Quotas, error) {
+	ast, err := parser.ParseBytes(raw, 0)
+	if err != nil {
+		return nil, err
+	}
+	if len(ast.Docs) > 1 {
+		return nil, fmt.Errorf("the file holds %d YAML documents; a quota file is one document", len(ast.Docs))
+	}
 	// A null value would decode as an omitted limit, which reads as
 	// unlimited: refuse it, so "max_runs:" with the number forgotten never
 	// lifts a limit.
@@ -117,6 +145,9 @@ func ParseQuotas(raw []byte) (*Quotas, error) {
 	var f quotaFile
 	if err := yaml.UnmarshalWithOptions(raw, &f, yaml.Strict()); err != nil {
 		return nil, err
+	}
+	if f.Default == nil && len(f.Teams) == 0 {
+		return nil, errors.New("sets no default and lists no team; a quota file that limits nothing is refused (serve without --quota-file to lift every quota)")
 	}
 	q := &Quotas{Teams: make(map[string]Quota, len(f.Teams))}
 	if f.Default != nil {
@@ -196,7 +227,7 @@ func (e quotaEntry) quota() (Quota, error) {
 	q.MaxQueued = count(e.MaxQueued, 1)
 	q.Weight = 1
 	if e.Weight != nil {
-		w := *e.Weight
+		w := e.Weight.v
 		if math.IsNaN(w) || math.IsInf(w, 0) || w <= 0 || w > 1e6 {
 			return Quota{}, fmt.Errorf("weight must be above 0 and at most 1000000, got %v", w)
 		}

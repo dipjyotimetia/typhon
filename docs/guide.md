@@ -1356,7 +1356,9 @@ it needs a bearer token, the admin token or `--metrics-token` (or
 `TYPHON_METRICS_TOKEN`) for a Prometheus scrape. A run's
 `/runs/<run-id>/metrics` and `/runs/<run-id>/api/status` need that run's
 viewer or operator token (or the admin token); an unknown run gets the
-same 401 as a bad token, so run ids cannot be probed. SIGTERM ends the
+same 401 as a bad token, so run ids cannot be probed. A worker call with a
+forged token gets the same `bad token` answer whether its run is active,
+queued or unknown. SIGTERM ends the
 queued runs and cancels the runs in progress (a started run is finished
 partially, invalid). `serve` does not resume runs after a restart.
 
@@ -1382,25 +1384,32 @@ queue, and its `--register-timeout` counts from then. Workers started for
 a queued run are told `run is queued` and ask again about every second
 until it is admitted (a spare waits the same way); `submit --wait-admitted`
 instead returns once the run is admitted (exit 0) so the workers can be
-started after, or exits 3 if it left the queue unadmitted.
+started after, or exits 3 if it left the queue unadmitted (against a
+controller older than the queue it returns once the run is past
+`queued`).
 
 Each team's runs leave the queue in the order they were submitted.
 Between teams, the team with the fewest runs in progress for its weight
-goes first. A run that the controller's own limits (`--max-runs`, the
-budgets) keep out is never overtaken by a run behind it, so a large run is
-not starved by small ones; a run that only its own team's quota keeps out
-holds up only its team. A queued run ends unadmitted (phase `aborted`, no
+goes first. A run that the memory or evidence budget keeps out when its
+turn comes is never overtaken: until it is admitted no run submitted
+after it is, whatever its team's share, so a large run is not starved by
+small ones. A run that `--max-runs` holds waits like every other, and when
+a run ends the fair order picks the next. A run that only its own team's
+quota keeps out holds up only its team. A queued run ends unadmitted (phase `aborted`, no
 verdict, `submit --wait` exits 3) at its queue timeout (`queue timeout:
 waited 1h0m0s for memory`), when it is cancelled (`cancelled while
 queued`), or when the controller stops. A strict execution is checked
 against the evidence volume when it is submitted and claimed when it
 leaves the queue; if its directory appeared meanwhile it ends `failed`
-rather than run twice. The queue is in memory: a controller that restarts
-loses it.
+rather than run twice; one that ended in the queue (cancelled or timed
+out) claimed nothing and may be submitted again. The queue is in memory:
+a controller that restarts loses it.
 
 `--quota-file` holds per-team quotas, read strictly (an unknown key, a
-value that is not a whole number of at least 0, or an empty value is an
-error) and reloaded on SIGHUP (a file that does not load keeps the quotas
+value that is not a whole number of at least 0, a quoted number, an empty
+value, more than one YAML document, or a file that sets no `default` and
+lists no team, such as an empty one, is an error, so a file caught half
+rewritten never lifts the quotas) and reloaded on SIGHUP (a file that does not load keeps the quotas
 in force and logs `serve.quotas_reload_failed`):
 
 <!-- fragment -->

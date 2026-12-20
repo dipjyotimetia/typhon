@@ -262,9 +262,15 @@ func (h *Host) dequeueLocked(r *hostedRun) {
 // their team's quota keeps out wait (holding up only their team); the
 // rest are ordered by their team's runs in progress over its weight, then
 // by submission. The first of them is admitted if the controller's limits
-// hold it, and the dispatch repeats; if they do not, the dispatch stops,
-// so no run behind it is admitted first. Every run left queued gets the
-// reason it waits for.
+// hold it, and the dispatch repeats; if they do not, the dispatch stops.
+// A run kept out by the memory or evidence budget then becomes a barrier
+// (globalBlocked): from then on, in this dispatch and every later one, no
+// run submitted after the oldest barrier is admitted while it waits,
+// whatever its team's share, so smaller runs that fit in what is free
+// never starve a large one. (--max-runs holds every run alike: when a
+// run ends the fair order picks the next.) A barrier whose team's quota
+// now keeps it out holds up only its team.
+// Every run left queued gets the reason it waits for.
 func (h *Host) dispatchLocked(now time.Time) []*hostedRun {
 	if h.stopped {
 		return nil
@@ -276,7 +282,7 @@ func (h *Host) dispatchLocked(now time.Time) []*hostedRun {
 	for len(h.queue) > 0 {
 		usage := h.teamUsageLocked()
 		teamBlocked = map[string]string{}
-		var cands []*hostedRun
+		var heads []*hostedRun
 		seen := map[string]bool{}
 		for _, r := range h.queue {
 			if seen[r.team] {
@@ -287,7 +293,21 @@ func (h *Host) dispatchLocked(now time.Time) []*hostedRun {
 				teamBlocked[r.team] = fmt.Sprintf("team %q quota: %s", r.team, why)
 				continue
 			}
-			cands = append(cands, r)
+			heads = append(heads, r)
+		}
+		// The oldest head that already waits for global capacity bars
+		// every run submitted after it.
+		var barrier *hostedRun
+		for _, r := range heads {
+			if r.globalBlocked && (barrier == nil || r.seq < barrier.seq) {
+				barrier = r
+			}
+		}
+		var cands []*hostedRun
+		for _, r := range heads {
+			if barrier == nil || r.seq <= barrier.seq {
+				cands = append(cands, r)
+			}
 		}
 		if len(cands) == 0 {
 			break
@@ -303,9 +323,18 @@ func (h *Host) dispatchLocked(now time.Time) []*hostedRun {
 		})
 		c := cands[0]
 		if reason, msg := h.globalBlockLocked(c.memRes, c.evRes); reason != "" {
+			if reason != reasonRuns {
+				// It needs more of a budget than is free, and smaller
+				// runs fit in what is: without the barrier they could
+				// keep it out for ever. A run held by --max-runs needs
+				// no more than any other, so the fair order decides
+				// when a run ends.
+				c.globalBlocked = true
+			}
 			globalReason, globalMsg, globalRun = reason, msg, c
 			break
 		}
+		c.globalBlocked = false
 		h.dequeueLocked(c)
 		c.state = runAdmitting
 		c.queueReason, c.queueMsg = "", ""
@@ -442,6 +471,16 @@ func (h *Host) activate(r *hostedRun, sync bool) error {
 		return connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
 	evidenceID := mgr.EvidenceID()
+	if evidenceID != r.evidenceID {
+		// r.evidenceID is fixed at submission and read without h.mu
+		// from then on, so it is never written again: a Manager that
+		// chose another id is not this run's.
+		_ = mgr.Abort(hostOperator, r.id)
+		mgr.beginStop()
+		msg := fmt.Sprintf("controller: run opened evidence %q, not its reserved %q", evidenceID, r.evidenceID)
+		h.activationFailed(r, sync, msg)
+		return connect.NewError(connect.CodeInternal, msg)
+	}
 	handler := mgr.Handler()
 	h.mu.Lock()
 	if h.stopped {
@@ -453,7 +492,7 @@ func (h *Host) activate(r *hostedRun, sync bool) error {
 	}
 	now := h.now()
 	// The run becomes routable to its Manager only now, complete.
-	r.mgr, r.handler, r.evidenceID = mgr, handler, evidenceID
+	r.mgr, r.handler = mgr, handler
 	r.state = runActive
 	r.admittedAt = now
 	if sync {

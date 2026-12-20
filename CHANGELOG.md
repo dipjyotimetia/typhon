@@ -26,6 +26,10 @@ All notable changes to Typhon are listed here. The format follows
   `"resumable": true` (older readers ignore it) and `collect` refuses a
   pass or fail of such an execution with a missing slot. A resume by a
   binary that does not report its build is refused.
+- `controller serve --quota-file`: a file that sets no `default` and lists
+  no team (an empty or comment-only file, a bare `---`), a file of more
+  than one YAML document and a quoted `weight` are now errors (refused at
+  start, ignored with an error on SIGHUP) instead of lifting quotas.
 
 - A strict execution started with `--min-workers` below `--workers` refuses
   workers built before this release at Register (they cannot defer their
@@ -142,6 +146,13 @@ All notable changes to Typhon are listed here. The format follows
   can never start (abort it) instead of looking retryable.
 - The evidence root is synced after a run directory is created, and a
   resumable run syncs a stored bundle before taking the commit lock.
+- `controller serve`: a run that the memory or evidence budget keeps out is
+  no longer overtaken by later runs of teams with fewer runs in progress;
+  a data race on a hosted run's evidence id is gone; a strict execution
+  cancelled or timed out in the queue may be submitted again; `submit
+  --wait-admitted` works against a controller older than the queue; and a
+  forged worker token gets the same `bad token` answer whether its run is
+  active or unknown, so active run ids cannot be probed.
 
 ## [0.1.0] - 2026-12-20
 

@@ -37,14 +37,21 @@ teams:
 	if got := q.teamNames(); strings.Join(got, ",") != "payments,search" {
 		t.Fatalf("teams %v", got)
 	}
-	empty, err := ParseQuotas(nil)
-	if err != nil || empty.Default != nil || len(empty.Teams) != 0 {
-		t.Fatalf("empty file %+v %v", empty, err)
-	}
-	if u := empty.forTeam("x"); u.MaxRuns != nil || u.weight() != 1 {
+	if u := (&Quotas{}).forTeam("x"); u.MaxRuns != nil || u.weight() != 1 {
 		t.Fatalf("no quota %+v", u)
 	}
 	for _, bad := range []string{
+		// Q3: fail closed. A file that limits nothing (as a file being
+		// rewritten may read at a SIGHUP) would lift every quota; a
+		// second document would be ignored; a quoted weight is a string.
+		"",
+		"# only a comment\n",
+		"---\n",
+		"teams: {}\n",
+		"default: {max_runs: 1}\n---\nteams:\n  a: {max_runs: 0}\n",
+		"default: {max_runs: 1}\n---\n",
+		"teams:\n  a: {weight: \"2\"}\n",
+		"teams:\n  a: {weight: '2'}\n",
 		"teams:\n  a: {max_run: 1}\n",
 		"defaults: {max_runs: 1}\n",
 		"teams:\n  a: {max_runs: 1.5}\n",
@@ -70,6 +77,10 @@ teams:
 	path := filepath.Join(dir, "quotas.yaml")
 	if _, err := LoadQuotas(path); err == nil {
 		t.Fatal("loaded a missing file")
+	}
+	// A document start marker alone is fine, and a plain weight is read.
+	if q, err := ParseQuotas([]byte("---\nteams:\n  a: {weight: 2.5}\n")); err != nil || q.Teams["a"].Weight != 2.5 {
+		t.Fatalf("one document %+v %v", q, err)
 	}
 	if err := os.WriteFile(path, []byte("teams:\n  a: {max_runs: 1}\n"), 0o600); err != nil {
 		t.Fatal(err)
