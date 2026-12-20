@@ -391,9 +391,8 @@ When the controller queues runs (serve --max-queued) and this one does not
 fit now, it is queued: submit says so on stderr with its place and what it
 waits for, and the tokens are good for the queue wait too. Workers started
 now keep retrying until the run leaves the queue; --wait-admitted instead
-blocks until it does (exit 0, or 3 if it left the queue unadmitted; with
-a controller older than the queue, once the run is past queued), so the
-workers can be started after. --no-queue refuses the run when it does
+blocks until it does (exit 0, or 3 if it left the queue unadmitted), so
+the workers can be started after. --no-queue refuses the run when it does
 not fit now; --queue-timeout shortens the controller's queue timeout.
 
 With --execution-id, --min-workers K makes a strict quorum: the controller

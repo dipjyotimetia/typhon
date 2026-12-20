@@ -1,14 +1,18 @@
-# Evidence bundle layout v0
+# Evidence bundle layout v1
 
-**Contract version:** 0.1.0
+**Contract version:** 1.0.0 (`contracts/VERSION`). Schema:
+`proto/typhon/evidence/v1/evidence.proto`, package `typhon.evidence.v1`. The
+binary members keep the field numbers they had in v0, so their bytes did not
+change in the v1 migration.
 
 A run produces a **bundle directory** with fixed paths. A worker uploads the
-same directory as a zip archive (`UploadEvidenceRequest.bundle_bytes`). All
+same directory as a zip archive, in chunks on
+`typhon.worker.v1.WorkerControlService/UploadEvidence`. All
 digests are SHA-256.
 
 ```text
 manifest.json          # Manifest: the index of every other member
-plan.pb                # typhon.plan.v0.Plan, binary
+plan.pb                # typhon.plan.v1.Plan, binary
 run.json               # run facts (run id, verdict exit code, timings, ...)
 environment.json       # host and build facts
 shards.json            # this run's shard and shard count
@@ -17,30 +21,34 @@ validity.json          # JSON array of ValidityRecord
 objectives.json        # JSON array of ObjectiveRecord
 samples.jsonl          # sampled operations, one JSON object per line
 ambiguous.jsonl        # operations with an ambiguous outcome
-counters.pb            # evidence.v0.Counters for the whole run
-journeys.pb            # evidence.v0.JourneyOutcomes
-histograms/<series>.pb # one evidence.v0.Histogram per series, sorted by name
-intervals/NNN.pb       # one evidence.v0.IntervalSnapshot per window, from 000
+counters.pb            # typhon.evidence.v1.Counters for the whole run
+journeys.pb            # typhon.evidence.v1.JourneyOutcomes
+histograms/<series>.pb # one typhon.evidence.v1.Histogram per series, sorted by name
+intervals/NNN.pb       # one typhon.evidence.v1.IntervalSnapshot per window, from 000
 ```
 
 Files written next to the bundle after it is sealed, such as `summary.json`,
 `report.html` and `junit.xml`, and the fleet files a controller writes into a
 `merged/` directory (`fleet.json`, `counters.json`, `latency.json`), are not
-members and are not in the manifest. See [docs/reporting.md](../../../docs/reporting.md).
+members and are not in the manifest. See [docs/reporting.md](../../../../docs/reporting.md).
 
 ## Manifest and digests
 
-- `manifest.json` is the JSON form of `Manifest`, with `snake_case` keys and
-  **lowercase hex** for every bytes field (`plan_content_digest`,
-  `content_digest`, `bundle_digest`).
+- `manifest.json` is the JSON form of `Manifest`, with `snake_case` keys. The
+  digests (`plan_content_digest`, `content_digest`, `bundle_digest`) are
+  strings of **lowercase hex**. `contract_version` is the contract the
+  writer used; readers refuse a bundle whose major version is not `1`
+  ("bundle was written with contract X; read it with the Typhon release that
+  wrote it"). A directory without a manifest (merged fleet output) is not
+  checked.
 - `files` lists every other member, sorted by path, with its `content_digest`
   (SHA-256 of the file's bytes), `size_bytes` and `media_type`
-  (`application/octet-stream` in v0).
+  (`application/octet-stream`).
 - `bundle_digest` is SHA-256 over the members' raw 32-byte content digests,
   concatenated in lexicographic path order. `manifest.json` is not a member, so
   there is no self-reference to clear.
 - `plan_content_digest` is `Header.content_digest` of `plan.pb`, recomputed per
-  [plan/v0/spec.md](../../plan/v0/spec.md).
+  [plan/v1/spec.md](../../plan/v1/spec.md).
 - Protobuf members are written with deterministic marshalling, so the same
   evidence produces the same bytes and digests.
 
@@ -58,16 +66,21 @@ members and are not in the manifest. See [docs/reporting.md](../../../docs/repor
   `gen_heap_bytes`, `gen_gc_pause_max_nano`), and a fleet merge's
   per-worker copies (`worker:<id>:<counter>`). Peaks and `gen_*` combine
   across intervals by their maximum.
-- **validity.json** / **objectives.json** follow the canonical JSON rules from
-  plan v0 (field order, no unknown fields, normalised numbers).
+- **validity.json** / **objectives.json** are JSON arrays of `ValidityRecord`
+  and `ObjectiveRecord`. Keys are the proto field names; `comparison` and
+  `statistic` values are the tokens of `typhon.plan.v1` `Comparison` and
+  `Statistic` (`lte`, `p95`, ...). They follow the canonical JSON rules of the
+  plan contract (field order, no unknown fields, normalised numbers). Fields
+  at their zero value are omitted, so `"passed": false` does not appear.
+  `conformance/evidence` checks every member with strict protojson.
 - The directory is created atomically: a failed write leaves no partial
   bundle. Secret values never reach a bundle: plans carry secret references,
   and values are resolved only inside the engine.
 
-## Keys added within v0
+## Optional keys
 
-Readers must ignore keys they do not know; these were added without a
-version change and an older bundle simply lacks them.
+Readers must ignore keys they do not know. These keys were added during the
+0.x releases; a bundle from a release before them simply lacks them.
 
 - `run.json`: `send_start_unix_nano`, `send_end_unix_nano` and
   `send_window_nano` (the window every rate is computed over),

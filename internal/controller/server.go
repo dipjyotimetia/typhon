@@ -784,7 +784,7 @@ func (m *Manager) storeBundle(up *bundleUpload) (*workerv1.EvidenceReceipt, erro
 	}
 	// Check the lease first so a stale worker's bytes are never unzipped,
 	// then inspect and write without the lock: a bundle can be hundreds of
-	// MiB, and heartbeats, Register and status must not wait on it. The
+	// MiB, and heartbeats, RegisterWorker and status must not wait on it. The
 	// lease is checked again before the bundle counts.
 	m.mu.Lock()
 	runID := m.runID

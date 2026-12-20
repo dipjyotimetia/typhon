@@ -272,7 +272,7 @@ func (a *Accumulator) Encode() ([]byte, error) {
 	return out, nil
 }
 
-// Proto encodes the merged histogram as evidence.v0.Histogram.
+// Proto encodes the merged histogram as evidence.v1.Histogram.
 func (a *Accumulator) Proto(seriesKey string) (*evidencev1.Histogram, error) {
 	b, err := a.Encode()
 	if err != nil {

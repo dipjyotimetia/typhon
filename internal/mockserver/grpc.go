@@ -16,7 +16,7 @@ import (
 
 // TalkMethod is the bidi stream method the grpcstream adapter calls by
 // default: each frame is answered with the same bytes.
-const TalkMethod = "/typhon.stream.v0.Echo/Talk"
+const TalkMethod = "/typhon.stream.v1.EchoService/Talk"
 
 // EchoMethod is the unary echo (protobuf, so `json` requests work through
 // server reflection).

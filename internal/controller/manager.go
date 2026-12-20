@@ -187,7 +187,7 @@ type Options struct {
 	// MaxArrivals is the per-scenario arrival budget for the fleet, sent to
 	// every worker with StartScenario. Zero lets each worker schedule what the profile needs.
 	MaxArrivals uint64
-	// TLS serves WorkerControl over TLS. Nil serves plaintext.
+	// TLS serves WorkerControlService over TLS. Nil serves plaintext.
 	TLS *tls.Config
 	// MaxUploadBytes bounds one evidence upload. Zero uses
 	// DefaultMaxUploadBytes.
@@ -229,11 +229,8 @@ type Options struct {
 	// hold a live slot at Start but at least MinWorkers do, Start re-shards
 	// the plan over the workers that registered and sends each its new
 	// binding with StartScenario. Zero (or ExpectedWorkers) needs every
-	// slot. Workers that cannot apply a start binding are refused at
-	// Register while a quorum start is possible. With ExecutionID the
-	// fleet is sealed first (Seal, ADR-031): workers prepare only once the
-	// started slot count is fixed, and workers that cannot defer their
-	// preparation are refused at Register.
+	// slot. With ExecutionID the fleet is sealed first (Seal, ADR-031):
+	// workers prepare only once the started slot count is fixed.
 	MinWorkers int
 	// PrepareTimeout is how long a driver waits for a strict quorum's
 	// sealed workers to prepare (--prepare-timeout); zero is
@@ -304,7 +301,7 @@ type Manager struct {
 	// statusCache (see sharedStatus). Never taken under mu.
 	statusMu    sync.Mutex
 	statusCache atomic.Pointer[statusSnap]
-	// finishing is set while Finish works without mu: Register then
+	// finishing is set while Finish works without mu: RegisterWorker then
 	// treats the run as finalizing.
 	finishing bool
 
@@ -351,7 +348,7 @@ type Manager struct {
 	rebound    bool
 	// A strict quorum (sealMode) seals its fleet before preparation:
 	// sealing is set while Seal writes fleet-seal.json, sealPublished once
-	// it is on disk (Register then grants no slot), and sealed holds the
+	// it is on disk (RegisterWorker then grants no slot), and sealed holds the
 	// seal once it has been applied.
 	sealing       bool
 	sealPublished bool
@@ -1607,7 +1604,7 @@ func (m *Manager) collectLocked(build func(*workerState) *workerv1.OpenSessionRe
 		if m.leaseDeadLocked(w.id, now) {
 			// A worker whose lease lapsed reads nothing; a frame for it
 			// would only fill its inbox. If it comes back it registers
-			// again, and Register and every heartbeat ack give it the
+			// again, and RegisterWorker and every heartbeat ack give it the
 			// current state.
 			continue
 		}

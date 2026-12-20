@@ -1226,13 +1226,21 @@ larger data into the image).
 
 While a run is live, the controller's address also serves a dashboard at
 `/` (paste a token from `typhon token --role viewer --subject you`), `GET /api/status` as JSON, and Prometheus gauges at
-`/metrics`. Operators can stream the same status with the `Watch` RPC from
-any Connect or gRPC client, for example:
+`/metrics`. Operators can stream the same status with the `WatchRun` RPC
+from any Connect or gRPC client, for example:
 
 ```bash
 buf curl --protocol grpc --header "Authorization: Bearer $TOKEN" \
-  http://ctrl:9090/typhon.worker.v0.WorkerControl/Watch
+  http://ctrl:9090/typhon.worker.v1.WorkerControlService/WatchRun
 ```
+
+`/api/status` and `WatchRun` carry `typhon.worker.v1.RunStatus` in protojson
+form: `phase` is an enum name such as `RUN_PHASE_RUNNING`, times are RFC
+3339 strings (`startTime`, `hardEndTime`, each worker's `leaseExpireTime`
+and `lastHeartbeatTime`), each worker's lease is `leaseState`
+(`LEASE_STATE_ACTIVE`, `LEASE_STATE_EXPIRED`, `LEASE_STATE_RELEASED`), a
+worker's `slot` is absent when it holds none, and `exitCode` is absent
+until the verdict exists.
 
 The dashboard shows the fleet's true p50, p95 and p99 over the last 10
 seconds, merged from latency histograms the workers send with their
@@ -1241,8 +1249,8 @@ p95, and the same per step for the `--live-steps` steps with the most
 requests (default 10, at most 100, 0 turns it off). `/api/status` has them
 under `fleet` (`p50Nano`, `p95Nano`, `p99Nano`, `steps`), and `/metrics`
 as `typhon_controller_fleet_latency_seconds` and
-`typhon_controller_fleet_step_latency_seconds`. Workers of an older build
-send no histogram, and the fleet percentiles then show `-`. The status is
+`typhon_controller_fleet_step_latency_seconds`. Until a worker has sent a
+histogram the fleet percentiles show `-`. The status is
 at most 250 ms old. The verdict always uses the exact merged evidence.
 
 The controller Job exits with the fleet verdict code. A worker that dies
@@ -1272,8 +1280,7 @@ large fleets, on `controller`, `local` and (the last two) `provision`:
   controller re-shards the whole plan over them (arrivals, users, data
   rows), so the target still sees the full load from fewer generators.
   The verdict records `workers_started` and `fleet.json` `quorum`. Size
-  each worker to carry the plan divided by K. Workers of an older build
-  are refused while a quorum start is possible. With `--execution-id` the
+  each worker to carry the plan divided by K. With `--execution-id` the
   controller seals the fleet first: the workers register but do not
   prepare; when every slot is held, or the register timeout passes with at
   least K, it writes `fleet-seal.json` (the started slot count and roster,
@@ -1384,9 +1391,7 @@ queue, and its `--register-timeout` counts from then. Workers started for
 a queued run are told `run is queued` and ask again about every second
 until it is admitted (a spare waits the same way); `submit --wait-admitted`
 instead returns once the run is admitted (exit 0) so the workers can be
-started after, or exits 3 if it left the queue unadmitted (against a
-controller older than the queue it returns once the run is past
-`queued`).
+started after, or exits 3 if it left the queue unadmitted.
 
 Each team's runs leave the queue in the order they were submitted.
 Between teams, the team with the fewest runs in progress for its weight
@@ -1575,7 +1580,7 @@ p.Threshold("browse", "items", "p99", "lte", "250ms").ChecksThreshold("", "gte",
 built, err := p.Build()
 ```
 
-`Build` returns a `*planv0.Plan` ready for `run.Execute`, or every
+`Build` returns a `*planv1.Plan` (`github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1`) ready for `run.Execute`, or every
 diagnostic the compiler found; `YAML()` shows the equivalent scenario file.
 See `ExampleNewPlan` in `pkg/plan` for a complete run.
 

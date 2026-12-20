@@ -181,7 +181,7 @@ func TestHostTwoConcurrentRunsAreIsolated(t *testing.T) {
 	if connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Fatalf("admin token on the worker API: %v", err)
 	}
-	// alpha's viewer cannot read beta, by summary, status, Watch or cancel.
+	// alpha's viewer cannot read beta, by summary, status, WatchRun or cancel.
 	if code := getStatus(t, th.addr+"/api/runs/beta", a.GetViewerToken()); code != http.StatusUnauthorized {
 		t.Fatalf("alpha viewer read beta: %d", code)
 	}

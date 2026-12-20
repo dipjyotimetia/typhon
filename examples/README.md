@@ -3,8 +3,8 @@
 ## Sidecar adapters
 
 [`echo-adapter/`](echo-adapter/) holds the reference echo adapter, one per
-language, each serving `typhon.adapter.v0.Adapter` over gRPC on a Unix
-socket ([contracts/adapter/v0](../contracts/adapter/v0/adapter.proto)):
+language, each serving `typhon.adapter.v1.AdapterService` over gRPC on a
+Unix socket ([proto/typhon/adapter/v1](../proto/typhon/adapter/v1/adapter.proto)):
 
 | Language | Path | Notes |
 | --- | --- | --- |

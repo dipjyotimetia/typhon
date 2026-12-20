@@ -182,7 +182,7 @@ When finished, run `docker compose -f deploy/demo/docker-compose.yaml down`.
 ## Extend it
 
 - **Your own protocol:** write a sidecar adapter in any language against
-  the [adapter contract](contracts/adapter/v0/adapter.proto). In Go,
+  the [adapter contract](proto/typhon/adapter/v1/adapter.proto). In Go,
   [`pkg/adaptersdk`](pkg/adaptersdk/doc.go) handles the stream, credits and
   sessions, and [`pkg/adapterkit`](pkg/adapterkit/kit.go) checks conformance.
   Reference adapters are in [examples/](examples/README.md). Declare one in
@@ -245,9 +245,9 @@ make proto-lint   # buf lint, format and breaking checks
 make vuln         # govulncheck
 ```
 
-Typhon targets the Go version in [go.mod](go.mod). The protobuf contracts are frozen on the wire
-at v0; read [contracts/README.md](contracts/README.md) before changing a
-`.proto` file, and [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull
+Typhon targets the Go version in [go.mod](go.mod). The protobuf contracts are at v1 under
+[proto/](proto/) (beta until Typhon 1.0); read
+[contracts/README.md](contracts/README.md) before changing a `.proto` file, and [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull
 request.
 
 ## License

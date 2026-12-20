@@ -166,11 +166,10 @@ and only then tells each sealed worker its share. The sealed workers prepare
 once, for that share, within --prepare-timeout, and the start intent must
 name exactly the sealed roster. Fewer than K workers, or a sealed worker
 that does not prepare in time, aborts the run before any load (exit 3).
-Workers of a build that cannot defer their preparation are refused. In
-interactive mode, seal before start.
+In interactive mode, seal before start.
 
 Workers upload their evidence in 4 MiB chunks, each with its SHA-256 and
-the bundle's on the last (workers of older builds send one message). With
+the bundle's on the last. With
 --shared-upload-dir, workers that mount the same volume at the same path
 (worker --shared-upload-dir) write their bundle there and send only its
 file:// reference and SHA-256; the controller reads it only from inside

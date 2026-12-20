@@ -55,10 +55,10 @@ type WorkerConfig struct {
 	// the token's subject. A join token names no worker, so it needs one;
 	// a pod name is a good choice because a replacement pod gets a new one.
 	InstanceID string
-	// EngineVersion is reported at Register, so the controller can refuse
+	// EngineVersion is reported at RegisterWorker, so the controller can refuse
 	// a fleet that mixes builds. The CLI passes its release version.
 	EngineVersion string
-	// Resources is reported at Register; nil reports none.
+	// Resources is reported at RegisterWorker; nil reports none.
 	Resources *workerv1.WorkerResources
 	// TLS dials the controller over TLS (HTTP/2) instead of plaintext h2c.
 	// Build it with ClientTLS.
@@ -82,7 +82,7 @@ type WorkerConfig struct {
 	// and uploads its file:// URI instead of the bytes.
 	SharedUploadDir string
 	// Spare makes this worker a standby (N+k): while every slot is held
-	// by a live worker it keeps retrying Register, every second or so,
+	// by a live worker it keeps retrying RegisterWorker, every second or so,
 	// until the run reaches its hard end, instead of giving up after two
 	// minutes. When a slot fails over (its holder's lease lapsed) the
 	// spare is the next to register and takes it over, already started
@@ -97,7 +97,7 @@ type WorkerConfig struct {
 // Spare) that never got a slot: the run ended without needing it.
 var ErrSpareUnused = errors.New("controller: spare worker was not needed; the run ended")
 
-// spareRegisterRetry is a spare's Register policy: short backoff, so a
+// spareRegisterRetry is a spare's RegisterWorker policy: short backoff, so a
 // freed slot is taken within about a second, and no time bound of its own
 // (the controller ends it when the run reaches its hard end).
 var spareRegisterRetry = retryPolicy{giveUpAfter: 1 << 62, first: 250 * time.Millisecond, growBelow: time.Second, quiet: true}
@@ -127,7 +127,7 @@ func (p retryPolicy) next(b time.Duration) time.Duration {
 
 // workerRetries are RunWorker's retry policies.
 type workerRetries struct {
-	// register bounds how long a worker keeps retrying Register while
+	// register bounds how long a worker keeps retrying RegisterWorker while
 	// the controller is not up yet (Unavailable) or every slot is held by
 	// a live worker (ResourceExhausted). A replacement worker waits here
 	// until the dead holder's lease lapses and its slot frees up.
@@ -339,7 +339,7 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 	defer os.RemoveAll(outDir)
 	binding := startBinding(reg.GetBinding(), start)
 	// A quorum start re-shards the plan over the workers that came, so
-	// this worker's share may be larger than the one checked at Register:
+	// this worker's share may be larger than the one checked at RegisterWorker:
 	// check it again before any load. Refusing now loses this slot (the
 	// controller reports it, or a spare takes it) instead of failing
 	// requests against the target for the generator's own limit.
@@ -953,7 +953,7 @@ type workerSession struct {
 	pendingSteps map[uint32]map[int]uint64
 	stepLimit    atomic.Int32
 	// autonomousUntil and persistUntil are local Unix nanoseconds, zero
-	// unless the controller granted autonomy (RegisterResponse.
+	// unless the controller granted autonomy (RegisterWorkerResponse.
 	// autonomous_until_hard_end) and the run started: until
 	// autonomousUntil (the hard end plus the graceful stop) a lapsed
 	// lease or an unreachable controller does not stop the load, and
@@ -1536,14 +1536,14 @@ func registerWithRetry(ctx context.Context, client workerv1connect.WorkerControl
 // again while its run is queued.
 const queuedRegisterPoll = time.Second
 
-// isRunQueued reports whether a Register error says the run waits in a
+// isRunQueued reports whether a RegisterWorker error says the run waits in a
 // multi-run controller's queue: Unavailable, "run is queued".
 func isRunQueued(err error) bool {
 	ce, ok := errors.AsType[*connect.Error](err)
 	return ok && ce.Code() == connect.CodeUnavailable && strings.HasPrefix(ce.Message(), "run is queued")
 }
 
-// runEnded reports whether a Register error says no slot will free up:
+// runEnded reports whether a RegisterWorker error says no slot will free up:
 // the run is past its hard end (finalizing, completed, aborted or
 // failed), or it is started and grants no slot after its start (a strict
 // execution). Each such answer begins "run is ".

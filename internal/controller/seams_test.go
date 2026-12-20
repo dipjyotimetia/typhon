@@ -96,7 +96,7 @@ func TestManagerClockDrivesLeasesAndWindow(t *testing.T) {
 	}
 }
 
-// Register refuses a worker while a Finish is merging, as it would once
+// RegisterWorker refuses a worker while a Finish is merging, as it would once
 // the run is finalizing.
 func TestRegisterRefusedWhileFinishing(t *testing.T) {
 	f := newFleet(t, testPlan("demo", int64(time.Minute), 1), 2)
@@ -140,7 +140,7 @@ func TestFinishRacesAbort(t *testing.T) {
 }
 
 // The engine version given in Options lands in the merged run.json, and
-// the one given to RunWorker reaches Register.
+// the one given to RunWorker reaches RegisterWorker.
 func TestEngineVersionReachesRegisterAndRunJSON(t *testing.T) {
 	op := operator()
 	dir := t.TempDir()

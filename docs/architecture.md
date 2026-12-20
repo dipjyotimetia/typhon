@@ -44,12 +44,12 @@ flowchart LR
 | Verdict engine | `internal/engine/verdict` | Validity gates and objectives from counters and histograms ([SPEC-14](specs/SPEC-14.md)) |
 | CLI | `internal/cli/` | Every `typhon` command: `run`, `local`, `controller`, `worker`, `provision`, `report`, `capacity`, `import`, `mock-server` and the rest ([guide.md](guide.md)) |
 | Provisioner | `internal/provisioner/` | Kubernetes manifests/jobs for distributed runs (M3) |
-| refserver | `cmd/refserver`, `internal/refserver` (proto in `refserver/gen/v0`) | Ground-truth latency HTTP/gRPC target ([SPEC-06](specs/SPEC-06.md)); `typhon demo-server` serves it |
+| refserver | `cmd/refserver`, `internal/refserver` (proto in `proto/typhon/refserver/v1`) | Ground-truth latency HTTP/gRPC target ([SPEC-06](specs/SPEC-06.md)); `typhon demo-server` serves it |
 | Mock server | `internal/mockserver/` | Multi-protocol system under test with server-side truth (`typhon mock-server`, [deploy/demo](../deploy/demo/README.md)) |
-| Contracts | `contracts/` | Plan, Adapter, Evidence, Worker v0 protos + TIMING.md; compatibility rules in [contracts/README.md](../contracts/README.md) |
+| Contracts | `proto/typhon/*/v1`, `gen/go`, `contracts/` | Plan, Adapter, Evidence, Worker and refserver v1 protos ([ADR-034](adr/ADR-034.md)), generated Go, contract version, TIMING.md; compatibility rules in [contracts/README.md](../contracts/README.md) |
 | Conformance | `conformance/` | Cross-language contract tests |
 | Plan SDK | `pkg/plan` | Go plan authoring with digest parity (a TypeScript SDK is not started) |
-| Adapter SDK | `pkg/adaptersdk`, `pkg/adapterkit` | Write a Go sidecar adapter; check any adapter against contract v0 |
+| Adapter SDK | `pkg/adaptersdk`, `pkg/adapterkit` | Write a Go sidecar adapter; check any adapter against contract v1 |
 | Declared adapters | `internal/extadapter`, `pkg/sqladapter` | Sidecars a plan declares (`adapters.<name>.sidecar`), pinned in adapters.lock and routed by adapter id; a database/sql adapter for any SQL database |
 
 ### Dependency rules (enforced in build)
@@ -89,13 +89,13 @@ One worker process (or goroutine pool) per assigned scenario shard:
 
 **Interpreter:** deterministic opcode loop over `Steps` table; manipulates session registers, captures, and fork/join trees; evaluates CEL subset expressions between steps ([ADR-006](adr/ADR-006.md)).
 
-**Adapter host:** maintains adapter sessions. The engine's own adapters (http, grpc, grpcstream, websocket, driver) run inline on the journey's goroutine with no credit window, since the executors and users that call them already bound their concurrency ([ADR-023](adr/ADR-023.md)). Sidecars get `ExecuteFrame` messages under a credit window (at least **256** credits, more for a run with more concurrency); the host enforces deadlines and grace and surfaces backpressure to validity counters. Errors from the generator's own resources (`EMFILE`, `ENFILE`, `EADDRNOTAVAIL`, `EADDRINUSE` from its own dial, socket or file call) are error class `generator_fault`, which makes a run invalid rather than failed.
+**Adapter host:** maintains adapter sessions. The engine's own adapters (http, grpc, grpcstream, websocket, driver) run inline on the journey's goroutine with no credit window, since the executors and users that call them already bound their concurrency ([ADR-023](adr/ADR-023.md)). Sidecars get `ExecuteRequest` messages under a credit window (at least **256** credits, more for a run with more concurrency); the host enforces deadlines and grace and surfaces backpressure to validity counters. Errors from the generator's own resources (`EMFILE`, `ENFILE`, `EADDRNOTAVAIL`, `EADDRINUSE` from its own dial, socket or file call) are error class `generator_fault`, which makes a run invalid rather than failed.
 
 **Correlator:** indexes `AWAIT_REG` / `AWAIT` handles by correlation keys produced in-plan ([ADR-016](adr/ADR-016.md)); resumes interpreter when matching adapter events arrive.
 
 ## Plan model
 
-Authoring compiles to `contracts/plan/v0/plan.proto`. Logical tables:
+Authoring compiles to `typhon.plan.v1` ([proto/typhon/plan/v1/plan.proto](../proto/typhon/plan/v1/plan.proto), [spec](../proto/typhon/plan/v1/spec.md)). Logical tables:
 
 | Table | Purpose |
 | --- | --- |
@@ -107,11 +107,14 @@ Authoring compiles to `contracts/plan/v0/plan.proto`. Logical tables:
 | `Expressions` | CEL subset for guards and computed fields |
 | `Captures` | Extract fields from responses/events into registers |
 | `Metrics` | Histogram/counter definitions for evidence |
-| `DataSources` | External data feeds (CSV, generators) |
+| `DataSources` | External data feeds (CSV, JSONL, generators) |
+| `Hooks`, `AllowedHosts` | Setup/teardown/session-init commands; the scenario's host allowlist |
 | `Thresholds` | Objective definitions tied to TIMING.md denominators |
 | `SourceMap` | YAML ↔ plan offsets for diagnostics |
 
-### Opcodes (v0)
+### Opcodes
+
+Each is `OPCODE_<name>` in `typhon.plan.v1`; `OPCODE_UNSPECIFIED` is a plan error.
 
 | Opcode | Meaning |
 | --- | --- |
@@ -159,7 +162,7 @@ Sidecar and built-in adapters implement the same gRPC-shaped API ([ADR-014](adr/
 
 ```
 Describe → Validate(plan fragment) → Prepare(run config)
-    → Sessions(open) → Execute / Subscribe (stream) → Shutdown
+    → ManageSessions(open) → Execute / Subscribe (stream) → Shutdown
 ```
 
 | Phase | Notes |
@@ -167,8 +170,8 @@ Describe → Validate(plan fragment) → Prepare(run config)
 | `Describe` | Kind, capabilities, config schema ([ADR-008](adr/ADR-008.md)) |
 | `Validate` | Reject plan operations this adapter cannot perform |
 | `Prepare` | Allocate clients, topic handles, connection pools |
-| `Sessions` | Session-scoped state (cookies, consumer group, stubs) |
-| `Execute` | Unary/stream frames: `ExecuteFrame` → `OutcomeFrame` |
+| `ManageSessions` | Session-scoped state (cookies, consumer group, stubs) |
+| `Execute` | Unary/stream frames: `ExecuteRequest` → `ExecuteResponse` |
 | `Subscribe` | Long-lived ingestion feeding correlator |
 | `Shutdown` | Release resources; must be idempotent |
 
@@ -178,14 +181,14 @@ Describe → Validate(plan fragment) → Prepare(run config)
 
 ## Evidence bundle layout
 
-A directory per run (a distributed worker uploads it to the controller as a zip; [ADR-013](adr/ADR-013.md), [contracts/evidence/v0/spec.md](../contracts/evidence/v0/spec.md)):
+A directory per run (a distributed worker uploads it to the controller as a zip; [ADR-013](adr/ADR-013.md), [proto/typhon/evidence/v1/spec.md](../proto/typhon/evidence/v1/spec.md)):
 
 ```
 manifest.json            # file paths + SHA-256 hashes
 run.json                 # run facts: run id, verdict exit code, timings
 plan.pb                  # exact plan bytes executed
 counters.pb              # named counters
-histograms/<series>.pb   # HDR V2 bytes inside evidence.v0.Histogram ([ADR-012](adr/ADR-012.md))
+histograms/<series>.pb   # HDR V2 bytes inside typhon.evidence.v1.Histogram ([ADR-012](adr/ADR-012.md))
 intervals/<n>.pb         # time-bounded counter snapshots
 journeys.pb              # journey outcome totals
 validity.json            # verdict + reasons vs TIMING.md limits
@@ -198,7 +201,7 @@ ambiguous.jsonl          # optional ambiguous correlations
 summary.json             # derived after sealing (summary/v1); not in the manifest
 ```
 
-A compiled plan stores `hardEnd` as a digest-stable duration in `Header.hard_end_unix_nano` when the value is below the Unix-nano floor. Standalone runs turn that duration into one absolute wall deadline at start. The worker proto can carry the same absolute deadline on `StartScenario.hard_end_unix_nano`.
+A compiled plan stores `hardEnd` as a digest-stable duration in `Header.hard_end_offset_nano`; `Header.hard_end_unix_nano`, an absolute deadline the compiler never writes, wins when set. Standalone runs turn the duration into one absolute wall deadline at start. The worker contract carries the same absolute deadline on `StartScenario.hard_end_time`.
 
 Validator recomputes manifest digests and both verdict objects. Rate and scheduler-lag gates are recomputed from `scheduled`, `missed`, and the `scheduler_lag_nano` histogram. Tampering fails closed.
 
@@ -243,9 +246,9 @@ In a distributed run each run's evidence goes to a directory of its own, `<evide
 
 **Worker slots and failover.** With `--workers N` the controller holds N slots. A worker that registers takes a free slot; when none is free and the run is still validated, running, or paused, it takes over a slot whose worker's lease has lapsed before that worker uploaded. The slot changes hands only once the lease is past its expiry by the worker's lease-check interval, the `--max-clock-skew` bound and a short stop allowance, so the dead worker has stopped its load before the replacement starts; the worker in turn stops early by the uncertainty of its clock-offset estimate. The new lease gets a higher fencing token, so the dead worker's late upload is rejected, and the replacement receives the run's original start and absolute hard end so it runs only the time that is left. A slot whose worker uploaded is never reassigned. Workers retry registration while the controller is unreachable or every slot is held by a live worker; a `worker --spare` keeps retrying until a slot fails over or the run passes its hard end. A failover still makes the fleet invalid unless `--max-lost-share` tolerates the share of the load the lost slots owned over windows with no evidence (`lost_load_share`, [ADR-024](adr/ADR-024.md)). The default lease TTL grows by 1 s per 100 workers past 100 (at most 15 s), so a large fleet's late renewals at the hard end do not fail healthy workers over.
 
-**Unattended runs.** `typhon controller --auto` waits for every slot to register (or, with `--min-workers K`, for the register timeout and at least K, then re-shards the plan over the registered workers through `StartScenario.binding`; [ADR-025](adr/ADR-025.md)), starts, waits for the hard end and all uploads (finishing partially after `--finish-grace`), and exits with the fleet verdict code. `typhon provision` renders a scenario ConfigMap, a controller Service and Job running `--auto`, and a worker Job whose failed pods are replaced (in a strict execution a worker pod is never retried: `backoffLimit: 0`); the ConfigMap also carries the scenarios' includes and data files at their relative paths. Each worker's identity is its pod name. Only the controller holds the secret; workers hold a join token (role `join`, subject the run id) that may only register, and Register answers it with a worker token for that pod.
+**Unattended runs.** `typhon controller --auto` waits for every slot to register (or, with `--min-workers K`, for the register timeout and at least K, then re-shards the plan over the registered workers through `StartScenario.binding`; [ADR-025](adr/ADR-025.md)), starts, waits for the hard end and all uploads (finishing partially after `--finish-grace`), and exits with the fleet verdict code. `typhon provision` renders a scenario ConfigMap, a controller Service and Job running `--auto`, and a worker Job whose failed pods are replaced (in a strict execution a worker pod is never retried: `backoffLimit: 0`); the ConfigMap also carries the scenarios' includes and data files at their relative paths. Each worker's identity is its pod name. Only the controller holds the secret; workers hold a join token (role `join`, subject the run id) that may only register, and RegisterWorker answers it with a worker token for that pod.
 
-**Transport.** The controller serves WorkerControl with ConnectRPC handlers on one HTTP port, so the same endpoint answers Connect, gRPC and gRPC-Web clients (workers use the Connect client over HTTP/2; adapters stay on grpc-go over Unix sockets). The same port serves `GET /api/status` (RunStatus as JSON, viewer or operator token), `GET /metrics` (Prometheus fleet gauges) and a live dashboard at `/`. Operators can also stream status with the `Watch` RPC. Status is built at most every 250 ms and shared by every reader. Workers send each heartbeat window's latency as a sparse log-linear histogram (and those of their busiest steps, up to the controller's `--live-steps` limit), which the controller merges into ten one-second slots for true live fleet p50/p95/p99 ([ADR-027](adr/ADR-027.md)). WorkerControl is plaintext (HTTP/1.1 and h2c) unless the controller gets `--tls-cert/--tls-key`; `--tls-client-ca` also requires worker certificates (mutual TLS). Bearer tokens are always checked. `provision --tls-secret` mounts a cert-manager style Secret (`tls.crt`, `tls.key`, `ca.crt`) into both Jobs. Uploads may be up to `--max-upload-mib` (256 MiB by default) and must be a zip with `counters.pb` at the root. Workers stream them in 4 MiB chunks, each with its SHA-256 and the bundle's on the last (`UploadEvidenceStream`; older peers send one message), or, with a shared `--shared-upload-dir` volume, send a `file://` reference and SHA-256 that the controller reads only inside that directory ([ADR-028](adr/ADR-028.md)). The controller reads `--max-concurrent-uploads` at a time and the rest keep their place in the queue. A worker's newer Session stream replaces its older one, and frames a failed send took are redelivered.
+**Transport.** The controller serves `typhon.worker.v1.WorkerControlService` (and `RunAdminService` under `controller serve`) with ConnectRPC handlers on one HTTP port, so the same endpoint answers Connect, gRPC and gRPC-Web clients (workers use the Connect client over HTTP/2; adapters stay on grpc-go over Unix sockets). The same port serves `GET /api/status` (RunStatus as JSON, viewer or operator token), `GET /metrics` (Prometheus fleet gauges) and a live dashboard at `/`. Operators can also stream status with the `WatchRun` RPC. Status is built at most every 250 ms and shared by every reader. Workers send each heartbeat window's latency as a sparse log-linear histogram (and those of their busiest steps, up to the controller's `--live-steps` limit), which the controller merges into ten one-second slots for true live fleet p50/p95/p99 ([ADR-027](adr/ADR-027.md)). The controller port is plaintext (HTTP/1.1 and h2c) unless the controller gets `--tls-cert/--tls-key`; `--tls-client-ca` also requires worker certificates (mutual TLS). Bearer tokens are always checked. `provision --tls-secret` mounts a cert-manager style Secret (`tls.crt`, `tls.key`, `ca.crt`) into both Jobs. Uploads may be up to `--max-upload-mib` (256 MiB by default) and must be a zip with `counters.pb` at the root. Workers stream them in 4 MiB chunks, each with its SHA-256 and the bundle's on the last (`UploadEvidence`), or, with a shared `--shared-upload-dir` volume, send a `file://` reference and SHA-256 with `ImportEvidence` that the controller reads only inside that directory ([ADR-028](adr/ADR-028.md)). The controller reads `--max-concurrent-uploads` at a time and the rest keep their place in the queue. A worker's newer `OpenSession` stream replaces its older one, and frames a failed send took are redelivered.
 
 **Arrival budget.** Each worker refuses a run whose scenarios schedule more than 100,000,000 arrivals in all (counted at the fleet rate, not the shard share) unless the cap is lifted: `controller --max-arrivals N` (with `--allow-high-load` when N is above 100,000,000) sends a fleet-wide budget with `StartScenario` that lifts it, and `worker --allow-high-load` lifts it for one worker.
 
@@ -259,15 +262,15 @@ Pending ──grant──▶ Active ──renew──▶ Active
                 Released          Expired
 ```
 
-`internal/controller/` is the in-memory run manager. It grants fenced leases, checks caller identity, and serves WorkerControl. `internal/provisioner/` calibrates replica size from the plan and renders Kubernetes manifests. The correlator can run in-process or as its own role.
+`internal/controller/` is the in-memory run manager. It grants fenced leases, checks caller identity, and serves WorkerControlService. `internal/provisioner/` calibrates replica size from the plan and renders Kubernetes manifests. The correlator can run in-process or as its own role.
 
 ## Repository layout
 
 The layout follows the usual Go conventions: binaries in `cmd/`, everything
 the binaries are built from in `internal/` (not importable from other
 modules), and `pkg/` only for the Go APIs that other projects are meant to
-import. The generated contract packages under `contracts/` are public too, and
-their import paths are frozen with the v0 wire format.
+import. The generated contract packages under `gen/go/` are public too; they
+follow the contracts' compatibility policy ([contracts/README.md](../contracts/README.md)).
 
 ```text
 typhon/
@@ -280,12 +283,13 @@ typhon/
     adapterkit/            # adapter contract conformance kit for any server
     plan/                  # build plans in Go with the same digest as YAML
     sqladapter/            # adapter for any database/sql driver (serve it from a small main)
-  contracts/               # v0 protos, generated Go, TIMING.md, JSON schemas
-    {plan,adapter,worker,evidence}/v0/
+  proto/typhon/{plan,adapter,worker,evidence,refserver}/v1/  # v1 protos and their specs
+  gen/go/typhon/.../v1/    # generated Go (checked in, `make proto`)
+  contracts/               # contract VERSION, TIMING.md, contract docs, JSON schemas
   internal/
     cli/                   # every typhon command (cobra)
     compiler/              # YAML -> Plan protobuf, digest, diagnostics
-    controller/            # distributed run manager (WorkerControl, leases)
+    controller/            # distributed run manager (WorkerControlService, leases)
     provisioner/           # Kubernetes manifests and Jobs
     extadapter/            # sidecar adapters a plan declares, adapters.lock
     engine/{run,scheduler,interp,host,record,bundle,verdict,correlator,data,slo,
@@ -294,7 +298,6 @@ typhon/
               httpobs,grpcobs}/
     capacity/ history/ importer/ mcp/ mockserver/ refserver/
     canonical/ cel/ evidence/ logging/ netguard/ tlsconf/
-  refserver/gen/v0/        # refserver Echo proto (path frozen by buf breaking)
   conformance/{plan,adapter,evidence}/   # contract conformance suites
   examples/echo-adapter/{go,python}/  # reference sidecar adapters
   extensions/sql-adapter/          # database/sql adapter (Spanner, PostgreSQL, MySQL), own module

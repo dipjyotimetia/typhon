@@ -15,8 +15,8 @@ at least one minor release and a changelog entry:
 | Exit codes | 0 pass, 1 objective failure, 2 invalid run, 3 tool error (a failed setup or teardown hook counts as one). |
 | `summary.json` | `schema_version` is checked; existing keys keep their meaning. |
 | CLI | The commands under *Write and run a test*, *Results* and *Distributed runs* in `typhon --help`, and their documented flags, except those marked experimental. |
-| Plan contract | `typhon.plan.v0` is frozen on the wire, and the same plan keeps the same digest. |
-| Adapter contract | `typhon.adapter.v0` is frozen on the wire, so sidecars built today keep working. |
+| Plan contract | `typhon.plan.v1` is beta: a 0.x minor release may break it, with an upgrade note in the changelog (and new digests); frozen on the wire from 1.0. A given release compiles the same plan to the same digest. |
+| Adapter contract | `typhon.adapter.v1` is beta: a 0.x minor release may break it, with an upgrade note in the changelog and an ADR; frozen on the wire from 1.0, so sidecars built then keep working. |
 
 ## Experimental
 
@@ -29,14 +29,15 @@ a minor release:
   stable).
 - The Go packages under `pkg/` (`adaptersdk`, `adapterkit`, `plan`,
   `sqladapter`): their APIs follow semantic import versioning only from 1.0.
-- The worker wire contract (`typhon.worker.v0`): a fleet runs one Typhon
-  release, and Register refuses a worker of another version.
-- The evidence bundle layout (`typhon.evidence.v0`): `typhon report` reads
-  bundles from the same minor release; older ones load where possible.
+- The worker wire contract (`typhon.worker.v1`): a fleet runs one Typhon
+  release, and RegisterWorker refuses a worker of another version.
+- The evidence bundle layout (`typhon.evidence.v1`): `typhon report` reads
+  bundles of contract 1.x; bundles written before v1 need the release that
+  wrote them.
 - The Prometheus metric names and the Grafana dashboard.
 
 ## Internal
 
 Everything under `internal/`, hidden commands (`correlator`,
 `demo-server`) and the reference server's echo contract
-(`typhon.refserver.v0`) can change at any time.
+(`typhon.refserver.v1`) can change at any time.

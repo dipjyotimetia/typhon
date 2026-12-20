@@ -1,5 +1,5 @@
 // Package extadapter describes adapters a plan declares itself: sidecar
-// processes, written in any language against the adapter.v0 contract, that
+// processes, written in any language against the adapter.v1 contract, that
 // the run starts (or dials) and routes the plan's ops to by adapter.
 //
 // The compiler writes a sidecar's launch spec into its capability's options

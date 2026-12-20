@@ -122,7 +122,7 @@ func (r *sealRun) upload(sub string) (*workerv1.EvidenceReceipt, error) {
 }
 
 // Seal re-shards the plan over the registered workers, gives each a fence
-// above every earlier one, closes Register, and only a sealed fence counts
+// above every earlier one, closes RegisterWorker, and only a sealed fence counts
 // as prepared; Start needs the seal and the sealed roster.
 func TestSealReshardsAndBumpsFences(t *testing.T) {
 	r := newSealRun(t, t.TempDir(), "xseal", 3, 2)
@@ -159,7 +159,7 @@ func TestSealReshardsAndBumpsFences(t *testing.T) {
 	if p := m.Progress(time.Now()); !p.Sealed || p.NeedsSeal || p.Slots != 2 || p.Planned != 3 || p.Prepared != 0 {
 		t.Fatalf("after the seal: %+v", p)
 	}
-	// Register is closed: a spare keeps waiting (ResourceExhausted).
+	// RegisterWorker is closed: a spare keeps waiting (ResourceExhausted).
 	if _, err := r.registerReq("late"); status.Code(err) != codes.ResourceExhausted {
 		t.Fatalf("register after the seal: %v", err)
 	}
@@ -378,7 +378,7 @@ func TestSealRefusalsLeaveNothingVisible(t *testing.T) {
 	if p := r.m.Progress(time.Now()); !p.NeedsSeal || p.Sealed {
 		t.Fatalf("progress after a failed seal: %+v", p)
 	}
-	// Register is open again and the seal can be retried.
+	// RegisterWorker is open again and the seal can be retried.
 	r.register("c")
 	if err := r.m.Seal(operator(), r.id); err != nil {
 		t.Fatal(err)
@@ -623,7 +623,7 @@ func TestStrictQuorumEndToEnd(t *testing.T) {
 
 // A strict spare takes a slot only before the start: a fenced holder's
 // slot is handed on (no failover, nothing was sent), and after the start
-// Register answers "run is started", which a spare takes as the end.
+// RegisterWorker answers "run is started", which a spare takes as the end.
 func TestStrictSpareTakesPreStartSlot(t *testing.T) {
 	r := newStrictRun(t, t.TempDir(), "xsparepre", 1)
 	r.register("a")

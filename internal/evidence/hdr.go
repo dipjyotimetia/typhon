@@ -100,7 +100,7 @@ func peekGeometry(data []byte) (lo, hi, sig int64, ok bool) {
 	return lo, hi, sig, true
 }
 
-// ToProto wraps compressed bytes in evidence.v0.Histogram.
+// ToProto wraps compressed bytes in evidence.v1.Histogram.
 func ToProto(seriesKey string, h *hdr.Histogram) (*evidencev1.Histogram, error) {
 	compressed, err := Compress(h)
 	if err != nil {

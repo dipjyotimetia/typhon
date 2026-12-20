@@ -27,7 +27,8 @@ What is stable and what may change is in [STABILITY.md](STABILITY.md).
 
 Built-in adapters are maintained in this repository. Third-party sidecar
 adapters belong to their authors. An adapter is listed in the documentation
-once it implements `contracts/adapter/v0` and passes the adapter
+once it implements `typhon.adapter.v1`
+([proto/typhon/adapter/v1](proto/typhon/adapter/v1/adapter.proto)) and passes the adapter
 conformance suite (`make conformance`).
 
 ## Design history

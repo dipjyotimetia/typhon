@@ -220,7 +220,7 @@ func inspectBundleAt(r io.ReaderAt, size int64, lim bundleLimits) (storedEvidenc
 				Drain   int64 `json:"drain_nano"`
 			}
 			// run.json is the worker's own record; a bundle without the
-			// fields (an older worker) leaves them zero.
+			// fields leaves them zero.
 			if err := json.Unmarshal(buf, &info); err == nil {
 				out.sendEndUnixNano, out.drainNano = max(info.SendEnd, 0), max(info.Drain, 0)
 			}

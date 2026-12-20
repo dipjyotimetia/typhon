@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// Watch streams, /api/status and /metrics share one snapshot per
+// WatchRun streams, /api/status and /metrics share one snapshot per
 // statusMaxAge, and an unchanged run keeps the same snapshot pointer.
 func TestStatusSnapshotIsShared(t *testing.T) {
 	m := New(Options{Secret: testSecret, ExpectedWorkers: 3})

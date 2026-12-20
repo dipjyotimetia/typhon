@@ -191,14 +191,13 @@ submit`, `provision --strict --min-workers K`) admits the execution with
 `min_workers` K and seals the fleet before anything is prepared (ADR-031):
 
 1. Workers register and hold a lease, but do not prepare
-   (RegisterResponse `prepare_on_seal`). A worker of an older build cannot
-   defer its preparation and is refused at Register.
+   (RegisterWorkerResponse `prepare_on_seal`).
 2. When every slot is held, or `--register-timeout` passes with at least K
    live workers, the controller seals: it publishes `fleet-seal.json`
    (create-once) with the started slot count (the live holders), the
    roster in slot order, and a new fencing token for each, above every
    token granted before. Under K, nothing is sealed and the run aborts
-   (exit 3). From the seal on, Register grants no slot (a spare keeps
+   (exit 3). From the seal on, RegisterWorker grants no slot (a spare keeps
    waiting and exits 0 at the start).
 3. Only then is each sealed worker told its share (a PrepareScenario,
    repeated on every heartbeat answer): the plan re-sharded over the
@@ -242,7 +241,7 @@ the same `--min-workers`, and resumes its sealed fleet):
   `controller_outage_seconds` (it fails only when it outlasted the hard
   end, the graceful stop and the workers' 10-minute upload window).
 
-Workers of a `--resume` execution are told (RegisterResponse
+Workers of a `--resume` execution are told (RegisterWorkerResponse
 `autonomous_until_hard_end`) that once started they keep their load until
 the hard end even when their lease cannot be renewed, keep reconnecting,
 and retry their upload until 10 minutes after the hard end and graceful

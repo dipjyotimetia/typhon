@@ -1,13 +1,13 @@
 # Typhon timing and measurement model (normative)
 
-This document defines timestamps, derived measures, overload policies, validity signals, and objective accounting for plan-driven runs. It is referenced by `contracts/plan/v0` thresholds and `contracts/evidence/v0` validity counters.
+This document defines timestamps, derived measures, overload policies, validity signals, and objective accounting for plan-driven runs. It is referenced by `typhon.plan.v1` thresholds ([proto/typhon/plan/v1](../proto/typhon/plan/v1/plan.proto)) and `typhon.evidence.v1` validity counters ([proto/typhon/evidence/v1](../proto/typhon/evidence/v1/evidence.proto)).
 
 **Clocks**
 
 | Clock | Use |
 | --- | --- |
 | Host **monotonic** | All per-operation timestamps and latency measures in this document |
-| Wall (Unix) | **Start barrier** alignment across workers and **hard end** (`Header.hard_end_unix_nano`) only |
+| Wall (Unix) | **Start barrier** alignment across workers and **hard end** (`Header.hard_end_offset_nano` from the start, or an absolute `Header.hard_end_unix_nano`) only |
 
 Monotonic timestamps are opaque `int64` nanoseconds from the recording host's steady clock (see ADR-007). They are not comparable across hosts unless validity clock-offset checks pass.
 
@@ -43,7 +43,7 @@ Percentiles (p50, p95, p99, …) are taken over the population named by the thre
 ## Phases (per-operation breakdown)
 
 Besides the four timestamps, an adapter may report where an operation's time went, as named durations in
-`adapterv0.Outcome.phases_nano` (nanoseconds). The canonical names are k6-aligned and defined in
+`typhon.adapter.v1` `Outcome.phases_nano` (nanoseconds). The canonical names are k6-aligned and defined in
 `internal/engine/opmeta` (`opmeta.Phases`, in this order):
 
 | Phase | Time spent |

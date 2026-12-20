@@ -23,7 +23,7 @@ _STATS_INTERVAL_SEC = 1.0
 _ORIGIN = time.perf_counter()
 
 
-def mono_nano() -> int:
+def local_clock_nano() -> int:
     """Process-local monotonic nanoseconds; the host rebases outcome times
     onto its own clock."""
     return int((time.perf_counter() - _ORIGIN) * 1_000_000_000)
@@ -125,10 +125,10 @@ class EchoAdapter(pb_grpc.AdapterServiceServicer):
                     time.sleep(0.002)
                     continue
 
-                dispatched = mono_nano()
+                dispatched = local_clock_nano()
                 status = pb.OUTCOME_STATUS_OK
-                first = mono_nano()
-                completed = mono_nano()
+                first = local_clock_nano()
+                completed = local_clock_nano()
                 captures = b""
                 if op.kind != "echo":
                     status = pb.OUTCOME_STATUS_REJECTED
@@ -141,7 +141,7 @@ class EchoAdapter(pb_grpc.AdapterServiceServicer):
                         captures = json.dumps(
                             {"echo": base64.b64encode(op.payload).decode("ascii")}
                         ).encode("utf-8")
-                        completed = mono_nano()
+                        completed = local_clock_nano()
                 out_q.put(
                     pb.ExecuteResponse(
                         outcome=pb.Outcome(

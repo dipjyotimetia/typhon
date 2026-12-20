@@ -22,7 +22,8 @@ jobs:
         with:
           version: 1.76.0
           # Breaking checks compare against the PR's base branch by default.
-          # The v0 contracts are frozen: any wire- or JSON-breaking change fails.
+          # v1 contracts: FILE breaking against the base; label a PR
+          # `buf skip breaking` for a declared break (CHANGELOG upgrade note).
           push: false
           archive: false
 

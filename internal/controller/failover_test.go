@@ -124,7 +124,7 @@ func (f *fleet) upload(sub string, token uint64, b fakeBundle) *workerv1.Evidenc
 // lapseAll makes every active lease run out an hour ago, well past the
 // fence margin, as if its worker died long before now on the manager's
 // real clock, and lets the manager notice. Expiring the leases at a future
-// instant instead would leave them unfenced for a Register that reads the
+// instant instead would leave them unfenced for a RegisterWorker that reads the
 // real clock.
 func lapseAll(m *Manager) {
 	past := time.Now().Add(-time.Hour)

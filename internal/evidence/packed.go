@@ -33,7 +33,7 @@ func Dense(p *hdr.PackedHistogram) *hdr.Histogram {
 	return h
 }
 
-// PackedToProto encodes p as evidence.v0.Histogram, byte for byte what
+// PackedToProto encodes p as evidence.v1.Histogram, byte for byte what
 // ToProto gives for its dense equivalent.
 func PackedToProto(seriesKey string, p *hdr.PackedHistogram) (*evidencev1.Histogram, error) {
 	b, err := p.Encode()

@@ -3,7 +3,7 @@ package evidence
 import "math/bits"
 
 // Live latency buckets: the compact log-linear form in which fleet workers
-// send live latency to the controller (worker.v0 LatencyBuckets). Values
+// send live latency to the controller (worker.v1 LatencyBuckets). Values
 // under 2*LiveSub nanoseconds have a bucket each; above, each power of two
 // is split into LiveSub buckets, so a bucket is at most 1/LiveSub of its
 // value wide. LiveBucketCount buckets cover every int64.

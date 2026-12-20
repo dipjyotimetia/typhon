@@ -40,7 +40,7 @@ type Files struct {
 	Counters                   map[string]uint64
 	Intervals                  []*evidencev1.IntervalSnapshot
 	// IntervalFiles are interval snapshots already on disk (one
-	// serialized evidence.v0.IntervalSnapshot a file, as a run streams them
+	// serialized evidence.v1.IntervalSnapshot a file, as a run streams them
 	// while it goes), oldest first. They come before Intervals and are
 	// read one at a time, so a long run need not hold its snapshots in
 	// memory.

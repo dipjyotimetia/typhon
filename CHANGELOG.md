@@ -9,6 +9,77 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Upgrade notes
 
+- **The protobuf contracts are v1** ([ADR-034](docs/adr/ADR-034.md)):
+  `typhon.worker.v1`, `typhon.adapter.v1`, `typhon.plan.v1`,
+  `typhon.evidence.v1` and `typhon.refserver.v1`, under
+  `proto/typhon/<name>/v1` with generated Go in `gen/go/typhon/<name>/v1`
+  (contract version 1.0.0). The v0 packages under `contracts/*/v0` are
+  gone. They now follow Buf's STANDARD lint with no exceptions and Google's
+  API guidance: `...Service` names, one request and response per RPC,
+  `_UNSPECIFIED` enum zeros, 0-based `*_index` fields, `optional` instead
+  of sentinels, Timestamp and Duration in the worker contract. Until 1.0 a
+  breaking change is declared with the `buf skip breaking` label and a note
+  here. contracts/README.md lists the conventions and the deliberate
+  deviations.
+- **Sidecar adapters must be regenerated and rebuilt** against
+  `typhon.adapter.v1`; a v0 sidecar is refused at Describe ("sidecar does
+  not implement typhon.adapter.v1; rebuild it against contract 1.x"). See
+  the migration table in [docs/adapters.md](docs/adapters.md). In short:
+  `AdapterService`, `ManageSessions`, `DescribeResponse`,
+  `ExecuteRequest`/`ExecuteResponse`, `SubscribeResponse`; enums for
+  status, interaction shape, session model and capture source;
+  `*_unix_nano` time fields; `Cancel.target`; `ValidateResponse.problems`;
+  no `limits` and no credit echo. An outcome must set its status:
+  `OUTCOME_STATUS_UNSPECIFIED` counts as `adapter_fault` with error class
+  `status_unspecified` (`pkg/adaptersdk` sets OK when a handler returns no
+  error). `Prepare` refuses with a `FAILED_PRECONDITION` status instead of
+  `ready: false`; the run still reports `prepare: <message>`. Go adapters on
+  `pkg/adaptersdk` and `pkg/adapterkit` change imports and enum names; the
+  Python echo sidecar's stubs are regenerated.
+- **Workers and the controller must be the same release**, as before;
+  a v0 worker cannot reach a v1 controller at all (the RPC paths changed:
+  `WorkerControlService` with `RegisterWorker`, `OpenSession`,
+  `UploadEvidence`, `ImportEvidence`, `WatchRun`; `RunAdminService` with
+  `CreateRun`, `ListRuns`, `GetRun`, `CancelRun`). The compatibility
+  switches for older peers are gone (`accepts_start_binding`,
+  `accepts_sealed_prepare`, `upload_stream`): evidence is always uploaded in
+  chunks (`UploadEvidence`), and a `--shared-upload-dir` reference uses
+  `ImportEvidence`.
+- **`ListRuns` paginates** (`page_size` 0 for 100, at most 1000, larger is
+  `InvalidArgument`; `page_token`, `next_page_token`). `controller runs`
+  follows the pages. The worker contract carries protovalidate rules that
+  mirror refusals the controller already made; a request that breaks one
+  is answered `InvalidArgument`.
+- **Plan files must be recompiled; every plan digest changed.** The plan
+  loader refuses any contract but 1.x, an empty one included ("plan
+  contract X is not supported (want 1.x); recompile the scenario"). Hooks
+  and allowed hosts are `Plan.hooks` and `Plan.allowed_hosts`; the hard end
+  is `hard_end_offset_nano` (compiled) or an absolute `hard_end_unix_nano`.
+  SLO thresholds keep their encoded statistic in `Threshold.slo`. A
+  differential test over 17 example and test plans showed the v1 compiler
+  emits exactly the v1 image of every v0 plan. `pkg/plan` returns
+  `*planv1.Plan`.
+- **Evidence bundles written before this release need the release that
+  wrote them**: readers refuse a manifest whose contract is not 1.x ("bundle
+  was written with contract X; read it with the Typhon release that wrote
+  it"). Binary members are byte-identical; only `manifest.json`'s
+  `contract_version` changed. Re-record comparison and history baselines.
+  `objectives.json` may show `lte` where it showed `<=` (the canonical
+  comparison token; no verdict changes).
+- **`/api/status` and `WatchRun` JSON changed** (v1 protojson): `phase` is
+  `RUN_PHASE_*`; `startUnixNano`, `hardEndUnixNano`, `fleet.updatedUnixNano`
+  and each worker's `leaseExpiryUnixNano` and `lastHeartbeatUnixNano` are
+  RFC 3339 `startTime`, `hardEndTime`, `fleet.updateTime`,
+  `leaseExpireTime` and `lastHeartbeatTime`; a worker's `lease` is
+  `leaseState` (`LEASE_STATE_*`); `slot` is absent when a worker holds none
+  (was -1); `verdictReady` is gone and `exitCode` is absent until the
+  verdict exists. A worker's `progress.stepLatency[].metricIndex` is
+  0-based (was 1-based `metricId`). The dashboard reads the new keys.
+- The mock server's bidi echo method and the grpcstream adapter's default
+  method are `/typhon.stream.v1.EchoService/Talk` (were
+  `/typhon.stream.v0.Echo/Talk`); the unary echo is
+  `/typhon.refserver.v1.EchoService/Echo`. Scenarios that name a method
+  path must use the new one.
 - `controller serve` refusals change reason for a run that could never fit
   a whole budget: `never_fits` instead of `memory` or `evidence` (the
   message says so). Without `--max-queued` or `--quota-file` admission is
@@ -31,10 +102,6 @@ All notable changes to Typhon are listed here. The format follows
   than one YAML document and a quoted `weight` are now errors (refused at
   start, ignored with an error on SIGHUP) instead of lifting quotas.
 
-- A strict execution started with `--min-workers` below `--workers` refuses
-  workers built before this release at Register (they cannot defer their
-  preparation to the fleet seal); without `--min-workers` nothing changes
-  for them.
 - `typhon collect` of an earlier release calls a strict quorum that started
   with fewer slots than planned invalid (exit 2): its `final.json` covers
   the sealed slot count. Collect such executions with this release.
@@ -94,13 +161,6 @@ All notable changes to Typhon are listed here. The format follows
   strict render with spares, a quorum or a tolerance runs every worker pod
   with `--spare` and gives the worker Job the legacy retry shape, so one
   failed pod no longer fails the Job and stops the rest of the fleet.
-- worker.v0 (additive): `RegisterRequest.accepts_sealed_prepare`,
-  `RegisterResponse.prepare_on_seal`, `PrepareScenario`,
-  `ScenarioCommand.prepare`, `HeartbeatAck.prepare`, and for `controller
-  serve` queueing `CreateRunRequest.no_queue`, `queue_timeout_nano`,
-  `prepare_timeout_nano` and `RunSummary.admitted_unix_nano`,
-  `queue_position`, `queue_reason`, `queue_deadline_unix_nano`, and
-  `PrepareScenario.preparation_timeout_nano`.
 
 ### Fixed
 

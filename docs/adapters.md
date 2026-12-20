@@ -3,7 +3,7 @@
 typhon runs HTTP, gRPC, WebSocket and Kafka in process. Everything else (a database, a cloud service's SDK, a message bus,
 a proprietary protocol) is an **adapter you declare in the scenario**: a
 sidecar process, written in any language, that speaks the
-[adapter.v0 contract](../contracts/adapter/v0/adapter.proto). The engine
+[`typhon.adapter.v1` contract](../proto/typhon/adapter/v1/adapter.proto). The engine
 starts it, routes the plan's ops to it, and measures every op the same way
 it measures HTTP: intended-start latency, phases, errors by class, SLOs and
 thresholds, in local and distributed runs alike.
@@ -213,16 +213,64 @@ Cosmos DB, S3 or GCS, SQS, Event Hubs, Redis) is the same pattern: a
 In Go, implement [`adaptersdk.Handler`](../pkg/adaptersdk/sdk.go)
 (`Describe`, `Validate`, `Prepare`, `Execute`, `Shutdown`) and call
 `adaptersdk.Serve` on the `-socket` path the engine passes. The SDK owns the
-stream, credits, cancellation and deadlines. Report phases in
+stream, credits, cancellation and deadlines. It sets `OUTCOME_STATUS_OK` on
+an outcome whose handler returned no error and left the status unset, and
+turns a `Prepare` error into the `FAILED_PRECONDITION` status the host
+expects. Report phases in
 `Outcome.PhasesNano` and the bytes moved, and use the provider's error codes
 as `ErrorClass`. Credentials come from `Prepare` (secrets) or the SDK's own
 default chain (a workload identity, an instance role).
 
-In another language, generate the client from
-[`contracts/adapter/v0`](../contracts/adapter/v0/adapter.proto) and serve it
-on the unix socket; [examples/echo-adapter/python](../examples/echo-adapter/python)
+In another language, generate the server stubs from
+[`proto/typhon/adapter/v1/adapter.proto`](../proto/typhon/adapter/v1/adapter.proto)
+(it imports nothing) and serve `typhon.adapter.v1.AdapterService` on the
+unix socket; the behaviour the schema cannot say is in its
+[spec](../proto/typhon/adapter/v1/spec.md). The `.proto` has no
+`go_package` option (Buf managed mode sets it): a Go author generating with
+`protoc` passes `--go_opt=Mtyphon/adapter/v1/adapter.proto=<import path>`,
+or imports `github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1`
+directly.
+ [examples/echo-adapter/python](../examples/echo-adapter/python)
 shows one. Check any adapter with [`pkg/adapterkit`](../pkg/adapterkit/kit.go)
 before relying on its numbers.
 
-The contract is versioned (`contracts.Version`) and frozen on the wire for
-v0, so an adapter built today keeps working with later engines.
+The contract is versioned (`contracts.Version`, 1.0.0). An adapter's
+`Describe` reports its `contract_version`, and the host, `adapterkit` and the
+conformance host require major 1. Until Typhon 1.0 the contract is beta: a
+release may break it, with an ADR and an upgrade note in the changelog;
+from 1.0 it changes only by adding fields.
+
+### Moving a sidecar from v0 to v1
+
+A sidecar built against `typhon.adapter.v0` does not work with this release:
+its `Describe` answers `UNIMPLEMENTED` on the v1 path, and the engine stops
+with "sidecar does not implement typhon.adapter.v1; rebuild it against
+contract 1.x". Regenerate the stubs from `adapter.proto` and apply:
+
+| v0 | v1 |
+| --- | --- |
+| package `typhon.adapter.v0`, service `Adapter` | package `typhon.adapter.v1`, service `AdapterService` |
+| `Describe` returns `AdapterDescriptor` | `Describe` returns `DescribeResponse { adapter }` |
+| `AdapterDescriptor.contract_version` `0.1.0` | `1.0.0` (any 1.x) |
+| `AdapterDescriptor.session_model` string (`none`, `session`) | `SessionModel` enum (`SESSION_MODEL_NONE`, `SESSION_MODEL_SESSION`) |
+| `AdapterDescriptor.limits` | removed (the credit window is a host setting; send stats every second) |
+| `OperationKind.interaction_shape` string (`Call`, `Send`, `Subscribe`, `Stream`) | `InteractionShape` enum (`INTERACTION_SHAPE_CALL`, ...) |
+| `ValidateResponse.ok` + `errors` | `ValidateResponse.problems`: valid when empty |
+| `PrepareResponse.ready = false` + `error_message` | return gRPC status `FAILED_PRECONDITION` with the message; `PrepareResponse` is empty |
+| `ShutdownRequest.grace_mono_nano` | removed |
+| `Sessions(stream SessionCommand) returns (stream SessionEvent)` | `ManageSessions(stream ManageSessionsRequest) returns (stream ManageSessionsResponse)` |
+| `SessionPing.mono_nano` / `SessionPong.mono_nano` | `SessionPing.send_time_unix_nano` / `SessionPong.ping_send_time_unix_nano` (echo it) |
+| `Execute(stream ExecuteFrame) returns (stream OutcomeFrame)` | `Execute(stream ExecuteRequest) returns (stream ExecuteResponse)` |
+| `ExecuteFrame.op` | `ExecuteRequest.operation` |
+| `Operation.deadline_mono_nano` | `Operation.deadline_unix_nano` (same value: Unix nanoseconds on the host clock) |
+| `Cancel.op_id` + `cancel_bound` | `Cancel.target` oneof: `op_id` (one operation) or `up_to_op_id` (every operation at or below it) |
+| `CaptureRule.rule_type` string, `json_pointer` | `CaptureRule.source` (`CaptureSource` enum) and `rule` |
+| `OutcomeFrame.credit` (echo) | removed: do not echo credits |
+| `Status` enum, zero = `OK` | `OutcomeStatus`, zero = `OUTCOME_STATUS_UNSPECIFIED`: **always set it**. An unset status counts as `OUTCOME_STATUS_ADAPTER_FAULT` with error class `status_unspecified` |
+| `Outcome.dispatched_mono_nano`, `first_byte_mono_nano`, `completed_mono_nano` | `dispatch_time_unix_nano`, `first_byte_time_unix_nano`, `complete_time_unix_nano` (same values and rebasing) |
+| `Subscribe` returns `stream EventFrame` (`received_mono_nano`) | `Subscribe` returns `stream SubscribeResponse` (`receive_time_unix_nano`) |
+
+Field numbers changed too, so regenerate rather than edit by hand. A Go
+sidecar on `pkg/adaptersdk` only needs its imports and enum names updated
+(`adapterv1`, `OutcomeStatus_OUTCOME_STATUS_OK`, ...) and its `Prepare`
+returning an error instead of `Ready: false`.

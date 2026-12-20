@@ -12,7 +12,7 @@ import (
 	"github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1/workerv1connect"
 )
 
-// NewRunAdminClient dials a multi-run controller's RunAdmin service at
+// NewRunAdminClient dials a multi-run controller's RunAdminService at
 // addr (host:port or a URL), over TLS when tlsCfg is set. Pass the admin
 // or a run's token in the Authorization header of each call. The returned
 // func closes idle connections.

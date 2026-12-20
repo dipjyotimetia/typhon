@@ -161,7 +161,7 @@ func TestSealedPrepareCarriesPreparationBound(t *testing.T) {
 		t.Fatalf("worker waits %s, under the driver's --prepare-timeout", got)
 	}
 	if got := preparationTimeout(0); got != defaultPreparationTimeout {
-		t.Fatalf("an older controller's zero: %s", got)
+		t.Fatalf("an unset bound: %s", got)
 	}
 	if got := preparationTimeout(time.Minute); got != defaultPreparationTimeout {
 		t.Fatalf("a shorter bound: %s", got)

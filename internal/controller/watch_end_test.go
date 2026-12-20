@@ -8,9 +8,9 @@ import (
 	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 )
 
-// Watch streams "until the run ends". An aborted or failed run has ended
+// WatchRun streams "until the run ends". An aborted or failed run has ended
 // but never gets a verdict, so the stream must close on those phases
-// rather than wait for verdict_ready until the viewer's own deadline.
+// rather than wait for exit_code until the viewer's own deadline.
 func TestWatchEndsForAbortedRun(t *testing.T) {
 	m := New(Options{Secret: testSecret, Dir: t.TempDir(), ExpectedWorkers: 1})
 	if err := m.Open(operator(), testPlan("demo", int64(time.Minute), 1)); err != nil {

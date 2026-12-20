@@ -47,12 +47,12 @@ import (
 // gets a random secret of its own at admission, and every token it hands
 // out (join, viewer, operator, and the worker tokens its Manager mints at
 // registration) is scoped to its run id and signed with that secret. A
-// WorkerControl call or a status read is routed by the run its token
+// WorkerControlService call or a status read is routed by the run its token
 // names, and that run's Manager checks the token against its own secret;
 // a token of run A presented to run B (by naming B in the token, or B in
 // the request) fails one of the two checks. The admin token, signed with
 // the Host's own secret, admits, lists and cancels runs, and is good on
-// no run's WorkerControl.
+// no run's WorkerControlService.
 //
 // Admission is fail-closed against the Host's limits: concurrent runs,
 // workers per run, two budgets that each run reserves in full while it
@@ -87,7 +87,7 @@ type Host struct {
 	queuedTotal, queueExpired, queueCancelled uint64
 	// notes are log events to write once mu is released (unlock).
 	notes []func()
-	// queuedMux answers WorkerControl calls for runs without a Manager.
+	// queuedMux answers WorkerControlService calls for runs without a Manager.
 	queuedMux http.Handler
 	servers   map[*http.Server]struct{}
 	drivers   sync.WaitGroup
@@ -329,7 +329,7 @@ func RunMemoryReservation(workers, uploads, maxUpload int) uint64 {
 	return uint64(uploads)*uint64(maxUpload) + hostRunBaseBytes + uint64(workers)*hostWorkerStateBytes
 }
 
-// CreateRun admits a run, or queues it. See RunAdmin.CreateRun.
+// CreateRun admits a run, or queues it. See RunAdminService.CreateRun.
 //
 // The request is validated, its plan staged and compiled; then, in one
 // critical section, the run is refused at once when it could never be
@@ -876,7 +876,7 @@ func (h *Host) cancelRunning(r *hostedRun, tick <-chan time.Time) string {
 	return "cancelled"
 }
 
-// CancelRun asks r's driver to stop it. See RunAdmin.CancelRun.
+// CancelRun asks r's driver to stop it. See RunAdminService.CancelRun.
 func (h *Host) cancelRun(r *hostedRun) {
 	r.cancelOnce.Do(func() { close(r.cancel) })
 }

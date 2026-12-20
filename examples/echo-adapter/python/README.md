@@ -1,6 +1,8 @@
 # Python echo adapter
 
-Third-language reference implementation of `typhon.adapter.v0.Adapter`.
+Third-language reference implementation of `typhon.adapter.v1.AdapterService`
+([proto/typhon/adapter/v1/adapter.proto](../../../proto/typhon/adapter/v1/adapter.proto),
+contract 1.x).
 
 ## Generate stubs
 
@@ -11,7 +13,8 @@ make proto-python
 ```
 
 This runs `buf generate --template buf.gen.python.yaml` with pinned remote plugins.
-The generated modules import each other as `contracts.adapter.v0`, so `gen`
+The generated modules (`gen/typhon/adapter/v1`) import each other as
+`typhon.adapter.v1`, so `gen`
 must be on `PYTHONPATH` when the server runs. The stubs need protobuf 7.36.2
 or later at run time (`requirements.txt`).
 

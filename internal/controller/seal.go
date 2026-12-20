@@ -60,7 +60,7 @@ func (m *Manager) sealMode() bool {
 	return m.execID != "" && m.minWorkers > 0 && m.minWorkers < m.planned
 }
 
-// sealClosedLocked reports whether Register is closed to new grants
+// sealClosedLocked reports whether RegisterWorker is closed to new grants
 // because the fleet is being sealed or is sealed (and not started; a
 // started strict run refuses grants on its own).
 func (m *Manager) sealClosedLocked() bool {
