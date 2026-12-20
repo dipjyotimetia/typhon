@@ -428,11 +428,23 @@ func (a *Adapter) Prepare(_ context.Context, secrets, config map[string]string) 
 		}
 		pol.timeout = d
 	}
-	// No per-host connection cap by default: a load generator must open as
-	// many connections as it has requests in flight, or the pool queue is
-	// charged to the target's latency. Idle connections kept per host follow
-	// the run's concurrency so they are reused rather than churned.
+	// No per-host connection cap below the run's concurrency: a load
+	// generator must open as many connections as it has requests in
+	// flight, or the pool queue is charged to the target's latency.
+	// conn_budget (set by the run: the journeys it can have in flight)
+	// caps the connections per host at that, across the shards, unless
+	// the plan sets max_conns_per_host. Connections beyond it cannot be
+	// used at once; without the cap a stall released its overdue
+	// arrivals together, each dialled, and net/http finishes a dial even
+	// when another connection served its request, so the surplus piled
+	// up in the idle pools (A9: 20,000 sockets for inFlight 15,000).
+	// Idle connections kept per host follow the run's concurrency so
+	// they are reused rather than churned.
 	maxConns, err := intConfig(config, "max_conns_per_host", 0)
+	if err != nil {
+		return err
+	}
+	budget, err := intConfig(config, "conn_budget", 0)
 	if err != nil {
 		return err
 	}
@@ -440,23 +452,18 @@ func (a *Adapter) Prepare(_ context.Context, secrets, config map[string]string) 
 	if err != nil {
 		return err
 	}
-	newTransport := func(host string) *http.Transport {
-		return &http.Transport{
-			Proxy:                 proxy,
-			DialContext:           a.dialContext,
-			MaxIdleConns:          0,
-			MaxIdleConnsPerHost:   maxIdle,
-			MaxConnsPerHost:       maxConns,
-			IdleConnTimeout:       90 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
-			TLSClientConfig:       tlsSet.For(host),
-			ForceAttemptHTTP2:     http2,
-			ExpectContinueTimeout: time.Second,
-			// The adapter asks for gzip itself and inflates after the
-			// byte counter, so bytes received are wire bytes, not the
-			// decompressed size (see askGzip).
-			DisableCompression: true,
+	// Idle connections are closed after idle_conn_timeout. The pool
+	// reuses the most recently returned connection first, so the
+	// connections a steady load keeps using never sit idle that long,
+	// and the surplus a burst opened is closed within it instead of
+	// being held for net/http's default 90 s.
+	idleTimeout := defaultIdleConnTimeout
+	if raw := strings.TrimSpace(config["idle_conn_timeout"]); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d <= 0 {
+			return errors.New("idle_conn_timeout: invalid")
 		}
+		idleTimeout = d
 	}
 	shards, err := intConfig(config, "transport_shards", runtime.GOMAXPROCS(0))
 	if err != nil {
@@ -469,6 +476,30 @@ func (a *Adapter) Prepare(_ context.Context, secrets, config map[string]string) 
 		shards = 1
 	}
 	shards = max(shards, 1)
+	// The per-host limits hold for the adapter, not for each shard.
+	shardConns := maxConns
+	if maxConns == 0 && budget > 0 {
+		shardConns = shardShare(budget, shards)
+	}
+	shardIdle := shardShare(maxIdle, shards)
+	newTransport := func(host string) *http.Transport {
+		return &http.Transport{
+			Proxy:                 proxy,
+			DialContext:           a.dialContext,
+			MaxIdleConns:          0,
+			MaxIdleConnsPerHost:   shardIdle,
+			MaxConnsPerHost:       shardConns,
+			IdleConnTimeout:       idleTimeout,
+			TLSHandshakeTimeout:   10 * time.Second,
+			TLSClientConfig:       tlsSet.For(host),
+			ForceAttemptHTTP2:     http2,
+			ExpectContinueTimeout: time.Second,
+			// The adapter asks for gzip itself and inflates after the
+			// byte counter, so bytes received are wire bytes, not the
+			// decompressed size (see askGzip).
+			DisableCompression: true,
+		}
+	}
 	perUser := false
 	switch mode := strings.TrimSpace(config["connection_mode"]); mode {
 	case "", "shared":
@@ -552,6 +583,21 @@ func (r route) RoundTrip(req *http.Request) (*http.Response, error) {
 		defer r.t.inflight.Add(-1)
 	}
 	return r.t.pick(req.URL.Hostname(), r).RoundTrip(req)
+}
+
+// defaultIdleConnTimeout is how long an idle connection is kept.
+const defaultIdleConnTimeout = 10 * time.Second
+
+// shardShare is one shard's part of a per-host limit n over shards
+// pools. Journeys hash to shards, so a shard can carry more than an even
+// share: it gets at least two shards' worth of load (2 x shardLoad), or
+// n when that is smaller, so a small run never waits on a shard's cap.
+// 0 (no limit) stays 0.
+func shardShare(n, shards int) int {
+	if n <= 0 || shards <= 1 {
+		return n
+	}
+	return max((n+shards-1)/shards, min(n, 2*shardLoad))
 }
 
 // shardLoad is how many requests in flight one shard carries before an

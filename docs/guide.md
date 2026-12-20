@@ -519,8 +519,9 @@ adapters:
     proxy: http://proxy.internal:3128
     defaultTimeout: 30s      # for steps without a timeout (default 60s)
     maxBody: 10485760        # bytes kept for captures (default 1 MiB)
-    maxConnsPerHost: 200     # default: no cap
+    maxConnsPerHost: 200     # default: the run's concurrency
     maxIdleConnsPerHost: 512 # default: the run's concurrency
+    idleConnTimeout: 30s     # default 10s
     transportShards: 8       # connection pools (default: grows with load)
     connectionMode: shared   # or perUser: each user's own connections
     localAddrs: [10.0.0.11, 10.0.0.12]   # source IPs to rotate over
@@ -584,8 +585,23 @@ HTTP connections:
   family. One source IP has about 28,000 ephemeral ports per destination
   with the default Linux range; more addresses hold more connections to
   one target. An invalid address fails the run at start.
-- **`maxIdleConnsPerHost`** overrides how many idle connections each pool
-  keeps per host (by default, the run's concurrency).
+- **`maxConnsPerHost`**: by default the adapter opens at most one
+  connection per host for each journey or user the run can have in flight
+  (the scenarios' `inFlight` ceilings plus closed-loop users), split over
+  the pools. HTTP/1.1 cannot use more at once. Without the cap, a stall
+  released its overdue arrivals together, each dialled, and the surplus
+  stayed open: a run with `inFlight: 12500` held 17,000 sockets and 1 GB.
+  A request that waits for a connection at the cap reports the wait as its
+  `blocked` phase, and its latency still counts from its intended start.
+  A number caps the connections per host as written, on one pool.
+- **`maxIdleConnsPerHost`** overrides how many idle connections the adapter
+  keeps per host, split over the pools (by default, the run's concurrency).
+- **`idleConnTimeout`** closes a connection idle that long (default 10s).
+  The pool reuses the most recently used connection first, so a steady
+  load keeps its connections; the surplus of a burst closes within the
+  timeout instead of staying open for the rest of the run. A journey that
+  waits longer than this between requests to a host reconnects (its
+  `connect` phase shows it); raise the timeout for such low-rate runs.
 
 HTTP responses are kept for captures only on steps that need them (their
 own captures, or a later `bind:` can read them). gRPC streams spread a
@@ -1067,6 +1083,16 @@ typhon local checkout.yaml --processes 4
 
 Separate processes spread the load over cores and each gets its own
 connection pools and garbage collector, as Locust's `--processes` does.
+The processes share the cores rather than each sizing its Go runtime for
+all of them: each gets `GOMAXPROCS` = its share of the usable cores (at
+least 1) plus one for the scheduler's timing thread, never more than the
+usable cores. Usable cores are the CPU affinity (`taskset`, cpusets) capped
+by the cgroup CPU quota, which also sets the default `--processes`. With 3
+processes on 3 cores each gets 2; before, each got 3, and the 9 runtimes
+made GC pauses several times longer. A `GOMAXPROCS` you set in the
+environment is passed to every worker unchanged. More processes than cores
+is warned about: they compete for the cores and the run may go invalid on
+scheduler lag. Remote workers size their own runtime.
 To add other machines, give them slots with `--remote`; the command prints
 what each machine runs, with a join token good for this run only:
 

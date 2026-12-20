@@ -448,7 +448,13 @@ func (r *runner) startAdapters() error {
 		// overrides it.
 		"max_idle_per_host": strconv.Itoa(max(r.concurrency(), 32)),
 	}
-	extraPrep := map[string]map[string]string{}
+	extraPrep := map[string]map[string]string{
+		// One connection per journey in flight is all HTTP/1.1 can use
+		// at once: the HTTP adapter caps its connections per host at the
+		// run's concurrency, so a burst of overdue arrivals after a stall
+		// cannot open more (adapters.http.maxConnsPerHost overrides it).
+		"http": {"conn_budget": strconv.Itoa(max(r.concurrency(), 32))},
+	}
 	var kafkaPort port.AdapterPort
 	if usesAny(kinds, "produce", "consume") {
 		// Kafka runs in this process behind the adapter contract; without
