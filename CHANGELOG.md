@@ -221,6 +221,13 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Added
 
+- `ws_receive` takes a list in `match` (any entry may match) and
+  `failOn`, a string or a list naming error replies: a message that
+  contains one ends the receive at once as failed, error class
+  `error_frame` (a gate can name `ops.failed.error_frame`), with the
+  message as the `body` capture. An error reply used to wait out the
+  step's timeout and count as a timeout, adding the whole timeout to the
+  mean. `typhon validate` checks both fields' shapes and `count`.
 - `typhon mock-server` can behave like a production service, each part
   off unless its config section is set: `pauses` (process-wide stalls),
   `warmup` (a slow start after start and reset), per endpoint `errors` (a

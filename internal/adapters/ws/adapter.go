@@ -31,7 +31,7 @@ const (
 	payloadSchema = `{"type":"object","properties":{"url":{"type":"string"},"message":{"type":"string"}},"required":["url"]}`
 	connectSchema = `{"type":"object","properties":{"url":{"type":"string"},"headers":{"type":"object","additionalProperties":{"type":"string"}},"subprotocols":{"type":"array","items":{"type":"string"}},"conn":{"type":"string"}},"required":["url"]}`
 	sendSchema    = `{"type":"object","properties":{"conn":{"type":"string"},"message":{"type":"string"},"body":{"type":"string"},"message_b64":{"type":"string"},"binary":{"type":"boolean"}}}`
-	receiveSchema = `{"type":"object","properties":{"conn":{"type":"string"},"count":{"type":"integer","minimum":1},"match":{"type":"string"}}}`
+	receiveSchema = `{"type":"object","properties":{"conn":{"type":"string"},"count":{"type":"integer","minimum":1},"match":{"oneOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"failOn":{"oneOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]}}}`
 	closeSchema   = `{"type":"object","properties":{"conn":{"type":"string"},"code":{"type":"integer"},"reason":{"type":"string"}}}`
 
 	// Session kinds. They are prefixed because the run routes ops to
@@ -95,9 +95,47 @@ type requestPayload struct {
 	Subprotocols []string          `json:"subprotocols"`
 	Conn         string            `json:"conn"`
 	Count        int               `json:"count"`
-	Match        string            `json:"match"`
+	Match        patterns          `json:"match"`
+	FailOn       patterns          `json:"failOn"`
 	Code         int               `json:"code"`
 	Reason       string            `json:"reason"`
+}
+
+// patterns are substrings a ws_receive looks for: one string or a list of
+// them, of which any may match. Empty strings are dropped, so an empty
+// match still takes any message.
+type patterns []string
+
+func (p *patterns) UnmarshalJSON(b []byte) error {
+	var one string
+	if err := json.Unmarshal(b, &one); err == nil {
+		*p = nil
+		if one != "" {
+			*p = patterns{one}
+		}
+		return nil
+	}
+	var many []string
+	if err := json.Unmarshal(b, &many); err != nil {
+		return errors.New("want a string or a list of strings")
+	}
+	*p = nil
+	for _, m := range many {
+		if m != "" {
+			*p = append(*p, m)
+		}
+	}
+	return nil
+}
+
+// in reports whether data contains any of p.
+func (p patterns) in(data []byte) bool {
+	for _, m := range p {
+		if strings.Contains(string(data), m) {
+			return true
+		}
+	}
+	return false
 }
 
 type captured struct {
@@ -557,8 +595,11 @@ func (a *Adapter) send(ctx context.Context, key string, op *adapterv1.Operation,
 	return out
 }
 
-// receive waits for count messages (default 1) that contain match (any
-// message when match is empty); others are dropped.
+// receive waits for count messages (default 1) that contain match, or any
+// of match when it is a list (any message when match is empty); others are
+// dropped. A message that contains failOn (or any of it) ends the op at
+// once as failed, class error_frame, with the frame as its body: a server's
+// error reply no longer waits out the timeout and reads as one.
 //
 // Phases: waiting runs from when the op could first expect a reply (the
 // session's last ws_send finished writing, or the op's dispatch if that was
@@ -630,7 +671,15 @@ func (a *Adapter) receive(ctx context.Context, key string, op *adapterv1.Operati
 		}
 		recv += int64(len(m.data))
 		body, e := text(m.typ, m.data)
-		if payload.Match != "" && !strings.Contains(string(m.data), payload.Match) {
+		if payload.FailOn.in(m.data) {
+			if first == 0 {
+				first = m.at
+			}
+			last = m
+			out := finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, mustJSON(captured{Body: body, BodyEncoding: e, Messages: msgs, Count: len(msgs)}), opmeta.ClassErrorFrame, fmt.Sprintf("error frame after %d of %d messages: %s", len(msgs), want, clip(body, 200)))
+			return measured(out)
+		}
+		if len(payload.Match) > 0 && !payload.Match.in(m.data) {
 			continue
 		}
 		if first == 0 {
@@ -853,6 +902,17 @@ func text(typ websocket.MessageType, data []byte) (string, string) {
 		return string(data), ""
 	}
 	return base64.StdEncoding.EncodeToString(data), "base64"
+}
+
+// clip cuts s to at most n bytes, on a rune boundary, for error messages.
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "..."
 }
 
 func hostOfURL(raw string) (string, error) {

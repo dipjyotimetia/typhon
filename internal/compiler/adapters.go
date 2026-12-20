@@ -92,6 +92,44 @@ func (b *builder) checkAdapterKind(adapter, kind string, at *yNode, field string
 	b.diagf(at, "PF009", field+".kind", "adapter %s has no kind %q (want %s)", adapter, kind, strings.Join(kinds, ", "))
 }
 
+// checkAdapterPayload checks the payload fields of a built-in kind whose
+// shape the adapter would otherwise reject only at run time: ws_receive's
+// count, and match and failOn, each a string or a list of strings.
+func (b *builder) checkAdapterPayload(adapter, kind string, n *yNode, field string) {
+	if adapter != "websocket" || kind != "ws_receive" || n == nil || n.kind != yMap {
+		return
+	}
+	for _, key := range []string{"match", "failOn"} {
+		v := n.vals[key]
+		if v == nil {
+			continue
+		}
+		switch v.kind {
+		case yString, yNull:
+			continue
+		case ySeq:
+			ok := true
+			for _, it := range v.items {
+				if it == nil || it.kind != yString {
+					ok = false
+				}
+			}
+			if ok {
+				continue
+			}
+		}
+		b.diagf(v, "PF009", field+"."+key, "%s must be a string or a list of strings", key)
+	}
+	if v := n.vals["count"]; v != nil && (v.kind != yInt || v.neg || v.huge || v.uintV == 0) {
+		b.diagf(v, "PF009", field+".count", "count must be a positive integer")
+	}
+	for _, key := range n.keys {
+		if key == "fail_on" || key == "failon" {
+			b.diagf(n.vals[key], "PF009", field+"."+key, "unknown ws_receive field %q (did you mean failOn?)", key)
+		}
+	}
+}
+
 // buildAdapters lowers the top-level adapters block into capability
 // options:
 //

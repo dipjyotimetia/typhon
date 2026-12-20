@@ -579,7 +579,19 @@ until `ws_close` or the end of the journey:
 ```
 
 `ws_receive` waits for `count` messages (default 1) that contain `match`
-(any message without it). `ws_connect` reports the upgrade's `blocked`, `dns`, `connect`, `tls`,
+(any message without it); `match` may be a list, and a message that
+contains any of its entries counts. Messages that match nothing are
+dropped. `failOn` (a string or a list) names error replies: a message that
+contains any of them ends the receive at once as failed, with error class
+`error_frame` and the message as its `body` capture, instead of waiting out
+the timeout and reading as a timeout:
+
+<!-- fragment -->
+```yaml
+      - {op: websocket, kind: ws_receive, payload: {match: ['"ack"', '"pong"'], failOn: '"type":"error"'}, timeout: 5s}
+```
+
+`ws_connect` reports the upgrade's `blocked`, `dns`, `connect`, `tls`,
 `sending`, `waiting` and `receiving` phases, like an HTTP request; `ws_receive` reports the time since the last send as
 `rtt`. `ws_send` takes `binary: true` or `message_b64` for binary frames;
 binary messages are captured base64-encoded with `body_encoding: base64`.

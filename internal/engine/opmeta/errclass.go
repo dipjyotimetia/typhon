@@ -21,6 +21,9 @@ const (
 	ClassEmpty = "empty"
 	// ClassNoConnection is a send or receive with no open connection.
 	ClassNoConnection = "no_connection"
+	// ClassErrorFrame is a WebSocket receive that got a message matching
+	// its failOn patterns: the server answered with an error.
+	ClassErrorFrame = "error_frame"
 	// ClassError is a failure with no more specific class.
 	ClassError = "error"
 	// ClassGeneratorFault is a failure on the load generator's side, such
@@ -57,7 +60,7 @@ func FailureClasses() []string { return slices.Clone(failureClasses) }
 
 var failureClasses = []string{
 	ClassAdapterFault, ClassCancelled, ClassClosed, ClassCutOff, ClassEmpty,
-	ClassNoConnection, ClassError, ClassGeneratorFault, ClassHTTPStatus,
+	ClassNoConnection, ClassError, ClassErrorFrame, ClassGeneratorFault, ClassHTTPStatus,
 	ClassOther, ClassPanic, ClassRejected, ClassResourceExhausted, ClassSocket,
 	ClassSubscribe, ClassTimeout, ClassTransport, ClassUnavailable,
 }
