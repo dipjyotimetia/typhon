@@ -240,7 +240,11 @@ func (m *Manager) loadRunJournal(want journalOpen) (*journal, error) {
 		return nil, fail("the auth secret differs from the one the run was opened with; resume with the same --secret")
 	case got.PlanDigest != want.PlanDigest:
 		return nil, fail("the plan differs from the journaled plan")
-	case want.EngineVersion != "" && got.EngineVersion != want.EngineVersion:
+	case got.EngineVersion != want.EngineVersion:
+		// Fail closed: a resuming controller that does not know its own
+		// build (or one that differs) cannot vouch that it judges the run
+		// as the one that opened it did. Empty matches only empty (a test
+		// build that pins nothing).
 		return nil, fail("opened with build %q, this is %q", got.EngineVersion, want.EngineVersion)
 	case got.Workers != want.Workers || got.MinWorkers != want.MinWorkers || got.HardEndNano != want.HardEndNano ||
 		got.MaxLostShare != want.MaxLostShare || got.MaxArrivals != want.MaxArrivals:

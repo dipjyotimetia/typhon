@@ -437,6 +437,9 @@ func (m *Manager) Session(stream workerv0.WorkerControl_SessionServer) error {
 	inbox := w.inbox
 	workerID := w.id
 	token := w.token
+	// A resumable run's slot holder whose lease lapsed during a partition
+	// comes back at its fence (see reopenLocked).
+	m.reopenLocked(workerID, token, m.now())
 	leaseEnd := w.expiry
 	// A worker that reconnects while its old stream lingers would otherwise
 	// have two streams draining one inbox, each frame reaching only one of
@@ -790,6 +793,14 @@ func (m *Manager) uploadEvidence(ctx context.Context, req *workerv0.UploadEviden
 // worker's stored upload: the lease is checked again, the file renamed
 // into place and the bundle counted. sum is the bundle's SHA-256.
 func (m *Manager) commitUpload(req *workerv0.UploadEvidenceRequest, runID, tmpName, path string, ev storedEvidence, sum [sha256.Size]byte) (*workerv0.UploadEvidenceResponse, error) {
+	// A resumable legacy run makes the bundle durable before it counts.
+	// The sync of a bundle of hundreds of MiB runs before commitMu, so
+	// it holds up neither other workers' commits nor Finish.
+	if m.legacyJournal() {
+		if err := syncUploadFile(tmpName); err != nil {
+			return nil, status.Errorf(codes.Internal, "controller: store evidence: %v", err)
+		}
+	}
 	// commitMu orders the commit with Finish (beginFinish takes it) and
 	// with another upload's commit. The rename runs without mu, so a slow
 	// evidence volume stalls neither heartbeats nor lease renewals: a
@@ -815,13 +826,7 @@ func (m *Manager) commitUpload(req *workerv0.UploadEvidenceRequest, runID, tmpNa
 	// receipt before it counts, so a resumed controller finds it.
 	journaling := m.legacyJournal()
 	m.unlock()
-	var renameErr error
-	if journaling {
-		renameErr = syncFile(tmpName)
-	}
-	if renameErr == nil {
-		renameErr = renameFile(tmpName, path)
-	}
+	renameErr := renameFile(tmpName, path)
 	if renameErr == nil && journaling {
 		renameErr = writeUploadReceipt(path, req.GetWorkerId(), req.GetFencingToken(), sum)
 	}
@@ -848,6 +853,10 @@ func (m *Manager) commitUpload(req *workerv0.UploadEvidenceRequest, runID, tmpNa
 	}, nil
 }
 
+// syncUploadFile syncs a stored bundle's temp file; a variable so a test
+// can see which locks are held while it runs.
+var syncUploadFile = syncFile
+
 // uploadRejectionLocked says why req may not store evidence now, or "".
 func (m *Manager) uploadRejectionLocked(req *workerv0.UploadEvidenceRequest) string {
 	if m.runID != "" && req.GetRunId() != "" && req.GetRunId() != m.runID {
@@ -864,6 +873,7 @@ func (m *Manager) uploadRejectionLocked(req *workerv0.UploadEvidenceRequest) str
 	case PhaseCompleted, PhaseAborted, PhaseFailed:
 		return "run is " + string(m.phase)
 	}
+	m.reopenLocked(req.GetWorkerId(), req.GetFencingToken(), m.now())
 	return m.leaseRejection(req.GetWorkerId(), req.GetRunId(), req.GetFencingToken(), m.now())
 }
 

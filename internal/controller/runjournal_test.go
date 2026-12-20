@@ -168,12 +168,14 @@ func TestResumableRunRestart(t *testing.T) {
 
 // A holder that never comes back after the restart is not failed over:
 // its slot is lost, the rest keep running (no stop), and the verdict
-// states the lost share; it passes only within --max-lost-share.
+// states the lost share. The holder was autonomous, so it may have sent
+// its whole share: the run is invalid even within --max-lost-share
+// (autonomous_slot_unaccounted).
 func TestResumableRunMissingHolder(t *testing.T) {
 	for _, tc := range []struct {
 		tolerance float64
 		invalid   bool
-	}{{0, true}, {0.6, false}} {
+	}{{0, true}, {0.6, true}} {
 		t.Run(fmt.Sprint(tc.tolerance), func(t *testing.T) {
 			dir := t.TempDir()
 			clk := newFakeClock()
@@ -194,7 +196,7 @@ func TestResumableRunMissingHolder(t *testing.T) {
 				t.Fatal(err)
 			}
 			p := b.m.Progress(clk.Now())
-			if p.Lost != 1 || p.Phase != PhaseRunning || p.Failovers != 0 {
+			if p.Lost != 0 || p.Phase != PhaseRunning || p.Failovers != 0 {
 				t.Fatalf("progress %+v", p)
 			}
 			// A newcomer cannot take the lost slot.
@@ -214,6 +216,12 @@ func TestResumableRunMissingHolder(t *testing.T) {
 			}
 			if tc.tolerance == 0 != hasFailed(rep.Validity, "missing_worker_evidence") {
 				t.Fatalf("missing_worker_evidence: %+v", rep.Validity)
+			}
+			if v, ok := validityOf(&rep, AutonomousSlotUnaccounted); !ok || v.Passed || v.Observed != 1 {
+				t.Fatalf("%s %+v %t", AutonomousSlotUnaccounted, v, ok)
+			}
+			if doc := readFleetJSON(t, b.m); fmt.Sprint(doc["autonomous_unaccounted_slots"]) != "[1]" {
+				t.Fatalf("fleet.json autonomous_unaccounted_slots %v", doc["autonomous_unaccounted_slots"])
 			}
 		})
 	}
@@ -245,6 +253,8 @@ func TestResumableRunRefusals(t *testing.T) {
 		{"gates", func(o *Options) { o.Gates = map[string]verdict.Gate{} }, nil, "--gate"},
 		{"allow-pause", func(o *Options) { o.AllowPausedLoad = true }, nil, "--allow-pause"},
 		{"build", func(o *Options) { o.EngineVersion = "other" }, nil, "build"},
+		// R5(b): a resuming binary that does not know its build is refused.
+		{"unknown build", func(o *Options) { o.EngineVersion = "" }, nil, "build"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, clk := started(t)
@@ -252,7 +262,7 @@ func TestResumableRunRefusals(t *testing.T) {
 			if tc.plan != nil {
 				p = tc.plan
 			}
-			if tc.name == "build" {
+			if tc.name == "build" || tc.name == "unknown build" {
 				// Journaled by one build, resumed by another.
 				dir = t.TempDir()
 				startResumable(t, plan, resumableOpts(dir, clk, 2, func(o *Options) { o.EngineVersion = "v1" }))

@@ -18,6 +18,14 @@ All notable changes to Typhon are listed here. The format follows
   not a failover, and a spare only fills a slot before the start
   (ADR-032). A strict `admission.json` gains `secret_check`; older readers
   ignore it.
+- With `controller --resume` (strict or not) a started slot that never
+  uploads makes the run invalid (`autonomous_slot_unaccounted`) whatever
+  `--max-lost-share` says: its worker keeps its load through an outage or
+  a partition, so the slot may have sent its whole share. fleet.json gains
+  `autonomous_unaccounted_slots`; a strict `admission.json` gains
+  `"resumable": true` (older readers ignore it) and `collect` refuses a
+  pass or fail of such an execution with a missing slot. A resume by a
+  binary that does not report its build is refused.
 
 - A strict execution started with `--min-workers` below `--workers` refuses
   workers built before this release at Register (they cannot defer their
@@ -111,6 +119,21 @@ All notable changes to Typhon are listed here. The format follows
 - A worker with autonomy (`--resume`, strict or not) no longer loses its
   slot's evidence when a controller outage spans the hard end: its lapsed
   lease no longer cuts the graceful stop.
+- A worker with autonomy whose engine returns after the hard end and
+  graceful stop with its lease lapsed keeps its evidence and retries the
+  upload for its whole upload window, instead of reporting a lost lease.
+- With `--resume`, a worker whose lease lapsed while the controller stayed
+  up (a partition) renews it at its own fencing token when it reaches the
+  controller again and uploads; before, it was refused and the run could
+  pass within `--max-lost-share` while the target took the slot's load.
+  Drivers keep waiting for such a slot until the deadline.
+- A controller resumed with `--auto` after the deadline and the finish
+  grace waits for uploads at least the lease TTL plus 10 s, so workers
+  still retrying are not cut off.
+- A Start that fails after a resumable run journaled its start says the run
+  can never start (abort it) instead of looking retryable.
+- The evidence root is synced after a run directory is created, and a
+  resumable run syncs a stored bundle before taking the commit lock.
 
 ## [0.1.0] - 2026-12-20
 

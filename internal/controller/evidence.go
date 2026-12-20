@@ -442,6 +442,10 @@ type finishInput struct {
 	// directory, where Finish publishes finished.json.
 	resumable bool
 	journal   string
+	// unaccounted lists the started slots of a resumable run that have
+	// no evidence. Their holders were granted autonomy, so each may have
+	// sent its whole share: the run is invalid whatever the tolerance.
+	unaccounted []int
 }
 
 // mergedRun is a merged fleet result. It becomes visible on the Manager
@@ -501,6 +505,13 @@ func (m *Manager) finishInputLocked(partial bool, now time.Time) (*finishInput, 
 		in.quorum = &quorumRecord{Planned: m.planned, Started: m.expected, Min: m.minWorkers}
 	}
 	in.resumable = m.resume
+	if m.resume && !m.startAt.IsZero() {
+		for i, sl := range m.slots {
+			if !sl.uploaded {
+				in.unaccounted = append(in.unaccounted, i)
+			}
+		}
+	}
 	if m.legacyJournal() {
 		in.journal = m.journalDir()
 	}
@@ -569,6 +580,16 @@ func mergeFleet(in *finishInput) (*mergedRun, error) {
 	report := fleetVerdictGates(in.plan, in.gates, merged, hists, journeys, workerFailed, in.missing, in.failovers, tol)
 	loss := lossValidity(&report, in.plan, in.hardEnd, in.loss)
 	outageValidity(&report, in.outages, in.outageBound)
+	if n := len(in.unaccounted); n > 0 {
+		// A lost-load tolerance prices load that was not sent. An
+		// autonomous holder that never uploaded may have sent its whole
+		// share (cut off from the controller, not from the target), so
+		// the merged totals would understate what the target took.
+		report.Validity = append(report.Validity, evidencev0.ValidityRecord{
+			Signal: AutonomousSlotUnaccounted, Observed: float64(n), Limit: 0, Comparison: "lte", Passed: false,
+		})
+		markInvalid(&report)
+	}
 	if q := in.quorum; q != nil {
 		// A quorum start re-sharded the whole plan over fewer workers:
 		// the load is the plan's, sent by fewer generators. Say so.
@@ -805,6 +826,9 @@ func writeMerged(in *finishInput, run *mergedRun) error {
 		"quorum":               in.quorum,
 		"controller_outages":   in.outages,
 		"resumable":            in.resumable,
+		// The started slots of a resumable run with no evidence
+		// (autonomous_slot_unaccounted).
+		"autonomous_unaccounted_slots": in.unaccounted,
 	}, "", "  ")
 	if err != nil {
 		return err

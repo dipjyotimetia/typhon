@@ -1041,8 +1041,19 @@ started slot to another worker. Every slot must be held at the start; a
 worker that registers after it, spares included, is told `run is started`
 (a spare exits 0); and a worker lost after the start is not failed over,
 its slot is missing (`missing_worker_evidence`, and `lost_load_share` is
-stated; `--max-lost-share` tolerates it). `typhon local` and `controller
-serve` do not resume runs.
+stated). A worker whose lease lapsed while the controller stayed up (a
+network partition between the two, not the target) keeps its load too:
+when it reaches the controller again it renews its lease at its own
+fencing token and uploads, and its slot counts. A slot that never
+uploads may therefore have sent its whole share, so the run is invalid
+(`autonomous_slot_unaccounted`, with the slots under `fleet.json`
+`autonomous_unaccounted_slots`) whatever `--max-lost-share` says; strict
+executions with `--resume` are judged the same way, and `collect` agrees.
+A controller that resumes with `--auto` waits for uploads at least the
+lease TTL plus 10 seconds after it is back, even past `--finish-grace`
+(never past the workers' own upload window). The same build must resume
+a run: a binary that does not report its build is refused. `typhon local`
+and `controller serve` do not resume runs.
 
 After the hard end and the graceful stop the controller waits
 `--finish-grace` for the uploads (default 2 minutes plus 250 ms per

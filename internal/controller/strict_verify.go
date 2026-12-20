@@ -197,6 +197,10 @@ func checkFinal(root *os.Root, adm *admissionRecord, intent *startIntent, man *f
 		// A lost worker is tolerated only within the tolerance admitted
 		// before the start, and only with its lost share stated.
 		return invalidf("final.json claims a pass or fail without complete coverage")
+	case man.ExitCode < 2 && adm.Resumable && (man.Partial || man.MissingSlots > 0):
+		// A resumable execution's workers keep their load through an
+		// outage: a slot with no evidence may have sent its whole share.
+		return invalidf("final.json claims a pass or fail although a slot of a resumable execution has no evidence")
 	}
 	// Older v1 evidence did not store a prepared roster. New evidence
 	// binds receipts to exactly the workers and fences that could start.

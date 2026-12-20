@@ -381,6 +381,12 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 				execCancel(nil)
 				return
 			case <-sess.done:
+				if sess.loadWindowOver(time.Now()) {
+					// The load already ended at the hard end and its
+					// graceful stop; what exec still does is write the
+					// evidence, which the upload then tries to deliver.
+					return
+				}
 				reason := sess.err
 				if reason == nil {
 					reason = errors.New("session ended")
@@ -390,6 +396,14 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 			case <-execCtx.Done():
 				return
 			case now := <-tick.C:
+				if sess.autonomyGranted() {
+					// An autonomous worker's load ends at the hard end
+					// and graceful stop whatever its lease does, and the
+					// controller never hands its slot on: a lapsed lease
+					// past that instant must not discard the evidence of
+					// a load window this worker ran.
+					continue
+				}
 				if sess.leaseExpired(now) && !sess.autonomous(now) {
 					execCancel(&leaseLostError{reason: errors.New("lease expired without renewal")})
 					return
@@ -598,9 +612,16 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 	// the shard's (interrupted) evidence: upload it anyway, bounded by the
 	// upload policy and, inside uploadWithRetry, by the lease. A second
 	// signal kills the process.
-	upCtx, upCancel := context.WithTimeout(context.WithoutCancel(ctx), retries.upload.giveUpAfter)
+	upPolicy := retries.upload
+	if u := sess.persistUntil.Load(); u > 0 {
+		// An autonomous worker keeps trying through its whole upload
+		// window, so a controller that comes back late still gets the
+		// evidence.
+		upPolicy.giveUpAfter = max(upPolicy.giveUpAfter, time.Until(time.Unix(0, u)))
+	}
+	upCtx, upCancel := context.WithTimeout(context.WithoutCancel(ctx), upPolicy.giveUpAfter)
 	defer upCancel()
-	up, err := uploadWithRetry(upCtx, client, sessHeader, retries.upload, req, mode == "stream", sess)
+	up, err := uploadWithRetry(upCtx, client, sessHeader, upPolicy, req, mode == "stream", sess)
 	if uri := req.GetBundleUri(); uri != "" {
 		// The controller has read it (or never will); it keeps its own copy.
 		if u, perr := url.Parse(uri); perr == nil {
@@ -944,6 +965,16 @@ type workerSession struct {
 func (s *workerSession) autonomous(now time.Time) bool {
 	u := s.autonomousUntil.Load()
 	return u > 0 && now.UnixNano() < u
+}
+
+// autonomyGranted reports whether the run window granted autonomy.
+func (s *workerSession) autonomyGranted() bool { return s.autonomousUntil.Load() > 0 }
+
+// loadWindowOver reports whether an autonomous run's load window, the
+// hard end plus the graceful stop, is over at now.
+func (s *workerSession) loadWindowOver(now time.Time) bool {
+	u := s.autonomousUntil.Load()
+	return u > 0 && now.UnixNano() >= u
 }
 
 // persisting reports whether the session and the upload keep trying to

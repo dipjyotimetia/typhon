@@ -516,7 +516,9 @@ func TestResumableRunHasNoFailover(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := m.Progress(time.Now())
-	if p.Failovers != 0 || p.Lost != 2 || p.Phase != PhaseRunning {
+	// The lost holders were autonomous and may still come back to
+	// upload, so a driver keeps waiting for them (Lost stays 0).
+	if p.Failovers != 0 || p.Lost != 0 || p.Phase != PhaseRunning {
 		t.Fatalf("progress %+v", p)
 	}
 }

@@ -247,7 +247,15 @@ the hard end even when their lease cannot be renewed, keep reconnecting,
 and retry their upload until 10 minutes after the hard end and graceful
 stop. That is safe only because a strict slot is never handed to another
 worker. The live view has a gap during the outage; the evidence does not.
-A worker whose evidence never arrives is a missing slot as usual.
+A roster worker whose lease lapsed while the controller stayed up (a
+partition) renews it at its own fence when it reaches the controller
+again, and uploads. A worker whose evidence never arrives is a missing
+slot, and because it may have sent its whole share, the verdict is
+invalid (`autonomous_slot_unaccounted`) even within `--max-lost-share`;
+`admission.json` records `"resumable": true` and `collect` agrees. A
+controller resumed with `--auto` waits for uploads at least the lease
+TTL plus 10 s after it is back. A resuming binary must report the
+admitted build.
 
 - it restores the journaled run state (`run-state.json`): a paused
   execution resumes paused and still fails `paused_arrival_rate`, an

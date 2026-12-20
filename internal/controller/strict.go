@@ -104,6 +104,12 @@ type admissionRecord struct {
 	// Admissions of older builds have none; readers that do not know it
 	// ignore it.
 	SecretCheck string `json:"secret_check,omitempty"`
+	// Resumable is set when the execution was admitted with --resume: its
+	// workers keep their load through a controller outage, so a slot
+	// with no evidence may have sent its whole share and the result can
+	// never pass (autonomous_slot_unaccounted, ADR-032). Absent in
+	// admissions of older builds; readers that do not know it ignore it.
+	Resumable bool `json:"resumable,omitempty"`
 }
 
 // startIntent is start-intent.json. Once it exists the execution may have
@@ -236,6 +242,7 @@ func (m *Manager) admit(plan *planv0.Plan, sum [32]byte, hard time.Duration) err
 		MaxLostShare:     m.maxLost,
 		MinWorkers:       m.admittedMinWorkers(),
 		SecretCheck:      SecretCheck(m.secret),
+		Resumable:        m.resume,
 	}
 	raw, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {

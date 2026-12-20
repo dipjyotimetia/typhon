@@ -350,6 +350,9 @@ type Manager struct {
 	// sharedUploadDir is Options.SharedUploadDir, cleaned.
 	sharedUploadDir string
 	lastAlive       time.Time
+	// resumedAt is when this controller resumed the run from its
+	// journal; zero for a run it opened (see Progress.ReconnectBy).
+	resumedAt time.Time
 	// wasPaused records that the run was paused at least once. The
 	// verdict judges it even when no worker counted a paused arrival: a
 	// closed-loop (vus) shard skips iterations, not arrivals.
@@ -800,6 +803,12 @@ func (m *Manager) Open(id Identity, plan *planv0.Plan) error {
 	return nil
 }
 
+// ErrStartJournaled wraps a Start that failed after the start was
+// journaled (a strict start intent or a resumable run's start.json). The
+// record is create-once, so the run cannot be started again: abort it,
+// and collect a strict execution.
+var ErrStartJournaled = errors.New("controller: the start was journaled but not delivered, so this run can never start; abort it (and collect a strict execution)")
+
 // Start moves a validated run to running and queues StartScenario.
 // Every worker gets the same scheduled start instant, now plus the start lead,
 // and the hard end deadline counts from that instant. Workers that register
@@ -807,6 +816,11 @@ func (m *Manager) Open(id Identity, plan *planv0.Plan) error {
 // Queueing, the start instant and the phase change happen under one lock,
 // so a worker that registers meanwhile gets the frame exactly once. A full
 // inbox returns an error, queues nothing and leaves the phase validated.
+// Without a journal that Start may be retried. A strict execution (start
+// intent) or a resumable run (start.json) has journaled its start before
+// that check, and a start record is never written twice: such a failure
+// is terminal (ErrStartJournaled), and the run can only be aborted (a
+// strict execution is then collected).
 //
 // Strict executions require all fixed slots to hold a live lease at the
 // intent check and again at commit. The intent is durable before any Start
@@ -887,6 +901,9 @@ func (m *Manager) Start(id Identity, runID string) error {
 		workers = len(ds)
 		return ds
 	}, func() { m.startAt = at }, check)
+	if err != nil && !intentAt.IsZero() {
+		return fmt.Errorf("%w: %w", ErrStartJournaled, err)
+	}
 	if err == nil {
 		m.event(slog.LevelInfo, evRunStarted, "run started",
 			slog.Int("workers", workers),
@@ -1330,7 +1347,9 @@ type Progress struct {
 	Uploaded  int
 	Failovers int
 	// Lost counts a strict run's slots whose worker was lost after Start:
-	// their uploads will not come, so waiting for them is pointless.
+	// their uploads will not come, so waiting for them is pointless. A
+	// resumable run's lost slots count only once its load was stopped:
+	// until then their autonomous holders may still come back and upload.
 	Lost int
 	// Deadline is the hard end plus the plan's graceful stop, the last
 	// moment a worker may still run journeys; zero before Start.
@@ -1345,6 +1364,13 @@ type Progress struct {
 	// Planned is the worker count the run was planned with (Slots before
 	// a quorum start or a seal).
 	Planned int
+	// ReconnectBy is set for a run this controller resumed (ADR-026,
+	// ADR-032): until then its workers, which kept their load through
+	// the outage, may still reconnect and upload, so a driver waits for
+	// uploads at least that long, even past Deadline. It is the resume
+	// plus the lease TTL and the reconnect grace, but never past the
+	// workers' own upload window after Deadline.
+	ReconnectBy time.Time
 }
 
 // Progress reports the run phase and how many worker slots are filled.
@@ -1357,6 +1383,12 @@ func (m *Manager) Progress(now time.Time) Progress {
 	}
 	if !m.startAt.IsZero() {
 		p.Deadline = m.startAt.Add(m.hardEnd + m.grace)
+		if !m.resumedAt.IsZero() {
+			p.ReconnectBy = m.resumedAt.Add(m.leaseTTL + reconnectGrace)
+			if limit := p.Deadline.Add(defaultAutonomousUploadWindow); p.ReconnectBy.After(limit) {
+				p.ReconnectBy = limit
+			}
+		}
 	}
 	if len(m.slots) == 0 {
 		p.Uploaded = len(m.bundles)
@@ -1367,7 +1399,10 @@ func (m *Manager) Progress(now time.Time) Progress {
 		case sl.uploaded:
 			p.Uploaded++
 			p.Registered++
-		case sl.lost:
+		case sl.lost && (!m.resume || m.workerLost || m.interrupted):
+			// A resumable run's holder keeps its load through an outage
+			// and may come back to upload (reopenLocked): a driver waits
+			// for it until the deadline, unless the load was stopped.
 			p.Lost++
 		case sl.holder != "" && !m.leaseDeadLocked(sl.holder, now):
 			p.Registered++
@@ -1681,9 +1716,14 @@ func NewEvidenceID(runID string, now time.Time) string {
 	return fmt.Sprintf("%s-%s-%s", runID, now.UTC().Format("20060102T150405Z"), hex.EncodeToString(b[:]))
 }
 
+// syncEvidenceRoot syncs the evidence root after a run directory was
+// created in it; a variable so a test can see the call.
+var syncEvidenceRoot = syncDir
+
 // claimEvidenceDir creates <dir>/<id> and returns id. A given id that
 // exists is refused (evidence is never overwritten); with none given, ids
-// from gen are tried until one is new.
+// from gen are tried until one is new. The root is synced after the
+// directory is created.
 func claimEvidenceDir(dir, id string, gen func() string) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("controller: evidence dir: %w", err)
@@ -1695,6 +1735,12 @@ func claimEvidenceDir(dir, id string, gen func() string) (string, error) {
 		}
 		err := os.Mkdir(filepath.Join(dir, try), 0o755)
 		if err == nil {
+			// The claim is durable before anything is journaled in it:
+			// a crash must not lose a run directory whose journal a
+			// resumed controller looks for.
+			if err := syncEvidenceRoot(dir); err != nil {
+				return "", fmt.Errorf("controller: evidence dir: sync %s: %w", dir, err)
+			}
 			return try, nil
 		}
 		if !errors.Is(err, fs.ErrExist) {

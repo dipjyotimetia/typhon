@@ -121,7 +121,9 @@ func (m *Manager) loadJournal(sum [32]byte, hard time.Duration) (*journal, error
 		return nil, fmt.Errorf("controller: resume %s: the plan differs from the admitted plan", m.execID)
 	case adm.DataDigest != hex.EncodeToString(m.dataDigest):
 		return nil, fmt.Errorf("controller: resume %s: the data files differ from the admitted data", m.execID)
-	case m.engineVersion != "" && adm.EngineVersion != m.engineVersion:
+	case adm.EngineVersion != m.engineVersion:
+		// Fail closed, as for a resumable legacy run: empty matches only
+		// empty.
 		return nil, fmt.Errorf("controller: resume %s: admitted with build %q, this is %q", m.execID, adm.EngineVersion, m.engineVersion)
 	case adm.Slots != m.expected || adm.HardEndNano != int64(hard) || adm.MaxLostShare != m.maxLost:
 		return nil, fmt.Errorf("controller: resume %s: worker count, hard end or --max-lost-share differ from the admission", m.execID)
@@ -239,6 +241,7 @@ func (m *Manager) rehydrateLocked(j *journal) error {
 		}
 	}
 	m.startAt = time.Unix(0, j.startAt)
+	m.resumedAt = now
 	exp := now.Add(m.leaseTTL + reconnectGrace)
 	for i, slot := range j.roster {
 		b, ok := m.slotBindingLocked(i)

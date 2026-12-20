@@ -211,9 +211,16 @@ outage and keep retrying their upload for 10 minutes after it; each outage
 is journaled (resume-NNN.json) and recorded in the verdict
 (controller_outage_seconds). A resumable run never hands a started slot to
 another worker: a worker lost after the start is not failed over, its slot
-is missing (judged by missing_worker_evidence, or by lost_load_share with
---max-lost-share), and workers that register after the start, spares
-included, are turned away (a spare exits 0). ` + "`typhon local`" + ` and
+is missing (missing_worker_evidence, lost_load_share stated), and workers
+that register after the start, spares included, are turned away (a spare
+exits 0). A worker cut off from a controller that stayed up keeps its load
+and, once it reaches the controller again, renews its lease at its own
+fencing token and uploads. Since a slot that never uploads may have sent
+its whole share, it makes the run invalid (autonomous_slot_unaccounted)
+whatever --max-lost-share says. A resumed --auto controller waits for
+uploads at least the lease TTL plus 10s after it is back, even past
+--finish-grace. A binary that does not report its build cannot resume a
+run. ` + "`typhon local`" + ` and
 ` + "`controller serve`" + ` do not resume runs.`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -762,13 +769,26 @@ func runAuto(ctx, sig context.Context, cmd *cobra.Command, mgr *controller.Manag
 	return awaitUploads(ctx, cmd, mgr, op, runID, p, finishGrace, lost, poll, abort)
 }
 
+// uploadWaitUntil is how long a driver waits for a started run's
+// uploads: the deadline plus the finish grace, and for a resumed
+// controller at least until its workers, which kept their load through
+// the outage, could reconnect and upload (Progress.ReconnectBy), even
+// when it came back after the finish grace.
+func uploadWaitUntil(p controller.Progress, finishGrace time.Duration) time.Time {
+	until := p.Deadline.Add(finishGrace)
+	if p.ReconnectBy.After(until) {
+		until = p.ReconnectBy
+	}
+	return until
+}
+
 // awaitUploads waits for a started run's uploads, finishes it (partially
 // when some never came) and prints the verdict.
 func awaitUploads(_ context.Context, cmd *cobra.Command, mgr *controller.Manager, op controller.Identity, runID string, p controller.Progress, finishGrace time.Duration, lost func() int,
 	poll func(time.Time, func(controller.Progress) bool) (controller.Progress, bool, error), abort func(error) error) error {
 	// A strict run that lost a worker stops at once: the lost slots'
 	// uploads never come, so stop waiting when the rest are in.
-	p, ok, err := poll(p.Deadline.Add(finishGrace), func(p controller.Progress) bool { return p.Uploaded+p.Lost+lost() >= p.Slots })
+	p, ok, err := poll(uploadWaitUntil(p, finishGrace), func(p controller.Progress) bool { return p.Uploaded+p.Lost+lost() >= p.Slots })
 	if err != nil {
 		return abort(err)
 	}
