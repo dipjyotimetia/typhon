@@ -1,6 +1,6 @@
 # Adapters for any database, cloud SDK or protocol
 
-typhon runs HTTP, gRPC, WebSocket and Kafka in process. Everything else (a database, a cloud service's SDK, a message bus,
+Typhon runs HTTP, gRPC, WebSocket and Kafka in process. Everything else (a database, a cloud service's SDK, a message bus,
 a proprietary protocol) is an **adapter you declare in the scenario**: a
 sidecar process, written in any language, that speaks the
 [`typhon.adapter.v1` contract](../proto/typhon/adapter/v1/adapter.proto). The engine
@@ -8,7 +8,7 @@ starts it, routes the plan's ops to it, and measures every op the same way
 it measures HTTP: intended-start latency, phases, errors by class, SLOs and
 thresholds, in local and distributed runs alike.
 
-Nothing in typhon changes to add one. The engine knows an adapter only
+Nothing in Typhon changes to add one. The engine knows an adapter only
 by its name in the plan and the kinds its `Describe` offers.
 
 ## Adapters in this repository
@@ -18,9 +18,10 @@ by its name in the plan and the kinds its `Describe` offers.
 | [Pub/Sub](../extensions/pubsub) | publish, pull | `go build ./extensions/pubsub/cmd/typhon-pubsub` | `project`; `emulator` (host:port) or `endpoint`; `token` (a `secret://` reference), else the GCE/GKE metadata server |
 | [Temporal](../extensions/temporal) | start_workflow, signal, query | `go build ./extensions/temporal/cmd/typhon-temporal` | `http` (the frontend HTTP API), `namespace`, `task_queue`, `api_key` (a `secret://` reference) |
 | [SQL](../extensions/sql-adapter) | query, exec, tx | its own Go module: `cd extensions/sql-adapter && go build` | `driver` (spanner, pgx, mysql), `dsn` |
-| [Echo](../examples/echo-adapter) | echo | Go, Python and TypeScript examples | none |
+| [Echo](../examples/echo-adapter) | echo | Go and Python examples | none |
+| [Kafka](../cmd/kafka-adapter) | produce, consume | `go build -o bin/typhon-kafka ./cmd/kafka-adapter` | `broker` (`memory`, the default, or `franz`), `brokers`, `client_id`, `sasl.mechanism`, `sasl.username`, `sasl.password` |
 
-`make adapters` builds Pub/Sub and Temporal into `bin/`. Without its
+`make adapters` builds Pub/Sub, Temporal and the Kafka sidecar into `bin/`. Without its
 backend option (`project`, `http`), a `--lab` run gets an in-memory
 stand-in and a warning; any other run stops before load. The backend's host
 must be allowlisted like any target. For example:
@@ -32,6 +33,33 @@ adapters:
     sidecar: {command: [./bin/typhon-pubsub]}
     kinds: [publish, pull]
     options: {project: my-project, token: 'secret://env/PUBSUB_TOKEN'}
+```
+
+The Kafka adapter is built into `typhon` (`op: kafka`, see the
+[guide](guide.md#other-protocols)); you do not need the sidecar to test
+Kafka. `cmd/kafka-adapter` is the same adapter as a separate binary, for
+running it on its own, for example to try the sidecar contract. `kafka` is
+a built-in name, so declare it under another one. Without
+`broker: franz` it uses an in-memory broker, with no warning and whether
+or not the run has `--lab`. A `consume` op names its topic as
+`channel: "kafka:<topic>"`, since the run would otherwise prefix the topic
+with the declared name:
+
+<!-- fragment -->
+```yaml
+adapters:
+  kafka-sidecar:
+    sidecar: {command: [./bin/typhon-kafka]}
+    kinds: [produce, consume]
+    options:
+      broker: franz
+      brokers: "kafka-1:9092,kafka-2:9092"
+      sasl.mechanism: SCRAM-SHA-512
+      sasl.username: loadtest
+      sasl.password: 'secret://env/KAFKA_PASSWORD'
+...
+      - {op: kafka-sidecar, kind: produce, payload: {topic: orders, key: "{{n}}", value: "x"}}
+      - {op: kafka-sidecar, kind: consume, payload: {channel: "kafka:orders", group: checker, count: 1}, timeout: 5s}
 ```
 
 ## Declaring an adapter
@@ -70,8 +98,9 @@ slos:
   - {name: read-fast, scenario: orders, step: read, sli: latency, threshold: 20ms, objective: 99.9%}
 ```
 
-- The name is lowercase letters, digits, `_` or `-` (at most 32 bytes) and
-  cannot be a built-in adapter's. If the plan lists `capabilities:`, a
+- The name starts with a lowercase letter, has only lowercase letters,
+  digits, `_` or `-`, is at most 32 bytes, and cannot be a built-in
+  adapter's (`http`, `grpc`, `grpcstream`, `websocket`, `kafka`, `driver`). If the plan lists `capabilities:`, a
   built-in adapter (such as `http`) must come before it.
 - `command` is the program and its arguments. A program with a `/` is
   relative to the plan's directory; a bare name is looked up on `PATH`.
@@ -84,7 +113,7 @@ slos:
   `PrepareRequest.secrets`, never in its config, the plan or the evidence.
   Names starting with `pf.`, and the settings the run passes to every
   adapter, are reserved: `Prepare` also receives `allow_hosts`, `lab`,
-  `synthetic`, `max_idle_per_host` and `default_timeout` (from
+  `synthetic`, `max_idle_per_host`, `captures` and `default_timeout` (from
   `defaultTimeout`).
 - An op's `payload` is sent as JSON exactly as written (templates
   rendered), plus a `url` field (empty unless the step sets `url`). The
@@ -121,14 +150,14 @@ typhon adapters verify --lock adapters.lock orders-db bin/typhon-sql
 - The binary, its digest and the kinds it offered are recorded in the
   evidence bundle's `adapters.json`.
 
-A `socket` adapter is not started by typhon, so it is not pinned: use it
+A `socket` adapter is not started by Typhon, so it is not pinned: use it
 for an adapter you run yourself (a container beside the worker, a debugger).
 
 **What a sidecar can reach.** The adapter inherits the run's environment
 without the engine's own `TYPHON_*` variables, so a cloud SDK finds its
 usual credentials (`GOOGLE_APPLICATION_CREDENTIALS`, `AWS_*`, `AZURE_*`, a
 workload identity) and emulator settings. Its own network connections are
-outside typhon's allowlist: the engine passes `allow_hosts` to
+outside Typhon's allowlist: the engine passes `allow_hosts` to
 `Prepare`, and enforcing it is the adapter's job (`pkg/sqladapter` does
 not, as a DSN's host is driver-specific). The database it reaches is the
 one its options name.
@@ -156,7 +185,7 @@ one with three drivers, which covers most managed databases on every cloud:
 | `mysql` | MySQL, Cloud SQL, Aurora MySQL, Azure Database for MySQL, PlanetScale, TiDB |
 
 It is its own Go module, so the drivers' dependencies stay out of
-typhon. Another database (SQL Server, Oracle, Snowflake, BigQuery,
+Typhon. Another database (SQL Server, Oracle, Snowflake, BigQuery,
 ClickHouse, Databricks, SQLite) is one more blank import and a name in its
 `drivers` list.
 
@@ -201,7 +230,7 @@ Against the Spanner emulator:
 docker run -d -p 9010:9010 gcr.io/cloud-spanner-emulator/emulator
 export SPANNER_EMULATOR_HOST=localhost:9010
 export ORDERS_DSN='projects/p/instances/i/databases/d?autoConfigEmulator=true'
-typhon run plan.yaml
+typhon run plans/orders-load.yaml
 ```
 
 ## Cloud SDKs and anything else

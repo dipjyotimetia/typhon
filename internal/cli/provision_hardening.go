@@ -106,7 +106,7 @@ func checkProvisionArrivals(in *provisioner.RenderInput) error {
 	if in.MaxArrivals > run.SafetyCap && !in.AllowHighLoad {
 		return fmt.Errorf("provision: --max-arrivals %d exceeds %d; pass --allow-high-load", in.MaxArrivals, run.SafetyCap)
 	}
-	if in.Plan != nil && !run.PlanHasAbsoluteHardEnd(in.Plan) {
+	if in.Plan != nil && !scheduler.PlanHasAbsoluteHardEnd(in.Plan) {
 		cuts, err := profileCutWarnings(in.Plan, false)
 		if err != nil {
 			return fmt.Errorf("provision: %w", err)
@@ -117,7 +117,7 @@ func checkProvisionArrivals(in *provisioner.RenderInput) error {
 		return nil
 	}
 	// An absolute hard end is only known when the run starts.
-	if run.PlanHasAbsoluteHardEnd(in.Plan) {
+	if scheduler.PlanHasAbsoluteHardEnd(in.Plan) {
 		return nil
 	}
 	window := provisioner.HardEnd(in.Plan)

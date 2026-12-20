@@ -58,11 +58,13 @@ refserver:
 typhon:
 	go build -o bin/typhon ./cmd/typhon
 
-# The sidecar adapters under extensions/ that are not in the core binary.
-# Pin them next to a plan with `typhon adapters add --lock`.
+# The sidecar adapters that are not in the core binary (extensions/), and
+# the Kafka adapter as a standalone sidecar (typhon run serves it in
+# process). Pin them next to a plan with `typhon adapters add --lock`.
 adapters:
 	go build -o bin/typhon-pubsub ./extensions/pubsub/cmd/typhon-pubsub
 	go build -o bin/typhon-temporal ./extensions/temporal/cmd/typhon-temporal
+	go build -o bin/typhon-kafka ./cmd/kafka-adapter
 
 gate:
 	chmod +x prototypes/gate/run_gate.sh

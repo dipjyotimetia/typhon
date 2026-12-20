@@ -160,29 +160,56 @@ func StartRefserver(ctx context.Context) (baseURL string, cleanup func(), err er
 
 	cmd := exec.Command(bin, "-http", httpPort, "-grpc", grpcPort)
 	cmd.Dir = moduleRoot
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
 		os.RemoveAll(dir)
 		return "", nil, err
 	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	stop := func() {
+		_ = cmd.Process.Kill()
+		<-exited
+		os.RemoveAll(dir)
+	}
 
+	// Wait for the server to answer. A busy CI host (the race job runs
+	// every package at once) can take several seconds to start it, and a
+	// server that never answers must fail the test here rather than as a
+	// refused connection later. The ports are picked by closing a
+	// listener, so another process can take one first; an early exit
+	// reports refserver's own error.
 	baseURL = "http://" + httpPort
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	ready := false
+	deadline := time.Now().Add(30 * time.Second)
+	for !ready && time.Now().Before(deadline) {
+		select {
+		case err := <-exited:
+			exited <- err
+			os.RemoveAll(dir)
+			return "", nil, fmt.Errorf("refserver exited before it was ready: %v: %s", err, stderr.String())
+		case <-ctx.Done():
+			stop()
+			return "", nil, ctx.Err()
+		default:
+		}
 		resp, err := http.Get(baseURL + "/control/health")
 		if err == nil {
 			resp.Body.Close()
 			if resp.StatusCode == 200 {
+				ready = true
 				break
 			}
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-
-	cleanup = func() {
-		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
-		os.RemoveAll(dir)
+	if !ready {
+		stop()
+		return "", nil, fmt.Errorf("refserver at %s not ready after 30s: %s", baseURL, stderr.String())
 	}
+
+	cleanup = stop
 	return baseURL, cleanup, nil
 }
 

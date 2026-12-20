@@ -190,7 +190,7 @@ func replaceDir(src, dst string) error {
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.MkdirTemp(parent, ".pf-out-*")
+	tmp, err := os.MkdirTemp(parent, ".ty-out-*")
 	if err != nil {
 		return err
 	}

@@ -89,13 +89,13 @@
   const verdicts = {0: ["pass", "ok"], 1: ["objective fail", "bad"], 2: ["invalid", "bad"], 3: ["tool error", "warn"]};
   const keep = 300; // five minutes at one sample a second
   const hist = [];
-  let token = sessionStorage.getItem("pf-token") || "";
+  let token = sessionStorage.getItem("ty-token") || "";
   let timer = null;
   $("tok").value = token;
   $("f").addEventListener("submit", (e) => {
     e.preventDefault();
     token = $("tok").value.trim();
-    sessionStorage.setItem("pf-token", token);
+    sessionStorage.setItem("ty-token", token);
     poll();
   });
   const num = (v) => Number(v || 0);

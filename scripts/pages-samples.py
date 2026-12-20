@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Build the Pages reports from two synthetic tests against Typhon's loopback target."""
+"""Build the Pages reports from two synthetic tests against Typhon's loopback target.
+
+With --smoke-quickstart, first run the documented quickstart against mock-server.
+"""
 import argparse
 import json
 from pathlib import Path
@@ -7,6 +10,7 @@ import re
 import select
 import subprocess
 from tempfile import TemporaryDirectory
+import time
 from urllib.request import Request, urlopen
 
 PLAN = """name: {name}
@@ -28,6 +32,8 @@ slos:
     threshold: 20ms
     objective: 99%
 """
+
+MOCK_BASE = "http://127.0.0.1:8080"
 
 
 def run(binary, *args, cwd, expected):
@@ -59,16 +65,64 @@ def report(binary, workspace, output, base, name, load, ceiling, code):
     print(f"{name}: exit {code}, {objective['valid']} SLO samples, failed validity: {sorted(failed_signals)}")
 
 
+def smoke_quickstart(binary, workspace):
+    """Run the quickstart as the docs give it: mock-server, init, run."""
+    # Only the shop API is needed; the empty addresses turn the other
+    # protocols off. The starter itself is not changed.
+    mock = subprocess.Popen([str(binary), "mock-server", "--http", "127.0.0.1:8080",
+                             "--grpc", "", "--pubsub", "", "--temporal", ""],
+                            cwd=workspace, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    try:
+        for _ in range(100):
+            try:
+                with urlopen(MOCK_BASE + "/mock/config", timeout=1):
+                    break
+            except OSError:
+                if mock.poll() is not None:
+                    raise RuntimeError(f"mock-server exited {mock.returncode}: {mock.stderr.read()}")
+                time.sleep(0.1)
+        else:
+            raise RuntimeError("mock-server did not answer on " + MOCK_BASE)
+        run(binary, "init", "demo", cwd=workspace, expected=0)
+        demo = workspace / "demo"
+        code = run(binary, "run", "scenario.yaml", "--html", "report.html", cwd=demo, expected=(0, 2))
+        summary = json.loads((demo / "evidence/summary.json").read_text())
+        codes = summary["status_codes"]
+        failed = {signal["signal"] for signal in summary["validity"] if not signal["passed"]}
+        # Open-loop scheduler lag is a real validity failure, and a shared CI
+        # host can show it. Accept exit 2 only when that is the one failed
+        # signal, and still require every request to have succeeded.
+        if (not (demo / "report.html").is_file() or summary["exit_code"] != code
+                or set(codes) != {"200"}
+                or failed != ({"p99_scheduler_lag"} if code == 2 else set())):
+            raise RuntimeError(f"starter did not produce the expected evidence: {summary}")
+        print(f"quickstart: exit {code}, {codes['200']} successful requests and an HTML report; "
+              f"failed validity: {sorted(failed)}")
+    finally:
+        mock.terminate()
+        try:
+            mock.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            mock.kill()
+            mock.wait()
+        mock.stderr.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--smoke-quickstart", action="store_true", help="also run the unmodified starter")
+    parser.add_argument("--smoke-quickstart", action="store_true",
+                        help="also run the documented quickstart: the unmodified `typhon init` "
+                             "starter against `typhon mock-server` on 127.0.0.1:8080, expecting exit 0 "
+                             "(or 2 when p99_scheduler_lag is the only failed validity signal)")
     args = parser.parse_args()
     binary, output = args.binary.resolve(), args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory() as tmp:
         workspace = Path(tmp)
+        if args.smoke_quickstart:
+            smoke_quickstart(binary, workspace)
         server = subprocess.Popen([str(binary), "demo-server", "--listen", "127.0.0.1:0"],
                                   cwd=workspace, stdout=subprocess.PIPE, text=True)
         try:
@@ -81,22 +135,6 @@ def main():
             with urlopen(base + "/control/health", timeout=3) as result:
                 if json.load(result) != {"status": "ok"}:
                     raise RuntimeError("demo-server did not pass its health check")
-            if args.smoke_quickstart:
-                run(binary, "init", "demo", "--target", f"{base}/control/health", cwd=workspace, expected=0)
-                demo = workspace / "demo"
-                code = run(binary, "run", "scenario.yaml", "--html", "report.html",
-                           cwd=demo, expected=(0, 2))
-                summary = json.loads((demo / "evidence/summary.json").read_text())
-                failed = {signal["signal"] for signal in summary["validity"] if not signal["passed"]}
-                # Open-loop scheduler lag is a real validity failure and can be
-                # observed on a shared CI host. Verify the workflow ran exactly
-                # 30 successful requests without treating that run as a pass.
-                if (not (demo / "report.html").is_file() or summary["status_codes"] != {"200": 30}
-                        or summary["exit_code"] != code
-                        or failed != ({"p99_scheduler_lag"} if code == 2 else set())):
-                    raise RuntimeError(f"starter did not produce expected localhost evidence: {summary}")
-                print(f"quickstart: 30 successful localhost requests and HTML report; exit {code}, "
-                      f"failed validity: {sorted(failed)}")
             payload = json.dumps({"latency": {"kind": "fixed", "fixed_ns": 80_000_000}, "rand_seed": 17})
             req = Request(base + "/control/script", data=payload.encode(), method="POST",
                           headers={"Content-Type": "application/json"})

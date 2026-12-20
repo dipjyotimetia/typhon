@@ -20,6 +20,7 @@ import (
 	"github.com/dipjyotimetia/typhon/internal/engine/host"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 	"github.com/dipjyotimetia/typhon/internal/extadapter"
+	"github.com/dipjyotimetia/typhon/internal/netguard"
 	"google.golang.org/grpc"
 )
 
@@ -291,7 +292,7 @@ func startKafka(ctx context.Context, cfg Config, h *host.Host, allow map[string]
 			if err != nil {
 				return nil, nil, nil, fmt.Errorf("run: kafka broker %q: want host:port", b)
 			}
-			if _, ok := allow[strings.ToLower(strings.Trim(hostname, "[]"))]; !ok {
+			if _, ok := allow[netguard.Host(hostname)]; !ok {
 				return nil, nil, nil, fmt.Errorf("run: kafka broker host %s is not allowlisted", hostname)
 			}
 		}
@@ -299,7 +300,7 @@ func startKafka(ctx context.Context, cfg Config, h *host.Host, allow map[string]
 		prep["brokers"] = brokers
 	}
 
-	dir, err := os.MkdirTemp("", "pf-kafka-")
+	dir, err := os.MkdirTemp("", "ty-kafka-")
 	if err != nil {
 		return nil, nil, nil, err
 	}

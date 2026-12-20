@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	pfcel "github.com/dipjyotimetia/typhon/internal/cel"
+	tycel "github.com/dipjyotimetia/typhon/internal/cel"
 )
 
 type vector struct {
@@ -19,7 +19,7 @@ type vector struct {
 }
 
 func main() {
-	env, err := pfcel.NewEnv()
+	env, err := tycel.NewEnv()
 	if err != nil {
 		panic(err)
 	}
@@ -27,7 +27,7 @@ func main() {
 
 	add := func(v vector) {
 		if v.Error == "" {
-			got, err := pfcel.Eval(env, v.Expr, v.Vars)
+			got, err := tycel.Eval(env, v.Expr, v.Vars)
 			if err != nil {
 				panic(fmt.Sprintf("%q: %v", v.Expr, err))
 			}
@@ -70,12 +70,12 @@ func main() {
 	}
 	for seed := int64(0); seed < 10; seed++ {
 		expr := fmt.Sprintf(`uuid_from_seed(%d, 1, 2)`, seed)
-		got, _ := pfcel.Eval(env, expr, nil)
+		got, _ := tycel.Eval(env, expr, nil)
 		add(vector{Expr: expr, Expect: got})
 	}
 	for seed := int64(0); seed < 10; seed++ {
 		expr := fmt.Sprintf(`seeded_random(%d, 0, 0)`, seed)
-		got, _ := pfcel.Eval(env, expr, nil)
+		got, _ := tycel.Eval(env, expr, nil)
 		add(vector{Expr: expr, Expect: got})
 	}
 	add(vector{Expr: `arrival_index > 0`, Vars: map[string]any{"arrival_index": int64(1)}, Expect: true})

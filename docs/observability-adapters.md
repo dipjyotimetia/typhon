@@ -85,7 +85,7 @@ reused connection (the cache had expired) it counts as `blocked`, so `dns` is
 0 on reuse as in k6. A cached name is not a lookup and reports nothing.
 
 Redirects: one op may follow up to 5 redirects. k6 reports each request of a
-redirect chain separately; typhon has one op, and reports the sum of each
+redirect chain separately; Typhon has one op, and reports the sum of each
 phase over all the requests of the chain. The intervals of the hops do not
 overlap, so the sum still fits in the op. A redirect response's `receiving`
 runs from its first byte to the start of the next request (its lookup or
@@ -192,7 +192,7 @@ bytes.
 
 ## Pub/Sub
 
-Bytes are message data (typhon sets no attributes): sent on `publish`,
+Bytes are message data (Typhon sets no attributes): sent on `publish`,
 received on a `pull` that returned a message.
 
 With the Google Cloud (or emulator) backend the REST calls go through

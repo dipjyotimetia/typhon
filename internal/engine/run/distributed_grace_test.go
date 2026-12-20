@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 )
 
 // A distributed worker gets an absolute hard end from its controller. It
@@ -61,11 +63,11 @@ func TestDistributedWorkerGetsGracefulStop(t *testing.T) {
 // end; an absolute plan hard end leaves no room for one.
 func TestPlanGracefulStop(t *testing.T) {
 	plan := compileYAML(t, budgetPlan(t, "http://127.0.0.1:1", "constant:1/s", "2s"))
-	if got := PlanGracefulStop(plan); got != DefaultGracefulStop {
-		t.Fatalf("default plan graceful stop %s, want %s", got, DefaultGracefulStop)
+	if got := scheduler.PlanGracefulStop(plan); got != scheduler.DefaultGracefulStop {
+		t.Fatalf("default plan graceful stop %s, want %s", got, scheduler.DefaultGracefulStop)
 	}
 	plan.Header.HardEndUnixNano = time.Now().Add(time.Hour).UnixNano()
-	if got := PlanGracefulStop(plan); got != 0 {
+	if got := scheduler.PlanGracefulStop(plan); got != 0 {
 		t.Fatalf("absolute hard end: graceful stop %s, want 0", got)
 	}
 }

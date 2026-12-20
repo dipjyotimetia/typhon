@@ -4,6 +4,24 @@ Typhon is at **0.x**. This page says what you can build on today and what
 may still change. Anything that changes is listed in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Version numbers
+
+Three version numbers appear in Typhon, and they move independently:
+
+- **Product version** (`typhon version`, for example 0.1.0): the release
+  of the binary. Releases are listed in [CHANGELOG.md](CHANGELOG.md).
+- **Contracts version** ([contracts/VERSION](contracts/VERSION), now
+  1.0.0, and `Header.contract_version` in a plan): the version of the
+  protobuf contracts under `proto/typhon/*/v1`. Its major version is the
+  `v1` in the package names. It is v1 and beta until Typhon 1.0 (see below).
+- **`schema_version` in the verdict JSON** that `run` and `report` print
+  on stdout: the string `"evidence/v0"`. It names the layout of that small
+  JSON document only (exit code, invalid, validity and objective records).
+  It is not the evidence contract version, which is `typhon.evidence.v1`.
+  `summary.json` has its own `schema_version`, `"summary/v1"`. Parsers
+  should check the string they read; it will change only with an upgrade
+  note in the changelog.
+
 ## Stable within 0.x
 
 A 0.x minor release does not break these without a deprecation period of

@@ -12,7 +12,7 @@ import (
 
 	"github.com/dipjyotimetia/typhon/contracts"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
-	pfcel "github.com/dipjyotimetia/typhon/internal/cel"
+	tycel "github.com/dipjyotimetia/typhon/internal/cel"
 	"github.com/dipjyotimetia/typhon/internal/engine/data"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 	"github.com/dipjyotimetia/typhon/internal/engine/slo"
@@ -24,7 +24,7 @@ type builder struct {
 	// unboundMetric holds metrics that name no step, by index.
 	unboundMetric map[int]*yNode
 	plan          *planv1.Plan
-	env           *pfcel.Env
+	env           *tycel.Env
 	diags         []Diagnostic
 	rootFile      string
 	// dataRoot confines data files (Options.DataRoot); empty reads them
@@ -104,7 +104,7 @@ func (b *builder) diagf(n *yNode, code, field, format string, args ...any) {
 	})
 }
 
-func build(doc *yNode, env *pfcel.Env, dataRoot string) (*planv1.Plan, []Diagnostic) {
+func build(doc *yNode, env *tycel.Env, dataRoot string) (*planv1.Plan, []Diagnostic) {
 	b := &builder{
 		plan:        &planv1.Plan{Header: &planv1.Header{ContractVersion: contracts.Version}},
 		env:         env,

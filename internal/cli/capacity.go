@@ -116,7 +116,7 @@ nothing about the target), 3 on a tool or configuration error.`,
 	cmd.Flags().StringVar(&outDir, "out", "capacity", "directory for each probe's evidence")
 	cmd.Flags().BoolVar(&force, "force", false, "replace an earlier search's evidence in --out")
 	cmd.Flags().StringSliceVar(&allows, "allow", nil, "extra allowlisted host (repeatable)")
-	cmd.Flags().BoolVar(&lab, "lab", false, "permit lab targets that are also allowlisted")
+	cmd.Flags().BoolVar(&lab, "lab", false, labHelp)
 	cmd.Flags().StringSliceVar(&gates, "gate", nil, "override one validity gate for every probe, as in run --gate")
 	cmd.Flags().BoolVar(&highLoad, "allow-high-load", false, "allow probes that schedule more than 100,000,000 arrivals")
 	return cmd

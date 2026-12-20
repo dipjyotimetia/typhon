@@ -8,14 +8,9 @@ import (
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 )
 
-// DefaultGracefulStop is how long journeys in flight when the schedule ends
-// may finish before they are cancelled, unless the plan or the run config
-// says otherwise. It matches k6's default.
-const DefaultGracefulStop = 30 * time.Second
-
 // gracefulStop resolves the run's graceful stop: an explicit config value
 // (negative disables it), else the largest a selected scenario sets with
-// gracefulStop (a workload option), else DefaultGracefulStop.
+// gracefulStop (a workload option), else scheduler.DefaultGracefulStop.
 //
 // Timeline of a run with schedule length H and graceful stop G:
 //
@@ -35,19 +30,7 @@ func gracefulStop(cfg Config) time.Duration {
 	if cfg.GracefulStop > 0 {
 		return cfg.GracefulStop
 	}
-	best, set := time.Duration(0), false
-	for i, sc := range cfg.Plan.GetScenarios() {
-		if !scenarioActive(cfg.Scenarios, uint32(i)) {
-			continue
-		}
-		if d, ok, err := scheduler.GracefulStop(sc.GetWorkloadModel()); err == nil && ok {
-			best, set = max(best, d), true
-		}
-	}
-	if set {
-		return best
-	}
-	return DefaultGracefulStop
+	return scheduler.MaxGracefulStop(cfg.Plan, func(i uint32) bool { return scenarioActive(cfg.Scenarios, i) })
 }
 
 // queuedArrival is an arrival in the executor queue and when the scheduler

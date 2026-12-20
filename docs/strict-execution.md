@@ -10,11 +10,17 @@ no service, database, broker, operator or CRD.
 It is opt-in. Without `--strict` / `--execution-id`, `provision`,
 `controller`, `worker` and `local` behave exactly as before.
 
-Status (issue #31): slices 1 and 2 are in: immutable executions with
-recoverable evidence, and stopping the fleet when a worker is lost after
-start. The strict controller now waits for prepared workers before it commits
-Start (slice 3). Kind, GKE and serverless qualification still require real
-provider runs.
+Status (issue #31):
+
+- Done: immutable executions with recoverable evidence.
+- Done: the fleet stops when a worker is lost after the start.
+- Done: the strict controller waits for prepared workers before it commits
+  the start.
+- Not yet done: qualification on kind, GKE and serverless platforms, which
+  needs real provider runs.
+
+A distributed run without `--strict` / `--execution-id` is called a
+**standard run** below.
 
 ## Quick start
 
@@ -48,10 +54,10 @@ kubectl create -f run.yaml                # create-only, never apply
 
 ## What is different
 
-| | Legacy run | Strict execution |
+| | Standard run | Strict execution |
 | --- | --- | --- |
 | Run id (wire, labels, object names) | the scenario `name:` | an opaque execution id, `x` + 24 random base32 characters, or `--execution-id` |
-| Evidence directory | `<plan>-<UTC time>-<4 hex>/` under the evidence volume, new for every run | the execution id |
+| Evidence directory | `<plan>-<UTC time>-<8 hex>/` under the evidence volume, new for every run | the execution id |
 | Plan and its digest | unchanged | unchanged: the id is never written into the plan |
 | Same scenario run again | a new `<plan>-<time>-<suffix>` directory; nothing is cleared | a new execution id and directory; nothing is cleared |
 | Evidence volume | `emptyDir`, or `--evidence-claim` / `--evidence-size` | a claim of its own (`--evidence-size` required, `--evidence-claim` refused) |
@@ -67,7 +73,7 @@ kubectl create -f run.yaml                # create-only, never apply
 | Quorum start | `--min-workers K`: the plan is re-sharded at Start (ADR-025) | `--min-workers K` seals the fleet first: `fleet-seal.json` fixes the started slots and roster with new fences, and only then do the sealed workers prepare, once, for their share (ADR-031; see below) |
 | Spare workers | `--spare-workers`, `worker --spare`: take over a failed slot at any time | only before the start (before the seal in a quorum): a free slot or one whose holder's lease lapsed; after the start a spare exits 0 |
 | Controller restart | the run is lost, unless the controller runs with `--resume --evidence-id` (ADR-032): the run then keeps a journal, never hands a started slot on, and a restarted controller resumes it | with `--resume` the new controller resumes the execution from its journal (ADR-026); without it the execution is never run again |
-| Worker Job retries | a retry per replica, and pods lost to a node drain are replaced | none (`backoffLimit: 0`, no disruption exception), unless the render has spares, a quorum or `--max-lost-share`: then as legacy, and every pod runs with `--spare`, so a pod started again after the start exits 0 |
+| Worker Job retries | a retry per replica, and pods lost to a node drain are replaced | none (`backoffLimit: 0`, no disruption exception), unless the render has spares, a quorum or `--max-lost-share`: then as a standard run, and every pod runs with `--spare`, so a pod started again after the start exits 0 |
 
 The controller notices a lost worker from its lease alone, when it runs out
 without a renewal (`--lease-ttl`), so no replacement has to register first.
@@ -103,7 +109,7 @@ from a synced staging file linked into place, and never overwritten:
 | `resume-NNN.json` | with `--resume`, when a restarted controller resumes the execution | the outage: last alive, resumed at, length |
 | `run-state.json` | with `--resume`, replaced (synced) before a pause, resume, interrupt or abort goes out, and after a worker loss stops the load | paused, was paused, interrupted, worker lost, aborted: a resumed controller keeps them, and does not resume an aborted execution |
 | `workers/slot-NNN.zip`, `workers/slot-NNN.receipt.json` | at each slot's first accepted upload | the bundle, then its receipt (worker, fence, sha256, size). The bundle must carry the admitted plan and name the execution in `run.json`. |
-| `merged/` | at `Finish` | the merged evidence, the same layout as a legacy run |
+| `merged/` | at `Finish` | the merged evidence, the same layout as a standard run |
 | `final.json` | last, after every merged file was synced and checksummed | the commit point: verdict, coverage (`slots` is the started count; a quorum of fewer than planned adds `planned_slots`), receipts and the checksum of every merged file |
 
 An identical upload retry (a lost acknowledgement) gets the stored receipt
@@ -179,7 +185,7 @@ The verifier checks new slot receipts against that recorded roster.
 - `/api/status` reports `preparedSlotCount` and per-worker `prepared`; the
   controller metric is `typhon_controller_slots_prepared`.
 - Use the same build for the strict controller and workers. Older peers can
-  still use legacy mode, but cannot silently negotiate away the strict
+  still run standard runs, but cannot silently negotiate away the strict
   barrier. Distributed controllers reject an absolute Unix deadline in the
   plan: use a relative duration, or run the plan standalone. Standalone
   keeps its existing wall-deadline behavior.
@@ -201,7 +207,7 @@ submit`, `provision --strict --min-workers K`) admits the execution with
    waiting and exits 0 at the start).
 3. Only then is each sealed worker told its share (a PrepareScenario,
    repeated on every heartbeat answer): the plan re-sharded over the
-   sealed count, as a legacy quorum start does. It prepares once, for that
+   sealed count, as a standard quorum start does. It prepares once, for that
    share, and acknowledges the sealed fence; an acknowledgement of an
    earlier fence never counts.
 4. `--prepare-timeout` (5m) bounds the preparation; each sealed worker is
@@ -273,7 +279,7 @@ facts under `<evidence-dir>/<ID>/journal/` and follows the same rule that a
 started slot is never handed on, but it has no admission, receipts per
 slot or `final.json`, and is not read by `typhon collect`.
 
-## Not in this slice
+## Not yet supported
 
 - **Provider-neutral execution and evidence.** A strict PVC and an in-memory
   single controller do not make a resumable cloud run. Reuse the controller
@@ -290,7 +296,7 @@ slot or `final.json`, and is not read by `typhon collect`.
 
 ## Evidence directories are never removed
 
-Neither a legacy run nor a strict execution deletes an earlier run's
+Neither a standard run nor a strict execution deletes an earlier run's
 evidence: every run adds a directory of its own (its worker bundles under
 `workers/` and the merged evidence under `merged/`) to the evidence volume,
 and the controller never prunes them. A long-lived evidence claim

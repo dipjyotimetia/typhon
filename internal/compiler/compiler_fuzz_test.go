@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
-	pfcel "github.com/dipjyotimetia/typhon/internal/cel"
+	tycel "github.com/dipjyotimetia/typhon/internal/cel"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -199,12 +199,12 @@ func TestRawStringSlotRewrite(t *testing.T) {
 			if err != nil {
 				t.Fatalf("compile: %v %v\n%s", err, diags, src)
 			}
-			env, err := pfcel.NewEnv()
+			env, err := tycel.NewEnv()
 			if err != nil {
 				t.Fatal(err)
 			}
 			cel := plan.GetExpressions()[0].GetCel()
-			v, err := pfcel.Eval(env, cel, map[string]any{"seed": int64(0), "shard": int64(0), "arrival_index": int64(0), "slots": []string{"x"}})
+			v, err := tycel.Eval(env, cel, map[string]any{"seed": int64(0), "shard": int64(0), "arrival_index": int64(0), "slots": []string{"x"}})
 			if err != nil || v != true {
 				t.Fatalf("assert as written is true; compiled to %q it evaluates to %v (%v)", cel, v, err)
 			}

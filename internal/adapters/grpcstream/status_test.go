@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	"github.com/dipjyotimetia/typhon/internal/adapters/grpcstream/rawstream"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -23,7 +24,7 @@ func startFailing(t *testing.T, code codes.Code) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	desc := EchoServiceDesc
+	desc := rawstream.EchoServiceDesc
 	desc.Streams = []grpc.StreamDesc{{
 		StreamName:    "Talk",
 		ServerStreams: true,
@@ -82,7 +83,7 @@ func TestSendAfterServerEndReportsStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	desc := EchoServiceDesc
+	desc := rawstream.EchoServiceDesc
 	desc.Streams = []grpc.StreamDesc{{
 		StreamName: "Talk", ServerStreams: true, ClientStreams: true,
 		Handler: func(_ any, stream grpc.ServerStream) error {
@@ -98,7 +99,7 @@ func TestSendAfterServerEndReportsStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	_, err = exchange(context.Background(), conn, defaultMethod, "bidi", []string{"a", "b", "c", "d"})
+	_, err = exchange(context.Background(), conn, rawstream.TalkMethod, "bidi", []string{"a", "b", "c", "d"})
 	if status.Code(err) != codes.ResourceExhausted {
 		t.Fatalf("err %v, want ResourceExhausted", err)
 	}

@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/dipjyotimetia/typhon/internal/engine/interp"
+	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 )
 
@@ -23,7 +24,7 @@ const (
 	// maxClassLen is the longest error class kept; longer ones are cut.
 	maxClassLen = 64
 	// OtherErrorClass is the class of failures past maxErrorClasses.
-	OtherErrorClass = "other"
+	OtherErrorClass = opmeta.ClassOther
 	// OtherStatusKey counts ops whose native code was past maxNativeCodes.
 	OtherStatusKey = "ops.status.other"
 )

@@ -127,16 +127,16 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 	dispatched := adaptersdk.MonoNano()
 	client, secrets, shut := a.snapshot()
 	if shut {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, "error", "adapter shut down"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassError, "adapter shut down"), nil
 	}
 	kind := op.GetKind()
 	switch kind {
 	case "start_workflow", "signal", "query":
 	default:
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "unknown kind "+kind), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "unknown kind "+kind), nil
 	}
 	if client == nil {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, "error", "temporal client is not configured"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassError, "temporal client is not configured"), nil
 	}
 	if err := ctx.Err(); err != nil {
 		st, class, msg := classify(ctx, err)
@@ -156,12 +156,12 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 	case "start_workflow":
 		var p startPayload
 		if err = json.Unmarshal(op.GetPayload(), &p); err != nil {
-			return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "invalid payload"), nil
+			return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "invalid payload"), nil
 		}
 		p.Workflow = strings.TrimSpace(p.Workflow)
 		p.ID = strings.TrimSpace(p.ID)
 		if p.Workflow == "" {
-			return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "workflow is required"), nil
+			return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "workflow is required"), nil
 		}
 		sent = int64(len(p.Input))
 		obs.start()
@@ -169,13 +169,13 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 	case "signal":
 		var p signalPayload
 		if err = json.Unmarshal(op.GetPayload(), &p); err != nil {
-			return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "invalid payload"), nil
+			return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "invalid payload"), nil
 		}
 		p.WorkflowID = strings.TrimSpace(p.WorkflowID)
 		p.RunID = strings.TrimSpace(p.RunID)
 		p.Signal = strings.TrimSpace(p.Signal)
 		if p.WorkflowID == "" || p.Signal == "" {
-			return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "workflow_id and signal are required"), nil
+			return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "workflow_id and signal are required"), nil
 		}
 		sent = int64(len(p.Input))
 		obs.start()
@@ -184,13 +184,13 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 	case "query":
 		var p queryPayload
 		if err = json.Unmarshal(op.GetPayload(), &p); err != nil {
-			return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "invalid payload"), nil
+			return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "invalid payload"), nil
 		}
 		p.WorkflowID = strings.TrimSpace(p.WorkflowID)
 		p.RunID = strings.TrimSpace(p.RunID)
 		p.Query = strings.TrimSpace(p.Query)
 		if p.WorkflowID == "" || p.Query == "" {
-			return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "workflow_id and query are required"), nil
+			return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "workflow_id and query are required"), nil
 		}
 		obs.start()
 		output, err = client.Query(ctx, p.WorkflowID, p.RunID, p.Query)
@@ -285,12 +285,12 @@ func scrub(msg string, secrets []string) string {
 
 func classify(ctx context.Context, err error) (adapterv1.OutcomeStatus, string, string) {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, "timeout", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, opmeta.ClassTimeout, err.Error()
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, "cancelled", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, opmeta.ClassCancelled, err.Error()
 	}
-	return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, "error", err.Error()
+	return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassError, err.Error()
 }
 
 func mustJSON(v any) []byte {

@@ -6,7 +6,8 @@ import (
 	"time"
 )
 
-// MemoryCorrelator is an in-process mailbox for tests and the M1 stub.
+// MemoryCorrelator is an in-process mailbox for tests; runs use
+// correlator.Engine.
 // Deliver may happen before Register or Await. Await returns ErrAwaitTimeout
 // when timeout elapses with no payload, and returns ctx.Err() when ctx is done.
 type MemoryCorrelator struct {

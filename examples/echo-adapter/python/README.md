@@ -1,6 +1,6 @@
 # Python echo adapter
 
-Third-language reference implementation of `typhon.adapter.v1.AdapterService`
+Second-language reference implementation of `typhon.adapter.v1.AdapterService`
 ([proto/typhon/adapter/v1/adapter.proto](../../../proto/typhon/adapter/v1/adapter.proto),
 contract 1.x).
 

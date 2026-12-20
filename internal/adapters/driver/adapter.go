@@ -94,25 +94,25 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 	}
 	dispatched := adaptersdk.MonoNano()
 	if a.closed() {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, "error", "adapter shut down"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassError, "adapter shut down"), nil
 	}
 	if op.GetKind() != "step" {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "unknown kind "+op.GetKind()), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "unknown kind "+op.GetKind()), nil
 	}
 	h := a.handler()
 	if h == nil {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, "error", "nil handler"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassError, "nil handler"), nil
 	}
 	var payload requestPayload
 	if len(op.GetPayload()) == 0 {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "invalid payload"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "invalid payload"), nil
 	}
 	if err := json.Unmarshal(op.GetPayload(), &payload); err != nil {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "invalid payload"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "invalid payload"), nil
 	}
 	payload.Name = strings.TrimSpace(payload.Name)
 	if payload.Name == "" {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "name is required"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "name is required"), nil
 	}
 	if err := ctx.Err(); err != nil {
 		st, class, msg := classify(ctx, err)
@@ -159,12 +159,12 @@ func (a *Adapter) closed() bool {
 
 func classify(ctx context.Context, err error) (adapterv1.OutcomeStatus, string, string) {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, "timeout", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, opmeta.ClassTimeout, err.Error()
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, "cancelled", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, opmeta.ClassCancelled, err.Error()
 	}
-	return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, "error", err.Error()
+	return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassError, err.Error()
 }
 
 func mustJSON(v any) []byte {

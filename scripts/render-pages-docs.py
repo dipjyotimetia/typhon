@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Render every tracked Markdown file into the assembled Pages site's reference library."""
+"""Render the tracked user-facing Markdown files into the assembled Pages site's reference library.
+
+Contributor and agent notes, CI templates, prototypes and the site's own
+README are left out (EXCLUDE_FILES, EXCLUDE_PREFIXES); links to them point
+at GitHub instead.
+"""
 from argparse import ArgumentParser
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -23,12 +28,26 @@ SECTION_NAMES = {
     "cmd": "Commands",
     "contracts": "Contracts",
     "deploy": "Deployment and demos",
-    "docs": "Guides, architecture, ADRs and specifications",
+    "docs": "Guides, architecture and ADRs",
+    "docs/specs": "Design history",
     "examples": "Examples",
     "extensions": "Extensions",
-    "prototypes": "Prototypes",
-    "refserver": "Reference target",
+    "proto": "Contract specifications",
 }
+# Files kept out of the published library: contributor and agent notes,
+# CI templates, throwaway prototypes and the site's own build notes.
+EXCLUDE_FILES = {"CLAUDE.md", "REVIEW.md", "site/README.md"}
+EXCLUDE_PREFIXES = (".claude/", ".github/", "prototypes/")
+
+
+def published(name: str) -> bool:
+    return name not in EXCLUDE_FILES and not name.startswith(EXCLUDE_PREFIXES)
+
+
+def section(source: str) -> str:
+    if source.startswith("docs/specs/"):
+        return "docs/specs"
+    return source.split("/")[0] if "/" in source else ""
 
 
 def git(root: Path, *args: str) -> bytes:
@@ -108,7 +127,7 @@ class Library:
         self.markdown = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
         self.docs: dict[str, Doc] = {}
         for name in sorted(files):
-            if not name.lower().endswith(".md"):
+            if not name.lower().endswith(".md") or not published(name):
                 continue
             source = root / name
             if not source.is_file() or source.is_symlink() or not source.resolve().is_relative_to(root):
@@ -190,12 +209,12 @@ class Library:
         output = "reference/index.html"
         sections = defaultdict(list)
         for doc in self.docs.values():
-            group = doc.source.split("/")[0] if "/" in doc.source else ""
-            sections[group].append(
+            sections[section(doc.source)].append(
                 f'<li><a href="{relative(output, doc.output)}">{escape(doc.title)}</a><small>{escape(doc.source)}</small></li>'
             )
         contents = []
-        for key in sorted(sections, key=lambda name: (name not in ("", "docs"), name)):
+        # Overview and guides first, design history last.
+        for key in sorted(sections, key=lambda name: (name not in ("", "docs"), name == "docs/specs", name)):
             label = SECTION_NAMES.get(key, key)
             contents.append(f'<section class="library-group"><h2>{escape(label)}</h2><ul>{"".join(sections[key])}</ul></section>')
         count = len(self.docs)
@@ -203,7 +222,7 @@ class Library:
 <header class="doc-head">
   <p class="kicker">Documentation</p>
   <h1>Markdown library</h1>
-  <p>All {count} tracked Markdown files, including deployment guides, ADRs and specs. New to Typhon? <a href="../index.html#quickstart">Run the localhost lab first</a>.</p>
+  <p>{count} Markdown files: guides, deployment notes, contracts and ADRs, with the original design specs under Design history. New to Typhon? <a href="../index.html#quickstart">Run the localhost lab first</a>.</p>
 </header>
 {"".join(contents)}''')
 

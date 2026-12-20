@@ -1,4 +1,4 @@
-package grpcstream
+package rawstream
 
 import (
 	"io"
@@ -6,7 +6,9 @@ import (
 	"google.golang.org/grpc"
 )
 
-const defaultMethod = "/typhon.stream.v1.EchoService/Talk"
+// TalkMethod is the echo service's bidi stream method, and the method the
+// grpcstream adapter calls when a step names none.
+const TalkMethod = "/typhon.stream.v1.EchoService/Talk"
 
 // EchoServiceDesc is a hand-written bidi service. Talk echoes each client frame.
 var EchoServiceDesc = grpc.ServiceDesc{

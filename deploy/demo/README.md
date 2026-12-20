@@ -30,7 +30,9 @@ The scenario mostly succeeds, as a healthy service would: checkout fails
 panels, journey failures and exemplars have something real to show.
 
 [docs/demo-walkthrough.md](../../docs/demo-walkthrough.md) follows one
-30-minute run of this stack through every report it produces: the console
+run of this stack through every report it produces. That run lasted 30
+minutes (`--duration=30m`; the stack's default is 10, see
+[Run it yourself](../../docs/demo-walkthrough.md#run-it-yourself)): the console
 summary, `mock-server verify`, the HTML report, both Grafana dashboards,
 Jaeger and, for a 3-worker run, the controller dashboard.
 

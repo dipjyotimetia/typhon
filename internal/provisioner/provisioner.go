@@ -24,7 +24,6 @@ import (
 	"unicode/utf8"
 
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
-	engine "github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 	"github.com/dipjyotimetia/typhon/internal/execid"
 	"github.com/dipjyotimetia/typhon/internal/extadapter"
@@ -126,7 +125,7 @@ type RenderInput struct {
 	// evidence directory. Empty keeps evidence in an emptyDir, which is lost
 	// with the pod.
 	EvidenceClaim string
-	// Correlator also renders the standalone correlator Deployment.
+	// Correlator also renders the standalone correlator Service and Job.
 	Correlator bool
 	// TLSSecret is an existing Secret holding tls.crt, tls.key and ca.crt
 	// (the cert-manager layout). When set, the controller serves TLS with
@@ -272,7 +271,7 @@ func loadOf(plan *planv1.Plan) planLoad {
 	// series, often a phase or two; the engine adds a handful of its own
 	// (scheduler lag, queue wait, journeys).
 	l.series = 3*int64(len(plan.GetMetrics())) + 8
-	if every := engine.IntervalFor(hard); every > 0 {
+	if every := scheduler.IntervalFor(hard); every > 0 {
 		l.intervals = int64(hard/every) + 1
 	}
 	return l
@@ -532,7 +531,7 @@ func newRun(in RenderInput) (*run, error) {
 		cmName:     scopedName(id, "scenarios"),
 		ctrlName:   scopedName(id, "controller"),
 		workerName: scopedName(id, "worker"),
-		deadline:   jobDeadlineSeconds(hardEnd(in.Plan), engine.PlanGracefulStop(in.Plan), deadlineSlackFor(res.Replicas, loadOf(in.Plan)), in.Linger),
+		deadline:   jobDeadlineSeconds(hardEnd(in.Plan), scheduler.PlanGracefulStop(in.Plan), deadlineSlackFor(res.Replicas, loadOf(in.Plan)), in.Linger),
 	}, nil
 }
 

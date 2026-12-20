@@ -16,7 +16,7 @@ import (
 	"github.com/dipjyotimetia/typhon/internal/engine/export"
 	"github.com/dipjyotimetia/typhon/internal/engine/interp"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
-	pfotel "github.com/dipjyotimetia/typhon/internal/engine/otel"
+	tyotel "github.com/dipjyotimetia/typhon/internal/engine/otel"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 	"github.com/dipjyotimetia/typhon/internal/engine/record"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
@@ -61,7 +61,7 @@ type Observe struct {
 // method is safe on a nil receiver.
 type observer struct {
 	reg    *export.Registry
-	pipe   *pfotel.Pipeline
+	pipe   *tyotel.Pipeline
 	raw    *export.RawWriter
 	rw     *export.RemoteWriter
 	srv    *export.Server
@@ -99,7 +99,7 @@ func newObserver(cfg Config, clock port.Clock) (*observer, error) {
 		loopDone: make(chan struct{}),
 	}
 	if o.every <= 0 {
-		o.every = pfotel.DefaultInterval
+		o.every = tyotel.DefaultInterval
 	}
 	if clock != nil {
 		o.mono0 = clock.Mono()
@@ -169,7 +169,7 @@ func (o *observer) activeScenarios(cfg Config) []string {
 }
 
 // attach starts the periodic OTLP counter push once the pipeline exists.
-func (o *observer) attach(pipe *pfotel.Pipeline, rec *record.Recorder) {
+func (o *observer) attach(pipe *tyotel.Pipeline, rec *record.Recorder) {
 	if o == nil {
 		return
 	}
@@ -274,7 +274,7 @@ func (o *observer) op(ctx context.Context, scenario uint32, vu int64, op *interp
 	if !op.OK {
 		errClass = op.ErrorClass
 		if errClass == "" {
-			errClass = "error"
+			errClass = opmeta.ClassError
 		}
 	}
 	lat := int64(-1)
@@ -387,7 +387,7 @@ func (o *observer) request(ctx context.Context, kind string) (context.Context, f
 		if err != nil && class == "" {
 			class = "adapter"
 		}
-		end(export.StatusLabel(out.GetNativeCode(), ok), class, ok, pfotel.PhaseAttributes(out.GetPhasesNano())...)
+		end(export.StatusLabel(out.GetNativeCode(), ok), class, ok, tyotel.PhaseAttributes(out.GetPhasesNano())...)
 	}
 }
 

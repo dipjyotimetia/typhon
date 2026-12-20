@@ -230,8 +230,86 @@ All notable changes to Typhon are listed here. The format follows
   strict render with spares, a quorum or a tolerance runs every worker pod
   with `--spare` and gives the worker Job the legacy retry shape, so one
   failed pod no longer fails the Job and stops the rest of the fleet.
+- `make adapters` also builds the Kafka adapter as a standalone sidecar,
+  `bin/typhon-kafka` (from `cmd/kafka-adapter`), and the demo image carries
+  it at `/usr/local/lib/typhon/typhon-kafka`. `typhon run` still serves the
+  Kafka adapter in process.
+
+### Changed
+
+- `--help` text: `--lab` on `run`, `debug` and `capacity` now lists all
+  its effects, as on `worker` and `local` (in-memory Kafka, Pub/Sub and
+  Temporal stand-ins, and sidecars not pinned in adapters.lock);
+  `--out-requests` lists the phase columns (`blocked_ms` to `receiving_ms`);
+  `local --lease-ttl` and `controller serve --lease-ttl` give the same
+  default formula as `controller --lease-ttl`; `worker --token` no longer
+  shows a bogus value name; `typhon correlator` and `provision
+  --correlator` say that workers do not use the standalone correlator yet,
+  and `provision --correlator` says it renders a Service and a Job.
+- `typhon debug` prints each trace line as `FILE:LINE:COL: OPCODE`, with
+  `: DETAIL` after it when the step failed or forked, instead of
+  `FILE:LINE:COL:` with nothing after the colon for a step that succeeded.
+- `contracts/schemas/scenario.schema.json` no longer accepts
+  `hooks.sessionInit`, which the compiler has refused (PF009) since 0.1.0,
+  so an editor using the schema flags it too.
+- The HTML report's embedded data and saved theme use the ids `ty-data`
+  and `ty-theme` (were `pf-data` and `pf-theme`), and the controller
+  dashboard keeps its token under `ty-token`; a theme or token saved by an
+  earlier release is not read, so pick it again once. Temporary files and
+  socket directories are named `.ty-bundle-*`, `.ty-out-*`, `ty-kafka-*`
+  and `ty-ad-*` (were `pf-`).
+- Docs: the quickstarts in the guide and on the docs site start
+  `typhon mock-server` (port 8080), which the `typhon init` starter
+  targets; they started `demo-server`, so the first run failed. The site's
+  `--smoke-quickstart` check now runs the unmodified starter and requires
+  exit 0, or exit 2 when `p99_scheduler_lag` is the only failed validity
+  signal (a busy shared runner), with every request answered 200.
+- Docs: `contracts/TIMING.md` lists the seven validity gates Typhon
+  computes, with their `--gate ci` values, and separates scheduler lag from
+  queue wait. The `generator_cpu_util`, `subscription_lag_p99`,
+  `clock_offset_max` and `queue_saturation` signals, which were never
+  computed, are removed ([ADR-035](docs/adr/ADR-035.md)). It also says
+  what the Queue policy does (a live run waits for room, so the wait is
+  scheduler lag) and which samples are clamped or left out. No verdict
+  changes.
+- Docs: new documentation index and glossary (`docs/README.md`), ADR index
+  (`docs/adr/README.md`), a rewritten `docs/architecture.md` (overview
+  diagrams, dependency rules now checked by `internal/archtest`), and in
+  the guide a table of contents, a k6/Locust/JMeter concept mapping, one
+  definition of `--lab`, an environment variable table, the GitHub
+  Action's inputs, a loopback controller/worker example, the
+  `X-Typhon-Synthetic: 1` header and the fields and flags that were only in
+  `--help`. `summary.json` phase, data and SLO fields moved from
+  docs/reporting.md to docs/observability.md.
+- `typhon controller --evidence-id` with `--execution-id` now says
+  `--evidence-id is for a standard (non-strict) run`, the docs' term,
+  instead of "a legacy run".
+- `go test ./internal/archtest` now re-runs when a Go file of the module
+  changes, instead of reporting a cached pass after a forbidden import was
+  added.
+- The docs site no longer publishes contributor and agent notes
+  (CLAUDE.md, REVIEW.md, `.claude/`, `.github/`, `prototypes/`); the
+  original specs are listed under "Design history".
 
 ### Fixed
+
+- The allowlist check before a run read only steps whose request was a
+  bare URL. A step that also set `headers`, `body`, `json`, `query`,
+  `form`, `multipart`, `method`, `payload` or `expectStatus` and named a
+  host not on `allowHosts` was not refused: the run started and every
+  request failed as `rejected` (exit 1). Such a run is now refused before
+  it starts with `targets not allowlisted: HOST` (exit 3), or the host is
+  prompted for on a terminal, as for a bare URL. The check now reads hosts
+  the way the adapters do, so a trailing dot (`localhost.`), a port on an
+  allow entry (`127.0.0.1:8080`), letter case and the spelling of an IP
+  address (`::ffff:127.0.0.1`, `2001:DB8:0::1`) no longer make a listed
+  host look unlisted.
+- The container image built without `--target` (as the release and CI
+  builds do) is the core image. The demo stage was the last stage of the
+  Dockerfile, so `docker build .` and the published image
+  carried the demo sidecars and plans and lacked the OCI labels. The core
+  stage is now named `core` and comes last; the release and CI builds also
+  pass `--target core`.
 
 - A strict `--resume` keeps the run state: a paused execution resumes
   paused (and stays invalid for the pause), an interrupted one stays

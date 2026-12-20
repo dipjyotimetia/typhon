@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	"github.com/dipjyotimetia/typhon/internal/adapters/grpcstream/rawstream"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/encoding"
 )
@@ -115,7 +116,7 @@ func startEcho(t *testing.T) string {
 		t.Fatal(err)
 	}
 	gs := grpc.NewServer()
-	gs.RegisterService(&EchoServiceDesc, nil)
+	gs.RegisterService(&rawstream.EchoServiceDesc, nil)
 	go func() { _ = gs.Serve(lis) }()
 	t.Cleanup(func() {
 		gs.Stop()

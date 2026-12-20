@@ -12,6 +12,7 @@ import (
 	"time"
 
 	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	"github.com/dipjyotimetia/typhon/internal/adapters/grpcstream/rawstream"
 	"github.com/dipjyotimetia/typhon/internal/tlsconf/tlstest"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -28,7 +29,7 @@ func startServerStream(t *testing.T, n int, sawMeta *atomic.Value, opts ...grpc.
 	if err != nil {
 		t.Fatal(err)
 	}
-	desc := EchoServiceDesc
+	desc := rawstream.EchoServiceDesc
 	desc.Streams = []grpc.StreamDesc{{
 		StreamName: "Talk", ServerStreams: true, ClientStreams: true,
 		Handler: func(_ any, stream grpc.ServerStream) error {

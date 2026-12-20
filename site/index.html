@@ -35,13 +35,13 @@ cd typhon
 git checkout --detach @REVISION@
 go build -o ./typhon ./cmd/typhon
 ./typhon version</code></pre>
-    <p>In terminal 1, leave the loopback demo server running:</p>
-    <pre tabindex="0" aria-label="Demo server command"><code>./typhon demo-server</code></pre>
+    <p>In terminal 1, leave the mock shop API running. It listens on port 8080 (and 50051, 8085 and 7243 for its other protocols):</p>
+    <pre tabindex="0" aria-label="Mock server command"><code>./typhon mock-server</code></pre>
     <p>In terminal 2, from the same repository:</p>
     <pre tabindex="0" aria-label="Run commands"><code>./typhon init demo
 cd demo
 ../typhon run scenario.yaml --html report.html</code></pre>
-    <p>Open <code>demo/report.html</code>. On a healthy machine, expect a pass (exit 0); if Typhon reports invalid, read the validity reasons before using its latency numbers. Stop the demo server with Ctrl+C when done. For multiple local processes, see the <a href="reference/docs/guide.html#distributed-runs">distributed guide</a>.</p>
+    <p>Open <code>demo/report.html</code>. On a healthy machine, expect a pass (exit 0); if Typhon reports invalid, read the validity reasons before using its latency numbers. Stop the mock server with Ctrl+C when done. For multiple local processes, see the <a href="reference/docs/guide.html#distributed-runs">distributed guide</a>.</p>
   </section>
   <section id="verdicts">
     <p class="kicker">02 / Read the evidence</p>
@@ -61,7 +61,7 @@ cd demo
       <dt>Strict Kubernetes execution</dt><dd>The implementation includes prepared workers, fixed slots and verified receipts on a retained PVC. <a href="reference/docs/strict-execution.html#prepared-start-and-time-limits">Read the start contract</a>. The real kind and GKE drills remain qualification gates.</dd>
       <dt>Serverless jobs</dt><dd>AWS, Azure and Google Cloud are planned targets, not verified deployment paths. Follow the <a href="https://github.com/dipjyotimetia/typhon/issues/31">provider qualification work</a>.</dd>
     </dl>
-    <p><a href="reference/docs/architecture.html">Architecture</a> · <a href="reference/deploy/demo/README.html">Cross-protocol Docker demo</a> · <a href="reference/index.html">All Markdown docs</a></p>
+    <p><a href="reference/docs/architecture.html">Architecture</a> · <a href="reference/deploy/demo/README.html">Cross-protocol Docker demo</a> · <a href="reference/index.html">Documentation library</a></p>
   </section>
 </main>
 </body>

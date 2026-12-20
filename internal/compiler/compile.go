@@ -1,3 +1,8 @@
+// Package compiler turns scenario YAML into a plan: it merges the input
+// file with its overlays and includes, checks the document, lowers it to a
+// typhon.plan.v1 Plan (opcodes, templates, slots, expressions, thresholds),
+// and computes the plan's content digest. Diagnostics carry a PF code and
+// the file, line and column they refer to.
 package compiler
 
 import (
@@ -5,7 +10,7 @@ import (
 
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
-	pfcel "github.com/dipjyotimetia/typhon/internal/cel"
+	tycel "github.com/dipjyotimetia/typhon/internal/cel"
 	"github.com/dipjyotimetia/typhon/internal/plantoken"
 	"google.golang.org/protobuf/encoding/protojson"
 )
@@ -59,7 +64,7 @@ func compile(paths []string, opt Options) (*planv1.Plan, []Diagnostic, error) {
 	if doc == nil {
 		return nil, diags, nil
 	}
-	env, err := pfcel.NewEnv()
+	env, err := tycel.NewEnv()
 	if err != nil {
 		return nil, diags, err
 	}

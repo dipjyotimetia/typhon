@@ -1,3 +1,7 @@
+// Package verdict judges a run: it evaluates the plan's thresholds and the
+// validity gates against the run's counters and histograms, and folds them
+// into the run's verdict (pass, fail or invalid) and exit code. It also
+// renders a verdict as JSON records and as a verdict-only HTML page.
 package verdict
 
 import (
@@ -12,6 +16,7 @@ import (
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/slo"
 	"github.com/dipjyotimetia/typhon/internal/plantoken"
 )
@@ -410,7 +415,8 @@ var gateCounters = []string{
 	"scheduled", "dispatched", "completed", "ops.cut_off",
 }
 
-var failureClasses = []string{"adapter_fault", "cancelled", "closed", "cut_off", "empty", "no_connection", "error", "generator_fault", "http_status", "other", "panic", "rejected", "resource_exhausted", "socket", "subscribe", "timeout", "transport", "unavailable"}
+// failureClasses are the error classes a gate may name as ops.failed.<class>.
+var failureClasses = opmeta.FailureClasses()
 
 // QueueWaitLimit is the default p99_queue_wait gate, in nanoseconds, and
 // CIQueueWaitLimit the CI profile's.

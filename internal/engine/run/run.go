@@ -1,5 +1,8 @@
-// Package run is the standalone M1 controller: scheduler, interpreter,
-// in-process HTTP adapter, recorder, and evidence writer in one process.
+// Package run is the run loop that executes a plan on one process, for
+// `typhon run` and for each worker of a distributed run. It wires the
+// scheduler, the interpreter, the adapters (HTTP, gRPC, gRPC streaming,
+// WebSocket and the driver in process; Kafka on an in-process socket;
+// other sidecars as child processes), the recorder and the evidence writer.
 package run
 
 import (
@@ -8,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -26,6 +30,7 @@ import (
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
+	"github.com/dipjyotimetia/typhon/internal/netguard"
 	"github.com/dipjyotimetia/typhon/internal/sysres"
 )
 
@@ -36,9 +41,6 @@ const defaultHardEnd = 30 * time.Second
 // milliseconds late at most; their first arrivals are sent, with the lag
 // measured, rather than skipped.
 const lateJoin = time.Second
-
-// defaultInterval is how often the bundle's interval snapshots are cut.
-const defaultInterval = 10 * time.Second
 
 // perScenarioCap is each scenario's arrivals under a budget of limit.
 func perScenarioCap(plan *planv1.Plan, window time.Duration, only []uint32, limit uint64) []uint64 {
@@ -69,7 +71,8 @@ const SafetyCap = safetyCap
 
 const safetyCap = 100_000_000
 
-// Config is one standalone run.
+// Config is one run of a plan on this process: a standalone run, or one
+// worker's share of a distributed run.
 type Config struct {
 	Plan       *planv1.Plan
 	AllowHosts []string
@@ -151,7 +154,7 @@ type Config struct {
 	// GracefulStop is how long journeys still in flight when the schedule
 	// ends (HardEnd) may run on before they are cancelled and counted as
 	// interrupted. Zero takes the largest gracefulStop the active
-	// scenarios set, else DefaultGracefulStop; negative disables it. An
+	// scenarios set, else scheduler.DefaultGracefulStop; negative disables it. An
 	// absolute deadline (HardEndUnix, or an absolute plan hard end) is a
 	// safety bound the graceful window never extends past.
 	GracefulStop time.Duration
@@ -353,7 +356,7 @@ func Execute(ctx context.Context, cfg Config) (sum Summary, err error) {
 // HardEndUnix, a late joiner's scheduled start, an absolute plan
 // hardEnd).
 func relativeDeadline(cfg Config) bool {
-	return cfg.HardEndUnix == 0 && cfg.StartUnixNano == 0 && !PlanHasAbsoluteHardEnd(cfg.Plan)
+	return cfg.HardEndUnix == 0 && cfg.StartUnixNano == 0 && !scheduler.PlanHasAbsoluteHardEnd(cfg.Plan)
 }
 
 // Executor pool bounds.
@@ -523,18 +526,25 @@ func rowSlots(set *data.Set) ([]string, error) {
 	return out, nil
 }
 
+// allowSet is the run's allow-list, keyed the way the adapters key theirs
+// (netguard.ParseAllowlist): space trimmed, a port dropped, then
+// netguard.Host, so the preflight and the adapters agree on what is listed.
 func allowSet(plan *planv1.Plan, extra []string) map[string]struct{} {
 	out := map[string]struct{}{}
-	for _, h := range plan.GetAllowedHosts() {
-		if h != "" {
-			out[strings.ToLower(h)] = struct{}{}
+	add := func(h string) {
+		h = strings.TrimSpace(h)
+		if host, _, err := net.SplitHostPort(h); err == nil {
+			h = host
 		}
-	}
-	for _, h := range extra {
-		h = strings.ToLower(strings.TrimSpace(h))
-		if h != "" {
+		if h = netguard.Host(h); h != "" {
 			out[h] = struct{}{}
 		}
+	}
+	for _, h := range plan.GetAllowedHosts() {
+		add(h)
+	}
+	for _, h := range extra {
+		add(h)
 	}
 	return out
 }
@@ -548,21 +558,21 @@ func allowList(set map[string]struct{}) []string {
 	return out
 }
 
+// unlisted returns the literal target hosts of the plan's URLs that are not
+// in allow, sorted. A URL is a template that is a bare URL (an op with only
+// url set) or the "url" member of a request template (an op that also sets
+// a method, headers, a body, query, form, json, multipart, payload or
+// expectStatus).
+// A host that comes from a slot is only known at run time, so the adapter
+// checks it then.
 func unlisted(plan *planv1.Plan, allow map[string]struct{}) []string {
 	seen := map[string]struct{}{}
 	var missing []string
 	for _, tmpl := range plan.GetTemplates() {
-		var b strings.Builder
-		for _, seg := range tmpl.GetSegments() {
-			if lit := seg.GetLiteral(); len(lit) > 0 {
-				b.Write(lit)
-			}
-		}
-		u, err := url.Parse(b.String())
-		if err != nil || u.Hostname() == "" {
+		host := templateHost(tmpl)
+		if host == "" {
 			continue
 		}
-		host := strings.ToLower(u.Hostname())
 		if _, ok := allow[host]; ok {
 			continue
 		}
@@ -574,6 +584,50 @@ func unlisted(plan *planv1.Plan, allow map[string]struct{}) []string {
 	}
 	slices.Sort(missing)
 	return missing
+}
+
+// slotMark stands in for a slot's value while a template's URL is read. It
+// is valid inside a JSON string and never part of a literal URL.
+const slotMark = "\x7f"
+
+// requestPrefix starts every request template (compiler.requestTemplate).
+const requestPrefix = `{"url":"`
+
+// templateHost is the literal host of tmpl's URL in netguard.Host form, or
+// "" when tmpl holds no URL or its host depends on a slot.
+func templateHost(tmpl *planv1.Template) string {
+	var b strings.Builder
+	for _, seg := range tmpl.GetSegments() {
+		if lit := seg.GetLiteral(); len(lit) > 0 {
+			b.Write(lit)
+		} else if seg.GetPart() != nil {
+			b.WriteString(slotMark)
+		}
+	}
+	raw := b.String()
+	if rest, ok := strings.CutPrefix(raw, requestPrefix); ok {
+		// The URL is the first JSON string of the request template; its
+		// literal text is JSON-escaped, so decode it as one.
+		var s string
+		if err := json.NewDecoder(strings.NewReader(`"` + rest)).Decode(&s); err != nil {
+			return ""
+		}
+		raw = s
+	}
+	// Fill the slots two ways: a host that changes with them is only known
+	// at run time, and the adapter checks it then.
+	host := func(fill string) string {
+		u, err := url.Parse(strings.ReplaceAll(raw, slotMark, fill))
+		if err != nil {
+			return ""
+		}
+		return netguard.Host(u.Hostname())
+	}
+	h := host("1")
+	if h == "" || h != host("2") {
+		return ""
+	}
+	return h
 }
 
 func hooksFrom(plan *planv1.Plan, fn func(context.Context, string) error) data.Lifecycle {

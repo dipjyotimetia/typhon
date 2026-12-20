@@ -261,19 +261,19 @@ const pageJS = `(function () {
     return window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches;
   }
   function label() { if (btn) btn.textContent = dark() ? "Light theme" : "Dark theme"; }
-  try { var saved = localStorage.getItem("pf-theme"); if (saved) root.setAttribute("data-theme", saved); } catch (e) {}
+  try { var saved = localStorage.getItem("ty-theme"); if (saved) root.setAttribute("data-theme", saved); } catch (e) {}
   if (btn) {
     btn.hidden = false; label();
     btn.addEventListener("click", function () {
       var t = dark() ? "light" : "dark";
       root.setAttribute("data-theme", t);
-      try { localStorage.setItem("pf-theme", t); } catch (e) {}
+      try { localStorage.setItem("ty-theme", t); } catch (e) {}
       label();
     });
   }
 
   var D = { xs: [], charts: {} };
-  try { D = JSON.parse(doc.getElementById("pf-data").textContent); } catch (e) {}
+  try { D = JSON.parse(doc.getElementById("ty-data").textContent); } catch (e) {}
   var tip = doc.getElementById("tip");
 
   function group(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ","); }

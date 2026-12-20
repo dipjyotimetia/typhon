@@ -275,12 +275,12 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 	}
 	dispatched := adaptersdk.MonoNano()
 	if a.closed() {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, "error", "adapter shut down"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassError, "adapter shut down"), nil
 	}
 	switch op.GetKind() {
 	case KindOneShot, KindConnect, KindSend, KindReceive, KindClose:
 	default:
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "unknown kind "+op.GetKind()), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "unknown kind "+op.GetKind()), nil
 	}
 	if err := ctx.Err(); err != nil {
 		st, class, msg := classify(ctx, err)
@@ -292,7 +292,7 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 			// A step that sets only a url compiles to the bare URL.
 			raw := strings.TrimSpace(string(op.GetPayload()))
 			if !strings.Contains(raw, "://") {
-				return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "invalid payload"), nil
+				return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "invalid payload"), nil
 			}
 			payload.URL = raw
 		}
@@ -364,7 +364,7 @@ func (e *rejectErr) Error() string { return e.msg }
 
 func (a *Adapter) failed(ctx context.Context, op *adapterv1.Operation, dispatched int64, err error) *adapterv1.Outcome {
 	if re, ok := errors.AsType[*rejectErr](err); ok {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", re.msg)
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, re.msg)
 	}
 	st, class, msg := classify(ctx, err)
 	return finish(op, dispatched, st, nil, class, msg)
@@ -388,7 +388,7 @@ func (a *Adapter) oneShot(ctx context.Context, op *adapterv1.Operation, payload 
 	shaken := adaptersdk.MonoNano()
 	if !a.track(conn) {
 		_ = conn.Close(websocket.StatusGoingAway, "shutdown")
-		return withPhases(finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, "error", "adapter shut down"), tr, shaken, nil)
+		return withPhases(finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassError, "adapter shut down"), tr, shaken, nil)
 	}
 	defer a.release(conn)
 
@@ -486,7 +486,7 @@ func (a *Adapter) connect(ctx context.Context, key string, op *adapterv1.Operati
 	if a.shut {
 		a.mu.Unlock()
 		s.close(websocket.StatusGoingAway, "shutdown")
-		return withPhases(finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, "error", "adapter shut down"), tr, shaken, nil)
+		return withPhases(finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassError, "adapter shut down"), tr, shaken, nil)
 	}
 	if a.sessions[key] == nil {
 		a.sessions[key] = map[string]*session{}
@@ -517,7 +517,7 @@ func (a *Adapter) session(key, name string) *session {
 func (a *Adapter) send(ctx context.Context, key string, op *adapterv1.Operation, payload requestPayload, dispatched int64) *adapterv1.Outcome {
 	s := a.session(key, payload.Conn)
 	if s == nil {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, "no_connection", "ws_send before ws_connect")
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassNoConnection, "ws_send before ws_connect")
 	}
 	typ := websocket.MessageText
 	data := []byte(payload.Message)
@@ -527,7 +527,7 @@ func (a *Adapter) send(ctx context.Context, key string, op *adapterv1.Operation,
 	if payload.MessageB64 != "" {
 		raw, err := base64.StdEncoding.DecodeString(payload.MessageB64)
 		if err != nil {
-			return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "invalid message_b64")
+			return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "invalid message_b64")
 		}
 		data = raw
 		typ = websocket.MessageBinary
@@ -571,7 +571,7 @@ func (a *Adapter) send(ctx context.Context, key string, op *adapterv1.Operation,
 func (a *Adapter) receive(ctx context.Context, key string, op *adapterv1.Operation, payload requestPayload, dispatched int64) *adapterv1.Outcome {
 	s := a.session(key, payload.Conn)
 	if s == nil {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, "no_connection", "ws_receive before ws_connect")
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassNoConnection, "ws_receive before ws_connect")
 	}
 	want := payload.Count
 	if want <= 0 {
@@ -624,7 +624,7 @@ func (a *Adapter) receive(ctx context.Context, key string, op *adapterv1.Operati
 					if s.err != nil {
 						msg = s.err.Error()
 					}
-					return measured(finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, mustJSON(captured{Messages: msgs, Count: len(msgs)}), "closed", fmt.Sprintf("%s after %d of %d messages", msg, len(msgs), want)))
+					return measured(finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, mustJSON(captured{Messages: msgs, Count: len(msgs)}), opmeta.ClassClosed, fmt.Sprintf("%s after %d of %d messages", msg, len(msgs), want)))
 				}
 			}
 		}
@@ -880,15 +880,15 @@ func classify(ctx context.Context, err error) (adapterv1.OutcomeStatus, string, 
 	// not the target's error, but only on an errno from our own dial: a
 	// close frame's reason is the server's text, whatever it says.
 	if _, closed := errors.AsType[websocket.CloseError](err); !closed && sysres.IsResourceExhausted(err) {
-		return adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT, "generator_fault", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT, opmeta.ClassGeneratorFault, err.Error()
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, "timeout", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, opmeta.ClassTimeout, err.Error()
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, "cancelled", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, opmeta.ClassCancelled, err.Error()
 	}
-	return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, "error", err.Error()
+	return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassError, err.Error()
 }
 
 func mustJSON(v any) []byte {

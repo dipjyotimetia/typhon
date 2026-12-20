@@ -10,6 +10,7 @@ import (
 	"time"
 
 	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	"github.com/dipjyotimetia/typhon/internal/adapters/grpcstream/rawstream"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"google.golang.org/grpc"
 )
@@ -29,7 +30,7 @@ func startSlowEcho(t *testing.T) string {
 	gs := grpc.NewServer()
 	gs.RegisterService(&grpc.ServiceDesc{
 		ServiceName: "slow.Echo",
-		HandlerType: (*echoService)(nil),
+		HandlerType: rawstream.EchoServiceDesc.HandlerType,
 		Streams: []grpc.StreamDesc{{
 			StreamName: "Talk", ServerStreams: true, ClientStreams: true,
 			Handler: func(_ any, stream grpc.ServerStream) error {

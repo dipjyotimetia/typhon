@@ -15,6 +15,7 @@ import (
 	"github.com/dipjyotimetia/typhon/contracts"
 	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/adapters/grpcobs"
+	"github.com/dipjyotimetia/typhon/internal/adapters/grpcstream/rawstream"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 	"github.com/dipjyotimetia/typhon/internal/netguard"
@@ -178,37 +179,37 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 	}
 	dispatched := adaptersdk.MonoNano()
 	if a.closed() {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, "error", "adapter shut down"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassError, "adapter shut down"), nil
 	}
 	if op.GetKind() != "bidi" {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "unknown kind "+op.GetKind()), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "unknown kind "+op.GetKind()), nil
 	}
 	if err := ctx.Err(); err != nil {
 		return failed(ctx, op, dispatched, err, false), nil
 	}
 	var payload requestPayload
 	if err := json.Unmarshal(op.GetPayload(), &payload); err != nil {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "invalid payload"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "invalid payload"), nil
 	}
 	payload.Target = strings.TrimSpace(payload.Target)
 	payload.Method = strings.TrimSpace(payload.Method)
 	if payload.Target == "" {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "target is required"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "target is required"), nil
 	}
 	if payload.Method == "" {
-		payload.Method = defaultMethod
+		payload.Method = rawstream.TalkMethod
 	}
 	host, err := hostOf(payload.Target)
 	if err != nil {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "invalid target"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "invalid target"), nil
 	}
 	if err := a.vet(host); err != nil {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", err.Error()), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, err.Error()), nil
 	}
 	switch payload.Mode {
 	case "", "bidi", "server", "client":
 	default:
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "mode must be bidi, server or client"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "mode must be bidi, server or client"), nil
 	}
 	a.mu.Lock()
 	useTLS, timeout := a.tls, a.timeout
@@ -365,7 +366,7 @@ func (a *Adapter) connFor(session, target string, useTLS bool, authority string)
 			watch.Observe(err)
 			return c, err
 		}),
-		grpc.WithDefaultCallOptions(grpc.CallContentSubtype(codecName)),
+		grpc.WithDefaultCallOptions(grpc.CallContentSubtype(rawstream.CodecName)),
 	}
 	if authority != "" {
 		opts = append(opts, grpc.WithAuthority(authority))
@@ -412,7 +413,7 @@ func exchange(ctx context.Context, conn *grpc.ClientConn, method, mode string, m
 		ServerStreams: true,
 		ClientStreams: mode != "server",
 	}
-	stream, err := conn.NewStream(ctx, desc, method, grpc.CallContentSubtype(codecName))
+	stream, err := conn.NewStream(ctx, desc, method, grpc.CallContentSubtype(rawstream.CodecName))
 	if err != nil {
 		return res, err
 	}
@@ -517,29 +518,29 @@ func classify(ctx context.Context, err error, dialFault bool) (adapterv1.Outcome
 	}
 	if s, isStatus := status.FromError(err); isStatus {
 		if dialFault && s.Code() == codes.Unavailable {
-			return adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT, "generator_fault", err.Error()
+			return adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT, opmeta.ClassGeneratorFault, err.Error()
 		}
 	} else if sysres.IsResourceExhausted(err) {
-		return adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT, "generator_fault", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT, opmeta.ClassGeneratorFault, err.Error()
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, "timeout", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, opmeta.ClassTimeout, err.Error()
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, "cancelled", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, opmeta.ClassCancelled, err.Error()
 	}
 	if st, ok := status.FromError(err); ok {
 		switch st.Code() {
 		case codes.DeadlineExceeded:
-			return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, "timeout", messageOf(st, err)
+			return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, opmeta.ClassTimeout, messageOf(st, err)
 		case codes.Canceled:
-			return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, "cancelled", messageOf(st, err)
+			return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, opmeta.ClassCancelled, messageOf(st, err)
 		}
 		if st.Message() != "" {
-			return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, "error", st.Message()
+			return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassError, st.Message()
 		}
 	}
-	return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, "error", err.Error()
+	return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassError, err.Error()
 }
 
 func messageOf(st *status.Status, err error) string {

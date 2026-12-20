@@ -15,8 +15,9 @@ a test infrastructure problem from a service regression.
 ## Quickstart
 
 Run a one-minute checkout test on your laptop. You'll need Git, the Go
-toolchain specified in [go.mod](go.mod) (currently **1.27.5**) and port
-`8080` free for the shop API.
+toolchain version in [go.mod](go.mod) and these ports free: `8080` for the
+shop API, plus `50051`, `8085` and `7243`, where `mock-server` serves gRPC,
+Pub/Sub and Temporal. It listens on all interfaces.
 
 **1. Build Typhon and start the shop** in your first terminal. Leave it running.
 
@@ -35,14 +36,18 @@ go build -o ./typhon ./cmd/typhon
   --out evidence --html report.html --junit junit.xml
 ```
 
+Each run needs an empty `--out` directory. To run step 2 again, add
+`--force` (it replaces the earlier evidence) or pick another directory.
+
 **3. Open `report.html`** in a browser. Compare the checkout error rate
 with the 5% threshold. The shop deliberately fails some checkouts, so you
 can see how individual errors affect the verdict. Stop the shop with
 Ctrl+C in the first terminal.
 
-> Prefer a blank project? Start `./typhon demo-server` on port 8088 and
-> run `./typhon init demo` in another terminal. The generated
-> `demo/scenario.yaml` targets that server. [Local setup](docs/guide.md#try-it-locally)
+> Prefer a blank project? With `./typhon mock-server` still running on port
+> 8080, run `./typhon init demo && cd demo && ../typhon run scenario.yaml`.
+> The generated `demo/scenario.yaml` is a shopper journey against that
+> server. [Local setup](docs/guide.md#try-it-locally)
 
 ### Install
 
@@ -162,8 +167,10 @@ invalid. Use the same Typhon version across the fleet.
 
 Use `--metrics-listen` to expose Prometheus metrics for the
 [Grafana dashboard](deploy/grafana/README.md). The
-[demo walkthrough](docs/demo-walkthrough.md) follows a 30-minute run
-from the HTML report through Grafana, Jaeger and the controller dashboard.
+[demo walkthrough](docs/demo-walkthrough.md) follows one run from the HTML
+report through Grafana, Jaeger and the controller dashboard. The walkthrough
+ran for 30 minutes; the demo stack runs 10 unless you change the duration
+([how](docs/demo-walkthrough.md#run-it-yourself)).
 
 ![Grafana dashboard showing live throughput and latency](docs/images/grafana-overview.png)
 
@@ -211,37 +218,27 @@ commands, importer support, Go APIs and evidence compatibility.
 
 ## Documentation
 
-| Area | Location |
+The [documentation index](docs/README.md) lists every document in reading
+order and has a glossary.
+
+| Group | Documents |
 | --- | --- |
-| User guide | [docs/guide.md](docs/guide.md) |
-| Reports, dashboards, Grafana | [docs/reporting.md](docs/reporting.md) |
-| Every report from one real run, explained | [docs/demo-walkthrough.md](docs/demo-walkthrough.md) |
-| Metrics, remote-write, OTLP | [docs/observability.md](docs/observability.md) |
-| Your own adapters (databases, cloud SDKs) | [docs/adapters.md](docs/adapters.md) |
-| What each adapter measures | [docs/observability-adapters.md](docs/observability-adapters.md) |
-| Structured logs | [docs/logging.md](docs/logging.md) |
-| Grafana dashboard | [deploy/grafana](deploy/grafana/README.md) |
-| Demo stack | [deploy/demo](deploy/demo/README.md) |
-| Contracts and compatibility rules | [contracts/README.md](contracts/README.md) |
-| Architecture and layout | [docs/architecture.md](docs/architecture.md) |
-| Architecture decisions | [docs/adr/](docs/adr/) |
-| Design history (milestone specs) | [docs/specs/](docs/specs/INDEX.md) |
-| Example scenarios | [examples/scenarios](examples/scenarios/README.md) |
-| What is stable | [STABILITY.md](STABILITY.md) |
-| Changes | [CHANGELOG.md](CHANGELOG.md) |
-| Security reports | [SECURITY.md](SECURITY.md) |
-| Governance | [GOVERNANCE.md](GOVERNANCE.md) |
-| Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Start here | [User guide](docs/guide.md) · [Example scenarios](examples/scenarios/README.md) · [What is stable](STABILITY.md) · [Changes](CHANGELOG.md) |
+| Run and read results | [Reports and the HTML report](docs/reporting.md) · [Metrics, summary.json, remote-write, OTLP](docs/observability.md) · [Structured logs](docs/logging.md) · [Every report from one real run](docs/demo-walkthrough.md) · [Grafana dashboard](deploy/grafana/README.md) · [Demo stack](deploy/demo/README.md) |
+| Distributed and Kubernetes | [Distributed runs](docs/guide.md#distributed-runs) · [Strict execution on Kubernetes](docs/strict-execution.md) |
+| Extend | [Your own adapters](docs/adapters.md) · [What each adapter measures](docs/observability-adapters.md) · [Contracts and compatibility rules](contracts/README.md) |
+| Internals and history | [Architecture and layout](docs/architecture.md) · [Architecture decisions](docs/adr/README.md) · [Design history (milestone specs)](docs/specs/INDEX.md) |
+| Project | [Contributing](CONTRIBUTING.md) · [Security reports](SECURITY.md) · [Governance](GOVERNANCE.md) |
 
 ## Development
 
 ```bash
-make test-race    # go test -race ./...
+make test-race    # scheduler lag test alone, then go test -race ./...
 make conformance  # contract conformance suites
 make lint         # go vet ./...
 make proto        # regenerate Go code from contracts with Buf
 make proto-check  # fail if checked-in generated code is stale
-make proto-lint   # buf lint, format and breaking checks
+make proto-lint   # buf lint, format and breaking checks (needs a local main branch)
 make vuln         # govulncheck
 ```
 

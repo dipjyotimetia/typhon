@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	"github.com/dipjyotimetia/typhon/internal/adapters/grpcstream/rawstream"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -27,7 +28,7 @@ func TestServerStatusAboutResourcesIsTargetError(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		desc := EchoServiceDesc
+		desc := rawstream.EchoServiceDesc
 		desc.Streams = []grpc.StreamDesc{{
 			StreamName: "Talk", ServerStreams: true, ClientStreams: true,
 			Handler: func(_ any, stream grpc.ServerStream) error {

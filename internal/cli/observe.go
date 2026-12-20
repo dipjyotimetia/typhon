@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/dipjyotimetia/typhon/internal/engine/export"
@@ -37,7 +38,7 @@ func (f *observeFlags) register(cmd *cobra.Command, lingerDefault time.Duration,
 	fs.StringVar(&f.rwURL, "prom-remote-write", "", "push metrics to this Prometheus remote-write URL during the run, with a final push at the end")
 	fs.StringArrayVar(&f.rwHeaders, "prom-remote-write-header", nil, "extra remote-write request header Name=value (repeatable), e.g. Authorization=Bearer ...")
 	fs.DurationVar(&f.rwInterval, "prom-remote-write-interval", export.DefaultRemoteWriteInterval, "remote-write push interval")
-	fs.StringVar(&f.outRequests, "out-requests", "", "write one row per request to FILE.csv or FILE.jsonl (ts, scenario, step, vu, status, error_class, latency_ms, bytes_sent, bytes_recv, worker)")
+	fs.StringVar(&f.outRequests, "out-requests", "", "write one row per request to FILE.csv or FILE.jsonl ("+strings.Join(export.RawColumns, ", ")+")")
 	fs.Float64Var(&f.sampleRate, "sample-rate", 1, "fraction of requests --out-requests keeps (0..1)")
 	fs.DurationVar(&f.otelInterval, "otel-interval", 5*time.Second, "OTLP metric export interval")
 	fs.BoolVar(&f.otelTraces, "otel-traces", true, "with --otel-endpoint: export journey and request spans and send W3C traceparent on requests")

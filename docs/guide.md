@@ -4,6 +4,20 @@ This guide covers installing Typhon, writing a scenario, choosing a load
 model, reading the verdict, and running distributed. For internals see
 [architecture.md](architecture.md).
 
+Contents:
+
+- [Install](#install) and [Try it locally](#try-it-locally)
+- [A first scenario](#a-first-scenario): [requests with headers and bodies](#requests-with-headers-and-bodies), [secrets](#secrets)
+- [Journey flow, data and checks](#journey-flow-data-and-checks)
+- [Other protocols](#other-protocols): [your own adapters](#your-own-adapters-databases-cloud-sdks-any-protocol), [adapter options and TLS](#adapter-options-and-tls)
+- [Load models](#load-models): [concurrency](#concurrency), [data partitioning](#data-partitioning), [live metrics](#live-metrics), [arrival cap](#arrival-cap)
+- [Verdicts and exit codes](#verdicts-and-exit-codes): [SLOs](#slos-error-budgets-and-burn-rate), [failures and checks](#failures-and-checks-in-the-summary), [run options](#run-options), [lab mode](#lab-mode---lab)
+- [Distributed runs](#distributed-runs): [one command](#on-one-machine-or-a-few-in-one-command), [controller and workers](#controller-and-workers), [lost workers](#lost-workers-quorum-and-spares), [`controller serve`](#many-runs-on-one-controller-controller-serve)
+- [Running at enterprise scale](#running-at-enterprise-scale)
+- [Capacity search](#capacity-search), [other commands](#other-commands), [environment variables](#environment-variables), [GitHub Actions](#github-actions)
+- [Building plans in Go](#building-plans-in-go)
+- [Coming from other tools](#coming-from-other-tools)
+
 ## Install
 
 Build from a checked-out revision with the version declared in [go.mod](../go.mod):
@@ -20,26 +34,38 @@ binary on your PATH (or use its full path) for the `typhon` commands below.
 
 ## Try it locally
 
-`typhon demo-server` starts the reference target on
-`127.0.0.1:8088` (`--listen` picks another address, `--grpc ADDR` adds a gRPC
-echo service). `typhon init DIR` writes a starter `scenario.yaml` and
-`.typhon/allow` aimed at it; `--target URL` aims them at your own
-service instead. Files that already exist are kept, and init says so.
+`typhon mock-server` is a local system under test: a small shop over
+several protocols with configured latency and error rates. It serves an
+HTTP API (login, products, cart, checkout) and a WebSocket chat on port
+8080, gRPC unary and bidi echo on 50051, the Pub/Sub REST API on 8085 and
+the Temporal HTTP API on 7243, on all interfaces. `--http`, `--grpc`,
+`--pubsub` and `--temporal` change an address; an empty one turns that
+protocol off. `--config FILE` (YAML or JSON) changes each endpoint's
+latency and error rate over the defaults that `--print-config` prints.
+
+`typhon init DIR` writes a starter `scenario.yaml` (a shopper journey
+against `mock-server` on 127.0.0.1:8080), a `.typhon/allow` allowlist and a
+`.gitignore` that keeps evidence out of Git. `--target URL` writes a
+scenario that sends one GET per second to your own service instead. Files
+that already exist are kept, and init says so.
 
 ```bash
-typhon demo-server &
+typhon mock-server &
 typhon init demo && cd demo
 typhon run scenario.yaml --html report.html
 ```
 
-For something closer to a real service, `typhon mock-server` serves a
-small shop over several protocols with configured latency and error rates:
-an HTTP API (login, products, cart, checkout), a WebSocket chat, gRPC unary
-and bidi echo, and the Pub/Sub REST and Temporal HTTP APIs. It records
-every request's service time (`/mock/stats`, `/metrics`), and
+The run takes 30 seconds. On a quiet machine it exits 0; if it exits 2,
+read the validity reasons (a busy laptop can fail `p99_scheduler_lag`;
+`--gate ci` loosens the timing gates). The mock server records every
+request's service time (`/mock/stats`, `/metrics`), and
 `typhon mock-server verify` checks a run's `summary.json` against that
 record. [deploy/demo](../deploy/demo/README.md) runs it in Docker with a
 Kafka broker, a mixed-protocol scenario, Prometheus, Grafana and Jaeger.
+
+Every HTTP request Typhon sends carries the header `X-Typhon-Synthetic: 1`,
+so a target, a WAF or a log pipeline can tell test traffic from real users.
+It cannot be turned off from the scenario.
 
 ## A first scenario
 
@@ -89,14 +115,41 @@ A journey ends after its last step; `end: true` ends it earlier (before a
 past the last step is refused with PF002. Each scenario needs `workload`,
 `stages` or `users` (PF016). `seed` defaults to 1.
 
-Only hosts in `allowHosts` (or `--allow`) are reachable. Every run stops
+Fields you rarely need:
+
+- `entry: STEP` on a scenario starts each journey at that named step
+  instead of the first one.
+- `slots: N` on a scenario sets how many numbered slots (`{{0}}`, `{{1}}`)
+  a journey has. Named variables size this for you.
+- `phases: [warmup, peak]` on a scenario is stored in the plan as labels.
+  Nothing reads them yet.
+- `labelCardinality: N` at the top level (default 32) caps how many step
+  and measure pairs `metrics:` and thresholds may name; more is refused
+  with PF007. Steps that are measured without a `metrics:` entry do not
+  count.
+- `capabilities:` at the top level lists the adapters the plan uses, each
+  with `adapter` and optional `operationKinds`, `minContractVersion` and
+  `imageDigest`. The compiler adds an entry for every adapter the steps
+  and the `adapters:` block use, so you do not need to write it. If you
+  do, a built-in adapter such as `http` must come first. The run does not
+  check `minContractVersion` or `imageDigest` yet.
+
+Only hosts in `allowHosts` (or `--allow`) are reachable. Before a run
+starts, an HTTP or WebSocket URL whose host is written out (not filled
+from a slot) and not listed stops the run, loopback included: list
+`127.0.0.1` or `localhost` too (the `typhon init` starter does, in
+`.typhon/allow`). While the run goes, the HTTP adapter refuses an unlisted
+localhost or loopback host; the gRPC and WebSocket adapters let localhost
+and loopback through unlisted. Every run stops
 scheduling at `hardEnd`; see [Concurrency](#concurrency) for what happens to
 journeys still in flight.
 
 A threshold names its step as `scenario/step` (or `scenario:` and `step:`;
 a step name unique in the plan needs no scenario) and one statistic with
-its limit: `p50`, `p90`, `p95`, `p99`, `p999`, `max`, `mean`, `count`,
-`errors` or `error_rate`, written `"<250ms"`, `"<=1%"`, `">100"`.
+its limit: `p50`, `p75`, `p90`, `p95`, `p99`, `p999`, `min`, `max`,
+`mean`, `count`, `errors`, `error_rate` or `rate` (the pass fraction of
+[checks](#journey-flow-data-and-checks)), written `"<250ms"`, `"<=1%"`,
+`">100"`.
 `measure: service_nano` (or `ttfb_nano`) judges another measure. The long
 form, `{metric: N, statistic: p99, comparison: lte, limit: 250ms}` with
 `N` an index into `metrics:`, still works. A threshold on a step that ran
@@ -358,7 +411,10 @@ build them with `make adapters` and declare them under `adapters:`, as
 
 The Kafka host must be in `allowHosts` like any target. A plan that uses
 Kafka without brokers configured stops with exit 3 before any load; with
-`--lab` it uses an in-memory stand-in instead and prints a warning.
+[`--lab`](#lab-mode---lab) it uses an in-memory stand-in instead and prints
+a warning. `cmd/kafka-adapter` builds the same adapter as a separate sidecar
+binary (`make adapters` writes it to `bin/typhon-kafka`); `op: kafka` does not need it
+([adapters.md](adapters.md#adapters-in-this-repository)).
 
 Fields beyond `url`, `headers` and `body` go in `payload`. String values
 are templates like `url`:
@@ -436,6 +492,7 @@ adapters:
     transportShards: 8       # connection pools (default: grows with load)
     connectionMode: shared   # or perUser: each user's own connections
     localAddrs: [10.0.0.11, 10.0.0.12]   # source IPs to rotate over
+    idempotencyKey: true     # random Idempotency-Key on a request that has none
     tls:
       caFile: certs/ca.pem   # relative to the scenario file
       certFile: certs/client.pem   # mutual TLS
@@ -447,14 +504,23 @@ adapters:
     connsPerTarget: 8
     defaultTimeout: 5s
     protoset: protos/api.binpb
+    reflection: false        # default true: ask the server for schemas it lacks
     tls: {caFile: certs/ca.pem}   # or tls: true for system roots
   grpcstream: {connsPerTarget: 4, defaultTimeout: 30s, tls: true}
   websocket: {defaultTimeout: 30s, maxMessage: 4194304}
   kafka:
     brokers: [kafka-1:9093, kafka-2:9093]
+    clientId: loadtest       # the client ID the brokers see
     tls: {caFile: certs/kafka-ca.pem}
     sasl: {mechanism: SCRAM-SHA-512, username: loadtest, password: secret://env/KAFKA_PASSWORD}
 ```
+
+The run already gives every HTTP and WebSocket request an `Idempotency-Key`
+unique to the run and operation, unless the step sets its own.
+`idempotencyKey: true` is a fallback: a request that reaches the adapter
+with no key gets a random one. With `reflection: false` a gRPC `json`
+request needs its method in `protoset`. `clientId` defaults to the Kafka
+client library's own ID.
 
 A response body over `maxBody` is not an error: the op keeps its status,
 the capture holds the first `maxBody` bytes with `truncated: true`, and up
@@ -764,8 +830,8 @@ latency table, status codes, thresholds; `--apdex-t` sets the APDEX
 threshold, default 500ms, and `--title` the page title). It works on a
 single-run directory and on a distributed run's
 `<evidence-dir>/<plan>-<time>-<suffix>` (or its `merged/`) directory. See
-[reporting.md](reporting.md) for everything the report and `summary.json`
-hold.
+[reporting.md](reporting.md) for everything the report holds and
+[observability.md](observability.md#summaryjson) for `summary.json`.
 
 Durations and rates are over the **send window**: from the start to the
 hard end (or to the natural finish when every user was done earlier). The
@@ -908,9 +974,35 @@ outside that directory.
 
 `run`, `validate`, `plan` and `capacity` also accept a compiled `plan.pb`
 (from `typhon compile`); its digest is checked before it runs, and it
-cannot be combined with YAML files. When the target host is missing from
-`allowHosts` and stdin is not a terminal, the run stops with
+cannot be combined with YAML files. When a step's URL names a host that is
+missing from `allowHosts` and stdin is not a terminal, the run stops with exit
+3 before any load:
 `targets not allowlisted: HOST (use --allow HOST or add it to allowHosts)`.
+This covers every HTTP and WebSocket step whose URL has a literal host,
+whatever else the step sets (headers, body, `json`, `query`, `form`). A host
+that comes from a slot is only known per request: an unlisted one fails that
+request with error class `rejected`.
+
+### Lab mode (`--lab`)
+
+`--lab` is for a laptop or a test lab, never for a run against a shared
+environment. It does three things, and only these:
+
+- **Lab targets.** Typhon always refuses link-local addresses (such as
+  `169.254.x.x`) and cloud metadata addresses, even when they are in
+  `allowHosts`. With `--lab`, a host that is also allowlisted may resolve
+  to one. Unspecified and multicast addresses stay refused. Loopback and
+  `localhost` never need `--lab`.
+- **Stand-ins.** Kafka with no brokers configured, and the Pub/Sub and
+  Temporal sidecars without their backend option (`project`, `http`), get
+  an in-memory stand-in and a warning instead of stopping the run with
+  exit 3.
+- **Unpinned sidecars.** A sidecar adapter binary that is not pinned in
+  `adapters.lock` runs, with a warning. A binary whose digest differs from
+  its pin is still refused ([adapters.md](adapters.md#pinning-adapterslock)).
+
+`run`, `debug`, `capacity`, `worker` and `local` take `--lab`; `local --lab`
+passes it to every worker process.
 
 ## Distributed runs
 
@@ -939,9 +1031,8 @@ typhon worker --controller 10.0.0.5:9090 --token '<join token>' --subject <uniqu
 The printed line is shell-quoted (the join token contains `|`), so paste it
 as is and replace only `<unique name>`.
 
-`worker` takes `--lab` like `run`: in-memory stand-ins for Kafka (and the
-Pub/Sub and Temporal sidecars) when no real service is configured. `local --lab` passes it to
-every worker process. A plan with a sidecar adapter (see
+`worker` takes [`--lab`](#lab-mode---lab) like `run`, and `local --lab`
+passes it to every worker process. A plan with a sidecar adapter (see
 [adapters.md](adapters.md)) needs the adapter binary and `adapters.lock` on
 every worker machine too.
 
@@ -986,10 +1077,29 @@ One controller shards the plan across workers; each worker runs its shard
 and uploads evidence; the controller merges histograms and computes one
 fleet verdict.
 
+Try it on one machine first. This copy-paste form runs over loopback
+without TLS, with the [starter scenario](#try-it-locally) and
+`typhon mock-server` running:
+
+```bash
+# terminal 1: the controller waits for 2 workers, runs, and exits with the verdict
+export TYPHON_SECRET=$(openssl rand -hex 32)
+typhon token --role worker --subject worker-1 > worker-1.token
+typhon token --role worker --subject worker-2 > worker-2.token
+typhon controller scenario.yaml --workers 2 --auto
+# terminal 2 and terminal 3, from the same directory; workers never hold the secret
+TYPHON_TOKEN=$(cat worker-1.token) typhon worker scenario.yaml --controller 127.0.0.1:9090
+TYPHON_TOKEN=$(cat worker-2.token) typhon worker scenario.yaml --controller 127.0.0.1:9090
+```
+
+The controller listens on `127.0.0.1:9090` by default, so only this
+machine can reach it. For workers on other hosts, listen on a reachable
+address and turn on TLS, since tokens and evidence cross the network:
+
 ```bash
 export TYPHON_SECRET=$(openssl rand -hex 32)
 typhon controller checkout.yaml --workers 4 --auto \
-  --max-arrivals 200000 \
+  --listen 0.0.0.0:9090 --max-arrivals 200000 \
   --tls-cert server.crt --tls-key server.key
 # where the secret lives, mint one token per worker, so workers never hold it
 typhon token --role worker --subject worker-1 > worker-1.token
@@ -997,6 +1107,19 @@ typhon token --role worker --subject worker-1 > worker-1.token
 TYPHON_TOKEN=$(cat worker-1.token) typhon worker checkout.yaml \
   --controller ctrl:9090 --tls-ca ca.crt
 ```
+
+`server.crt` and `server.key` are a PEM certificate and key for the name
+workers dial (`ctrl` here), and `ca.crt` is the CA that signed it. Use your
+own CA or a tool such as cert-manager or `openssl`; `typhon provision`
+makes them for you on Kubernetes. When the certificate's name differs
+from the address workers dial, pass `worker --tls-server-name NAME`.
+`--tls-client-ca` on the controller, with `worker --tls-cert` and
+`--tls-key`, adds mutual TLS. A worker retries registration for two
+minutes, silently, while the controller is not up.
+
+`--max-duration` caps the plan's hard end and `--max-vu` caps the sum of
+its scenarios' `inFlight` ceilings; the controller refuses a plan over
+either.
 
 Workers speak ConnectRPC to the controller over HTTP/2 (h2c without TLS).
 A worker whose connection drops reconnects with the same identity, and
@@ -1130,7 +1253,8 @@ kubectl create secret generic typhon-<run id>-join \
 Join tokens expire (`--ttl`, default 24h; one from `--mint-join-token`
 lasts the run's `hardEnd` plus 2h when that is longer, so a replacement pod
 can still join a long soak) and carry a per-run nonce that
-`typhon token` prints on stderr; give it to the controller as
+`typhon token` prints on stderr (`--nonce` sets it instead of a random
+one); give it to the controller as
 `--join-nonce` (or `TYPHON_JOIN_NONCE`) so a token minted for an
 earlier run of the same name cannot join. `--mint-join-token` does this for
 you. Registrations stop at the expected worker count; a replacement gets a
@@ -1141,13 +1265,27 @@ The run id is the scenario's `name:` field. Object names carry it
 (`typhon-<run id>-controller`, `-worker`, `-scenarios`), so several runs
 can share a namespace.
 
+The manifests read three Secrets they do not create: the auth secret
+(`--secret-name`, default `typhon-auth`, key `secret`), the join token
+(`--join-secret-name`, default `typhon-<run id>-join`, key `token`; written
+for you with `--mint-join-token`) and, with `--correlator`,
+its bearer token (`--correlator-secret`, default `typhon-correlator`, key
+`token`, given to the correlator as `TYPHON_CORRELATOR_TOKEN`).
+
+Workers do not use the standalone correlator yet: each worker keeps its own
+in-process correlator, so a callback delivered to the `--correlator` Service
+never reaches a waiting journey, and its await step times out. Deliver
+callbacks to the worker instead until this is wired. `--correlator` renders a
+Service and a Job, and `--strict` refuses it.
+
 For CI, `provision --strict` renders a *strict execution* instead: an
 opaque execution id replaces the scenario name as the run id, the
 controller claims the execution once on a volume of its own, commits each
 worker's bundle and the final verdict there, and `typhon collect` reads
 the verdict back even after every pod is gone. Rerunning the same scenario
-never clears an earlier execution's evidence. See
-[strict executions](strict-execution.md).
+never clears an earlier execution's evidence.
+`collect --expect-execution-id ID` refuses evidence of any other
+execution. See [strict executions](strict-execution.md).
 
 Security defaults:
 
@@ -1272,7 +1410,9 @@ it.
 By default every lost worker makes a fleet invalid: a slot that failed
 over after the start (`worker_failover`) or never uploaded
 (`missing_worker_evidence`). Three options trade that for availability on
-large fleets, on `controller`, `local` and (the last two) `provision`:
+large fleets. `--max-lost-share` and `--min-workers` are on `controller`,
+`local` and `provision`; spares are `worker --spare`, or
+`--spare-workers` on `local` and `provision`:
 
 - **`--max-lost-share F`** (0 to below 1) tolerates lost workers while the
   share of the plan's load they owned over the windows with no evidence,
@@ -1355,7 +1495,10 @@ read), and prints the run's
 on every other. `--wait` waits for the verdict and exits with its code.
 `typhon controller runs [run-id]` lists runs and `typhon controller cancel
 <run-id>` cancels one (the admin token, or the run's operator token). The
-run's dashboard is at `/runs/<run-id>/`.
+run's dashboard is at `/runs/<run-id>/`. `serve --max-plan-mib` (64)
+bounds one submitted plan with its data files, and `--state-dir` (default
+`<evidence-dir>/.typhon-serve`) is where submitted plans are kept while
+their run is listed.
 
 A run does not fit past `--max-runs` (16) runs in progress, past its
 team's quota, or past the budgets: each run reserves its upload buffers
@@ -1556,20 +1699,77 @@ fails`; when every probe passed, `--high` itself was never probed, so it says
 no probe failed up to `--high` instead (raise `--high` to find the knee).
 Exit 0 when a rate passed, 1 when none did, 2 when a probe was
 invalid (the generator could not offer the rate, so the result says nothing
-about the target), 3 on a configuration error. `--allow`, `--lab`, `--gate`,
-`--force` and `--allow-high-load` work as in `run`.
+about the target), 3 on a configuration error. `--allow`,
+[`--lab`](#lab-mode---lab), `--gate`, `--force` and `--allow-high-load` work
+as in `run`.
 
 ## Other commands
 
 | Command | What it does |
 | --- | --- |
 | `typhon compare BASE CANDIDATE` | Compares two evidence directories (latency percentiles per metric, error rate run-wide and per step, throughput over each run's send window, objectives). Exit 1 on a regression: latency or throughput beyond `--tolerance` (10% relative) and `--min-delta` (1ms), or an error rate that rose by more than `--error-tolerance` (one point) or, once it rose by at least 0.1 point with 5 or more errors, more than `--error-relative-tolerance` (1: it doubled); 2 when either run is invalid. |
-| `typhon debug FILE` | Runs one journey on one executor and prints each step with its source location. Takes `run`'s flags. |
+| `typhon debug FILE` | Runs one journey on one executor and prints each step as `FILE:LINE:COL: OPCODE[: DETAIL]`. Takes `run`'s flags. |
 | `typhon validate FILE` / `plan FILE` | Static checks only; `plan` also prints the digest and table sizes. |
 | `typhon compile FILE -o plan.pb` | Writes the compiled plan, which `run`, `validate`, `plan` and `capacity` accept. |
 | `typhon adapters add\|list\|verify` | Pins sidecar adapter binaries by digest in `adapters.lock` (`--lock` picks another file). |
 | `typhon mcp` | Serves `validate_scenario`, `compile_scenario` and `digest_plan` as MCP tools over stdio, for AI assistants. |
-| `typhon mock-server` / `demo-server` | Local targets: see [Try it locally](#try-it-locally). |
+| `typhon report DIR` | Prints the verdict as JSON and exits with the bundle's verdict code (1 for a failed run, 2 for an invalid one), so it can gate CI on old evidence too. See [Verdicts and exit codes](#verdicts-and-exit-codes). |
+| `typhon mock-server` | A local system under test: see [Try it locally](#try-it-locally). The hidden `demo-server` is the reference echo target of the accuracy harness, not a target for trying Typhon. |
+
+The JSON verdict that `run` and `report` print says
+`"schema_version": "evidence/v0"`. That is the version of this JSON
+object's layout, not of the evidence contract (`typhon.evidence.v1`);
+`summary.json` has its own, `summary/v1`. See
+[reporting.md](reporting.md).
+
+## Environment variables
+
+| Variable | Read by | Meaning |
+| --- | --- | --- |
+| `TYPHON_SECRET` | `controller`, `controller serve`, `token`, `worker`, `provision --mint-join-token` | The auth secret (`--secret`), at least 32 bytes. Keep it off workers: give them tokens. |
+| `TYPHON_TOKEN` | `worker` | A worker or join token (`--token`). |
+| `TYPHON_SUBJECT` | `worker` | The worker's identity (`--subject`); needed with a join token. |
+| `TYPHON_JOIN_NONCE` | `controller` | The join tokens' per-run nonce (`--join-nonce`). |
+| `TYPHON_EXECUTION_ID` | `controller`, `worker`, `controller submit` | A strict execution's id (`--execution-id`). |
+| `TYPHON_ADMIN_TOKEN` | `controller submit`, `runs`, `cancel` | The admin token for `controller serve`. |
+| `TYPHON_METRICS_TOKEN` | `controller serve` | The bearer token for its `/metrics` (`--metrics-token`). |
+| `TYPHON_CORRELATOR_TOKEN` | the correlator | The bearer token the correlator requires; `provision --correlator` sets it from `--correlator-secret`. |
+| `TYPHON_SECRETS_DIR` | every command that sends load | Where `secret://file/NAME` is read (default: the scenario's directory). |
+| `TYPHON_KAFKA_BROKERS` | every command that sends load | Kafka brokers when `adapters.kafka.brokers` is not set. |
+| `TYPHON_LOG_FORMAT`, `TYPHON_LOG_LEVEL` | every command | `--log-format` and `--log-level` ([logging.md](logging.md)). |
+| `TYPHON_RUN_ID` | your hooks | Set by Typhon for `hooks.setup` and `hooks.teardown`; not read. |
+
+A flag wins over its variable.
+
+## GitHub Actions
+
+The repository is also a GitHub Action ([action.yml](../action.yml)). It
+installs Typhon with `go install`, runs one scenario with
+`--out DIR --force --junit FILE --html FILE`, and fails the step with
+Typhon's exit code.
+
+<!-- fragment -->
+```yaml
+- uses: dipjyotimetia/typhon@v0.1.0
+  with:
+    scenario: load/checkout.yaml
+    args: --duration 2m
+```
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `scenario` | (required) | Path to the scenario file. |
+| `version` | `latest` | Typhon version to install: a release tag or `latest`. |
+| `gate` | `ci` | Passed as `--gate`; `ci` loosens the timing gates for shared runners. Empty passes none. |
+| `args` | | More `typhon run` arguments, split on spaces. |
+| `out` | `typhon-evidence` | Evidence directory. |
+| `junit` | `typhon-junit.xml` | JUnit XML file. |
+| `html` | `typhon-report.html` | HTML report. |
+| `go-version` | `1.27.5` | Go version used to install Typhon. |
+
+The output `exit-code` is Typhon's exit code. Upload the evidence, JUnit
+and HTML files with `actions/upload-artifact` (with `if: always()`) to keep
+them.
 
 ## Building plans in Go
 
@@ -1589,11 +1789,41 @@ p.Threshold("browse", "items", "p99", "lte", "250ms").ChecksThreshold("", "gte",
 built, err := p.Build()
 ```
 
-`Build` returns a `*planv1.Plan` (`github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1`) ready for `run.Execute`, or every
-diagnostic the compiler found; `YAML()` shows the equivalent scenario file.
-See `ExampleNewPlan` in `pkg/plan` for a complete run.
+`Build` returns a `*planv1.Plan` (`github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1`),
+or every diagnostic the compiler found; `YAML()` returns the equivalent
+scenario file. The engine that runs a plan is internal to the Typhon
+module, so code outside it cannot run the built plan directly: write
+`YAML()` to a file and run it with `typhon run`. `ExampleNewPlan` in
+`pkg/plan` runs a plan in-process, which works only inside this
+repository.
 
 ## Coming from other tools
+
+Most concepts map one to one. The names on the right are described in
+[Load models](#load-models), [Journey flow](#journey-flow-data-and-checks)
+and [Distributed runs](#distributed-runs).
+
+| k6 | Locust | JMeter | Typhon |
+| --- | --- | --- | --- |
+| `scenarios` | User classes | Thread groups | `scenarios:` list in one scenario file |
+| `constant-vus` | Users (`-u`) | Threads | `vus:N` or `users: {count: N}` (closed loop) |
+| `ramping-vus` | `LoadTestShape` | Ramp-up period | `users:` with `rampUp` or `stages` |
+| `per-vu-iterations` | | Loop count | `iterations` on `vus:` or `users:` |
+| `shared-iterations` | | | `closed:N` |
+| `constant-arrival-rate` | | Throughput Shaping Timer | `constant:N/s` (open loop) |
+| `ramping-arrival-rate` | | | `stages:` with rates, or `ramp:A-B/s` |
+| `duration` | `--run-time` | Scheduler duration | `hardEnd`, or `--duration` |
+| `sleep()` | `wait_time = between(1, 3)` | Timers | `pause: 1s-3s`, or `think` on users |
+| `check()` | `response.failure()` | Assertions | `checks:` (soft), `assert` (fails the journey), `expectStatus` |
+| `thresholds` (`abortOnFail`) | | | `thresholds:` (`abortOnFail`), `slos:` |
+| `res.json()` into a variable | | Extractors | `captures` |
+| `SharedArray` over CSV | | CSV Data Set Config | `dataSources:` |
+| `setup()`, `teardown()` | `on_start`, `on_stop` | setUp, tearDown thread groups | `hooks.setup`, `hooks.teardown`: shell commands, not request steps |
+| Distributed (k6 operator) | `--processes`, master and workers | Remote servers | `typhon local --processes N`, `controller` and `worker`, `provision` |
+
+What Typhon does not have: step logic in JavaScript or Python (use
+[CEL](#journey-flow-data-and-checks) expressions, `if`, `loop` and
+`jumpIf`), and browser testing.
 
 `typhon import <format> <file>` writes a scenario to stdout:
 
