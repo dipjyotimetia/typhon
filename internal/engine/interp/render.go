@@ -114,46 +114,86 @@ func (s *Session) captureRules(ids []uint32) []*adapterv1.CaptureRule {
 	return out
 }
 
-// applyCapture reads one plan capture from the last outcome payload.
+// capDoc is one outcome's capture payload, read by several captures. The
+// body is extracted from the adapter envelope once and shared.
+type capDoc struct {
+	raw      []byte
+	body     []byte
+	bodyStr  string
+	haveBody bool
+	haveStr  bool
+}
+
+func newCapDoc(raw []byte) capDoc { return capDoc{raw: raw} }
+
+// bodyBytes is the envelope's body (see envelopeBody).
+func (d *capDoc) bodyBytes() []byte {
+	if !d.haveBody {
+		d.body = envelopeBody(d.raw)
+		d.haveBody = true
+	}
+	return d.body
+}
+
+// bodyString is bodyBytes as a string, made once.
+func (d *capDoc) bodyString() string {
+	if !d.haveStr {
+		d.bodyStr = string(d.bodyBytes())
+		d.haveStr = true
+	}
+	return d.bodyStr
+}
+
+// applyCapture reads one plan capture from an outcome payload.
 func applyCapture(c *planv1.Capture, raw []byte) (string, bool) {
+	d := newCapDoc(raw)
+	return d.apply(c)
+}
+
+// apply reads one plan capture from d.
+func (d *capDoc) apply(c *planv1.Capture) (string, bool) {
 	if c == nil {
 		return "", false
 	}
 	switch c.GetSource() {
 	case planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER:
-		return capturePointer(raw, c.Rule)
+		return d.pointer(c.Rule)
 	case planv1.CaptureSource_CAPTURE_SOURCE_HEADER:
-		return headerValue(raw, c.Rule)
+		return headerValue(d.raw, c.Rule)
 	case planv1.CaptureSource_CAPTURE_SOURCE_BODY:
-		return bodyValue(raw)
+		return d.bodyString(), true
 	case planv1.CaptureSource_CAPTURE_SOURCE_REGEX:
-		return regexValue(raw, c.Rule)
+		return regexValue(d, c.Rule)
 	default:
 		return "", false
 	}
 }
 
-// capturePointer resolves a JSON pointer against an outcome. Adapters wrap
+// capturePointer resolves a JSON pointer against an outcome; see
+// capDoc.pointer.
+func capturePointer(raw []byte, pointer string) (string, bool) {
+	d := newCapDoc(raw)
+	return d.pointer(pointer)
+}
+
+// pointer resolves a JSON pointer against an outcome. Adapters wrap
 // responses in an envelope ({"status", "headers", "body"}) whose body is a
 // string, so "/status" and "/headers/X" address the envelope, "/body/a/b"
 // addresses field a.b of a JSON body, and any other pointer that the
 // envelope does not hold is tried against the JSON body: "/token" finds the
 // token in {"token": "..."}.
-func capturePointer(raw []byte, pointer string) (string, bool) {
-	if v, ok := jsonPointer(raw, pointer); ok {
+func (d *capDoc) pointer(pointer string) (string, bool) {
+	if v, ok := jsonPointer(d.raw, pointer); ok {
 		return v, true
 	}
-	body, ok := bodyValue(raw)
-	if !ok {
-		return "", false
-	}
+	body := d.bodyBytes()
 	if rest, under := strings.CutPrefix(pointer, "/body"); under && (rest == "" || rest[0] == '/') {
 		if rest == "" {
-			return body, true
+			return d.bodyString(), true
 		}
 		pointer = rest
 	}
-	return jsonPointer([]byte(body), pointer)
+	return jsonPointer(body, pointer)
 }
 
 // maxRegexCache bounds the compiled capture patterns kept per process.
@@ -163,7 +203,7 @@ var regexCache = syncmap.NewBoundedCache[string, *regexp.Regexp](maxRegexCache)
 
 // regexValue matches a regular expression against the response body and
 // returns its first capture group, or the whole match without one.
-func regexValue(raw []byte, rule string) (string, bool) {
+func regexValue(d *capDoc, rule string) (string, bool) {
 	re, ok := regexCache.Load(rule)
 	if !ok {
 		r, err := regexp.Compile(rule)
@@ -173,11 +213,7 @@ func regexValue(raw []byte, rule string) (string, bool) {
 		re = r
 		regexCache.Add(rule, r)
 	}
-	body, ok := bodyValue(raw)
-	if !ok {
-		return "", false
-	}
-	m := re.FindStringSubmatch(body)
+	m := re.FindStringSubmatch(d.bodyString())
 	if m == nil {
 		return "", false
 	}
@@ -185,37 +221,6 @@ func regexValue(raw []byte, rule string) (string, bool) {
 		return m[1], true
 	}
 	return m[0], true
-}
-
-func jsonPointer(doc []byte, pointer string) (string, bool) {
-	cur, ok := decodeJSONNumbers(doc)
-	if !ok {
-		return "", false
-	}
-	if pointer == "" {
-		return stringify(cur)
-	}
-	if pointer[0] != '/' {
-		return "", false
-	}
-	i := 1
-	for {
-		j := i
-		for j < len(pointer) && pointer[j] != '/' {
-			j++
-		}
-		tok := unescapeToken(pointer[i:j])
-		next, ok := stepJSON(cur, tok)
-		if !ok {
-			return "", false
-		}
-		cur = next
-		if j >= len(pointer) {
-			break
-		}
-		i = j + 1
-	}
-	return stringify(cur)
 }
 
 // decodeJSONNumbers decodes one JSON document, keeping numbers as
@@ -233,25 +238,6 @@ func decodeJSONNumbers(doc []byte) (any, bool) {
 		return nil, false
 	}
 	return v, true
-}
-
-func stepJSON(cur any, tok string) (any, bool) {
-	switch node := cur.(type) {
-	case map[string]any:
-		v, ok := node[tok]
-		return v, ok
-	case []any:
-		if len(tok) > 1 && tok[0] == '0' {
-			return nil, false
-		}
-		idx, err := strconv.Atoi(tok)
-		if err != nil || idx < 0 || idx >= len(node) {
-			return nil, false
-		}
-		return node[idx], true
-	default:
-		return nil, false
-	}
 }
 
 func unescapeToken(tok string) string {
@@ -301,24 +287,6 @@ func headerValue(raw []byte, name string) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-func bodyValue(raw []byte) (string, bool) {
-	var env headerEnvelope
-	if err := json.Unmarshal(raw, &env); err != nil {
-		return string(raw), true
-	}
-	if len(env.Body) == 0 {
-		return string(raw), true
-	}
-	if env.Body[0] == '"' {
-		var s string
-		if err := json.Unmarshal(env.Body, &s); err != nil {
-			return "", false
-		}
-		return s, true
-	}
-	return string(env.Body), true
 }
 
 func stringify(v any) (string, bool) {

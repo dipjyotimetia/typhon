@@ -254,7 +254,7 @@ func (b *builder) compileExpr(src string, slots uint32, n *yNode, field string) 
 			bad = true
 		}
 	}
-	ast, err := b.env.Compile(rewritten)
+	ast, err := b.env.CompileSlots(rewritten, slots)
 	if err != nil {
 		if !bad {
 			msg := firstLine(err.Error())

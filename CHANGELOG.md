@@ -9,6 +9,19 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Upgrade notes
 
+- **HTTP requests are no longer resent after a reset or a hang**: when a
+  reused connection failed before the response, Go's HTTP client sent the
+  request again on a new connection, and because every request carries the
+  run's `Idempotency-Key` that included POSTs. The target counted the
+  request twice and the run reported one success, with no trace of the
+  reset (campaign R1: 23 resets and 5 hangs missing from the report). The
+  op now fails with error class `transport`, so error counts can rise
+  where they were hidden before, and the server's request count matches
+  the run's. Over HTTP/1.1 the `Idempotency-Key` and `X-Idempotency-Key`
+  headers are sent with lower-case names. If the target closes idle
+  connections sooner than the adapter's `idleConnTimeout` (default 10 s),
+  set it lower.
+
 - **A run whose generator was short of CPU is now INVALID (exit 2)**:
   `p99_wake_delay` is a default validity gate (5 ms; 10 ms with `--gate
   ci`; [ADR-037](docs/adr/ADR-037.md)). A run that passed before, with
@@ -354,6 +367,15 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Changed
 
+- Captures read a response once, with a single-pass JSON scanner, instead
+  of decoding the whole body into a tree three times per capture: a
+  `json_pointer` capture on a 21 KB body takes about a tenth of the time
+  and 12 allocations instead of 5,900 (480 KB to 27 KB). The HTTP journey
+  probe (1,500 journeys/s x 5 steps, 4 captures) uses about 25% less
+  generator CPU (1.21-1.33 to 0.94-1.05 cores) and passes its validity
+  gates where it was INVALID before. Captured values are unchanged,
+  including duplicate keys (the last wins) and large integers.
+
 - While an open-loop scheduler runs, the process holds one P more than its
   `GOMAXPROCS` (the default, a value you set, or a `typhon local`
   worker's share) for the timing thread, and gives it back when the load
@@ -518,6 +540,18 @@ All notable changes to Typhon are listed here. The format follows
   the generator's CPU; a 30 s Kafka run against a broker quota (2,000
   produces/s, 20,000 in flight) went from 1.21 to 0.64 cores, scheduler
   lag p99 7.9 to 2.3 ms and wake delay p99 7.0 to 1.0 ms.
+
+- A CEL expression that reads a captured body (`contains()`, `sha256`,
+  comparisons) no longer fails at run time once the body passes a few
+  kilobytes (about 6 KB for a bare `contains`, 2.5 KB in a larger
+  expression) while `typhon validate` accepted it. The cost budget is now
+  256 plus 2 per byte of the longest variable, `contains` is priced as one
+  pass over both strings instead of their product, and validate checks
+  each expression against that budget for variables up to 1 MiB, so what
+  validate accepts runs, and what would exceed the budget (deep
+  `hex_encode` nesting, nested loops over the variables) is reported at
+  validate.
+
 - The advice for a large `blocked` phase no longer says to lower the
   in-flight ceiling: the HTTP adapter caps its connections at the run's
   concurrency, so waiting at the cap means the run's journeys held every
