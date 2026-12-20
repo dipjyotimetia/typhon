@@ -262,6 +262,25 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Changed
 
+- While an open-loop scheduler runs, the process holds one P more than its
+  `GOMAXPROCS` (the default, a value you set, or a `typhon local`
+  worker's share) for the timing thread, and gives it back when the load
+  ends. The timing thread sleeps between arrivals in a syscall, which
+  gives up its P; once the executors held every P it waited on waking for
+  one of them to yield, so arrivals went out late with CPU to spare. With
+  the reference server answering in 2 ms, 1 core at 6,500 req/s was
+  invalid in 1 of 3 runs (scheduler lag p99 19 ms, 0.7-0.9 ms in the
+  others) and is valid in 3 of 3 (0.1-0.3 ms) with slightly less CPU. On
+  2 cores at 10,000 req/s, scheduler lag p99 is 0.06-0.31 ms instead of
+  0.11-0.47 ms, queue wait p99 0.34-0.86 ms instead of 0.95-1.6 ms and the
+  reported p99 about 1 ms closer to the server's own (4.3 against 5.3 ms
+  on average over five runs each, server 2.4 ms), for about 10% more
+  CPU. At 15,000 req/s on 2 cores, where CPU runs out, it does not move
+  the edge.
+  Holding the P through the sleep, a `SCHED_FIFO` timing thread, a shorter
+  kernel time slice and a longer final spin were measured too and were
+  no better or worse.
+
 - Interval snapshots reuse one pooled zlib compressor instead of building
   a new one (about 1.2 MB) per series per snapshot. A 17-series snapshot
   allocates 14 KB instead of 19.8 MB and takes 0.9 ms instead of 8 ms; at
@@ -281,10 +300,10 @@ All notable changes to Typhon are listed here. The format follows
   `idleConnTimeout` now reconnects.
 
 - `typhon local` gives each worker process its share of the CPU cores:
-  `GOMAXPROCS` = usable cores / processes (at least 1) plus one for the
-  timing thread, within the usable cores, which follow CPU affinity and the
-  cgroup quota (also for the default `--processes`). Each worker used to
-  size its runtime for every core: with 3 workers on 3 cores, GC
+  `GOMAXPROCS` = usable cores / processes (at least 1), which follow CPU
+  affinity and the cgroup quota (also for the default `--processes`), plus
+  the timing thread's P that every run adds while its load runs. Each
+  worker used to size its runtime for every core: with 3 workers on 3 cores, GC
   stop-the-world time was about 11 times that of one process at the same
   rate. A `GOMAXPROCS` set in the environment is kept; more processes than
   cores is warned about.

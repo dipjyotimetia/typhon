@@ -6,14 +6,14 @@ import (
 )
 
 // Local workers share the cores instead of each sizing its runtime for
-// all of them, keep a P for the timing thread while that fits in the
-// cores, and never get less than one.
+// all of them, and never get less than one. The timing thread's P is
+// added by the scheduler while it runs, not here.
 func TestWorkerGOMAXPROCS(t *testing.T) {
 	for _, c := range []struct{ cores, procs, want int }{
-		{3, 3, 2},  // the campaign's H3: 6 Ps on 3 cores, not 9
-		{8, 8, 2},  // the default, one process per core
-		{4, 2, 3},  // share 2, plus the timing thread's P
-		{16, 3, 6}, // share 5 (one core left over), plus one
+		{3, 3, 1},  // the campaign's H3: 6 Ps on 3 cores with the timing Ps, not 9
+		{8, 8, 1},  // the default, one process per core
+		{4, 2, 2},  // the share
+		{16, 3, 5}, // one core left over
 		{4, 1, 4},  // one process: all the cores, as typhon run
 		{1, 1, 1},
 		{1, 4, 1}, // more processes than cores: one each (local warns)

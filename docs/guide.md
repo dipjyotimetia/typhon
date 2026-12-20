@@ -1085,11 +1085,12 @@ Separate processes spread the load over cores and each gets its own
 connection pools and garbage collector, as Locust's `--processes` does.
 The processes share the cores rather than each sizing its Go runtime for
 all of them: each gets `GOMAXPROCS` = its share of the usable cores (at
-least 1) plus one for the scheduler's timing thread, never more than the
-usable cores. Usable cores are the CPU affinity (`taskset`, cpusets) capped
-by the cgroup CPU quota, which also sets the default `--processes`. With 3
-processes on 3 cores each gets 2; before, each got 3, and the 9 runtimes
-made GC pauses several times longer. A `GOMAXPROCS` you set in the
+least 1), and adds one P for its timing thread while the load runs, as
+every run does (see [Sizing one generator](#sizing-one-generator)).
+Usable cores are the CPU affinity (`taskset`, cpusets) capped by the
+cgroup CPU quota, which also sets the default `--processes`. With 3
+processes on 3 cores each gets 1, and 2 while the load runs; before, each
+got 3, and the 9 runtimes made GC pauses several times longer. A `GOMAXPROCS` you set in the
 environment is passed to every worker unchanged. More processes than cores
 is warned about: they compete for the cores and the run may go invalid on
 scheduler lag. Remote workers size their own runtime.
@@ -1681,6 +1682,14 @@ against `typhon mock-server` before a big test.
   users against a 100 ms endpoint sent about 18,000 requests/s with about
   1.4 cores busy). When `p99_scheduler_lag` or `p99_queue_wait` trips at a
   high rate, the generator is out of CPU: add processes or workers.
+- **The timing thread's P.** While an open-loop scheduler runs, Typhon
+  raises `GOMAXPROCS` by one (on top of the default, a value you set, or
+  the share `typhon local` gives a worker) and puts it back when the load
+  ends. The timing thread gives its P up while it sleeps between arrivals;
+  without a spare one it waited on waking for an executor to yield, and
+  runs went invalid on scheduler lag with a third of the CPU still idle
+  (1 core at 6,500 req/s is now valid). On 2 cores at 10,000 req/s it
+  halves queue wait and costs about 10% more CPU.
 - **Memory.** About 25 KiB per closed-loop user or journey in flight, plus
   data rows and histograms (sparse: a series costs what its buckets hold).
   In a container with a memory limit, Typhon sets the Go memory limit to

@@ -58,8 +58,9 @@ or teardown hook).
 Worker processes spread the load over CPU cores and give each its own
 connection pools and garbage collector, as Locust's --processes does. The
 processes share the cores: each gets GOMAXPROCS = usable cores / processes
-(at least 1) plus one for the scheduler's timing thread, within the usable
-cores (CPU affinity capped by the cgroup CPU quota). A GOMAXPROCS set in the
+(at least 1; usable cores are the CPU affinity capped by the cgroup CPU
+quota), and like typhon run adds one P for its timing thread while it
+runs. A GOMAXPROCS set in the
 environment is passed on unchanged. More processes than cores is warned
 about. A
 worker that dies mid-run makes the verdict invalid, as in any fleet run,

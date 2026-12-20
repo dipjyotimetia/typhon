@@ -189,8 +189,10 @@ func run(ctx context.Context, plan *planv1.Plan, cfg Config, stall func(executor
 	if _, virtual := clock.(*port.Virtual); !virtual {
 		// The timing thread sleeps through most of each sub-2 ms gap
 		// with a precise kernel sleep where the platform has one; pin it
-		// to one OS thread so that thread's timer settings hold.
+		// to one OS thread so that thread's timer settings hold, and give
+		// it a P of its own to wake to (timingP).
 		defer preciseTimingThread()()
+		defer reserveTimingP()()
 	}
 	if cfg.OnMiss != nil {
 		d.keepMiss = false
