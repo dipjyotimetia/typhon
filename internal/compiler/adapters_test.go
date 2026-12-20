@@ -214,3 +214,27 @@ scenarios:
 		}
 	}
 }
+
+// A grpcstream pause is a duration or a range; anything else fails at
+// compile time.
+func TestGRPCStreamPauseChecked(t *testing.T) {
+	head := adaptersHead + `scenarios:
+  - name: s
+    workload: closed:1
+    slots: 1
+    steps:
+      - op: grpcstream
+        kind: bidi
+        url: '{"target":"127.0.0.1:1"}'
+        payload: `
+	for _, ok := range []string{`{pause: 20ms}`, `{pause: 10ms-50ms}`, `{pause: "{{0}}"}`} {
+		if _, diags := compileSrc(t, head+ok+"\n"); len(diags) > 0 {
+			t.Fatalf("%s: %v", ok, diags)
+		}
+	}
+	for _, bad := range []string{`{pause: fast}`, `{pause: 50ms-10ms}`, `{pause: 3}`, `{pause: 2h}`} {
+		if _, diags := compileSrc(t, head+bad+"\n"); len(diags) == 0 {
+			t.Fatalf("%s: no diagnostic", bad)
+		}
+	}
+}

@@ -436,6 +436,12 @@ func (r *runner) countOpTx(tx record.Tx, scenario uint32, op *interp.OpSample) {
 		if op.BytesRecv > 0 {
 			tx.Add("bytes.received", uint64(op.BytesRecv))
 		}
+		if op.MsgsSent > 0 {
+			tx.Add(MessagesSentKey, uint64(op.MsgsSent))
+		}
+		if op.MsgsRecv > 0 {
+			tx.Add(MessagesReceivedKey, uint64(op.MsgsRecv))
+		}
 		if !op.OK {
 			tx.Add("ops.failed", 1)
 			tx.Add(failedKey(op.ErrorClass), 1)

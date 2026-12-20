@@ -99,7 +99,7 @@ func TestSendAfterServerEndReportsStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	_, err = exchange(context.Background(), conn, rawstream.TalkMethod, "bidi", []string{"a", "b", "c", "d"})
+	_, err = exchange(context.Background(), conn, rawstream.TalkMethod, "bidi", []string{"a", "b", "c", "d"}, pause{})
 	if status.Code(err) != codes.ResourceExhausted {
 		t.Fatalf("err %v, want ResourceExhausted", err)
 	}

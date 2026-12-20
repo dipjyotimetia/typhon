@@ -82,8 +82,9 @@ func (*phaseAdapter) CloseSession(context.Context, string) error                
 func (*phaseAdapter) Teardown(context.Context) error                               { return nil }
 func (*phaseAdapter) Credits() int                                                 { return 1 << 20 }
 
-func (a *phaseAdapter) Execute(_ context.Context, req port.ExecuteRequest) (*adapterv1.Outcome, error) {
+func (a *phaseAdapter) Execute(ctx context.Context, req port.ExecuteRequest) (*adapterv1.Outcome, error) {
 	n := a.n.Add(1)
+	opmeta.AddMessages(ctx, 2, 3)
 	start := req.Clock.Mono()
 	phases := make(map[string]int64, len(fakePhaseNanos)+1)
 	maps.Copy(phases, fakePhaseNanos)
@@ -148,6 +149,9 @@ func TestRunRecordsPhasesAndBytes(t *testing.T) {
 		"bytes.sent": 100 * total, "bytes.received": 1000 * total,
 		"bytes.browse.sent": 100 * browse, "bytes.browse.received": 1000 * browse,
 		"bytes.pay.sent": 100 * pay, "bytes.pay.received": 1000 * pay,
+		// Messages: run-wide and per step, from opmeta.AddMessages.
+		MessagesSentKey: 2 * total, MessagesReceivedKey: 3 * total,
+		"messages.browse.get.sent": 2 * browse, "messages.pay.post.received": 3 * pay,
 	} {
 		if c[k] != want {
 			t.Errorf("counter %s = %d, want %d", k, c[k], want)

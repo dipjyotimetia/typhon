@@ -455,12 +455,14 @@ func (a *Adapter) oneShot(ctx context.Context, op *adapterv1.Operation, payload 
 		return withPhases(a.failed(ctx, op, dispatched, err), tr, shaken, &x)
 	}
 	opmeta.AddBytes(ctx, int64(len(payload.Message)), 0)
+	opmeta.AddMessages(ctx, 1, 0)
 	typ, data, err := conn.Read(ctx)
 	if err != nil {
 		return withPhases(a.failed(ctx, op, dispatched, err), tr, shaken, &x)
 	}
 	x.read = adaptersdk.MonoNano()
 	opmeta.AddBytes(ctx, 0, int64(len(data)))
+	opmeta.AddMessages(ctx, 0, 1)
 	body, enc := text(typ, data)
 	out := finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, mustJSON(captured{Body: body, BodyEncoding: enc}), "", "")
 	out.FirstByteTimeUnixNano = min(max(x.read, dispatched), out.CompleteTimeUnixNano)
@@ -605,6 +607,7 @@ func (a *Adapter) send(ctx context.Context, key string, op *adapterv1.Operation,
 		s.sentAt = end
 		s.mu.Unlock()
 		opmeta.AddBytes(ctx, int64(len(data)), 0)
+		opmeta.AddMessages(ctx, 1, 0)
 		out = finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, nil, "", "")
 	}
 	// Writing the frame is the op: sending, up to its end.
@@ -641,9 +644,12 @@ func (a *Adapter) receive(ctx context.Context, key string, op *adapterv1.Operati
 		last  inbound
 		enc   string
 		recv  int64
+		// taken counts every message the op took off the inbox.
+		taken int64
 	)
 	measured := func(out *adapterv1.Outcome) *adapterv1.Outcome {
 		opmeta.AddBytes(ctx, 0, recv)
+		opmeta.AddMessages(ctx, 0, taken)
 		s.mu.Lock()
 		sendStart, sentAt := s.lastSend, s.sentAt
 		s.mu.Unlock()
@@ -689,6 +695,7 @@ func (a *Adapter) receive(ctx context.Context, key string, op *adapterv1.Operati
 			}
 		}
 		recv += int64(len(m.data))
+		taken++
 		body, e := text(m.typ, m.data)
 		if payload.FailOn.in(m.data) {
 			if first == 0 {

@@ -181,6 +181,10 @@ func WriteText(ev *Evidence, w io.Writer, opts TextOptions) error {
 		}
 		kv = append(kv, []string{"data", "received " + fmtBytes(float64(in)), "sent " + fmtBytes(float64(out)), rate})
 	}
+	// Stream frames and WebSocket messages, when an adapter counted them.
+	if in, out := c["messages.received"], c["messages.sent"]; in+out > 0 {
+		kv = append(kv, []string{"messages", "received " + fmtCount(in), "sent " + fmtCount(out)})
+	}
 	// Per scenario, when there is more than one to tell apart.
 	if sb := scenarioBytes(c); len(sb) > 1 {
 		names := make([]string, 0, len(sb))

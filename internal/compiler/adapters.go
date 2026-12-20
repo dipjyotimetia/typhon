@@ -96,7 +96,16 @@ func (b *builder) checkAdapterKind(adapter, kind string, at *yNode, field string
 // shape the adapter would otherwise reject only at run time: ws_receive's
 // count, and match and failOn, each a string or a list of strings.
 func (b *builder) checkAdapterPayload(adapter, kind string, n *yNode, field string) {
-	if adapter != "websocket" || kind != "ws_receive" || n == nil || n.kind != yMap {
+	if n == nil || n.kind != yMap {
+		return
+	}
+	if adapter == "grpcstream" {
+		if v := n.vals["pause"]; v != nil && !validPause(v) {
+			b.diagf(v, "PF009", field+".pause", "pause must be a duration such as 20ms or a range such as 10ms-50ms, up to 1h")
+		}
+		return
+	}
+	if adapter != "websocket" || kind != "ws_receive" {
 		return
 	}
 	for _, key := range []string{"match", "failOn"} {
@@ -128,6 +137,29 @@ func (b *builder) checkAdapterPayload(adapter, kind string, n *yNode, field stri
 			b.diagf(n.vals[key], "PF009", field+"."+key, "unknown ws_receive field %q (did you mean failOn?)", key)
 		}
 	}
+}
+
+// validPause reports whether a grpcstream pause is a duration or a range
+// of two, at most an hour, as the adapter reads it. A templated value is
+// checked when it runs.
+func validPause(n *yNode) bool {
+	v, ok := n.str()
+	if !ok {
+		return false
+	}
+	if strings.Contains(v, "{{") {
+		return true
+	}
+	lo, hi, isRange := strings.Cut(strings.TrimSpace(v), "-")
+	a, err := time.ParseDuration(strings.TrimSpace(lo))
+	if err != nil || a < 0 || a > time.Hour {
+		return false
+	}
+	if !isRange {
+		return true
+	}
+	c, err := time.ParseDuration(strings.TrimSpace(hi))
+	return err == nil && c >= a && c <= time.Hour
 }
 
 // buildAdapters lowers the top-level adapters block into capability

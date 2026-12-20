@@ -232,6 +232,12 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Added
 
+- `grpcstream` takes `pause` (a duration or a range such as
+  `200ms-1s`) to wait between a stream's messages instead of sending
+  them in one burst. gRPC streams and WebSocket ops count their messages
+  as `messages.sent` and `messages.received` (run-wide and per step), in
+  `summary.json` counters and the text report, so frame counts can be
+  checked against the server's.
 - A 429 or 503 response's `Retry-After` hint is reported as the extra
   phase `retry_after` (http, WebSocket upgrades, the Pub/Sub and Temporal
   sidecars): the wait the server asked for, so a report shows how many

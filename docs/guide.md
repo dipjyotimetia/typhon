@@ -555,7 +555,17 @@ are templates like `url`:
       - {op: kafka, kind: produce, payload: {topic: orders, key: "{{0}}", value: '{"sku":"{{1}}"}'}}
       - {op: kafka, kind: consume, payload: {topic: orders, group: checker, count: 1, match: "{{1}}"}, timeout: 5s}
       - {op: grpc, kind: unary, url: '{"target":"api:443","method":"/shop.Cart/Add","json":{"sku":"x"}}'}
+      - {op: grpcstream, kind: bidi, url: '{"target":"api:443","method":"/chat.Chat/Talk"}', payload: {messages: [hi, there, bye], pause: 200ms-1s}}
 ```
+
+A gRPC stream sends its `messages` back to back unless `pause` (a duration
+or a range such as `200ms-1s`, drawn per pause and seeded by the op) waits
+before each message after the first, so it is paced like a chat or a
+telemetry feed instead of one burst; the pauses are part of the stream's
+latency. Streams and WebSocket ops count their messages: the
+`messages.sent` and `messages.received` counters (per step as
+`messages.<scenario>.<step>.sent` and `.received`) are in `summary.json`
+and the report, so frame counts can be checked against the server's.
 
 `consume` captures the first record's `topic`, `partition`, `offset`, `key`
 and `value`, plus `messages` and `count`. Consume ops on one topic and

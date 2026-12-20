@@ -9,6 +9,7 @@ import (
 	"time"
 
 	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 )
 
 // Regression (round 2, finding 7): match takes a list of alternatives, and
@@ -85,5 +86,30 @@ func TestPatternsJSON(t *testing.T) {
 	}
 	if clip("héllo", 2) != "h..." {
 		t.Fatalf("clip %q", clip("héllo", 2))
+	}
+}
+
+// ws_send and ws_receive report their messages, dropped ones included, as
+// the run's messages.sent and messages.received.
+func TestMessageCounts(t *testing.T) {
+	srv := &sessionServer{}
+	hs := httptest.NewServer(srv.handler())
+	defer hs.Close()
+	ctx := context.Background()
+	a := New()
+	if err := a.Prepare(ctx, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	defer a.Shutdown(ctx)
+	mustOK(t, wsExec(t, a, ctx, "vu", KindConnect, map[string]any{"url": "ws" + strings.TrimPrefix(hs.URL, "http")}))
+	meta := &opmeta.Op{}
+	mustOK(t, wsExec(t, a, opmeta.With(ctx, meta), "vu", KindSend, map[string]any{"message": "burst"}))
+	if s, r := meta.Messages(); s != 1 || r != 0 {
+		t.Fatalf("send %d/%d", s, r)
+	}
+	meta = &opmeta.Op{}
+	mustOK(t, wsExec(t, a, opmeta.With(ctx, meta), "vu", KindReceive, map[string]any{"match": "done"}))
+	if s, r := meta.Messages(); s != 0 || r != 3 {
+		t.Fatalf("receive %d/%d", s, r)
 	}
 }
