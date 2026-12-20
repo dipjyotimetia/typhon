@@ -91,6 +91,9 @@ type Worker struct {
 	ClockMeasured bool
 	ClockOffset   time.Duration
 	ClockRTT      time.Duration
+	// WakeDelayP99 is the worker's own wake delay p99, 0 when it
+	// recorded none.
+	WakeDelayP99 time.Duration
 }
 
 // RateWindow is what rates are computed over: the send window when the
@@ -351,6 +354,7 @@ type fleetDoc struct {
 		Requests uint64 `json:"requests"`
 		Errors   uint64 `json:"errors"`
 		P99Nano  int64  `json:"p99_nano"`
+		WakeNano int64  `json:"wake_delay_p99_nano"`
 	} `json:"per_worker"`
 }
 
@@ -404,6 +408,7 @@ func loadFleet(dir string, ev *Evidence) error {
 			w.Requests = p.Requests
 			w.Errors = p.Errors
 			w.P99 = time.Duration(p.P99Nano)
+			w.WakeDelayP99 = time.Duration(p.WakeNano)
 		} else {
 			// Listed in workers: its evidence was merged.
 			w.Uploaded = true

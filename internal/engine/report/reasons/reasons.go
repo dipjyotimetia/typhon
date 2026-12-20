@@ -81,8 +81,35 @@ type Input struct {
 	MissingWorkers []string
 	// WakeDelayP99 is the p99 of wake_delay_nano in nanoseconds, 0 when
 	// the evidence has none. Over verdict.WakeDelayLimit it is a warning,
-	// unless the opt-in p99_wake_delay gate judged it.
-	WakeDelayP99 float64
+	// unless the opt-in p99_wake_delay gate judged it. In a fleet it is
+	// the worst worker's, and WakeDelayWorker names that worker.
+	WakeDelayP99    float64
+	WakeDelayWorker string
+}
+
+// WithWakeDelay sets the wake delay the warning reads: the merged p99, or
+// in a fleet whose workers recorded their own (perWorker, by worker id),
+// the worst worker's p99 and that worker's id. One saturated worker among
+// healthy ones is diluted in the merged series, as the per-worker gates
+// account for (controller generatorHealthGates).
+func (in Input) WithWakeDelay(merged float64, perWorker map[string]int64) Input {
+	in.WakeDelayP99, in.WakeDelayWorker = merged, ""
+	if len(perWorker) == 0 {
+		return in
+	}
+	ids := make([]string, 0, len(perWorker))
+	for id := range perWorker {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	worst := ids[0]
+	for _, id := range ids[1:] {
+		if perWorker[id] > perWorker[worst] {
+			worst = id
+		}
+	}
+	in.WakeDelayP99, in.WakeDelayWorker = float64(perWorker[worst]), worst
+	return in
 }
 
 // Compute lists the reasons for the verdict, most severe first. A passing
@@ -202,10 +229,14 @@ func wakeDelayWarning(in Input) *Reason {
 		}
 	}
 	obs, lim := in.WakeDelayP99, float64(verdict.WakeDelayLimit)
-	return &Reason{Kind: KindWakeDelay, Severity: Warn, Subject: "p99_wake_delay", Observed: &obs, Limit: &lim, Comparison: "lte",
-		Message: fmt.Sprintf("%s was %s, over %s: the generator ran its goroutines late, so latency percentiles, the tail most, include up to about that much of its own delay. "+
+	subject, on, who := "p99_wake_delay", "", "the generator"
+	if in.WakeDelayWorker != "" {
+		subject, on, who = "worker:"+in.WakeDelayWorker+":p99_wake_delay", " on worker "+in.WakeDelayWorker, "that worker"
+	}
+	return &Reason{Kind: KindWakeDelay, Severity: Warn, Subject: subject, Observed: &obs, Limit: &lim, Comparison: "lte",
+		Message: fmt.Sprintf("%s was %s%s, over %s: %s ran its goroutines late, so latency percentiles, the tail most, include up to about that much of its own delay. "+
 			"Leave spare cores, run fewer processes beside the generator, or spread the load over more workers; --gate p99_wake_delay=lte:%d makes such a run invalid.",
-			humanize.SignalLabel("p99_wake_delay"), humanize.FormatUnit(humanize.UnitNanos, obs), humanize.FormatUnit(humanize.UnitNanos, lim), verdict.WakeDelayLimit)}
+			humanize.SignalLabel("p99_wake_delay"), humanize.FormatUnit(humanize.UnitNanos, obs), on, humanize.FormatUnit(humanize.UnitNanos, lim), who, verdict.WakeDelayLimit)}
 }
 
 // signalMeaning is what a failed validity signal says about the run.

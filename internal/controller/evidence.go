@@ -38,8 +38,11 @@ type storedEvidence struct {
 	histograms map[string][]byte
 	// p99Nano is the worker's p99 over its op latency series, taken at
 	// upload for the per-worker status.
-	p99Nano  int64
-	journeys *evidencev1.JourneyOutcomes
+	p99Nano int64
+	// wakeP99Nano is the p99 of the worker's wake_delay_nano, 0 when it
+	// recorded none, for the per-worker wake-delay warning.
+	wakeP99Nano int64
+	journeys    *evidencev1.JourneyOutcomes
 	// failedValidity holds the worker's own failed validity signals.
 	failedValidity []string
 	// intervals indexes the worker's time series (intervals/NNN.pb) in
@@ -279,6 +282,15 @@ func inspectBundleAt(r io.ReaderAt, size int64, lim bundleLimits) (storedEvidenc
 			return storedEvidence{}, err
 		}
 		out.p99Nano = h.ValueAtPercentile(99)
+	}
+	if raw, ok := out.histograms[verdict.WakeDelaySeries]; ok {
+		h, err := iev.Decompress(raw)
+		if err != nil {
+			return storedEvidence{}, fmt.Errorf("%s: %w", verdict.WakeDelaySeries, err)
+		}
+		if h.TotalCount() > 0 {
+			out.wakeP99Nano = h.ValueAtPercentile(99)
+		}
 	}
 	return out, nil
 }

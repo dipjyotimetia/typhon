@@ -355,10 +355,20 @@ func reasonInput(ev *Evidence) reasons.Input {
 			in.MissingWorkers = append(in.MissingWorkers, w.ID)
 		}
 	}
+	var merged float64
 	if h := ev.Histograms[wakeDelay]; h != nil && h.TotalCount() > 0 {
-		in.WakeDelayP99 = float64(h.ValueAtPercentile(99))
+		merged = float64(h.ValueAtPercentile(99))
 	}
-	return in
+	var perWorker map[string]int64
+	for _, w := range ev.Workers {
+		if w.WakeDelayP99 > 0 {
+			if perWorker == nil {
+				perWorker = map[string]int64{}
+			}
+			perWorker[w.ID] = int64(w.WakeDelayP99)
+		}
+	}
+	return in.WithWakeDelay(merged, perWorker)
 }
 
 // apdex scores a latency histogram against T: satisfied at or under T,

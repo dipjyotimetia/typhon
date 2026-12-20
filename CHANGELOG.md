@@ -194,7 +194,9 @@ All notable changes to Typhon are listed here. The format follows
   The summary shows it under GENERATOR (`wake delay`, p99, max and p50),
   the HTML report under Generator health and in the generator delays
   chart, and `summary.json` under `metrics.wake_delay_nano`. A p99 over
-  2 ms adds a warning to the verdict's reasons (kind `wake_delay`). The
+  2 ms adds a warning to the verdict's reasons (kind `wake_delay`); in a
+  fleet it reads the worst worker's own p99 (fleet.json
+  `per_worker.<id>.wake_delay_p99_nano`) and names that worker. The
   latency tail was inflated by the generator with every gate green: at
   3,000 req/s against a 2 ms server the reported p99 was 1.3-3.5 ms above
   the server's, and 1,000 closed-loop users on 2 saturated cores reported

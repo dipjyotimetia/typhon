@@ -870,7 +870,9 @@ the server's own. On an otherwise idle machine it stayed at 0.1-0.7 ms
 from 1,000 to 15,000 req/s; with the generator saturated it reached
 37-55 ms.
 
-Over 2 ms the summary warns ("Generator wake delay p99 was ..."). It is
+Over 2 ms the summary warns ("Generator wake delay p99 was ..."); in a
+fleet the warning reads each worker's own p99 and names the worst worker,
+since one saturated worker is diluted in the merged series. It is
 not a default gate, because it also crosses 2 ms whenever other processes
 take the CPU, where the other gates pass (in Typhon's own test suite run
 in parallel it made eight valid runs invalid). Add `--gate

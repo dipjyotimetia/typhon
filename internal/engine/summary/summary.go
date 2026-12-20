@@ -234,6 +234,11 @@ type Input struct {
 	// Failovers and MissingWorkers describe a fleet run.
 	Failovers      int
 	MissingWorkers []string
+	// WorkerWakeDelayP99 is each fleet worker's own wake delay p99 in
+	// nanoseconds (fleet.json), for workers that recorded one. When set,
+	// the wake-delay warning reads the worst of them, not the merged
+	// series.
+	WorkerWakeDelayP99 map[string]int64
 	// Intervals are the run's time series, for SLO burn rates over time.
 	Intervals []iev.Interval
 }
@@ -305,8 +310,8 @@ func Build(in Input) *Summary {
 	s.Reasons = reasons.Compute(reasons.Input{
 		ExitCode: in.ExitCode, Validity: in.Validity, Objectives: in.Objectives, Counters: in.Counters,
 		JourneysStarted: in.JourneysStarted, JourneysFailed: in.JourneysFailed, JourneysInterrupted: in.JourneysInterrupted,
-		Failovers: in.Failovers, MissingWorkers: in.MissingWorkers, WakeDelayP99: wakeDelayP99(in.Histograms),
-	})
+		Failovers: in.Failovers, MissingWorkers: in.MissingWorkers,
+	}.WithWakeDelay(wakeDelayP99(in.Histograms), in.WorkerWakeDelayP99))
 	if s.Reasons == nil {
 		s.Reasons = []reasons.Reason{}
 	}
@@ -650,8 +655,9 @@ func FromEvidenceDir(dir string) (*Summary, error) {
 			Failovers int      `json:"failovers"`
 			Workers   []string `json:"workers"`
 			PerWorker map[string]struct {
-				Uploaded bool `json:"uploaded"`
-				Evicted  bool `json:"evicted"`
+				Uploaded  bool  `json:"uploaded"`
+				Evicted   bool  `json:"evicted"`
+				WakeDelay int64 `json:"wake_delay_p99_nano"`
 			} `json:"per_worker"`
 		}
 		if json.Unmarshal(raw, &fl) == nil {
@@ -666,8 +672,15 @@ func FromEvidenceDir(dir string) (*Summary, error) {
 			}
 			slices.Sort(ids)
 			for _, id := range ids {
-				if p := fl.PerWorker[id]; !p.Uploaded && !p.Evicted {
+				p := fl.PerWorker[id]
+				if !p.Uploaded && !p.Evicted {
 					in.MissingWorkers = append(in.MissingWorkers, id)
+				}
+				if p.WakeDelay > 0 {
+					if in.WorkerWakeDelayP99 == nil {
+						in.WorkerWakeDelayP99 = map[string]int64{}
+					}
+					in.WorkerWakeDelayP99[id] = p.WakeDelay
 				}
 			}
 		}

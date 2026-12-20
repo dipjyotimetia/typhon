@@ -196,3 +196,24 @@ func TestWakeDelayNotMeasured(t *testing.T) {
 		}
 	}
 }
+
+// In a fleet the warning reads the worst worker's wake delay, not the
+// merged series, where one saturated worker is diluted by the rest.
+func TestWakeDelayWarningWorstWorker(t *testing.T) {
+	in := Input{}.WithWakeDelay(400_000, map[string]int64{"w1": 300_000, "w2": 30_000_000, "w3": 200_000})
+	rs := Compute(in)
+	if len(rs) != 1 || rs[0].Kind != KindWakeDelay || rs[0].Subject != "worker:w2:p99_wake_delay" {
+		t.Fatalf("reasons %+v", rs)
+	}
+	for _, want := range []string{"30 ms on worker w2", "that worker"} {
+		if !strings.Contains(rs[0].Message, want) {
+			t.Errorf("warning lacks %q: %s", want, rs[0].Message)
+		}
+	}
+	if rs := Compute(Input{}.WithWakeDelay(400_000, nil)); len(rs) != 0 {
+		t.Fatalf("standalone under the limit: %+v", rs)
+	}
+	if in := (Input{}).WithWakeDelay(5_000_000, nil); in.WakeDelayP99 != 5_000_000 || in.WakeDelayWorker != "" {
+		t.Fatalf("standalone: %+v", in)
+	}
+}
