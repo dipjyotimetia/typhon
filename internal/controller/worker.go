@@ -932,10 +932,10 @@ type workerSession struct {
 	// autonomousUntil and persistUntil are local Unix nanoseconds, zero
 	// unless the controller granted autonomy (RegisterResponse.
 	// autonomous_until_hard_end) and the run started: until
-	// autonomousUntil (the hard end) a lapsed lease or an unreachable
-	// controller does not stop the load, and until persistUntil the
-	// session keeps reconnecting and the upload keeps retrying, so a
-	// restarted controller can resume the run.
+	// autonomousUntil (the hard end plus the graceful stop) a lapsed
+	// lease or an unreachable controller does not stop the load, and
+	// until persistUntil the session keeps reconnecting and the upload
+	// keeps retrying, so a restarted controller can resume the run.
 	autonomousUntil atomic.Int64
 	persistUntil    atomic.Int64
 }
@@ -963,7 +963,10 @@ func (s *workerSession) grantAutonomy(reg *workerv0.RegisterResponse, window run
 		upload = defaultAutonomousUploadWindow
 	}
 	s.persistUntil.Store(window.HardEndUnixNano + int64(grace+upload))
-	s.autonomousUntil.Store(window.HardEndUnixNano)
+	// The graceful stop after the hard end is part of the run: an outage
+	// that spans the hard end must not cut the drain and lose the slot's
+	// evidence.
+	s.autonomousUntil.Store(window.HardEndUnixNano + int64(grace))
 	logging.Event(s.logger(), slog.LevelInfo, evWorkerAutonomous, "autonomous until the hard end: a controller outage does not stop the load",
 		slog.Time("hard_end", time.Unix(0, window.HardEndUnixNano)), logging.Millis("upload_window_ms", upload))
 }
