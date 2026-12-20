@@ -659,6 +659,13 @@ adapters:
   kafka:
     brokers: [kafka-1:9093, kafka-2:9093]
     clientId: loadtest       # the client ID the brokers see
+    compression: zstd        # none, gzip, snappy, lz4, zstd (default: snappy, none if the broker lacks it)
+    linger: 5ms              # wait to fill a batch (default 10ms; 0s sends at once)
+    batchMaxBytes: 262144    # per partition batch (default 1000012)
+    maxBufferedRecords: 10000   # client buffer before produce blocks (default 50000)
+    acks: all                # all (default), leader or none
+    idempotent: true         # default with acks all; leader and none turn it off
+    startOffset: latest      # where a new consumer group starts: earliest (default) or latest
     tls: {caFile: certs/kafka-ca.pem}
     sasl: {mechanism: SCRAM-SHA-512, username: loadtest, password: secret://env/KAFKA_PASSWORD}
 ```
@@ -669,6 +676,17 @@ unique to the run and operation, unless the step sets its own.
 with no key gets a random one. With `reflection: false` a gRPC `json`
 request needs its method in `protoset`. `clientId` defaults to the Kafka
 client library's own ID.
+
+The Kafka options without a value keep the client library's (franz-go)
+defaults, given in the comments above. `compression` names one codec and
+does not fall back: a broker that cannot take it fails the produces. `acks`
+is the producer's for the whole run; a produce payload's `acks` must be
+empty or the same. With `acks: none` the broker does not answer, so a
+produce is done when the record is sent and its captured `offset` is -1.
+`idempotent: true` needs `acks: all`. `startOffset` applies only to a group
+with no committed offsets: Kafka's own consumers start such a group at the
+latest offset, Typhon (franz-go) at the earliest, so a first run reads the
+topic's old records unless you set `latest`.
 
 A response body over `maxBody` is not an error: the op keeps its status,
 the capture holds the first `maxBody` bytes with `truncated: true`, and up

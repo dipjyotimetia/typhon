@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,8 +43,15 @@ var adapterOptionKeys = map[string]map[string]optionSpec{
 		"maxMessage":     {key: "max_message", kind: optInt},
 	},
 	"kafka": {
-		"brokers":  {key: "brokers", kind: optList},
-		"clientId": {key: "client_id", kind: optString},
+		"brokers":            {key: "brokers", kind: optList},
+		"clientId":           {key: "client_id", kind: optString},
+		"compression":        {key: "compression", kind: optString, values: map[string]string{"none": "none", "gzip": "gzip", "snappy": "snappy", "lz4": "lz4", "zstd": "zstd"}},
+		"linger":             {key: "linger", kind: optDurationOrZero},
+		"batchMaxBytes":      {key: "batch_max_bytes", kind: optInt, min: 1, max: math.MaxInt32},
+		"maxBufferedRecords": {key: "max_buffered_records", kind: optInt, min: 1, max: math.MaxInt32},
+		"acks":               {key: "acks", kind: optString, values: map[string]string{"all": "all", "leader": "leader", "none": "none"}},
+		"idempotent":         {key: "idempotent", kind: optBool},
+		"startOffset":        {key: "start_offset", kind: optString, values: map[string]string{"earliest": "earliest", "latest": "latest"}},
 	},
 }
 
@@ -55,6 +63,8 @@ const (
 	optInt
 	optDuration
 	optList
+	// optDurationOrZero is a duration that may be 0 (such as a linger).
+	optDurationOrZero
 )
 
 type optionSpec struct {
@@ -63,6 +73,8 @@ type optionSpec struct {
 	// values, when set, are a string option's allowed YAML values and
 	// the config value each stands for.
 	values map[string]string
+	// min and max, when max is set, bound an integer option.
+	min, max uint64
 }
 
 var tlsOptionKeys = map[string]optionSpec{
@@ -148,6 +160,12 @@ func (b *builder) buildAdapters(doc *yNode) {
 				if !ok {
 					continue
 				}
+				if spec.max > 0 {
+					if n, err := strconv.ParseUint(s, 10, 64); err != nil || n < spec.min || n > spec.max {
+						b.diagf(v, "PF009", field+"."+k, "%s must be from %d to %d", field+"."+k, spec.min, spec.max)
+						continue
+					}
+				}
 				if spec.values != nil {
 					mapped, known := spec.values[s]
 					if !known {
@@ -159,6 +177,9 @@ func (b *builder) buildAdapters(doc *yNode) {
 				}
 				opts[spec.key] = s
 			}
+		}
+		if name == "kafka" && opts["idempotent"] == "true" && opts["acks"] != "" && opts["acks"] != "all" {
+			b.diagf(node.vals["idempotent"], "PF009", field+".idempotent", "the idempotent producer needs acks: all (acks is %s)", opts["acks"])
 		}
 		b.setAdapterOptions(name, opts)
 	}
@@ -308,6 +329,13 @@ func (b *builder) optionValue(n *yNode, kind optKind, field string) (string, boo
 			return "", false
 		}
 		return strconv.FormatUint(v, 10), true
+	case optDurationOrZero:
+		d, ok := durationNanos(n)
+		if !ok || d < 0 {
+			b.diagf(n, "PF009", field, "%s must be a duration of 0 or more", field)
+			return "", false
+		}
+		return time.Duration(d).String(), true
 	case optDuration:
 		d, ok := durationNanos(n)
 		if !ok || d <= 0 {

@@ -221,6 +221,14 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Added
 
+- Kafka producer and consumer options: `adapters.kafka.compression`
+  (none, gzip, snappy, lz4, zstd), `linger`, `batchMaxBytes`,
+  `maxBufferedRecords`, `acks` (all, leader, none), `idempotent` and
+  `startOffset` (earliest or latest, for a new consumer group). Unset, they
+  keep franz-go's defaults (snappy, 10 ms, 1,000,012 bytes, 50,000 records,
+  all, idempotent, earliest), now documented. Values are checked when the
+  scenario compiles. A produce payload's `acks` must be empty or match
+  `adapters.kafka.acks` (it had to be empty or `all`).
 - `typhon mock-server` can behave like a production service, each part
   off unless its config section is set: `pauses` (process-wide stalls),
   `warmup` (a slow start after start and reset), per endpoint `errors` (a

@@ -87,6 +87,9 @@ type handler struct {
 	mode    string
 	secrets map[string]string
 	shut    bool
+	// acks is the producer's acks setting (adapters.kafka.acks); a
+	// produce payload's acks must be empty or the same.
+	acks string
 	// onThrottle hears broker throttles (SetThrottleHook).
 	onThrottle func(time.Duration)
 }
@@ -134,6 +137,10 @@ func (s *handler) Prepare(_ context.Context, req *adapterv1.PrepareRequest) (*ad
 		mode = "memory"
 	}
 	secrets := copyMap(req.GetSecrets())
+	co, err := parseClientOptions(cfg)
+	if err != nil {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
 
 	switch mode {
 	case "memory":
@@ -143,6 +150,7 @@ func (s *handler) Prepare(_ context.Context, req *adapterv1.PrepareRequest) (*ad
 			return nil, status.Error(codes.FailedPrecondition, "shutdown")
 		}
 		s.secrets = secrets
+		s.acks = co.acks
 		var prev Broker
 		if s.mode == "franz" {
 			prev = s.broker
@@ -192,6 +200,7 @@ func (s *handler) Prepare(_ context.Context, req *adapterv1.PrepareRequest) (*ad
 		s.broker = next
 		s.mode = "franz"
 		s.secrets = secrets
+		s.acks = co.acks
 		s.mu.Unlock()
 		if prev != nil {
 			_ = prev.Close()
@@ -207,6 +216,11 @@ func (s *handler) Prepare(_ context.Context, req *adapterv1.PrepareRequest) (*ad
 // for tests).
 func franzConfig(brokers []string, cfg, secrets map[string]string) (FranzConfig, error) {
 	fc := FranzConfig{Brokers: brokers, ClientID: strings.TrimSpace(cfg["client_id"])}
+	co, err := parseClientOptions(cfg)
+	if err != nil {
+		return fc, err
+	}
+	fc.Producer, fc.Consumer = co.producer, co.consumer
 	set, err := tlsconf.Parse(cfg)
 	if err != nil {
 		return fc, err
@@ -253,9 +267,15 @@ func (s *handler) Execute(ctx context.Context, op *adapterv1.Operation) (*adapte
 	if strings.TrimSpace(payload.Topic) == "" {
 		return s.reject(op, "empty topic"), nil
 	}
-	acks := strings.TrimSpace(payload.Acks)
-	if acks != "" && acks != "all" {
-		return s.reject(op, "acks must be empty or all"), nil
+	s.mu.Lock()
+	want := s.acks
+	s.mu.Unlock()
+	if want == "" {
+		want = acksAll
+	}
+	// acks is the producer's (adapters.kafka.acks), not per record.
+	if acks := strings.ToLower(strings.TrimSpace(payload.Acks)); acks != "" && acks != want {
+		return s.reject(op, "acks must be empty or "+want+" (set it for the run with adapters.kafka.acks)"), nil
 	}
 	val := []byte(payload.Value)
 	if payload.ValueB64 != "" {
@@ -297,6 +317,11 @@ func (s *handler) Execute(ctx context.Context, op *adapterv1.Operation) (*adapte
 		}
 		out.ErrorMessage = string(s.scrub([]byte(err.Error())))
 		return out, nil
+	}
+	if want == acksNone {
+		// No acknowledgement: the client's offset is a guess, not where
+		// the broker wrote the record.
+		rec.Offset = -1
 	}
 	// The record as produced: key and value (this adapter sets no
 	// headers). The broker's acknowledgement is not visible.

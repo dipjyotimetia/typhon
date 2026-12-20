@@ -194,7 +194,9 @@ func (c *closableClient) Close() {
 }
 
 type franzBroker struct {
-	mu   sync.Mutex
+	mu sync.Mutex
+	// base is a consumer-group client's options (connection and consumer
+	// settings), before its topic and group.
 	base []kgo.Opt
 	prod *closableClient
 	// groups holds one long-lived consumer per (topic, group). Joining a
@@ -216,6 +218,10 @@ type FranzConfig struct {
 	SASLMechanism string
 	SASLUser      string
 	SASLPassword  string
+	// Producer and Consumer are extra franz-go options for the producer
+	// client and the consumer-group clients (parseClientOptions).
+	Producer []kgo.Opt
+	Consumer []kgo.Opt
 	// OnThrottle, when set, hears every throttle a broker imposes on this
 	// client (a quota): the interval the broker asked the client to wait.
 	OnThrottle func(time.Duration)
@@ -251,11 +257,12 @@ func NewFranzConfig(c FranzConfig) (Broker, error) {
 	}
 	// Only the producer needs the hook that stamps when a record is
 	// accepted (see produceStamp).
-	cl, err := kgo.NewClient(append(append([]kgo.Opt(nil), opts...), kgo.WithHooks(acceptHook{}))...)
+	popts := append(append(append([]kgo.Opt(nil), opts...), c.Producer...), kgo.WithHooks(acceptHook{}))
+	cl, err := kgo.NewClient(popts...)
 	if err != nil {
 		return nil, err
 	}
-	return &franzBroker{base: opts, prod: &closableClient{cl: cl}}, nil
+	return &franzBroker{base: append(append([]kgo.Opt(nil), opts...), c.Consumer...), prod: &closableClient{cl: cl}}, nil
 }
 
 // throttleHook reports broker throttles (quotas). With Kafka 2.0 and

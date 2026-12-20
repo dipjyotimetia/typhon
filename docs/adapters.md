@@ -19,7 +19,7 @@ by its name in the plan and the kinds its `Describe` offers.
 | [Temporal](../extensions/temporal) | start_workflow, signal, query | `go build ./extensions/temporal/cmd/typhon-temporal` | `http` (the frontend HTTP API), `namespace`, `task_queue`, `api_key` (a `secret://` reference) |
 | [SQL](../extensions/sql-adapter) | query, exec, tx | its own Go module: `cd extensions/sql-adapter && go build` | `driver` (spanner, pgx, mysql), `dsn` |
 | [Echo](../examples/echo-adapter) | echo | Go and Python examples | none |
-| [Kafka](../cmd/kafka-adapter) | produce, consume | `go build -o bin/typhon-kafka ./cmd/kafka-adapter` | `broker` (`memory`, the default, or `franz`), `brokers`, `client_id`, `sasl.mechanism`, `sasl.username`, `sasl.password` |
+| [Kafka](../cmd/kafka-adapter) | produce, consume | `go build -o bin/typhon-kafka ./cmd/kafka-adapter` | `broker` (`memory`, the default, or `franz`), `brokers`, `client_id`, `sasl.mechanism`, `sasl.username`, `sasl.password`, `compression`, `linger`, `batch_max_bytes`, `max_buffered_records`, `acks`, `idempotent`, `start_offset` (as `adapters.kafka` in [the guide](guide.md#adapter-options-and-tls)) |
 
 `make adapters` builds Pub/Sub, Temporal and the Kafka sidecar into `bin/`. Without its
 backend option (`project`, `http`), a `--lab` run gets an in-memory
