@@ -5,18 +5,18 @@ import (
 	"net"
 	"testing"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/twmb/franz-go/pkg/kfake"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 )
 
-func startServerWith(t *testing.T, b Broker) adapterv0.AdapterClient {
+func startServerWith(t *testing.T, b Broker) adapterv1.AdapterServiceClient {
 	t.Helper()
 	lis := bufconn.Listen(1 << 20)
 	srv := grpc.NewServer()
-	adapterv0.RegisterAdapterServer(srv, New(b))
+	adapterv1.RegisterAdapterServiceServer(srv, New(b))
 	go func() { _ = srv.Serve(lis) }()
 	conn, err := grpc.NewClient("passthrough:///bufnet",
 		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return lis.Dial() }),
@@ -28,14 +28,14 @@ func startServerWith(t *testing.T, b Broker) adapterv0.AdapterClient {
 		_ = conn.Close()
 		srv.Stop()
 	})
-	return adapterv0.NewAdapterClient(conn)
+	return adapterv1.NewAdapterServiceClient(conn)
 }
 
 // checkProduce checks a produce outcome's phases are exactly names, not
 // negative and within the op, and its bytes are key plus value.
-func checkProduce(t *testing.T, out *adapterv0.Outcome, names []string, sent int64) map[string]int64 {
+func checkProduce(t *testing.T, out *adapterv1.Outcome, names []string, sent int64) map[string]int64 {
 	t.Helper()
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("status %s: %s", out.GetStatus(), out.GetErrorMessage())
 	}
 	ph := out.GetPhasesNano()
@@ -50,7 +50,7 @@ func checkProduce(t *testing.T, out *adapterv0.Outcome, names []string, sent int
 		}
 		sum += v
 	}
-	if total := out.GetCompletedMonoNano() - out.GetDispatchedMonoNano(); sum > total {
+	if total := out.GetCompleteTimeUnixNano() - out.GetDispatchTimeUnixNano(); sum > total {
 		t.Fatalf("phases sum %d > op duration %d", sum, total)
 	}
 	if out.GetBytesSent() != sent || out.GetBytesReceived() != 0 {

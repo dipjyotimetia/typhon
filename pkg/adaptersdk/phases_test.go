@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/pkg/adapterkit"
 )
 
@@ -14,10 +14,10 @@ import (
 // does: on the Outcome, since it cannot reach the engine's opmeta hook.
 type phaseHandler struct{ echoHandler }
 
-func (phaseHandler) Execute(_ context.Context, op *adapterv0.Operation) (*adapterv0.Outcome, error) {
-	return &adapterv0.Outcome{
+func (phaseHandler) Execute(_ context.Context, op *adapterv1.Operation) (*adapterv1.Outcome, error) {
+	return &adapterv1.Outcome{
 		OpId:          op.GetOpId(),
-		Status:        adapterv0.Status_OK,
+		Status:        adapterv1.OutcomeStatus_OUTCOME_STATUS_OK,
 		PhasesNano:    map[string]int64{"connect": 1200, "waiting": 3400, "handshake": 50},
 		BytesSent:     11,
 		BytesReceived: 22,
@@ -32,7 +32,7 @@ func TestServePassesPhasesAndBytes(t *testing.T) {
 	err := adapterkit.Run(ctx, conn, []adapterkit.Case{{
 		Kind:    "echo",
 		Payload: []byte("hi"),
-		Check: func(o *adapterv0.Outcome) error {
+		Check: func(o *adapterv1.Outcome) error {
 			p := o.GetPhasesNano()
 			if p["connect"] != 1200 || p["waiting"] != 3400 || p["handshake"] != 50 {
 				return fmt.Errorf("phases %v", p)

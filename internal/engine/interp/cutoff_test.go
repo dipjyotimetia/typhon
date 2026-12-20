@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 )
@@ -15,10 +15,10 @@ import (
 type cancelAdapter struct {
 	nopAdapter
 	cancel context.CancelFunc
-	out    *adapterv0.Outcome
+	out    *adapterv1.Outcome
 }
 
-func (a cancelAdapter) Execute(_ context.Context, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
+func (a cancelAdapter) Execute(_ context.Context, req port.ExecuteRequest) (*adapterv1.Outcome, error) {
 	a.cancel()
 	return a.out, nil
 }
@@ -32,12 +32,12 @@ func TestCompletedOutcomeAtTheCutIsRecorded(t *testing.T) {
 	)
 	for _, tc := range []struct {
 		name    string
-		out     *adapterv0.Outcome
+		out     *adapterv1.Outcome
 		ok      bool
 		errType string
 	}{
-		{"complete", &adapterv0.Outcome{Status: adapterv0.Status_OK, DispatchedMonoNano: 10, CompletedMonoNano: 20, NativeCode: 200}, true, ""},
-		{"cut", &adapterv0.Outcome{Status: adapterv0.Status_TIMEOUT}, false, CutOffClass},
+		{"complete", &adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, DispatchTimeUnixNano: 10, CompleteTimeUnixNano: 20, NativeCode: 200}, true, ""},
+		{"cut", &adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT}, false, CutOffClass},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())

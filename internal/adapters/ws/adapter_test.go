@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/coder/websocket"
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 )
 
 func TestEchoAndReject(t *testing.T) {
@@ -39,11 +39,11 @@ func TestEchoAndReject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := a.Execute(ctx, "s", &adapterv0.Operation{OpId: 5, Kind: "websocket", Payload: payload})
+	out, err := a.Execute(ctx, "s", &adapterv1.Operation{OpId: 5, Kind: "websocket", Payload: payload})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("status %s (%s)", out.GetStatus(), out.GetErrorMessage())
 	}
 	if got := decodeBody(t, out); got != "ping-body" {
@@ -74,11 +74,11 @@ func TestNonLoopbackRejected(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := a.Execute(ctx, "s", &adapterv0.Operation{Kind: "websocket", Payload: payload})
+		out, err := a.Execute(ctx, "s", &adapterv1.Operation{Kind: "websocket", Payload: payload})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out.GetStatus() != adapterv0.Status_REJECTED {
+		if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 			t.Fatalf("%s status %s (%s)", rawURL, out.GetStatus(), out.GetErrorMessage())
 		}
 	}
@@ -89,11 +89,11 @@ func TestNonLoopbackRejected(t *testing.T) {
 	}
 	for _, rawURL := range []string{"ws://169.254.1.1/meta", "ws://[fe80::1]/local"} {
 		payload, _ := json.Marshal(map[string]string{"url": rawURL, "message": "x"})
-		out, err := allowed.Execute(ctx, "s", &adapterv0.Operation{Kind: "websocket", Payload: payload})
+		out, err := allowed.Execute(ctx, "s", &adapterv1.Operation{Kind: "websocket", Payload: payload})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out.GetStatus() != adapterv0.Status_REJECTED {
+		if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 			t.Fatalf("allowlisted link-local %s status %s", rawURL, out.GetStatus())
 		}
 	}
@@ -104,11 +104,11 @@ func TestUnknownKindRejected(t *testing.T) {
 	if err := a.Prepare(context.Background(), nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	out, err := a.Execute(context.Background(), "s", &adapterv0.Operation{Kind: "step", Payload: []byte(`{"url":"ws://127.0.0.1/x"}`)})
+	out, err := a.Execute(context.Background(), "s", &adapterv1.Operation{Kind: "step", Payload: []byte(`{"url":"ws://127.0.0.1/x"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_REJECTED {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 		t.Fatalf("status %s", out.GetStatus())
 	}
 }
@@ -119,7 +119,7 @@ func TestDescriptorOmitsStep(t *testing.T) {
 		t.Fatalf("descriptor %+v", d)
 	}
 	kinds := d.GetKinds()
-	if len(kinds) != 5 || kinds[0].GetName() != "websocket" || kinds[0].GetInteractionShape() != "Call" {
+	if len(kinds) != 5 || kinds[0].GetName() != "websocket" || kinds[0].GetInteractionShape() != adapterv1.InteractionShape_INTERACTION_SHAPE_CALL {
 		t.Fatalf("kinds %+v", kinds)
 	}
 	for _, k := range kinds {
@@ -129,7 +129,7 @@ func TestDescriptorOmitsStep(t *testing.T) {
 	}
 }
 
-func decodeBody(t *testing.T, out *adapterv0.Outcome) string {
+func decodeBody(t *testing.T, out *adapterv1.Outcome) string {
 	t.Helper()
 	raw := out.GetCapturesJson()
 	if len(raw) == 0 || raw[0] != '{' {

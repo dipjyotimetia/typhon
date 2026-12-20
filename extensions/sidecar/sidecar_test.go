@@ -5,9 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
 	"github.com/dipjyotimetia/typhon/extensions/sidecar"
 	"github.com/dipjyotimetia/typhon/extensions/temporal"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func TestCheckHostAndNeedBackend(t *testing.T) {
@@ -31,23 +33,22 @@ func TestCheckHostAndNeedBackend(t *testing.T) {
 func TestHandlerPrepareAndExecute(t *testing.T) {
 	ctx := context.Background()
 	h := temporal.NewHandler()
-	res, err := h.Prepare(ctx, &adapterv0.PrepareRequest{Config: map[string]string{}})
-	if err != nil || res.GetReady() {
-		t.Fatalf("prepared without a backend outside lab: %v %v", res, err)
+	_, err := h.Prepare(ctx, &adapterv1.PrepareRequest{Config: map[string]string{}})
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("prepared without a backend outside lab: %v", err)
 	}
-	res, err = h.Prepare(ctx, &adapterv0.PrepareRequest{Config: map[string]string{"lab": "true"}})
-	if err != nil || !res.GetReady() {
-		t.Fatalf("lab prepare: %v %v", res, err)
+	if _, err = h.Prepare(ctx, &adapterv1.PrepareRequest{Config: map[string]string{"lab": "true"}}); err != nil {
+		t.Fatalf("lab prepare: %v", err)
 	}
-	v, _ := h.Validate(ctx, &adapterv0.ValidateRequest{Kinds: []*adapterv0.OperationKind{{Name: "scan"}}})
-	if v.GetOk() {
+	v, _ := h.Validate(ctx, &adapterv1.ValidateRequest{Kinds: []*adapterv1.OperationKind{{Name: "scan"}}})
+	if len(v.GetProblems()) == 0 {
 		t.Fatal("unknown kind validated")
 	}
-	out, err := h.Execute(ctx, &adapterv0.Operation{OpId: 1, Kind: "start_workflow", Payload: []byte(`{"workflow":"W","id":"w1"}`)})
-	if err != nil || out.GetStatus() != adapterv0.Status_OK {
+	out, err := h.Execute(ctx, &adapterv1.Operation{OpId: 1, Kind: "start_workflow", Payload: []byte(`{"workflow":"W","id":"w1"}`)})
+	if err != nil || out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("execute: %v %v", out, err)
 	}
-	if _, err := h.Shutdown(ctx, &adapterv0.ShutdownRequest{}); err != nil {
+	if _, err := h.Shutdown(ctx, &adapterv1.ShutdownRequest{}); err != nil {
 		t.Fatal(err)
 	}
 }

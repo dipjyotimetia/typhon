@@ -8,18 +8,18 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 )
 
-func execMeasured(t *testing.T, a *Adapter, ctx context.Context, target, body string) (*adapterv0.Outcome, int64, int64) {
+func execMeasured(t *testing.T, a *Adapter, ctx context.Context, target, body string) (*adapterv1.Outcome, int64, int64) {
 	t.Helper()
 	payload, _ := json.Marshal(map[string]any{
 		"target": target, "method": "/echo.Echo/Echo", "body": body,
 		"metadata": map[string]string{"x-test": "1"},
 	})
 	op := &opmeta.Op{}
-	out, err := a.Execute(opmeta.With(ctx, op), "", &adapterv0.Operation{OpId: 1, Kind: "unary", Payload: payload})
+	out, err := a.Execute(opmeta.With(ctx, op), "", &adapterv1.Operation{OpId: 1, Kind: "unary", Payload: payload})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestUnaryPhasesAndBytes(t *testing.T) {
 
 	body := strings.Repeat("p", 100)
 	cold, sent, recv := execMeasured(t, a, t.Context(), addr, body)
-	if cold.GetStatus() != adapterv0.Status_OK {
+	if cold.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("status %s %s", cold.GetStatus(), cold.GetErrorMessage())
 	}
 	assertPhases(t, cold)
@@ -56,7 +56,7 @@ func TestUnaryPhasesAndBytes(t *testing.T) {
 	}
 
 	warm, _, _ := execMeasured(t, a, t.Context(), addr, "slow")
-	if warm.GetStatus() != adapterv0.Status_OK {
+	if warm.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("status %s %s", warm.GetStatus(), warm.GetErrorMessage())
 	}
 	assertPhases(t, warm)
@@ -72,8 +72,8 @@ func TestUnaryPhasesAndBytes(t *testing.T) {
 		t.Fatalf("warm: %v", ph)
 	}
 	// The first response byte is the reply's header, before completion.
-	if fb := warm.GetFirstByteMonoNano(); fb-warm.GetDispatchedMonoNano() < int64(slowReply) || fb > warm.GetCompletedMonoNano() {
-		t.Fatalf("first byte %d dispatched %d completed %d", fb, warm.GetDispatchedMonoNano(), warm.GetCompletedMonoNano())
+	if fb := warm.GetFirstByteTimeUnixNano(); fb-warm.GetDispatchTimeUnixNano() < int64(slowReply) || fb > warm.GetCompleteTimeUnixNano() {
+		t.Fatalf("first byte %d dispatched %d completed %d", fb, warm.GetDispatchTimeUnixNano(), warm.GetCompleteTimeUnixNano())
 	}
 }
 
@@ -87,7 +87,7 @@ func TestUnaryPhasesOnFailure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
 	defer cancel()
 	out, _, _ := execMeasured(t, a, ctx, addr, "block")
-	if out.GetStatus() != adapterv0.Status_TIMEOUT {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT {
 		t.Fatalf("status %s %s", out.GetStatus(), out.GetErrorMessage())
 	}
 	assertPhases(t, out)
@@ -109,7 +109,7 @@ func TestUnaryPhasesOnFailure(t *testing.T) {
 	dead := ln.Addr().String()
 	_ = ln.Close()
 	out, sent, _ := execMeasured(t, a, t.Context(), dead, "x")
-	if out.GetStatus() == adapterv0.Status_OK {
+	if out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatal("call to a closed port succeeded")
 	}
 	assertPhases(t, out)

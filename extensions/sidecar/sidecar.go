@@ -1,5 +1,5 @@
 // Package sidecar serves an in-process style adapter (port.Builtin) as an
-// adapter.v0 sidecar, for the adapters under extensions/ that are not
+// typhon.adapter.v1 sidecar, for the adapters under extensions/ that are not
 // linked into the typhon binary. It also holds the checks every such
 // adapter makes on the engine's prepare settings: the run's host
 // allowlist and lab mode.
@@ -18,9 +18,11 @@ import (
 	"sync"
 	"syscall"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 	"github.com/dipjyotimetia/typhon/pkg/adaptersdk"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // Configure is called on every Prepare, before the adapter's own Prepare,
@@ -42,11 +44,11 @@ type handler struct {
 	once      sync.Once
 }
 
-func (h *handler) Describe(context.Context) (*adapterv0.AdapterDescriptor, error) {
+func (h *handler) Describe(context.Context) (*adapterv1.AdapterDescriptor, error) {
 	return h.b.Descriptor(), nil
 }
 
-func (h *handler) Validate(_ context.Context, req *adapterv0.ValidateRequest) (*adapterv0.ValidateResponse, error) {
+func (h *handler) Validate(_ context.Context, req *adapterv1.ValidateRequest) (*adapterv1.ValidateResponse, error) {
 	known := map[string]bool{}
 	for _, k := range h.b.Descriptor().GetKinds() {
 		known[k.GetName()] = true
@@ -57,30 +59,30 @@ func (h *handler) Validate(_ context.Context, req *adapterv0.ValidateRequest) (*
 			errs = append(errs, "unknown kind "+k.GetName())
 		}
 	}
-	return &adapterv0.ValidateResponse{Ok: len(errs) == 0, Errors: errs}, nil
+	return &adapterv1.ValidateResponse{Problems: errs}, nil
 }
 
-func (h *handler) Prepare(ctx context.Context, req *adapterv0.PrepareRequest) (*adapterv0.PrepareResponse, error) {
+func (h *handler) Prepare(ctx context.Context, req *adapterv1.PrepareRequest) (*adapterv1.PrepareResponse, error) {
 	config, secrets := req.GetConfig(), req.GetSecrets()
 	if h.configure != nil {
 		if err := h.configure(ctx, config, secrets); err != nil {
-			return &adapterv0.PrepareResponse{Ready: false, ErrorMessage: err.Error()}, nil
+			return nil, status.Error(codes.FailedPrecondition, err.Error())
 		}
 	}
 	if err := h.b.Prepare(ctx, secrets, config); err != nil {
-		return &adapterv0.PrepareResponse{Ready: false, ErrorMessage: err.Error()}, nil
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
-	return &adapterv0.PrepareResponse{Ready: true}, nil
+	return &adapterv1.PrepareResponse{}, nil
 }
 
-func (h *handler) Execute(ctx context.Context, op *adapterv0.Operation) (*adapterv0.Outcome, error) {
+func (h *handler) Execute(ctx context.Context, op *adapterv1.Operation) (*adapterv1.Outcome, error) {
 	return h.b.Execute(ctx, "", op)
 }
 
-func (h *handler) Shutdown(ctx context.Context, _ *adapterv0.ShutdownRequest) (*adapterv0.ShutdownResponse, error) {
+func (h *handler) Shutdown(ctx context.Context, _ *adapterv1.ShutdownRequest) (*adapterv1.ShutdownResponse, error) {
 	var err error
 	h.once.Do(func() { err = h.b.Shutdown(ctx) })
-	return &adapterv0.ShutdownResponse{}, err
+	return &adapterv1.ShutdownResponse{}, err
 }
 
 // Lab reports whether the engine prepared the adapter for a lab run.

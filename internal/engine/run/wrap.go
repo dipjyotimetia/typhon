@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"sync/atomic"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	pfotel "github.com/dipjyotimetia/typhon/internal/engine/otel"
@@ -128,7 +128,7 @@ func (m *markingPort) CloseSession(ctx context.Context, key string) error {
 	return err
 }
 
-func (m *markingPort) Execute(ctx context.Context, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
+func (m *markingPort) Execute(ctx context.Context, req port.ExecuteRequest) (*adapterv1.Outcome, error) {
 	m.markUnbound(ctx)
 	ctx, done := m.obs.request(ctx, req.Kind)
 	req.Trace = pfotel.Inject(req.Trace, ctx)
@@ -142,7 +142,7 @@ func (m *markingPort) Execute(ctx context.Context, req port.ExecuteRequest) (*ad
 	return out, err
 }
 
-func (m *markingPort) Stream(ctx context.Context, op planv1.Opcode, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
+func (m *markingPort) Stream(ctx context.Context, op planv1.Opcode, req port.ExecuteRequest) (*adapterv1.Outcome, error) {
 	m.markUnbound(ctx)
 	ctx, done := m.obs.request(ctx, req.Kind)
 	req.Trace = pfotel.Inject(req.Trace, ctx)

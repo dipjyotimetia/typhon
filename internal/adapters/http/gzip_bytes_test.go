@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 )
 
@@ -70,8 +70,8 @@ func TestGzipBytesReceivedAreWireBytes(t *testing.T) {
 	}
 	op := &opmeta.Op{}
 	raw, _ := json.Marshal(map[string]any{"url": srv.URL})
-	out, err := a.Execute(opmeta.With(t.Context(), op), "", &adapterv0.Operation{OpId: 1, Kind: "get", Payload: raw})
-	if err != nil || out.GetStatus() != adapterv0.Status_OK {
+	out, err := a.Execute(opmeta.With(t.Context(), op), "", &adapterv1.Operation{OpId: 1, Kind: "get", Payload: raw})
+	if err != nil || out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("%v %s", err, out.GetErrorMessage())
 	}
 	_, recv := op.Bytes()
@@ -111,8 +111,8 @@ func TestGzipResponseCapturedPlain(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := json.Marshal(map[string]any{"url": srv.URL})
-	out, err := a.Execute(t.Context(), "", &adapterv0.Operation{OpId: 1, Kind: "get", Payload: raw})
-	if err != nil || out.GetStatus() != adapterv0.Status_OK {
+	out, err := a.Execute(t.Context(), "", &adapterv1.Operation{OpId: 1, Kind: "get", Payload: raw})
+	if err != nil || out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("%v %s %s", err, out.GetStatus(), out.GetErrorMessage())
 	}
 	if got := acceptEnc.Load(); got != "gzip" {
@@ -143,8 +143,8 @@ func TestGzipUserAcceptEncodingPassesThrough(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := json.Marshal(map[string]any{"url": srv.URL, "headers": map[string]string{"Accept-Encoding": "gzip, br"}})
-	out, err := a.Execute(t.Context(), "", &adapterv0.Operation{OpId: 1, Kind: "get", Payload: raw})
-	if err != nil || out.GetStatus() != adapterv0.Status_OK {
+	out, err := a.Execute(t.Context(), "", &adapterv1.Operation{OpId: 1, Kind: "get", Payload: raw})
+	if err != nil || out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("%v %s %s", err, out.GetStatus(), out.GetErrorMessage())
 	}
 	if got := acceptEnc.Load(); got != "gzip, br" {

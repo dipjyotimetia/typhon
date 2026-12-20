@@ -8,13 +8,13 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 )
 
-func executeStream(t *testing.T) grpc.BidiStreamingClient[adapterv0.ExecuteFrame, adapterv0.OutcomeFrame] {
+func executeStream(t *testing.T) grpc.BidiStreamingClient[adapterv1.ExecuteRequest, adapterv1.ExecuteResponse] {
 	t.Helper()
 	lis := bufconn.Listen(1 << 20)
 	srv := grpc.NewServer()
@@ -30,7 +30,7 @@ func executeStream(t *testing.T) grpc.BidiStreamingClient[adapterv0.ExecuteFrame
 	t.Cleanup(func() { _ = conn.Close() })
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
-	stream, err := adapterv0.NewAdapterClient(conn).Execute(ctx)
+	stream, err := adapterv1.NewAdapterServiceClient(conn).Execute(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,9 +38,9 @@ func executeStream(t *testing.T) grpc.BidiStreamingClient[adapterv0.ExecuteFrame
 }
 
 // outcomes reads until n outcomes arrived, keyed by op id.
-func outcomes(t *testing.T, stream grpc.BidiStreamingClient[adapterv0.ExecuteFrame, adapterv0.OutcomeFrame], n int) map[uint64]*adapterv0.Outcome {
+func outcomes(t *testing.T, stream grpc.BidiStreamingClient[adapterv1.ExecuteRequest, adapterv1.ExecuteResponse], n int) map[uint64]*adapterv1.Outcome {
 	t.Helper()
-	got := map[uint64]*adapterv0.Outcome{}
+	got := map[uint64]*adapterv1.Outcome{}
 	for len(got) < n {
 		fr, err := stream.Recv()
 		if err != nil {
@@ -58,25 +58,25 @@ func outcomes(t *testing.T, stream grpc.BidiStreamingClient[adapterv0.ExecuteFra
 // with its own process clock and never timed out.
 func TestPastDeadlineTimesOut(t *testing.T) {
 	stream := executeStream(t)
-	send := func(f *adapterv0.ExecuteFrame) {
+	send := func(f *adapterv1.ExecuteRequest) {
 		t.Helper()
 		if err := stream.Send(f); err != nil {
 			t.Fatal(err)
 		}
 	}
-	send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Credit{Credit: &adapterv0.Credit{WindowOps: 3}}})
-	send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Op{Op: &adapterv0.Operation{
-		OpId: 1, Kind: "echo", Payload: []byte("late"), DeadlineMonoNano: time.Now().Add(-time.Second).UnixNano(),
+	send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{WindowOps: 3}}})
+	send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Operation{Operation: &adapterv1.Operation{
+		OpId: 1, Kind: "echo", Payload: []byte("late"), DeadlineUnixNano: time.Now().Add(-time.Second).UnixNano(),
 	}}})
 	// slow takes 200ms, past a 50ms deadline.
-	send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Op{Op: &adapterv0.Operation{
-		OpId: 2, Kind: "echo", Payload: []byte("slow"), DeadlineMonoNano: time.Now().Add(50 * time.Millisecond).UnixNano(),
+	send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Operation{Operation: &adapterv1.Operation{
+		OpId: 2, Kind: "echo", Payload: []byte("slow"), DeadlineUnixNano: time.Now().Add(50 * time.Millisecond).UnixNano(),
 	}}})
-	send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Op{Op: &adapterv0.Operation{
-		OpId: 3, Kind: "echo", Payload: []byte("on time"), DeadlineMonoNano: time.Now().Add(time.Minute).UnixNano(),
+	send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Operation{Operation: &adapterv1.Operation{
+		OpId: 3, Kind: "echo", Payload: []byte("on time"), DeadlineUnixNano: time.Now().Add(time.Minute).UnixNano(),
 	}}})
 	got := outcomes(t, stream, 3)
-	for id, want := range map[uint64]adapterv0.Status{1: adapterv0.Status_TIMEOUT, 2: adapterv0.Status_TIMEOUT, 3: adapterv0.Status_OK} {
+	for id, want := range map[uint64]adapterv1.OutcomeStatus{1: adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, 2: adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, 3: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK} {
 		if st := got[id].GetStatus(); st != want {
 			t.Errorf("op %d status %s, want %s", id, st, want)
 		}
@@ -92,7 +92,7 @@ func (r *registrar) RegisterService(_ *grpc.ServiceDesc, impl any) { r.impl = im
 type serialStream struct {
 	grpc.ServerStream
 	ctx     context.Context
-	in      chan *adapterv0.ExecuteFrame
+	in      chan *adapterv1.ExecuteRequest
 	inSend  atomic.Int32
 	overlap atomic.Bool
 	n       atomic.Int32
@@ -102,7 +102,7 @@ type serialStream struct {
 
 func (s *serialStream) Context() context.Context { return s.ctx }
 
-func (s *serialStream) Recv() (*adapterv0.ExecuteFrame, error) {
+func (s *serialStream) Recv() (*adapterv1.ExecuteRequest, error) {
 	f, ok := <-s.in
 	if !ok {
 		return nil, io.EOF
@@ -110,7 +110,7 @@ func (s *serialStream) Recv() (*adapterv0.ExecuteFrame, error) {
 	return f, nil
 }
 
-func (s *serialStream) Send(f *adapterv0.OutcomeFrame) error {
+func (s *serialStream) Send(f *adapterv1.ExecuteResponse) error {
 	if s.inSend.Add(1) > 1 {
 		s.overlap.Store(true)
 	}
@@ -127,13 +127,13 @@ func (s *serialStream) Send(f *adapterv0.OutcomeFrame) error {
 func TestOutcomesSentOneAtATime(t *testing.T) {
 	var r registrar
 	NewServer().Register(&r)
-	srv := r.impl.(adapterv0.AdapterServer)
+	srv := r.impl.(adapterv1.AdapterServiceServer)
 
 	const n = 50
-	s := &serialStream{ctx: t.Context(), in: make(chan *adapterv0.ExecuteFrame, n+1), want: n, done: make(chan struct{})}
-	s.in <- &adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Credit{Credit: &adapterv0.Credit{WindowOps: n}}}
+	s := &serialStream{ctx: t.Context(), in: make(chan *adapterv1.ExecuteRequest, n+1), want: n, done: make(chan struct{})}
+	s.in <- &adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{WindowOps: n}}}
 	for i := uint64(1); i <= n; i++ {
-		s.in <- &adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Op{Op: &adapterv0.Operation{OpId: i, Kind: "echo", Payload: []byte("x")}}}
+		s.in <- &adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Operation{Operation: &adapterv1.Operation{OpId: i, Kind: "echo", Payload: []byte("x")}}}
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Execute(s) }()

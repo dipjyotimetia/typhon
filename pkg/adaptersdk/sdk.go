@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -26,30 +26,37 @@ const shutdownGrace = 5 * time.Second
 
 // Handler implements one adapter operation at a time.
 // Stream framing, credits, and cancellation stay inside Serve.
+//
+// Describe returns the descriptor itself; Serve wraps it in a
+// DescribeResponse. Prepare refuses a configuration by returning an error:
+// a gRPC status error is sent as it is, and any other error is sent as
+// FAILED_PRECONDITION with the error's text. Execute should set
+// Outcome.Status; one left OUTCOME_STATUS_UNSPECIFIED becomes OK when the
+// error is nil and ERROR otherwise (see Serve).
 type Handler interface {
-	Describe(context.Context) (*adapterv0.AdapterDescriptor, error)
-	Validate(context.Context, *adapterv0.ValidateRequest) (*adapterv0.ValidateResponse, error)
-	Prepare(context.Context, *adapterv0.PrepareRequest) (*adapterv0.PrepareResponse, error)
-	Execute(context.Context, *adapterv0.Operation) (*adapterv0.Outcome, error)
-	Shutdown(context.Context, *adapterv0.ShutdownRequest) (*adapterv0.ShutdownResponse, error)
+	Describe(context.Context) (*adapterv1.AdapterDescriptor, error)
+	Validate(context.Context, *adapterv1.ValidateRequest) (*adapterv1.ValidateResponse, error)
+	Prepare(context.Context, *adapterv1.PrepareRequest) (*adapterv1.PrepareResponse, error)
+	Execute(context.Context, *adapterv1.Operation) (*adapterv1.Outcome, error)
+	Shutdown(context.Context, *adapterv1.ShutdownRequest) (*adapterv1.ShutdownResponse, error)
 }
 
 // Subscriber is implemented by a Handler with Subscribe-shaped kinds (such
 // as a Kafka consume). Serve routes the Subscribe RPC to it; without it,
 // Subscribe answers Unimplemented.
 type Subscriber interface {
-	Subscribe(*adapterv0.SubscribeRequest, grpc.ServerStreamingServer[adapterv0.EventFrame]) error
+	Subscribe(*adapterv1.SubscribeRequest, grpc.ServerStreamingServer[adapterv1.SubscribeResponse]) error
 }
 
-// NewServer returns h as an adapter.v0 server, for a host that registers it
+// NewServer returns h as a typhon.adapter.v1 AdapterService server, for a host that registers it
 // on a grpc.Server of its own instead of calling Serve. It runs the same
 // Execute loop as Serve, but its streams end only when their client or the
 // grpc.Server ends them, and Handler.Shutdown runs only on the Shutdown RPC.
-func NewServer(h Handler) adapterv0.AdapterServer {
+func NewServer(h Handler) adapterv1.AdapterServiceServer {
 	return &adapterSvc{h: h}
 }
 
-// Serve registers an adapter.v0 server on lis and blocks until ctx is
+// Serve registers a typhon.adapter.v1 AdapterService server on lis and blocks until ctx is
 // cancelled or lis is closed. Cancelling ctx ends open Execute streams and
 // cancels their operations; RPCs still running after a short grace are cut
 // off. Handler.Shutdown is called once before Serve returns.
@@ -65,7 +72,7 @@ func Serve(ctx context.Context, lis net.Listener, h Handler) error {
 	}
 
 	gs := grpc.NewServer()
-	adapterv0.RegisterAdapterServer(gs, &adapterSvc{h: h, life: ctx.Done()})
+	adapterv1.RegisterAdapterServiceServer(gs, &adapterSvc{h: h, life: ctx.Done()})
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -85,7 +92,7 @@ func Serve(ctx context.Context, lis net.Listener, h Handler) error {
 	}
 
 	// ctx may already be done; Shutdown still gets to run.
-	_, shutErr := h.Shutdown(context.WithoutCancel(ctx), &adapterv0.ShutdownRequest{})
+	_, shutErr := h.Shutdown(context.WithoutCancel(ctx), &adapterv1.ShutdownRequest{})
 	if serveErr != nil && shutErr != nil {
 		return fmt.Errorf("%w; shutdown: %w", serveErr, shutErr)
 	}
@@ -96,36 +103,50 @@ func Serve(ctx context.Context, lis net.Listener, h Handler) error {
 }
 
 type adapterSvc struct {
-	adapterv0.UnimplementedAdapterServer
+	adapterv1.UnimplementedAdapterServiceServer
 	h Handler
 	// life closes when Serve's context ends; nil (never) for NewServer.
 	life <-chan struct{}
 }
 
-func (a *adapterSvc) Describe(ctx context.Context, _ *adapterv0.DescribeRequest) (*adapterv0.AdapterDescriptor, error) {
-	return a.h.Describe(ctx)
+func (a *adapterSvc) Describe(ctx context.Context, _ *adapterv1.DescribeRequest) (*adapterv1.DescribeResponse, error) {
+	d, err := a.h.Describe(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &adapterv1.DescribeResponse{Adapter: d}, nil
 }
 
-func (a *adapterSvc) Validate(ctx context.Context, req *adapterv0.ValidateRequest) (*adapterv0.ValidateResponse, error) {
+func (a *adapterSvc) Validate(ctx context.Context, req *adapterv1.ValidateRequest) (*adapterv1.ValidateResponse, error) {
 	return a.h.Validate(ctx, req)
 }
 
-func (a *adapterSvc) Prepare(ctx context.Context, req *adapterv0.PrepareRequest) (*adapterv0.PrepareResponse, error) {
-	return a.h.Prepare(ctx, req)
+func (a *adapterSvc) Prepare(ctx context.Context, req *adapterv1.PrepareRequest) (*adapterv1.PrepareResponse, error) {
+	resp, err := a.h.Prepare(ctx, req)
+	if err != nil {
+		if _, ok := status.FromError(err); ok {
+			return nil, err
+		}
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
+	if resp == nil {
+		resp = &adapterv1.PrepareResponse{}
+	}
+	return resp, nil
 }
 
-func (a *adapterSvc) Shutdown(ctx context.Context, req *adapterv0.ShutdownRequest) (*adapterv0.ShutdownResponse, error) {
+func (a *adapterSvc) Shutdown(ctx context.Context, req *adapterv1.ShutdownRequest) (*adapterv1.ShutdownResponse, error) {
 	return a.h.Shutdown(ctx, req)
 }
 
-func (a *adapterSvc) Subscribe(req *adapterv0.SubscribeRequest, stream grpc.ServerStreamingServer[adapterv0.EventFrame]) error {
+func (a *adapterSvc) Subscribe(req *adapterv1.SubscribeRequest, stream grpc.ServerStreamingServer[adapterv1.SubscribeResponse]) error {
 	if sub, ok := a.h.(Subscriber); ok {
 		return sub.Subscribe(req, stream)
 	}
 	return status.Error(codes.Unimplemented, "subscribe is not implemented")
 }
 
-func (a *adapterSvc) Sessions(stream grpc.BidiStreamingServer[adapterv0.SessionCommand, adapterv0.SessionEvent]) error {
+func (a *adapterSvc) ManageSessions(stream grpc.BidiStreamingServer[adapterv1.ManageSessionsRequest, adapterv1.ManageSessionsResponse]) error {
 	for {
 		cmd, err := stream.Recv()
 		if errors.Is(err, io.EOF) {
@@ -135,29 +156,29 @@ func (a *adapterSvc) Sessions(stream grpc.BidiStreamingServer[adapterv0.SessionC
 			return err
 		}
 		switch c := cmd.GetCommand().(type) {
-		case *adapterv0.SessionCommand_Open:
+		case *adapterv1.ManageSessionsRequest_Open:
 			key := ""
 			if c.Open != nil {
 				key = c.Open.GetSessionKey()
 			}
-			if err := stream.Send(&adapterv0.SessionEvent{Event: &adapterv0.SessionEvent_Ready{
-				Ready: &adapterv0.SessionReady{SessionKey: key},
+			if err := stream.Send(&adapterv1.ManageSessionsResponse{Event: &adapterv1.ManageSessionsResponse_Ready{
+				Ready: &adapterv1.SessionReady{SessionKey: key},
 			}}); err != nil {
 				return err
 			}
-		case *adapterv0.SessionCommand_Ping:
-			if err := stream.Send(&adapterv0.SessionEvent{Event: &adapterv0.SessionEvent_Pong{
-				Pong: &adapterv0.SessionPong{MonoNano: MonoNano()},
+		case *adapterv1.ManageSessionsRequest_Ping:
+			if err := stream.Send(&adapterv1.ManageSessionsResponse{Event: &adapterv1.ManageSessionsResponse_Pong{
+				Pong: &adapterv1.SessionPong{PingSendTimeUnixNano: c.Ping.GetSendTimeUnixNano()},
 			}}); err != nil {
 				return err
 			}
-		case *adapterv0.SessionCommand_Close:
+		case *adapterv1.ManageSessionsRequest_Close:
 			return nil
 		}
 	}
 }
 
-func (a *adapterSvc) Execute(stream grpc.BidiStreamingServer[adapterv0.ExecuteFrame, adapterv0.OutcomeFrame]) error {
+func (a *adapterSvc) Execute(stream grpc.BidiStreamingServer[adapterv1.ExecuteRequest, adapterv1.ExecuteResponse]) error {
 	ctx, cancel := context.WithCancel(stream.Context())
 	defer cancel()
 
@@ -168,7 +189,7 @@ func (a *adapterSvc) Execute(stream grpc.BidiStreamingServer[adapterv0.ExecuteFr
 		active: make(map[uint64]context.CancelFunc),
 	}
 
-	frames := make(chan *adapterv0.ExecuteFrame, 64)
+	frames := make(chan *adapterv1.ExecuteRequest, 64)
 	var recvErr error
 	go func() {
 		defer close(frames)
@@ -209,11 +230,10 @@ func (a *adapterSvc) Execute(stream grpc.BidiStreamingServer[adapterv0.ExecuteFr
 		}
 	})
 
-	var sendErr error
 	stopping := false
 loop:
 	for {
-		var frame *adapterv0.ExecuteFrame
+		var frame *adapterv1.ExecuteRequest
 		select {
 		case f, ok := <-frames:
 			if !ok {
@@ -231,16 +251,12 @@ loop:
 			continue
 		}
 		switch f := frame.GetFrame().(type) {
-		case *adapterv0.ExecuteFrame_Credit:
-			sendErr = st.addCredit(f.Credit)
-		case *adapterv0.ExecuteFrame_Cancel:
+		case *adapterv1.ExecuteRequest_Credit:
+			st.addCredit(f.Credit)
+		case *adapterv1.ExecuteRequest_Cancel:
 			st.applyCancel(f.Cancel)
-		case *adapterv0.ExecuteFrame_Op:
-			st.enqueue(f.Op)
-		}
-		if sendErr != nil {
-			cancel()
-			break loop
+		case *adapterv1.ExecuteRequest_Operation:
+			st.enqueue(f.Operation)
 		}
 	}
 	statsStop()
@@ -250,17 +266,13 @@ loop:
 		// The reader may still be running, so recvErr is not read here.
 		return status.Error(codes.Unavailable, "adapter is shutting down")
 	}
-	if sendErr != nil {
-		// The reader may still be running, so recvErr is not read here.
-		return fmt.Errorf("sdk: send credit ack: %w", sendErr)
-	}
 	return recvErr
 }
 
 type execLoop struct {
 	ctx    context.Context
 	h      Handler
-	stream grpc.BidiStreamingServer[adapterv0.ExecuteFrame, adapterv0.OutcomeFrame]
+	stream grpc.BidiStreamingServer[adapterv1.ExecuteRequest, adapterv1.ExecuteResponse]
 
 	sendMu sync.Mutex
 
@@ -274,11 +286,11 @@ type execLoop struct {
 	queueDepth uint32
 	errors     uint64
 	active     map[uint64]context.CancelFunc
-	pending    []*adapterv0.Operation
+	pending    []*adapterv1.Operation
 	wg         sync.WaitGroup
 }
 
-func (st *execLoop) send(frame *adapterv0.OutcomeFrame) error {
+func (st *execLoop) send(frame *adapterv1.ExecuteResponse) error {
 	st.sendMu.Lock()
 	defer st.sendMu.Unlock()
 	return st.stream.Send(frame)
@@ -286,16 +298,16 @@ func (st *execLoop) send(frame *adapterv0.OutcomeFrame) error {
 
 func (st *execLoop) sendStats() error {
 	st.mu.Lock()
-	stats := &adapterv0.AdapterStats{
+	stats := &adapterv1.AdapterStats{
 		QueueDepth: st.queueDepth,
 		InFlight:   st.inFlight,
 		Errors:     st.errors,
 	}
 	st.mu.Unlock()
-	return st.send(&adapterv0.OutcomeFrame{Frame: &adapterv0.OutcomeFrame_Stats{Stats: stats}})
+	return st.send(&adapterv1.ExecuteResponse{Frame: &adapterv1.ExecuteResponse_Stats{Stats: stats}})
 }
 
-func (st *execLoop) addCredit(c *adapterv0.Credit) error {
+func (st *execLoop) addCredit(c *adapterv1.Credit) {
 	st.mu.Lock()
 	if c != nil {
 		n := c.GetWindowOps()
@@ -304,14 +316,10 @@ func (st *execLoop) addCredit(c *adapterv0.Credit) error {
 		st.credits += n - k
 	}
 	st.mu.Unlock()
-	if err := st.send(&adapterv0.OutcomeFrame{Frame: &adapterv0.OutcomeFrame_Credit{Credit: c}}); err != nil {
-		return err
-	}
 	st.drain()
-	return nil
 }
 
-func (st *execLoop) enqueue(op *adapterv0.Operation) {
+func (st *execLoop) enqueue(op *adapterv1.Operation) {
 	if op == nil {
 		return
 	}
@@ -334,7 +342,7 @@ func (st *execLoop) drain() {
 		st.pending = st.pending[1:]
 		st.credits--
 		st.queueDepth = uint32(len(st.pending))
-		opCtx, opCancel := opContext(st.ctx, op.GetDeadlineMonoNano())
+		opCtx, opCancel := opContext(st.ctx, op.GetDeadlineUnixNano())
 		st.active[op.GetOpId()] = opCancel
 		st.inFlight++
 		st.mu.Unlock()
@@ -343,10 +351,10 @@ func (st *execLoop) drain() {
 	}
 }
 
-func (st *execLoop) run(op *adapterv0.Operation, opCtx context.Context, opCancel context.CancelFunc) {
+func (st *execLoop) run(op *adapterv1.Operation, opCtx context.Context, opCancel context.CancelFunc) {
 	dispatched := MonoNano()
-	var outcome *adapterv0.Outcome
-	if PastDeadline(op.GetDeadlineMonoNano()) {
+	var outcome *adapterv1.Outcome
+	if PastDeadline(op.GetDeadlineUnixNano()) {
 		// It waited for credit past its deadline: answer without running.
 		outcome = materialize(op, dispatched, dispatched, nil, context.DeadlineExceeded)
 	} else {
@@ -360,15 +368,15 @@ func (st *execLoop) run(op *adapterv0.Operation, opCtx context.Context, opCancel
 	if st.inFlight > 0 {
 		st.inFlight--
 	}
-	if outcome.GetStatus() != adapterv0.Status_OK {
+	if outcome.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		st.errors++
 	}
 	st.mu.Unlock()
 	opCancel()
-	_ = st.send(&adapterv0.OutcomeFrame{Frame: &adapterv0.OutcomeFrame_Outcome{Outcome: outcome}})
+	_ = st.send(&adapterv1.ExecuteResponse{Frame: &adapterv1.ExecuteResponse_Outcome{Outcome: outcome}})
 }
 
-func (st *execLoop) applyCancel(c *adapterv0.Cancel) {
+func (st *execLoop) applyCancel(c *adapterv1.Cancel) {
 	if c == nil {
 		return
 	}
@@ -378,8 +386,8 @@ func (st *execLoop) applyCancel(c *adapterv0.Cancel) {
 			cancel()
 		}
 	}
-	kept := make([]*adapterv0.Operation, 0, len(st.pending))
-	var dropped []*adapterv0.Operation
+	kept := make([]*adapterv1.Operation, 0, len(st.pending))
+	var dropped []*adapterv1.Operation
 	for _, op := range st.pending {
 		if matchCancel(op.GetOpId(), c) {
 			dropped = append(dropped, op)
@@ -398,19 +406,19 @@ func (st *execLoop) applyCancel(c *adapterv0.Cancel) {
 		st.mu.Lock()
 		st.errors++
 		st.mu.Unlock()
-		_ = st.send(&adapterv0.OutcomeFrame{Frame: &adapterv0.OutcomeFrame_Outcome{Outcome: outcome}})
+		_ = st.send(&adapterv1.ExecuteResponse{Frame: &adapterv1.ExecuteResponse_Outcome{Outcome: outcome}})
 	}
 }
 
 // matchCancel reports whether id is targeted by a cancel frame.
-// A non-zero op_id matches that operation. When op_id is zero and
-// cancel_bound is non-zero, every id at or below the bound matches.
-func matchCancel(id uint64, c *adapterv0.Cancel) bool {
-	if c.GetOpId() != 0 {
-		return id == c.GetOpId()
-	}
-	if c.GetCancelBound() != 0 {
-		return id <= c.GetCancelBound()
+// Target op_id matches that operation; target up_to_op_id matches every
+// id at or below it. A zero value, or no target, matches nothing.
+func matchCancel(id uint64, c *adapterv1.Cancel) bool {
+	switch t := c.GetTarget().(type) {
+	case *adapterv1.Cancel_OpId:
+		return t.OpId != 0 && id == t.OpId
+	case *adapterv1.Cancel_UpToOpId:
+		return t.UpToOpId != 0 && id <= t.UpToOpId
 	}
 	return false
 }
@@ -418,19 +426,21 @@ func matchCancel(id uint64, c *adapterv0.Cancel) bool {
 // materialize turns a handler result into an outcome. A nil outcome with a
 // nil error becomes ERROR. context.Canceled becomes CANCELLED and
 // context.DeadlineExceeded becomes TIMEOUT, whatever status the handler
-// set. Any other status the handler set is kept, and zero phase stamps
-// are filled in.
-func materialize(op *adapterv0.Operation, dispatched, completed int64, out *adapterv0.Outcome, err error) *adapterv0.Outcome {
-	forced := adapterv0.Status_OK
+// set. Any other status the handler set is kept; a status left
+// UNSPECIFIED becomes OK when err is nil and ERROR otherwise, so the wire
+// always carries an explicit status. Zero phase stamps are filled in.
+func materialize(op *adapterv1.Operation, dispatched, completed int64, out *adapterv1.Outcome, err error) *adapterv1.Outcome {
+	// UNSPECIFIED means "not forced" here.
+	forced := adapterv1.OutcomeStatus_OUTCOME_STATUS_UNSPECIFIED
 	switch {
 	case errors.Is(err, context.Canceled):
-		forced = adapterv0.Status_CANCELLED
+		forced = adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED
 	case errors.Is(err, context.DeadlineExceeded):
-		forced = adapterv0.Status_TIMEOUT
+		forced = adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT
 	}
 	if out == nil {
-		out = &adapterv0.Outcome{OpId: op.GetOpId(), Status: adapterv0.Status_ERROR}
-		if forced != adapterv0.Status_OK {
+		out = &adapterv1.Outcome{OpId: op.GetOpId(), Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR}
+		if forced != adapterv1.OutcomeStatus_OUTCOME_STATUS_UNSPECIFIED {
 			out.Status = forced
 		}
 		if err != nil {
@@ -442,33 +452,38 @@ func materialize(op *adapterv0.Operation, dispatched, completed int64, out *adap
 		if out.OpId == 0 {
 			out.OpId = op.GetOpId()
 		}
-		if forced != adapterv0.Status_OK {
+		switch {
+		case forced != adapterv1.OutcomeStatus_OUTCOME_STATUS_UNSPECIFIED:
 			out.Status = forced
+		case out.Status != adapterv1.OutcomeStatus_OUTCOME_STATUS_UNSPECIFIED:
+		case err == nil:
+			out.Status = adapterv1.OutcomeStatus_OUTCOME_STATUS_OK
+		default:
+			out.Status = adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR
 		}
 		if err != nil && out.ErrorMessage == "" {
 			out.ErrorMessage = err.Error()
 		}
 	}
-	if out.DispatchedMonoNano == 0 {
-		out.DispatchedMonoNano = dispatched
+	if out.DispatchTimeUnixNano == 0 {
+		out.DispatchTimeUnixNano = dispatched
 	}
-	if out.CompletedMonoNano == 0 {
-		out.CompletedMonoNano = completed
+	if out.CompleteTimeUnixNano == 0 {
+		out.CompleteTimeUnixNano = completed
 	}
-	if out.FirstByteMonoNano == 0 {
-		first := out.DispatchedMonoNano
-		if out.CompletedMonoNano != 0 && (first == 0 || first > out.CompletedMonoNano) {
-			first = out.CompletedMonoNano
+	if out.FirstByteTimeUnixNano == 0 {
+		first := out.DispatchTimeUnixNano
+		if out.CompleteTimeUnixNano != 0 && (first == 0 || first > out.CompleteTimeUnixNano) {
+			first = out.CompleteTimeUnixNano
 		}
-		out.FirstByteMonoNano = first
+		out.FirstByteTimeUnixNano = first
 	}
 	return out
 }
 
 // DeadlineGrace is added to an operation's deadline before the SDK cancels
 // it on its own; the host cancels on time and sends a Cancel frame, so this
-// is only the backstop for a lost frame or a host that went away. An
-// adapter on the SDK advertises it as its deadline_grace_nano limit.
+// is only the backstop for a lost frame or a host that went away.
 const DeadlineGrace = time.Second
 
 // unixDeadlineFloor separates wall-clock deadlines (Unix nanoseconds, what

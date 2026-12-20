@@ -8,30 +8,30 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"google.golang.org/grpc"
 )
 
 type nopHandler struct{}
 
-func (nopHandler) Describe(context.Context) (*adapterv0.AdapterDescriptor, error) {
-	return &adapterv0.AdapterDescriptor{}, nil
+func (nopHandler) Describe(context.Context) (*adapterv1.AdapterDescriptor, error) {
+	return &adapterv1.AdapterDescriptor{}, nil
 }
 
-func (nopHandler) Validate(context.Context, *adapterv0.ValidateRequest) (*adapterv0.ValidateResponse, error) {
-	return &adapterv0.ValidateResponse{Ok: true}, nil
+func (nopHandler) Validate(context.Context, *adapterv1.ValidateRequest) (*adapterv1.ValidateResponse, error) {
+	return &adapterv1.ValidateResponse{}, nil
 }
 
-func (nopHandler) Prepare(context.Context, *adapterv0.PrepareRequest) (*adapterv0.PrepareResponse, error) {
-	return &adapterv0.PrepareResponse{Ready: true}, nil
+func (nopHandler) Prepare(context.Context, *adapterv1.PrepareRequest) (*adapterv1.PrepareResponse, error) {
+	return &adapterv1.PrepareResponse{}, nil
 }
 
-func (nopHandler) Execute(_ context.Context, op *adapterv0.Operation) (*adapterv0.Outcome, error) {
-	return &adapterv0.Outcome{OpId: op.GetOpId(), Status: adapterv0.Status_OK}, nil
+func (nopHandler) Execute(_ context.Context, op *adapterv1.Operation) (*adapterv1.Outcome, error) {
+	return &adapterv1.Outcome{OpId: op.GetOpId(), Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK}, nil
 }
 
-func (nopHandler) Shutdown(context.Context, *adapterv0.ShutdownRequest) (*adapterv0.ShutdownResponse, error) {
-	return &adapterv0.ShutdownResponse{}, nil
+func (nopHandler) Shutdown(context.Context, *adapterv1.ShutdownRequest) (*adapterv1.ShutdownResponse, error) {
+	return &adapterv1.ShutdownResponse{}, nil
 }
 
 // slowStatsStream ends its input as soon as a stats frame starts going
@@ -47,12 +47,12 @@ type slowStatsStream struct {
 
 func (s *slowStatsStream) Context() context.Context { return s.ctx }
 
-func (s *slowStatsStream) Recv() (*adapterv0.ExecuteFrame, error) {
+func (s *slowStatsStream) Recv() (*adapterv1.ExecuteRequest, error) {
 	<-s.sending
 	return nil, io.EOF
 }
 
-func (s *slowStatsStream) Send(f *adapterv0.OutcomeFrame) error {
+func (s *slowStatsStream) Send(f *adapterv1.ExecuteResponse) error {
 	if f.GetStats() == nil {
 		return nil
 	}

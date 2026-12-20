@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/dipjyotimetia/typhon/contracts"
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/adapters/grpcobs"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
@@ -92,14 +92,14 @@ func New() *Adapter {
 }
 
 // Descriptor publishes the bidi Stream kind.
-func (a *Adapter) Descriptor() *adapterv0.AdapterDescriptor {
-	return &adapterv0.AdapterDescriptor{
+func (a *Adapter) Descriptor() *adapterv1.AdapterDescriptor {
+	return &adapterv1.AdapterDescriptor{
 		Name:            "grpcstream",
 		ContractVersion: contracts.Version,
-		SessionModel:    "session",
-		Kinds: []*adapterv0.OperationKind{{
+		SessionModel:    adapterv1.SessionModel_SESSION_MODEL_SESSION,
+		Kinds: []*adapterv1.OperationKind{{
 			Name:             "bidi",
-			InteractionShape: "Stream",
+			InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_STREAM,
 			JsonSchema:       payloadSchema,
 		}},
 	}
@@ -173,43 +173,43 @@ func (a *Adapter) CloseSession(_ context.Context, key string) error {
 }
 
 // Execute opens one bidi stream and exchanges each message for one frame.
-func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv0.Operation) (*adapterv0.Outcome, error) {
+func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.Operation) (*adapterv1.Outcome, error) {
 	if op == nil {
-		op = &adapterv0.Operation{}
+		op = &adapterv1.Operation{}
 	}
 	dispatched := adaptersdk.MonoNano()
 	if a.closed() {
-		return finish(op, dispatched, adapterv0.Status_ERROR, nil, "error", "adapter shut down"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, "error", "adapter shut down"), nil
 	}
 	if op.GetKind() != "bidi" {
-		return finish(op, dispatched, adapterv0.Status_REJECTED, nil, "rejected", "unknown kind "+op.GetKind()), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "unknown kind "+op.GetKind()), nil
 	}
 	if err := ctx.Err(); err != nil {
 		return failed(ctx, op, dispatched, err, false), nil
 	}
 	var payload requestPayload
 	if err := json.Unmarshal(op.GetPayload(), &payload); err != nil {
-		return finish(op, dispatched, adapterv0.Status_REJECTED, nil, "rejected", "invalid payload"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "invalid payload"), nil
 	}
 	payload.Target = strings.TrimSpace(payload.Target)
 	payload.Method = strings.TrimSpace(payload.Method)
 	if payload.Target == "" {
-		return finish(op, dispatched, adapterv0.Status_REJECTED, nil, "rejected", "target is required"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "target is required"), nil
 	}
 	if payload.Method == "" {
 		payload.Method = defaultMethod
 	}
 	host, err := hostOf(payload.Target)
 	if err != nil {
-		return finish(op, dispatched, adapterv0.Status_REJECTED, nil, "rejected", "invalid target"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "invalid target"), nil
 	}
 	if err := a.vet(host); err != nil {
-		return finish(op, dispatched, adapterv0.Status_REJECTED, nil, "rejected", err.Error()), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", err.Error()), nil
 	}
 	switch payload.Mode {
 	case "", "bidi", "server", "client":
 	default:
-		return finish(op, dispatched, adapterv0.Status_REJECTED, nil, "rejected", "mode must be bidi, server or client"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "mode must be bidi, server or client"), nil
 	}
 	a.mu.Lock()
 	useTLS, timeout := a.tls, a.timeout
@@ -238,19 +238,19 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv0.
 	res, err := exchange(callCtx, conn.ClientConn, payload.Method, payload.Mode, payload.Messages)
 	sent, recv := call.Bytes()
 	opmeta.AddBytes(ctx, sent, recv)
-	var out *adapterv0.Outcome
+	var out *adapterv1.Outcome
 	if err != nil {
 		out = failed(ctx, op, dispatched, err, conn.dial.Faulted())
 	} else {
 		if res.frames == nil {
 			res.frames = []string{}
 		}
-		out = finish(op, dispatched, adapterv0.Status_OK, mustJSON(captured{Frames: res.frames, Count: res.count, GRPCCode: codes.OK.String()}), "", "")
+		out = finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, mustJSON(captured{Frames: res.frames, Count: res.count, GRPCCode: codes.OK.String()}), "", "")
 	}
 	if res.first > 0 {
-		out.FirstByteMonoNano = res.first
+		out.FirstByteTimeUnixNano = res.first
 	}
-	out.PhasesNano = call.Phases(out.CompletedMonoNano, adaptersdk.MonoAt)
+	out.PhasesNano = call.Phases(out.CompleteTimeUnixNano, adaptersdk.MonoAt)
 	return out, nil
 }
 
@@ -258,14 +258,14 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv0.
 // status code as the native code and in captures. dialFault is whether
 // the connection's latest dial ran the generator out of descriptors or
 // ports (see classify).
-func failed(ctx context.Context, op *adapterv0.Operation, dispatched int64, err error, dialFault bool) *adapterv0.Outcome {
+func failed(ctx context.Context, op *adapterv1.Operation, dispatched int64, err error, dialFault bool) *adapterv1.Outcome {
 	st, class, msg := classify(ctx, err, dialFault)
 	code := status.Code(err)
 	if code == codes.Unknown {
 		switch st {
-		case adapterv0.Status_TIMEOUT:
+		case adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT:
 			code = codes.DeadlineExceeded
-		case adapterv0.Status_CANCELLED:
+		case adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED:
 			code = codes.Canceled
 		}
 	}
@@ -512,35 +512,35 @@ func hostOf(target string) (string, error) {
 // Unavailable while the connection's own dialer had just failed that way
 // (dialFault). A status's text is never read for this: the server can send
 // any text.
-func classify(ctx context.Context, err error, dialFault bool) (adapterv0.Status, string, string) {
+func classify(ctx context.Context, err error, dialFault bool) (adapterv1.OutcomeStatus, string, string) {
 	if err == nil {
-		return adapterv0.Status_OK, "", ""
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, "", ""
 	}
 	if s, isStatus := status.FromError(err); isStatus {
 		if dialFault && s.Code() == codes.Unavailable {
-			return adapterv0.Status_GENERATOR_FAULT, "generator_fault", err.Error()
+			return adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT, "generator_fault", err.Error()
 		}
 	} else if sysres.IsResourceExhausted(err) {
-		return adapterv0.Status_GENERATOR_FAULT, "generator_fault", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT, "generator_fault", err.Error()
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return adapterv0.Status_TIMEOUT, "timeout", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, "timeout", err.Error()
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-		return adapterv0.Status_CANCELLED, "cancelled", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, "cancelled", err.Error()
 	}
 	if st, ok := status.FromError(err); ok {
 		switch st.Code() {
 		case codes.DeadlineExceeded:
-			return adapterv0.Status_TIMEOUT, "timeout", messageOf(st, err)
+			return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, "timeout", messageOf(st, err)
 		case codes.Canceled:
-			return adapterv0.Status_CANCELLED, "cancelled", messageOf(st, err)
+			return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, "cancelled", messageOf(st, err)
 		}
 		if st.Message() != "" {
-			return adapterv0.Status_ERROR, "error", st.Message()
+			return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, "error", st.Message()
 		}
 	}
-	return adapterv0.Status_ERROR, "error", err.Error()
+	return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, "error", err.Error()
 }
 
 func messageOf(st *status.Status, err error) string {
@@ -558,22 +558,22 @@ func mustJSON(v any) []byte {
 	return b
 }
 
-func finish(op *adapterv0.Operation, dispatched int64, st adapterv0.Status, cap []byte, class, msg string) *adapterv0.Outcome {
+func finish(op *adapterv1.Operation, dispatched int64, st adapterv1.OutcomeStatus, cap []byte, class, msg string) *adapterv1.Outcome {
 	if cap == nil {
 		cap = []byte(`{}`)
 	}
 	done := max(adaptersdk.MonoNano(), dispatched)
-	if st == adapterv0.Status_OK {
+	if st == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		class = ""
 		msg = ""
 	}
-	return &adapterv0.Outcome{
-		OpId:               op.GetOpId(),
-		Status:             st,
-		CapturesJson:       cap,
-		DispatchedMonoNano: dispatched,
-		FirstByteMonoNano:  done,
-		CompletedMonoNano:  done,
+	return &adapterv1.Outcome{
+		OpId:                  op.GetOpId(),
+		Status:                st,
+		CapturesJson:          cap,
+		DispatchTimeUnixNano:  dispatched,
+		FirstByteTimeUnixNano: done,
+		CompleteTimeUnixNano:  done,
 		// Ops that opened a stream replace these with measured phases.
 		PhasesNano:   (&grpcobs.Call{}).Phases(done, adaptersdk.MonoAt),
 		ErrorClass:   class,

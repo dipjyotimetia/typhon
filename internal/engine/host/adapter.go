@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
@@ -45,16 +45,16 @@ type adapter struct {
 	cmd     *exec.Cmd
 	deaths  int
 	conn    *grpc.ClientConn
-	client  adapterv0.AdapterClient
+	client  adapterv1.AdapterServiceClient
 
-	stream       adapterv0.Adapter_ExecuteClient
+	stream       adapterv1.AdapterService_ExecuteClient
 	streamCtx    context.Context
 	streamCancel context.CancelFunc
-	sendCh       chan *adapterv0.ExecuteFrame
+	sendCh       chan *adapterv1.ExecuteRequest
 	// pending is keyed by a host-wide wire op id from opSeq. Request op ids
 	// count per session and restart at 1, so two sessions sharing one
 	// sidecar stream would collide on them.
-	pending map[uint64]chan *adapterv0.Outcome
+	pending map[uint64]chan *adapterv1.Outcome
 	opSeq   atomic.Uint64
 
 	sem      chan struct{}
@@ -75,7 +75,7 @@ type adapter struct {
 	// Describe made when the current connection was dialled (Dial, Spawn
 	// or a restart). A restarted sidecar may be a different build, so
 	// restart replaces them with its own.
-	shapes map[string]string
+	shapes map[string]adapterv1.InteractionShape
 	// stderr keeps the tail of the sidecar's stderr and forwards a
 	// bounded amount of it.
 	stderr *tailWriter
@@ -104,7 +104,7 @@ func newAdapter(name string, opt Options) *adapter {
 		grace:    opt.Grace,
 		clock:    opt.Clock,
 		sem:      make(chan struct{}, opt.CreditWindow),
-		pending:  make(map[uint64]chan *adapterv0.Outcome),
+		pending:  make(map[uint64]chan *adapterv1.Outcome),
 		onResume: opt.OnCreditResume,
 		onStarve: opt.OnCreditStarve,
 		stderr:   newTailWriter(name, opt.AdapterLog),
@@ -161,15 +161,15 @@ func (a *adapter) Prepare(ctx context.Context, secrets, config map[string]string
 	return nil
 }
 
-func prepareClient(ctx context.Context, client adapterv0.AdapterClient, secrets, config map[string]string) error {
-	resp, err := client.Prepare(ctx, &adapterv0.PrepareRequest{Secrets: secrets, Config: config})
-	if err != nil {
-		return err
+func prepareClient(ctx context.Context, client adapterv1.AdapterServiceClient, secrets, config map[string]string) error {
+	_, err := client.Prepare(ctx, &adapterv1.PrepareRequest{Secrets: secrets, Config: config})
+	// An adapter refuses its configuration with FAILED_PRECONDITION; the
+	// status message is the reason. Other errors (transport, deadline)
+	// are returned as they are.
+	if st, ok := status.FromError(err); ok && st.Code() == codes.FailedPrecondition {
+		return fmt.Errorf("prepare: %s", st.Message())
 	}
-	if !resp.GetReady() {
-		return fmt.Errorf("prepare: %s", resp.GetErrorMessage())
-	}
-	return nil
+	return err
 }
 
 func copyStrings(in map[string]string) map[string]string {
@@ -203,13 +203,13 @@ func (a *adapter) OpenSession(ctx context.Context, key string, attrs map[string]
 	return nil
 }
 
-func openSessionClient(ctx context.Context, client adapterv0.AdapterClient, key string, attrs map[string]string) error {
-	stream, err := client.Sessions(ctx)
+func openSessionClient(ctx context.Context, client adapterv1.AdapterServiceClient, key string, attrs map[string]string) error {
+	stream, err := client.ManageSessions(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = stream.CloseSend() }()
-	err = stream.Send(&adapterv0.SessionCommand{Command: &adapterv0.SessionCommand_Open{Open: &adapterv0.SessionOpen{
+	err = stream.Send(&adapterv1.ManageSessionsRequest{Command: &adapterv1.ManageSessionsRequest_Open{Open: &adapterv1.SessionOpen{
 		SessionKey: key,
 		Attributes: attrs,
 	}}})
@@ -241,12 +241,12 @@ func (a *adapter) CloseSession(ctx context.Context, key string) error {
 	if client == nil {
 		return ErrNotConnected
 	}
-	stream, err := client.Sessions(ctx)
+	stream, err := client.ManageSessions(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = stream.CloseSend() }()
-	err = stream.Send(&adapterv0.SessionCommand{Command: &adapterv0.SessionCommand_Close{Close: &adapterv0.SessionClose{
+	err = stream.Send(&adapterv1.ManageSessionsRequest{Command: &adapterv1.ManageSessionsRequest_Close{Close: &adapterv1.SessionClose{
 		SessionKey: key,
 	}}})
 	if err != nil {
@@ -261,7 +261,7 @@ func (a *adapter) CloseSession(ctx context.Context, key string) error {
 
 // Execute runs one operation, bounding built-in concurrency by the credit
 // window and matching sidecar responses by op_id.
-func (a *adapter) Execute(ctx context.Context, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
+func (a *adapter) Execute(ctx context.Context, req port.ExecuteRequest) (*adapterv1.Outcome, error) {
 	ctx, cancel := applyDeadline(ctx, req.DeadlineMono, a.grace, a.clock)
 	defer cancel()
 	if a.builtin != nil {
@@ -279,16 +279,16 @@ func (a *adapter) Execute(ctx context.Context, req port.ExecuteRequest) (*adapte
 // executeInline runs a trusted built-in on the caller's goroutine
 // (RegisterInline): no credit, no goroutine, no channel. A panic is
 // still an error outcome, not a crash of the run.
-func (a *adapter) executeInline(ctx context.Context, req port.ExecuteRequest) (out *adapterv0.Outcome) {
+func (a *adapter) executeInline(ctx context.Context, req port.ExecuteRequest) (out *adapterv1.Outcome) {
 	if err := ctx.Err(); err != nil {
 		return outcomeFromCtx(ctx, req, a.clock)
 	}
 	before := monoNow(a.clock)
 	defer func() {
 		if rec := recover(); rec != nil {
-			out = stamp(&adapterv0.Outcome{
+			out = stamp(&adapterv1.Outcome{
 				OpId:         req.OpID,
-				Status:       adapterv0.Status_ERROR,
+				Status:       adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR,
 				ErrorClass:   "panic",
 				ErrorMessage: fmt.Sprint(rec),
 			}, req.OpID, a.clock)
@@ -300,7 +300,7 @@ func (a *adapter) executeInline(ctx context.Context, req port.ExecuteRequest) (o
 }
 
 // Stream shares the execute path. Built-ins have no separate stream RPC.
-func (a *adapter) Stream(ctx context.Context, _ planv1.Opcode, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
+func (a *adapter) Stream(ctx context.Context, _ planv1.Opcode, req port.ExecuteRequest) (*adapterv1.Outcome, error) {
 	return a.Execute(ctx, req)
 }
 
@@ -314,11 +314,11 @@ func (a *adapter) Teardown(ctx context.Context) error {
 	if client == nil {
 		return nil
 	}
-	_, err := client.Shutdown(ctx, &adapterv0.ShutdownRequest{Reason: "teardown"})
+	_, err := client.Shutdown(ctx, &adapterv1.ShutdownRequest{Reason: "teardown"})
 	return err
 }
 
-func (a *adapter) executeBuiltin(ctx context.Context, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
+func (a *adapter) executeBuiltin(ctx context.Context, req port.ExecuteRequest) (*adapterv1.Outcome, error) {
 	if err := ctx.Err(); err != nil {
 		return outcomeFromCtx(ctx, req, a.clock), nil
 	}
@@ -342,9 +342,9 @@ func (a *adapter) executeBuiltin(ctx context.Context, req port.ExecuteRequest) (
 		}()
 		defer func() {
 			if rec := recover(); rec != nil {
-				resCh <- execResult{out: &adapterv0.Outcome{
+				resCh <- execResult{out: &adapterv1.Outcome{
 					OpId:         req.OpID,
-					Status:       adapterv0.Status_ERROR,
+					Status:       adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR,
 					ErrorClass:   "panic",
 					ErrorMessage: fmt.Sprint(rec),
 				}}
@@ -371,18 +371,18 @@ func (a *adapter) executeBuiltin(ctx context.Context, req port.ExecuteRequest) (
 func (a *adapter) Orphans() int64 { return a.orphans.Load() }
 
 type execResult struct {
-	out *adapterv0.Outcome
+	out *adapterv1.Outcome
 	err error
 }
 
-func normalizeBuiltin(r execResult, ctx context.Context, req port.ExecuteRequest, clock port.Clock, dispatched int64) *adapterv0.Outcome {
+func normalizeBuiltin(r execResult, ctx context.Context, req port.ExecuteRequest, clock port.Clock, dispatched int64) *adapterv1.Outcome {
 	if r.err != nil && r.out == nil {
 		if ctx.Err() != nil && (errors.Is(r.err, context.Canceled) || errors.Is(r.err, context.DeadlineExceeded) || errors.Is(r.err, ctx.Err())) {
 			return outcomeFromCtxAt(ctx, req, clock, dispatched)
 		}
-		return stamp(&adapterv0.Outcome{
+		return stamp(&adapterv1.Outcome{
 			OpId:         req.OpID,
-			Status:       adapterv0.Status_ERROR,
+			Status:       adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR,
 			ErrorClass:   "error",
 			ErrorMessage: r.err.Error(),
 		}, req.OpID, clock)
@@ -390,14 +390,14 @@ func normalizeBuiltin(r execResult, ctx context.Context, req port.ExecuteRequest
 	return stamp(r.out, req.OpID, clock)
 }
 
-func (a *adapter) executeSidecar(ctx context.Context, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
+func (a *adapter) executeSidecar(ctx context.Context, req port.ExecuteRequest) (*adapterv1.Outcome, error) {
 	if err := ctx.Err(); err != nil {
 		return outcomeFromCtx(ctx, req, a.clock), nil
 	}
 	if !a.isHealthy() {
 		return faultOutcome(req, "adapter unhealthy", a.clock), nil
 	}
-	if a.shapeOf(req.Kind) == "Subscribe" {
+	if a.shapeOf(req.Kind) == adapterv1.InteractionShape_INTERACTION_SHAPE_SUBSCRIBE {
 		return a.executeSubscribe(ctx, req), nil
 	}
 	if err := a.acquire(ctx); err != nil {
@@ -412,11 +412,11 @@ func (a *adapter) executeSidecar(ctx context.Context, req port.ExecuteRequest) (
 		return faultOutcome(req, err.Error(), a.clock), nil
 	}
 
-	ch := make(chan *adapterv0.Outcome, 1)
+	ch := make(chan *adapterv1.Outcome, 1)
 	wire := a.opSeq.Add(1)
 	a.mu.Lock()
 	if a.pending == nil {
-		a.pending = make(map[uint64]chan *adapterv0.Outcome)
+		a.pending = make(map[uint64]chan *adapterv1.Outcome)
 	}
 	a.pending[wire] = ch
 	sendCh := a.sendCh
@@ -430,7 +430,7 @@ func (a *adapter) executeSidecar(ctx context.Context, req port.ExecuteRequest) (
 	op := operationFrom(req)
 	op.OpId = wire // stamp puts req.OpID back on the outcome
 	before := monoNow(a.clock)
-	frame := &adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Op{Op: op}}
+	frame := &adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Operation{Operation: op}}
 	select {
 	case sendCh <- frame:
 	case <-ctx.Done():
@@ -469,8 +469,8 @@ func (a *adapter) executeSidecar(ctx context.Context, req port.ExecuteRequest) (
 // sendCancel queues a Cancel frame for wire without blocking the caller
 // for long: a full send queue gives up after a short wait, since the
 // sidecar's own deadline backstop ends the operation anyway.
-func (a *adapter) sendCancel(sendCh chan<- *adapterv0.ExecuteFrame, sctx context.Context, wire uint64) {
-	frame := &adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Cancel{Cancel: &adapterv0.Cancel{OpId: wire}}}
+func (a *adapter) sendCancel(sendCh chan<- *adapterv1.ExecuteRequest, sctx context.Context, wire uint64) {
+	frame := &adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Cancel{Cancel: &adapterv1.Cancel{Target: &adapterv1.Cancel_OpId{OpId: wire}}}}
 	t := time.NewTimer(50 * time.Millisecond)
 	defer t.Stop()
 	select {
@@ -482,7 +482,7 @@ func (a *adapter) sendCancel(sendCh chan<- *adapterv0.ExecuteFrame, sctx context
 
 // fromWire puts the caller's op id back on an outcome that carries the wire
 // id it was sent under.
-func (a *adapter) fromWire(out *adapterv0.Outcome, opID uint64, before int64) *adapterv0.Outcome {
+func (a *adapter) fromWire(out *adapterv1.Outcome, opID uint64, before int64) *adapterv1.Outcome {
 	if out != nil {
 		out.OpId = opID
 		rebase(out, before, monoNow(a.clock))
@@ -507,7 +507,7 @@ func (a *adapter) ensureStream(ctx context.Context) error {
 	// The stream outlives the op that opened it; shutdown ends it via life.
 	sctx, cancel := context.WithCancel(a.life)
 	type dialRes struct {
-		st  adapterv0.Adapter_ExecuteClient
+		st  adapterv1.AdapterService_ExecuteClient
 		err error
 	}
 	done := make(chan dialRes, 1)
@@ -516,7 +516,7 @@ func (a *adapter) ensureStream(ctx context.Context) error {
 		done <- dialRes{st: st, err: err}
 	}()
 
-	var st adapterv0.Adapter_ExecuteClient
+	var st adapterv1.AdapterService_ExecuteClient
 	select {
 	case r := <-done:
 		if r.err != nil {
@@ -529,7 +529,7 @@ func (a *adapter) ensureStream(ctx context.Context) error {
 		return ctx.Err()
 	}
 
-	sendCh := make(chan *adapterv0.ExecuteFrame, window+32)
+	sendCh := make(chan *adapterv1.ExecuteRequest, window+32)
 	// Queue the opening credit before the stream is published. The buffer
 	// is fresh and empty, so this cannot block, and it cannot be lost to the
 	// op's deadline: an installed stream always carries its window.
@@ -550,7 +550,7 @@ func (a *adapter) ensureStream(ctx context.Context) error {
 	a.streamCancel = cancel
 	a.sendCh = sendCh
 	if a.pending == nil {
-		a.pending = make(map[uint64]chan *adapterv0.Outcome)
+		a.pending = make(map[uint64]chan *adapterv1.Outcome)
 	}
 	a.mu.Unlock()
 
@@ -559,7 +559,7 @@ func (a *adapter) ensureStream(ctx context.Context) error {
 	return ctx.Err()
 }
 
-func (a *adapter) sendLoop(sctx context.Context, stream adapterv0.Adapter_ExecuteClient, sendCh chan *adapterv0.ExecuteFrame) {
+func (a *adapter) sendLoop(sctx context.Context, stream adapterv1.AdapterService_ExecuteClient, sendCh chan *adapterv1.ExecuteRequest) {
 	for {
 		select {
 		case <-sctx.Done():
@@ -576,7 +576,7 @@ func (a *adapter) sendLoop(sctx context.Context, stream adapterv0.Adapter_Execut
 	}
 }
 
-func (a *adapter) recvLoop(sctx context.Context, stream adapterv0.Adapter_ExecuteClient, sendCh chan *adapterv0.ExecuteFrame) {
+func (a *adapter) recvLoop(sctx context.Context, stream adapterv1.AdapterService_ExecuteClient, sendCh chan *adapterv1.ExecuteRequest) {
 	for {
 		frame, err := stream.Recv()
 		if err != nil {
@@ -605,7 +605,7 @@ func (a *adapter) recvLoop(sctx context.Context, stream adapterv0.Adapter_Execut
 	}
 }
 
-func (a *adapter) failStream(stream adapterv0.Adapter_ExecuteClient, err error) {
+func (a *adapter) failStream(stream adapterv1.AdapterService_ExecuteClient, err error) {
 	msg := "execute stream closed"
 	if err != nil && !errors.Is(err, context.Canceled) {
 		msg = err.Error()
@@ -616,7 +616,7 @@ func (a *adapter) failStream(stream adapterv0.Adapter_ExecuteClient, err error) 
 		return
 	}
 	pending := a.pending
-	a.pending = make(map[uint64]chan *adapterv0.Outcome)
+	a.pending = make(map[uint64]chan *adapterv1.Outcome)
 	cancel := a.streamCancel
 	a.streamCancel = nil
 	a.stream = nil
@@ -636,16 +636,16 @@ func (a *adapter) failStream(stream adapterv0.Adapter_ExecuteClient, err error) 
 }
 
 // failPending gives every waiter in pending an adapter fault carrying msg.
-func (a *adapter) failPending(pending map[uint64]chan *adapterv0.Outcome, msg string) {
+func (a *adapter) failPending(pending map[uint64]chan *adapterv1.Outcome, msg string) {
 	for id, ch := range pending {
 		select {
-		case ch <- &adapterv0.Outcome{
-			OpId:               id,
-			Status:             adapterv0.Status_ADAPTER_FAULT,
-			ErrorClass:         "adapter_fault",
-			ErrorMessage:       msg,
-			DispatchedMonoNano: monoNow(a.clock),
-			CompletedMonoNano:  monoNow(a.clock),
+		case ch <- &adapterv1.Outcome{
+			OpId:                 id,
+			Status:               adapterv1.OutcomeStatus_OUTCOME_STATUS_ADAPTER_FAULT,
+			ErrorClass:           "adapter_fault",
+			ErrorMessage:         msg,
+			DispatchTimeUnixNano: monoNow(a.clock),
+			CompleteTimeUnixNano: monoNow(a.clock),
 		}:
 		default:
 		}
@@ -660,7 +660,7 @@ func (a *adapter) closeStream() {
 	a.sendCh = nil
 	a.streamCtx = nil
 	pending := a.pending
-	a.pending = make(map[uint64]chan *adapterv0.Outcome)
+	a.pending = make(map[uint64]chan *adapterv1.Outcome)
 	a.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -759,7 +759,7 @@ func (a *adapter) restart() error {
 }
 
 // replay sends the last Prepare and reopens the open sessions.
-func (a *adapter) replay(ctx context.Context, client adapterv0.AdapterClient) error {
+func (a *adapter) replay(ctx context.Context, client adapterv1.AdapterServiceClient) error {
 	a.mu.Lock()
 	prep := a.prepared
 	sessions := make(map[string]map[string]string, len(a.sessions))
@@ -868,10 +868,11 @@ func (w *tailWriter) Tail() string {
 }
 
 // shapeOf returns the interaction shape a sidecar declares for kind, from
-// the Describe made when it was dialled. Unknown kinds read as "". It makes
+// the Describe made when it was dialled. Unknown kinds read as
+// INTERACTION_SHAPE_UNSPECIFIED. It makes
 // no RPC: a Describe per op would put one round trip on every first op of
 // a burst, and a failed one could not be told from an unknown kind.
-func (a *adapter) shapeOf(kind string) string {
+func (a *adapter) shapeOf(kind string) adapterv1.InteractionShape {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.shapes[kind]
@@ -893,15 +894,15 @@ const defaultSubscribeWait = 30 * time.Second
 // executeSubscribe runs a Subscribe-shaped kind (kafka consume) over the
 // Subscribe RPC. Its captures are the first event's JSON fields plus
 // "messages" (every event) and "count".
-func (a *adapter) executeSubscribe(ctx context.Context, req port.ExecuteRequest) *adapterv0.Outcome {
+func (a *adapter) executeSubscribe(ctx context.Context, req port.ExecuteRequest) *adapterv1.Outcome {
 	var p subscribePayload
 	if err := json.Unmarshal(req.Payload, &p); err != nil {
-		return stamp(&adapterv0.Outcome{OpId: req.OpID, Status: adapterv0.Status_REJECTED, ErrorClass: "rejected", ErrorMessage: "invalid payload"}, req.OpID, a.clock)
+		return stamp(&adapterv1.Outcome{OpId: req.OpID, Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, ErrorClass: "rejected", ErrorMessage: "invalid payload"}, req.OpID, a.clock)
 	}
 	channel := strings.TrimSpace(p.Channel)
 	if channel == "" {
 		if strings.TrimSpace(p.Topic) == "" {
-			return stamp(&adapterv0.Outcome{OpId: req.OpID, Status: adapterv0.Status_REJECTED, ErrorClass: "rejected", ErrorMessage: "topic or channel required"}, req.OpID, a.clock)
+			return stamp(&adapterv1.Outcome{OpId: req.OpID, Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, ErrorClass: "rejected", ErrorMessage: "topic or channel required"}, req.OpID, a.clock)
 		}
 		channel = a.name + ":" + strings.TrimSpace(p.Topic)
 	}
@@ -925,11 +926,11 @@ func (a *adapter) executeSubscribe(ctx context.Context, req port.ExecuteRequest)
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	before := monoNow(a.clock)
-	stream, err := client.Subscribe(sctx, &adapterv0.SubscribeRequest{
+	stream, err := client.Subscribe(sctx, &adapterv1.SubscribeRequest{
 		SubscriptionId:   req.OpID,
 		Channel:          channel,
 		FilterJson:       req.Payload,
-		DeadlineMonoNano: req.DeadlineMono,
+		DeadlineUnixNano: req.DeadlineMono,
 	})
 	if err != nil {
 		if ctx.Err() != nil {
@@ -951,10 +952,10 @@ func (a *adapter) executeSubscribe(ctx context.Context, req port.ExecuteRequest)
 			if !errors.Is(err, io.EOF) {
 				msg = err.Error()
 			}
-			return stamp(&adapterv0.Outcome{
-				OpId: req.OpID, Status: adapterv0.Status_ERROR, ErrorClass: "subscribe",
-				ErrorMessage:       fmt.Sprintf("%s after %d of %d events", msg, len(events), want),
-				DispatchedMonoNano: before, CompletedMonoNano: monoNow(a.clock),
+			return stamp(&adapterv1.Outcome{
+				OpId: req.OpID, Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, ErrorClass: "subscribe",
+				ErrorMessage:         fmt.Sprintf("%s after %d of %d events", msg, len(events), want),
+				DispatchTimeUnixNano: before, CompleteTimeUnixNano: monoNow(a.clock),
 			}, req.OpID, a.clock)
 		}
 		if p.Match != "" && !bytes.Contains(ev.GetPayload(), []byte(p.Match)) {
@@ -965,13 +966,13 @@ func (a *adapter) executeSubscribe(ctx context.Context, req port.ExecuteRequest)
 		}
 		events = append(events, ev.GetPayload())
 	}
-	return stamp(&adapterv0.Outcome{
-		OpId:               req.OpID,
-		Status:             adapterv0.Status_OK,
-		CapturesJson:       eventCaptures(events),
-		DispatchedMonoNano: before,
-		FirstByteMonoNano:  first,
-		CompletedMonoNano:  monoNow(a.clock),
+	return stamp(&adapterv1.Outcome{
+		OpId:                  req.OpID,
+		Status:                adapterv1.OutcomeStatus_OUTCOME_STATUS_OK,
+		CapturesJson:          eventCaptures(events),
+		DispatchTimeUnixNano:  before,
+		FirstByteTimeUnixNano: first,
+		CompleteTimeUnixNano:  monoNow(a.clock),
 	}, req.OpID, a.clock)
 }
 
@@ -992,12 +993,12 @@ const subscribeDeadlineSlack = 100 * time.Millisecond
 
 // timeoutOutcomeAt is a TIMEOUT outcome for an op dispatched at before,
 // whether or not ctx has expired yet.
-func timeoutOutcomeAt(ctx context.Context, req port.ExecuteRequest, clock port.Clock, before int64) *adapterv0.Outcome {
+func timeoutOutcomeAt(ctx context.Context, req port.ExecuteRequest, clock port.Clock, before int64) *adapterv1.Outcome {
 	if ctx.Err() != nil {
 		return outcomeFromCtxAt(ctx, req, clock, before)
 	}
 	out := outcomeFromCtxAt(ctx, req, clock, before)
-	out.Status = adapterv0.Status_TIMEOUT
+	out.Status = adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT
 	out.ErrorClass = "timeout"
 	out.ErrorMessage = context.DeadlineExceeded.Error()
 	return out
@@ -1050,7 +1051,7 @@ func (a *adapter) shutdown(ctx context.Context) error {
 	}
 	if client != nil {
 		cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		_, _ = client.Shutdown(cctx, &adapterv0.ShutdownRequest{Reason: "host shutdown"})
+		_, _ = client.Shutdown(cctx, &adapterv1.ShutdownRequest{Reason: "host shutdown"})
 		cancel()
 	}
 	if cmd != nil && cmd.Process != nil {
@@ -1081,7 +1082,7 @@ func (a *adapter) waitSupervisors(ctx context.Context) error {
 	}
 }
 
-func (a *adapter) currentClient() adapterv0.AdapterClient {
+func (a *adapter) currentClient() adapterv1.AdapterServiceClient {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.client
@@ -1106,9 +1107,9 @@ func (a *adapter) dropPending(id uint64) {
 	a.mu.Unlock()
 }
 
-func creditFrame(window int) *adapterv0.ExecuteFrame {
+func creditFrame(window int) *adapterv1.ExecuteRequest {
 	if window < 0 {
 		window = 0
 	}
-	return &adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Credit{Credit: &adapterv0.Credit{WindowOps: uint32(window)}}}
+	return &adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{WindowOps: uint32(window)}}}
 }

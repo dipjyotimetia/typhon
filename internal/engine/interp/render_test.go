@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 )
 
@@ -156,7 +157,8 @@ func TestCaptureRules(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("got %d rules, want 2 (nil and out-of-range ids skipped)", len(got))
 	}
-	if got[0].GetJsonPointer() != "/a" || got[1].GetJsonPointer() != "" || got[1].GetRule() != "X" {
+	if got[0].GetSource() != adapterv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER || got[0].GetRule() != "/a" ||
+		got[1].GetSource() != adapterv1.CaptureSource_CAPTURE_SOURCE_HEADER || got[1].GetRule() != "X" {
 		t.Fatalf("rules %v", got)
 	}
 	if s.captureRules(nil) != nil {

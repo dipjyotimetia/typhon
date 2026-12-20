@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 )
@@ -19,7 +19,7 @@ type sessionAdapter struct {
 	closed map[string]bool
 }
 
-func (a *sessionAdapter) Execute(ctx context.Context, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
+func (a *sessionAdapter) Execute(ctx context.Context, req port.ExecuteRequest) (*adapterv1.Outcome, error) {
 	a.mu.Lock()
 	a.used[req.SessionKey] = true
 	a.mu.Unlock()

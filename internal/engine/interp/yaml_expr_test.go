@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
@@ -86,11 +86,11 @@ type okPort struct{}
 func (okPort) Prepare(context.Context, map[string]string, map[string]string) error { return nil }
 func (okPort) OpenSession(context.Context, string, map[string]string) error        { return nil }
 func (okPort) CloseSession(context.Context, string) error                          { return nil }
-func (okPort) Execute(context.Context, port.ExecuteRequest) (*adapterv0.Outcome, error) {
-	return &adapterv0.Outcome{Status: adapterv0.Status_OK}, nil
+func (okPort) Execute(context.Context, port.ExecuteRequest) (*adapterv1.Outcome, error) {
+	return &adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK}, nil
 }
-func (okPort) Stream(context.Context, planv1.Opcode, port.ExecuteRequest) (*adapterv0.Outcome, error) {
-	return &adapterv0.Outcome{Status: adapterv0.Status_OK}, nil
+func (okPort) Stream(context.Context, planv1.Opcode, port.ExecuteRequest) (*adapterv1.Outcome, error) {
+	return &adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK}, nil
 }
 func (okPort) Teardown(context.Context) error { return nil }
 func (okPort) Credits() int                   { return 1 }
@@ -125,11 +125,11 @@ type blockPort struct{}
 func (blockPort) Prepare(context.Context, map[string]string, map[string]string) error { return nil }
 func (blockPort) OpenSession(context.Context, string, map[string]string) error        { return nil }
 func (blockPort) CloseSession(context.Context, string) error                          { return nil }
-func (blockPort) Execute(ctx context.Context, _ port.ExecuteRequest) (*adapterv0.Outcome, error) {
+func (blockPort) Execute(ctx context.Context, _ port.ExecuteRequest) (*adapterv1.Outcome, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
-func (blockPort) Stream(ctx context.Context, _ planv1.Opcode, _ port.ExecuteRequest) (*adapterv0.Outcome, error) {
+func (blockPort) Stream(ctx context.Context, _ planv1.Opcode, _ port.ExecuteRequest) (*adapterv1.Outcome, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }

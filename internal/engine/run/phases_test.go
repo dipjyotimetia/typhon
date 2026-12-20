@@ -16,7 +16,7 @@ import (
 	"time"
 
 	evidencecheck "github.com/dipjyotimetia/typhon/conformance/evidence"
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/export"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
@@ -82,21 +82,21 @@ func (*phaseAdapter) CloseSession(context.Context, string) error                
 func (*phaseAdapter) Teardown(context.Context) error                               { return nil }
 func (*phaseAdapter) Credits() int                                                 { return 1 << 20 }
 
-func (a *phaseAdapter) Execute(_ context.Context, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
+func (a *phaseAdapter) Execute(_ context.Context, req port.ExecuteRequest) (*adapterv1.Outcome, error) {
 	n := a.n.Add(1)
 	start := req.Clock.Mono()
 	phases := make(map[string]int64, len(fakePhaseNanos)+1)
 	maps.Copy(phases, fakePhaseNanos)
 	phases[fmt.Sprintf("x%02d", n%12)] = 7_000
 	end := req.Clock.Mono()
-	return &adapterv0.Outcome{
-		OpId: req.OpID, Status: adapterv0.Status_OK, NativeCode: 200,
-		DispatchedMonoNano: start, FirstByteMonoNano: end, CompletedMonoNano: end,
+	return &adapterv1.Outcome{
+		OpId: req.OpID, Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, NativeCode: 200,
+		DispatchTimeUnixNano: start, FirstByteTimeUnixNano: end, CompleteTimeUnixNano: end,
 		PhasesNano: phases, BytesSent: 100, BytesReceived: 1000,
 	}, nil
 }
 
-func (a *phaseAdapter) Stream(ctx context.Context, _ planv1.Opcode, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
+func (a *phaseAdapter) Stream(ctx context.Context, _ planv1.Opcode, req port.ExecuteRequest) (*adapterv1.Outcome, error) {
 	return a.Execute(ctx, req)
 }
 

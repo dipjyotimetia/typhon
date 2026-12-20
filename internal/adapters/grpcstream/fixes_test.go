@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/tlsconf/tlstest"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -63,10 +63,10 @@ func startServerStream(t *testing.T, n int, sawMeta *atomic.Value, opts ...grpc.
 	return lis.Addr().String()
 }
 
-func run(t *testing.T, a *Adapter, ctx context.Context, payload map[string]any) *adapterv0.Outcome {
+func run(t *testing.T, a *Adapter, ctx context.Context, payload map[string]any) *adapterv1.Outcome {
 	t.Helper()
 	raw, _ := json.Marshal(payload)
-	out, err := a.Execute(ctx, "s", &adapterv0.Operation{OpId: 1, Kind: "bidi", Payload: raw})
+	out, err := a.Execute(ctx, "s", &adapterv1.Operation{OpId: 1, Kind: "bidi", Payload: raw})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestServerStreamingAndMetadata(t *testing.T) {
 		"target": addr, "mode": "server", "messages": []string{"q"},
 		"metadata": map[string]string{"x-tenant": "acme"},
 	})
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("status %s %s", out.GetStatus(), out.GetErrorMessage())
 	}
 	frames := decodeFrames(t, out)
@@ -96,8 +96,8 @@ func TestServerStreamingAndMetadata(t *testing.T) {
 	if got, _ := meta.Load().([]string); len(got) != 1 || got[0] != "acme" {
 		t.Fatalf("metadata %v", got)
 	}
-	if out.GetFirstByteMonoNano() > out.GetCompletedMonoNano() || out.GetFirstByteMonoNano() < out.GetDispatchedMonoNano() {
-		t.Fatalf("timestamps %d %d %d", out.GetDispatchedMonoNano(), out.GetFirstByteMonoNano(), out.GetCompletedMonoNano())
+	if out.GetFirstByteTimeUnixNano() > out.GetCompleteTimeUnixNano() || out.GetFirstByteTimeUnixNano() < out.GetDispatchTimeUnixNano() {
+		t.Fatalf("timestamps %d %d %d", out.GetDispatchTimeUnixNano(), out.GetFirstByteTimeUnixNano(), out.GetCompleteTimeUnixNano())
 	}
 }
 
@@ -109,7 +109,7 @@ func TestNativeCodeOnFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := run(t, a, context.Background(), map[string]any{"target": addr, "messages": []string{"x"}})
-	if out.GetStatus() != adapterv0.Status_ERROR || codes.Code(out.GetNativeCode()) != codes.FailedPrecondition {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR || codes.Code(out.GetNativeCode()) != codes.FailedPrecondition {
 		t.Fatalf("status %s code %d", out.GetStatus(), out.GetNativeCode())
 	}
 }
@@ -125,7 +125,7 @@ func TestStreamMutualTLS(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if out := run(t, a, ctx, map[string]any{"target": addr, "mode": "server", "messages": []string{"q"}}); out.GetStatus() == adapterv0.Status_OK {
+	if out := run(t, a, ctx, map[string]any{"target": addr, "mode": "server", "messages": []string{"q"}}); out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatal("mTLS server accepted a client without a certificate")
 	}
 	if err := a.Prepare(context.Background(), nil, map[string]string{
@@ -134,7 +134,7 @@ func TestStreamMutualTLS(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := run(t, a, context.Background(), map[string]any{"target": addr, "mode": "server", "messages": []string{"q"}})
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("status %s %s", out.GetStatus(), out.GetErrorMessage())
 	}
 }
@@ -146,13 +146,13 @@ func TestStreamDefaultTimeout(t *testing.T) {
 	if err := a.Prepare(context.Background(), nil, map[string]string{"default_timeout": "150ms"}); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan *adapterv0.Outcome, 1)
+	done := make(chan *adapterv1.Outcome, 1)
 	go func() {
 		done <- run(t, a, context.Background(), map[string]any{"target": addr, "mode": "server", "messages": []string{"block"}})
 	}()
 	select {
 	case out := <-done:
-		if out.GetStatus() != adapterv0.Status_TIMEOUT {
+		if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT {
 			t.Fatalf("status %s", out.GetStatus())
 		}
 	case <-time.After(10 * time.Second):

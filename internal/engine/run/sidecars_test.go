@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/dipjyotimetia/typhon/contracts"
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
 	"github.com/dipjyotimetia/typhon/internal/extadapter"
@@ -31,32 +31,32 @@ type lookupAdapter struct {
 	deadline int64
 }
 
-func (l *lookupAdapter) Describe(context.Context) (*adapterv0.AdapterDescriptor, error) {
-	return &adapterv0.AdapterDescriptor{Name: "lookup", ContractVersion: contracts.Version, SessionModel: "none",
-		Kinds: []*adapterv0.OperationKind{{Name: "lookup", InteractionShape: "Call"}}}, nil
+func (l *lookupAdapter) Describe(context.Context) (*adapterv1.AdapterDescriptor, error) {
+	return &adapterv1.AdapterDescriptor{Name: "lookup", ContractVersion: contracts.Version, SessionModel: adapterv1.SessionModel_SESSION_MODEL_NONE,
+		Kinds: []*adapterv1.OperationKind{{Name: "lookup", InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_CALL}}}, nil
 }
 
-func (l *lookupAdapter) Validate(context.Context, *adapterv0.ValidateRequest) (*adapterv0.ValidateResponse, error) {
-	return &adapterv0.ValidateResponse{Ok: true}, nil
+func (l *lookupAdapter) Validate(context.Context, *adapterv1.ValidateRequest) (*adapterv1.ValidateResponse, error) {
+	return &adapterv1.ValidateResponse{}, nil
 }
 
-func (l *lookupAdapter) Prepare(_ context.Context, req *adapterv0.PrepareRequest) (*adapterv0.PrepareResponse, error) {
+func (l *lookupAdapter) Prepare(_ context.Context, req *adapterv1.PrepareRequest) (*adapterv1.PrepareResponse, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.config, l.secrets = req.GetConfig(), req.GetSecrets()
-	return &adapterv0.PrepareResponse{Ready: true}, nil
+	return &adapterv1.PrepareResponse{}, nil
 }
 
-func (l *lookupAdapter) Execute(_ context.Context, op *adapterv0.Operation) (*adapterv0.Outcome, error) {
+func (l *lookupAdapter) Execute(_ context.Context, op *adapterv1.Operation) (*adapterv1.Outcome, error) {
 	l.mu.Lock()
 	l.payloads = append(l.payloads, string(op.GetPayload()))
-	l.deadline = op.GetDeadlineMonoNano()
+	l.deadline = op.GetDeadlineUnixNano()
 	l.mu.Unlock()
-	return &adapterv0.Outcome{OpId: op.GetOpId(), Status: adapterv0.Status_OK, CapturesJson: []byte(`{"id":"42"}`)}, nil
+	return &adapterv1.Outcome{OpId: op.GetOpId(), Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, CapturesJson: []byte(`{"id":"42"}`)}, nil
 }
 
-func (l *lookupAdapter) Shutdown(context.Context, *adapterv0.ShutdownRequest) (*adapterv0.ShutdownResponse, error) {
-	return &adapterv0.ShutdownResponse{}, nil
+func (l *lookupAdapter) Shutdown(context.Context, *adapterv1.ShutdownRequest) (*adapterv1.ShutdownResponse, error) {
+	return &adapterv1.ShutdownResponse{}, nil
 }
 
 // serveSidecar serves h on a fresh unix socket until the test ends.

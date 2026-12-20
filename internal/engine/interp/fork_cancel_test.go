@@ -7,7 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 )
@@ -21,7 +21,7 @@ type branchAdapter struct {
 	cancelled atomic.Int32
 }
 
-func (b *branchAdapter) Execute(ctx context.Context, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
+func (b *branchAdapter) Execute(ctx context.Context, req port.ExecuteRequest) (*adapterv1.Outcome, error) {
 	b.started.Add(1)
 	wait := 5 * time.Second
 	if req.Kind == "slow" {
@@ -30,9 +30,9 @@ func (b *branchAdapter) Execute(ctx context.Context, req port.ExecuteRequest) (*
 	select {
 	case <-ctx.Done():
 		b.cancelled.Add(1)
-		return &adapterv0.Outcome{Status: adapterv0.Status_CANCELLED, OpId: req.OpID}, nil
+		return &adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, OpId: req.OpID}, nil
 	case <-time.After(wait):
-		return &adapterv0.Outcome{Status: adapterv0.Status_OK, OpId: req.OpID}, nil
+		return &adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, OpId: req.OpID}, nil
 	}
 }
 

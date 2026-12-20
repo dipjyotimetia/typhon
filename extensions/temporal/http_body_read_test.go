@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 )
 
 // A 200 whose body never arrives (the connection drops after the headers)
@@ -71,11 +71,11 @@ func TestAdapterStartBodyCutOffIsNotOK(t *testing.T) {
 	}))
 	defer srv.Close()
 	a := New(&HTTPClient{BaseURL: srv.URL, Namespace: "ns", TaskQueue: "q", HTTP: srv.Client()})
-	out, err := a.Execute(context.Background(), "s", &adapterv0.Operation{OpId: 1, Kind: "start_workflow", Payload: []byte(`{"workflow":"W","id":"id-1"}`)})
+	out, err := a.Execute(context.Background(), "s", &adapterv1.Operation{OpId: 1, Kind: "start_workflow", Payload: []byte(`{"workflow":"W","id":"id-1"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() == adapterv0.Status_OK {
+	if out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("status OK for a start whose response body was cut off (captures %s)", out.GetCapturesJson())
 	}
 }

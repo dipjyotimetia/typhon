@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
 	"github.com/dipjyotimetia/typhon/examples/echo-adapter/go/echo"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/host"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 	"github.com/dipjyotimetia/typhon/pkg/adaptersdk"
@@ -32,8 +32,8 @@ type gateBuiltin struct {
 	in      atomic.Int32
 }
 
-func (g *gateBuiltin) Descriptor() *adapterv0.AdapterDescriptor {
-	return &adapterv0.AdapterDescriptor{Name: "gate", ContractVersion: "1.0.0"}
+func (g *gateBuiltin) Descriptor() *adapterv1.AdapterDescriptor {
+	return &adapterv1.AdapterDescriptor{Name: "gate", ContractVersion: "1.0.0"}
 }
 func (g *gateBuiltin) Prepare(context.Context, map[string]string, map[string]string) error {
 	return nil
@@ -41,7 +41,7 @@ func (g *gateBuiltin) Prepare(context.Context, map[string]string, map[string]str
 func (g *gateBuiltin) OpenSession(context.Context, string, map[string]string) error { return nil }
 func (g *gateBuiltin) CloseSession(context.Context, string) error                   { return nil }
 func (g *gateBuiltin) Shutdown(context.Context) error                               { return nil }
-func (g *gateBuiltin) Execute(ctx context.Context, _ string, op *adapterv0.Operation) (*adapterv0.Outcome, error) {
+func (g *gateBuiltin) Execute(ctx context.Context, _ string, op *adapterv1.Operation) (*adapterv1.Outcome, error) {
 	cur := g.in.Add(1)
 	g.calls.Add(1)
 	for {
@@ -59,16 +59,16 @@ func (g *gateBuiltin) Execute(ctx context.Context, _ string, op *adapterv0.Opera
 	}
 	select {
 	case <-ctx.Done():
-		return &adapterv0.Outcome{OpId: op.GetOpId(), Status: adapterv0.Status_CANCELLED}, nil
+		return &adapterv1.Outcome{OpId: op.GetOpId(), Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED}, nil
 	case <-g.release:
-		return &adapterv0.Outcome{OpId: op.GetOpId(), Status: adapterv0.Status_OK}, nil
+		return &adapterv1.Outcome{OpId: op.GetOpId(), Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK}, nil
 	}
 }
 
 type noopBuiltin struct{}
 
-func (noopBuiltin) Descriptor() *adapterv0.AdapterDescriptor {
-	return &adapterv0.AdapterDescriptor{Name: "noop", ContractVersion: "1.0.0"}
+func (noopBuiltin) Descriptor() *adapterv1.AdapterDescriptor {
+	return &adapterv1.AdapterDescriptor{Name: "noop", ContractVersion: "1.0.0"}
 }
 func (noopBuiltin) Prepare(context.Context, map[string]string, map[string]string) error {
 	return nil
@@ -76,8 +76,8 @@ func (noopBuiltin) Prepare(context.Context, map[string]string, map[string]string
 func (noopBuiltin) OpenSession(context.Context, string, map[string]string) error { return nil }
 func (noopBuiltin) CloseSession(context.Context, string) error                   { return nil }
 func (noopBuiltin) Shutdown(context.Context) error                               { return nil }
-func (noopBuiltin) Execute(_ context.Context, _ string, op *adapterv0.Operation) (*adapterv0.Outcome, error) {
-	return &adapterv0.Outcome{OpId: op.GetOpId(), Status: adapterv0.Status_OK}, nil
+func (noopBuiltin) Execute(_ context.Context, _ string, op *adapterv1.Operation) (*adapterv1.Outcome, error) {
+	return &adapterv1.Outcome{OpId: op.GetOpId(), Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK}, nil
 }
 
 type blockBuiltin struct {
@@ -85,8 +85,8 @@ type blockBuiltin struct {
 	calls   atomic.Int32
 }
 
-func (b *blockBuiltin) Descriptor() *adapterv0.AdapterDescriptor {
-	return &adapterv0.AdapterDescriptor{Name: "block", ContractVersion: "1.0.0"}
+func (b *blockBuiltin) Descriptor() *adapterv1.AdapterDescriptor {
+	return &adapterv1.AdapterDescriptor{Name: "block", ContractVersion: "1.0.0"}
 }
 func (b *blockBuiltin) Prepare(context.Context, map[string]string, map[string]string) error {
 	return nil
@@ -96,10 +96,10 @@ func (b *blockBuiltin) OpenSession(context.Context, string, map[string]string) e
 }
 func (b *blockBuiltin) CloseSession(context.Context, string) error { return nil }
 func (b *blockBuiltin) Shutdown(context.Context) error             { return nil }
-func (b *blockBuiltin) Execute(context.Context, string, *adapterv0.Operation) (*adapterv0.Outcome, error) {
+func (b *blockBuiltin) Execute(context.Context, string, *adapterv1.Operation) (*adapterv1.Outcome, error) {
 	b.calls.Add(1)
 	<-b.release
-	return &adapterv0.Outcome{Status: adapterv0.Status_OK}, nil
+	return &adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK}, nil
 }
 
 func TestCreditWindowAndCancel(t *testing.T) {
@@ -150,7 +150,7 @@ func TestCreditWindowAndCancel(t *testing.T) {
 	if elapsed > time.Second {
 		t.Fatalf("blocked caller returned in %s", elapsed)
 	}
-	if out.GetStatus() != adapterv0.Status_TIMEOUT && out.GetStatus() != adapterv0.Status_CANCELLED {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT && out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED {
 		t.Fatalf("status = %s", out.GetStatus())
 	}
 	if g.calls.Load() != 2 {
@@ -176,7 +176,7 @@ func TestCreditWindowAndCancel(t *testing.T) {
 	if time.Since(start) > time.Second {
 		t.Fatal("cancelled execute hung")
 	}
-	if out.GetStatus() != adapterv0.Status_CANCELLED {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED {
 		t.Fatalf("cancelled status = %s", out.GetStatus())
 	}
 	if blocker.calls.Load() != 0 {
@@ -195,7 +195,7 @@ func TestCreditWindowAndCancel(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("execute ignored context")
 	}
-	if out.GetStatus() != adapterv0.Status_TIMEOUT && out.GetStatus() != adapterv0.Status_CANCELLED {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT && out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED {
 		t.Fatalf("timeout status = %s", out.GetStatus())
 	}
 	close(blocker.release)
@@ -215,11 +215,11 @@ func TestBuiltinTimestamps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetDispatchedMonoNano() == 0 || out.GetCompletedMonoNano() == 0 {
+	if out.GetDispatchTimeUnixNano() == 0 || out.GetCompleteTimeUnixNano() == 0 {
 		t.Fatalf("timestamps not filled: %+v", out)
 	}
-	if out.GetCompletedMonoNano() < out.GetDispatchedMonoNano() {
-		t.Fatalf("completed %d < dispatched %d", out.GetCompletedMonoNano(), out.GetDispatchedMonoNano())
+	if out.GetCompleteTimeUnixNano() < out.GetDispatchTimeUnixNano() {
+		t.Fatalf("completed %d < dispatched %d", out.GetCompleteTimeUnixNano(), out.GetDispatchTimeUnixNano())
 	}
 }
 
@@ -253,7 +253,7 @@ func TestDialEcho(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("status = %s (%s)", out.GetStatus(), out.GetErrorMessage())
 	}
 }
@@ -282,7 +282,7 @@ func TestSpawnRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out, err := p.Execute(ctx, port.ExecuteRequest{OpID: 1, Kind: "echo", Payload: []byte("ping")}); err != nil || out.GetStatus() != adapterv0.Status_OK {
+	if out, err := p.Execute(ctx, port.ExecuteRequest{OpID: 1, Kind: "echo", Payload: []byte("ping")}); err != nil || out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("initial execute status=%s err=%v", out.GetStatus(), err)
 	}
 
@@ -307,7 +307,7 @@ func TestSpawnRestart(t *testing.T) {
 	faultCtx, faultCancel := context.WithTimeout(context.Background(), time.Second)
 	defer faultCancel()
 	done := make(chan struct{})
-	var out *adapterv0.Outcome
+	var out *adapterv1.Outcome
 	var execErr error
 	go func() {
 		out, execErr = p.Execute(faultCtx, port.ExecuteRequest{OpID: 2, Kind: "echo", Payload: []byte("ping")})
@@ -321,20 +321,20 @@ func TestSpawnRestart(t *testing.T) {
 	if execErr != nil {
 		t.Fatal(execErr)
 	}
-	if out.GetStatus() != adapterv0.Status_ADAPTER_FAULT {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_ADAPTER_FAULT {
 		t.Fatalf("status = %s (%s)", out.GetStatus(), out.GetErrorMessage())
 	}
 }
 
 type stallServer struct {
-	adapterv0.UnimplementedAdapterServer
+	adapterv1.UnimplementedAdapterServiceServer
 }
 
-func (stallServer) Describe(context.Context, *adapterv0.DescribeRequest) (*adapterv0.AdapterDescriptor, error) {
-	return &adapterv0.AdapterDescriptor{Name: "stall", ContractVersion: "1.0.0"}, nil
+func (stallServer) Describe(context.Context, *adapterv1.DescribeRequest) (*adapterv1.DescribeResponse, error) {
+	return &adapterv1.DescribeResponse{Adapter: &adapterv1.AdapterDescriptor{Name: "stall", ContractVersion: "1.0.0"}}, nil
 }
 
-func (stallServer) Execute(stream grpc.BidiStreamingServer[adapterv0.ExecuteFrame, adapterv0.OutcomeFrame]) error {
+func (stallServer) Execute(stream grpc.BidiStreamingServer[adapterv1.ExecuteRequest, adapterv1.ExecuteResponse]) error {
 	<-stream.Context().Done()
 	return nil
 }
@@ -347,7 +347,7 @@ func TestExecuteHonoursContextWhenServerStopsReading(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := grpc.NewServer()
-	adapterv0.RegisterAdapterServer(srv, stallServer{})
+	adapterv1.RegisterAdapterServiceServer(srv, stallServer{})
 	go srv.Serve(lis)
 	t.Cleanup(srv.Stop)
 
@@ -365,7 +365,7 @@ func TestExecuteHonoursContextWhenServerStopsReading(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	done := make(chan struct{})
-	var out *adapterv0.Outcome
+	var out *adapterv1.Outcome
 	var execErr error
 	start := time.Now()
 	go func() {
@@ -383,7 +383,7 @@ func TestExecuteHonoursContextWhenServerStopsReading(t *testing.T) {
 	if execErr != nil {
 		t.Fatal(execErr)
 	}
-	if out.GetStatus() != adapterv0.Status_TIMEOUT && out.GetStatus() != adapterv0.Status_CANCELLED {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT && out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED {
 		t.Fatalf("status = %s", out.GetStatus())
 	}
 }
@@ -436,7 +436,7 @@ func waitReady(t *testing.T, h *host.Host, p port.AdapterPort, sock string, old 
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			out, err := p.Execute(ctx, port.ExecuteRequest{OpID: uint64(pid), Kind: "echo", Payload: []byte("ping")})
 			cancel()
-			if h.Healthy("echo") || (err == nil && out.GetStatus() == adapterv0.Status_OK) {
+			if h.Healthy("echo") || (err == nil && out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK) {
 				return pid
 			}
 		}
@@ -554,7 +554,7 @@ func TestSidecarSessionsWithSameOpID(t *testing.T) {
 		t.Fatal(err)
 	}
 	type result struct {
-		out *adapterv0.Outcome
+		out *adapterv1.Outcome
 		err error
 	}
 	slow := make(chan result, 1)
@@ -572,10 +572,10 @@ func TestSidecarSessionsWithSameOpID(t *testing.T) {
 		t.Fatal(r.err)
 	}
 	for name, c := range map[string]struct {
-		out  *adapterv0.Outcome
+		out  *adapterv1.Outcome
 		want string
 	}{"slow": {r.out, "c2xvdw=="}, "fast": {fast, "ZmFzdA=="}} {
-		if c.out.GetStatus() != adapterv0.Status_OK || c.out.GetOpId() != 1 {
+		if c.out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK || c.out.GetOpId() != 1 {
 			t.Fatalf("%s: status %s op %d (%s)", name, c.out.GetStatus(), c.out.GetOpId(), c.out.GetErrorMessage())
 		}
 		if !bytes.Contains(c.out.GetCapturesJson(), []byte(c.want)) {
@@ -588,14 +588,14 @@ func TestSidecarSessionsWithSameOpID(t *testing.T) {
 // way adapters that keep a private monotonic origin do.
 type foreignClockBuiltin struct{ noopBuiltin }
 
-func (foreignClockBuiltin) Execute(_ context.Context, _ string, op *adapterv0.Operation) (*adapterv0.Outcome, error) {
+func (foreignClockBuiltin) Execute(_ context.Context, _ string, op *adapterv1.Operation) (*adapterv1.Outcome, error) {
 	time.Sleep(2 * time.Millisecond)
-	return &adapterv0.Outcome{
-		OpId:               op.GetOpId(),
-		Status:             adapterv0.Status_OK,
-		DispatchedMonoNano: 1_000,
-		FirstByteMonoNano:  1_500_000,
-		CompletedMonoNano:  2_001_000,
+	return &adapterv1.Outcome{
+		OpId:                  op.GetOpId(),
+		Status:                adapterv1.OutcomeStatus_OUTCOME_STATUS_OK,
+		DispatchTimeUnixNano:  1_000,
+		FirstByteTimeUnixNano: 1_500_000,
+		CompleteTimeUnixNano:  2_001_000,
 	}, nil
 }
 
@@ -613,7 +613,7 @@ func TestForeignClockStampsAreRebased(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := clock.Mono()
-	d, fb, c := out.GetDispatchedMonoNano(), out.GetFirstByteMonoNano(), out.GetCompletedMonoNano()
+	d, fb, c := out.GetDispatchTimeUnixNano(), out.GetFirstByteTimeUnixNano(), out.GetCompleteTimeUnixNano()
 	if d < before || c > after {
 		t.Fatalf("stamps [%d,%d] outside host bracket [%d,%d]", d, c, before, after)
 	}
@@ -627,15 +627,15 @@ func TestForeignClockStampsAreRebased(t *testing.T) {
 
 // cancelServer reads frames and reports the op ids it is told to cancel.
 type cancelServer struct {
-	adapterv0.UnimplementedAdapterServer
+	adapterv1.UnimplementedAdapterServiceServer
 	cancels chan uint64
 }
 
-func (cancelServer) Describe(context.Context, *adapterv0.DescribeRequest) (*adapterv0.AdapterDescriptor, error) {
-	return &adapterv0.AdapterDescriptor{Name: "slow", ContractVersion: "1.0.0"}, nil
+func (cancelServer) Describe(context.Context, *adapterv1.DescribeRequest) (*adapterv1.DescribeResponse, error) {
+	return &adapterv1.DescribeResponse{Adapter: &adapterv1.AdapterDescriptor{Name: "slow", ContractVersion: "1.0.0"}}, nil
 }
 
-func (c cancelServer) Execute(stream grpc.BidiStreamingServer[adapterv0.ExecuteFrame, adapterv0.OutcomeFrame]) error {
+func (c cancelServer) Execute(stream grpc.BidiStreamingServer[adapterv1.ExecuteRequest, adapterv1.ExecuteResponse]) error {
 	for {
 		f, err := stream.Recv()
 		if err != nil {
@@ -658,7 +658,7 @@ func TestAbandonedSidecarOpIsCancelled(t *testing.T) {
 	}
 	srv := grpc.NewServer()
 	cs := cancelServer{cancels: make(chan uint64, 4)}
-	adapterv0.RegisterAdapterServer(srv, cs)
+	adapterv1.RegisterAdapterServiceServer(srv, cs)
 	go srv.Serve(lis)
 	t.Cleanup(srv.Stop)
 
@@ -695,7 +695,7 @@ type describeCounter struct {
 	calls atomic.Int32
 }
 
-func (d *describeCounter) Describe(ctx context.Context) (*adapterv0.AdapterDescriptor, error) {
+func (d *describeCounter) Describe(ctx context.Context) (*adapterv1.AdapterDescriptor, error) {
 	d.calls.Add(1)
 	time.Sleep(20 * time.Millisecond)
 	return d.Server.Describe(ctx)
@@ -712,7 +712,7 @@ func TestConcurrentFirstOpsShareOneDescribe(t *testing.T) {
 	}
 	srv := grpc.NewServer()
 	dc := &describeCounter{Server: echo.NewServer()}
-	adapterv0.RegisterAdapterServer(srv, adaptersdk.NewServer(dc))
+	adapterv1.RegisterAdapterServiceServer(srv, adaptersdk.NewServer(dc))
 	go srv.Serve(lis)
 	t.Cleanup(srv.Stop)
 
@@ -732,7 +732,7 @@ func TestConcurrentFirstOpsShareOneDescribe(t *testing.T) {
 	for i := range ops {
 		wg.Go(func() {
 			out, err := p.Execute(ctx, port.ExecuteRequest{OpID: uint64(i + 1), Kind: "echo", Payload: []byte("ping")})
-			if err != nil || out.GetStatus() != adapterv0.Status_OK {
+			if err != nil || out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 				t.Errorf("op %d: %s %v", i, out.GetStatus(), err)
 			}
 		})

@@ -3,65 +3,68 @@ package adaptersdk_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/pkg/adapterkit"
 	sdk "github.com/dipjyotimetia/typhon/pkg/adaptersdk"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 )
 
 type echoHandler struct{}
 
-func (echoHandler) Describe(context.Context) (*adapterv0.AdapterDescriptor, error) {
-	return &adapterv0.AdapterDescriptor{
+func (echoHandler) Describe(context.Context) (*adapterv1.AdapterDescriptor, error) {
+	return &adapterv1.AdapterDescriptor{
 		Name:            "sdk-echo",
 		ContractVersion: "1.0.0",
-		Kinds: []*adapterv0.OperationKind{{
+		Kinds: []*adapterv1.OperationKind{{
 			Name:             "echo",
-			InteractionShape: "Call",
+			InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_CALL,
 		}},
 	}, nil
 }
 
-func (echoHandler) Validate(_ context.Context, req *adapterv0.ValidateRequest) (*adapterv0.ValidateResponse, error) {
+func (echoHandler) Validate(_ context.Context, req *adapterv1.ValidateRequest) (*adapterv1.ValidateResponse, error) {
 	for _, k := range req.GetKinds() {
 		if k.GetName() == "step" {
-			return &adapterv0.ValidateResponse{Ok: false, Errors: []string{"reserved kind step"}}, nil
+			return &adapterv1.ValidateResponse{Problems: []string{"reserved kind step"}}, nil
 		}
 	}
-	return &adapterv0.ValidateResponse{Ok: true}, nil
+	return &adapterv1.ValidateResponse{}, nil
 }
 
-func (echoHandler) Prepare(context.Context, *adapterv0.PrepareRequest) (*adapterv0.PrepareResponse, error) {
-	return &adapterv0.PrepareResponse{Ready: true}, nil
+func (echoHandler) Prepare(context.Context, *adapterv1.PrepareRequest) (*adapterv1.PrepareResponse, error) {
+	return &adapterv1.PrepareResponse{}, nil
 }
 
-func (echoHandler) Execute(_ context.Context, op *adapterv0.Operation) (*adapterv0.Outcome, error) {
+func (echoHandler) Execute(_ context.Context, op *adapterv1.Operation) (*adapterv1.Outcome, error) {
 	captures, err := json.Marshal(map[string]string{"echo": string(op.GetPayload())})
 	if err != nil {
 		return nil, err
 	}
-	return &adapterv0.Outcome{
+	return &adapterv1.Outcome{
 		OpId:         op.GetOpId(),
-		Status:       adapterv0.Status_OK,
+		Status:       adapterv1.OutcomeStatus_OUTCOME_STATUS_OK,
 		CapturesJson: captures,
 	}, nil
 }
 
-func (echoHandler) Shutdown(context.Context, *adapterv0.ShutdownRequest) (*adapterv0.ShutdownResponse, error) {
-	return &adapterv0.ShutdownResponse{}, nil
+func (echoHandler) Shutdown(context.Context, *adapterv1.ShutdownRequest) (*adapterv1.ShutdownResponse, error) {
+	return &adapterv1.ShutdownResponse{}, nil
 }
 
 type blockHandler struct{ echoHandler }
 
-func (blockHandler) Execute(ctx context.Context, _ *adapterv0.Operation) (*adapterv0.Outcome, error) {
+func (blockHandler) Execute(ctx context.Context, _ *adapterv1.Operation) (*adapterv1.Outcome, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
@@ -101,8 +104,8 @@ func TestHandlerPassesConformanceKit(t *testing.T) {
 	err := adapterkit.Run(ctx, conn, []adapterkit.Case{{
 		Kind:    "echo",
 		Payload: []byte("hi"),
-		Check: func(o *adapterv0.Outcome) error {
-			if o.GetStatus() != adapterv0.Status_OK {
+		Check: func(o *adapterv1.Outcome) error {
+			if o.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 				return fmt.Errorf("status %v", o.GetStatus())
 			}
 			if string(o.GetCapturesJson()) != `{"echo":"hi"}` {
@@ -121,24 +124,24 @@ func TestExecuteCancel(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	cli := adapterv0.NewAdapterClient(conn)
+	cli := adapterv1.NewAdapterServiceClient(conn)
 	stream, err := cli.Execute(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := stream.Send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Credit{
-		Credit: &adapterv0.Credit{WindowOps: 1},
+	if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{
+		Credit: &adapterv1.Credit{WindowOps: 1},
 	}}); err != nil {
 		t.Fatal(err)
 	}
 	const opID = uint64(7)
-	if err := stream.Send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Op{Op: &adapterv0.Operation{
+	if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Operation{Operation: &adapterv1.Operation{
 		OpId: opID, Kind: "echo", Payload: []byte("block"),
 	}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := stream.Send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Cancel{
-		Cancel: &adapterv0.Cancel{OpId: opID},
+	if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Cancel{
+		Cancel: &adapterv1.Cancel{Target: &adapterv1.Cancel_OpId{OpId: opID}},
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +149,7 @@ func TestExecuteCancel(t *testing.T) {
 	timeout := time.After(5 * time.Second)
 	for {
 		type recvd struct {
-			frame *adapterv0.OutcomeFrame
+			frame *adapterv1.ExecuteResponse
 			err   error
 		}
 		ch := make(chan recvd, 1)
@@ -163,13 +166,13 @@ func TestExecuteCancel(t *testing.T) {
 			if o == nil || o.GetOpId() != opID {
 				continue
 			}
-			if o.GetStatus() != adapterv0.Status_CANCELLED {
+			if o.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED {
 				t.Fatalf("status %v, want CANCELLED", o.GetStatus())
 			}
-			if _, err := cli.Shutdown(ctx, &adapterv0.ShutdownRequest{}); err != nil {
+			if _, err := cli.Shutdown(ctx, &adapterv1.ShutdownRequest{}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := cli.Shutdown(ctx, &adapterv0.ShutdownRequest{}); err != nil {
+			if _, err := cli.Shutdown(ctx, &adapterv1.ShutdownRequest{}); err != nil {
 				t.Fatal(err)
 			}
 			return
@@ -185,7 +188,7 @@ type countingBlock struct {
 	calls atomic.Int32
 }
 
-func (h *countingBlock) Execute(ctx context.Context, op *adapterv0.Operation) (*adapterv0.Outcome, error) {
+func (h *countingBlock) Execute(ctx context.Context, op *adapterv1.Operation) (*adapterv1.Outcome, error) {
 	h.calls.Add(1)
 	return h.blockHandler.Execute(ctx, op)
 }
@@ -198,21 +201,21 @@ func TestDeadlineIsTimeout(t *testing.T) {
 	conn := serveBuf(t, h)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	stream, err := adapterv0.NewAdapterClient(conn).Execute(ctx)
+	stream, err := adapterv1.NewAdapterServiceClient(conn).Execute(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	frames := []*adapterv0.ExecuteFrame{
-		{Frame: &adapterv0.ExecuteFrame_Credit{Credit: &adapterv0.Credit{WindowOps: 2}}},
-		{Frame: &adapterv0.ExecuteFrame_Op{Op: &adapterv0.Operation{OpId: 1, Kind: "echo", DeadlineMonoNano: time.Now().Add(-time.Second).UnixNano()}}},
-		{Frame: &adapterv0.ExecuteFrame_Op{Op: &adapterv0.Operation{OpId: 2, Kind: "echo", DeadlineMonoNano: time.Now().Add(20 * time.Millisecond).UnixNano()}}},
+	frames := []*adapterv1.ExecuteRequest{
+		{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{WindowOps: 2}}},
+		{Frame: &adapterv1.ExecuteRequest_Operation{Operation: &adapterv1.Operation{OpId: 1, Kind: "echo", DeadlineUnixNano: time.Now().Add(-time.Second).UnixNano()}}},
+		{Frame: &adapterv1.ExecuteRequest_Operation{Operation: &adapterv1.Operation{OpId: 2, Kind: "echo", DeadlineUnixNano: time.Now().Add(20 * time.Millisecond).UnixNano()}}},
 	}
 	for _, f := range frames {
 		if err := stream.Send(f); err != nil {
 			t.Fatal(err)
 		}
 	}
-	got := map[uint64]adapterv0.Status{}
+	got := map[uint64]adapterv1.OutcomeStatus{}
 	for len(got) < 2 {
 		fr, err := stream.Recv()
 		if err != nil {
@@ -222,10 +225,51 @@ func TestDeadlineIsTimeout(t *testing.T) {
 			got[out.GetOpId()] = out.GetStatus()
 		}
 	}
-	if got[1] != adapterv0.Status_TIMEOUT || got[2] != adapterv0.Status_TIMEOUT {
+	if got[1] != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT || got[2] != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT {
 		t.Fatalf("statuses %v, want TIMEOUT for both", got)
 	}
 	if n := h.calls.Load(); n != 1 {
 		t.Fatalf("handler ran %d times, want 1 (the expired op must not run)", n)
+	}
+}
+
+type refuseHandler struct {
+	echoHandler
+	err error
+}
+
+func (h refuseHandler) Prepare(context.Context, *adapterv1.PrepareRequest) (*adapterv1.PrepareResponse, error) {
+	return nil, h.err
+}
+
+// A Handler refuses Prepare with an error: a plain error reaches the host
+// as FAILED_PRECONDITION with its text, and a status error as it is.
+func TestPrepareRefusalIsAStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		err      error
+		wantCode codes.Code
+		wantMsg  string
+	}{
+		{name: "plain", err: errors.New("no dsn"), wantCode: codes.FailedPrecondition, wantMsg: "no dsn"},
+		{name: "status", err: status.Error(codes.InvalidArgument, "bad"), wantCode: codes.InvalidArgument, wantMsg: "bad"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conn := serveBuf(t, refuseHandler{err: tc.err})
+			_, err := adapterv1.NewAdapterServiceClient(conn).Prepare(t.Context(), &adapterv1.PrepareRequest{})
+			st := status.Convert(err)
+			if st.Code() != tc.wantCode || st.Message() != tc.wantMsg {
+				t.Fatalf("prepare = %v, want %s %q", err, tc.wantCode, tc.wantMsg)
+			}
+		})
+	}
+}
+
+// Describe wraps the Handler's descriptor in a DescribeResponse.
+func TestDescribeWrapsDescriptor(t *testing.T) {
+	conn := serveBuf(t, echoHandler{})
+	resp, err := adapterv1.NewAdapterServiceClient(conn).Describe(t.Context(), &adapterv1.DescribeRequest{})
+	if err != nil || resp.GetAdapter().GetName() != "sdk-echo" {
+		t.Fatalf("describe = %v, %v", resp, err)
 	}
 }

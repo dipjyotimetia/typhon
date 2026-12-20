@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"google.golang.org/grpc"
 )
 
@@ -40,27 +40,27 @@ func (c *expiresAfterDial) Err() error {
 
 // lateDialClient records the frames sent on the stream it opens.
 type lateDialClient struct {
-	adapterv0.AdapterClient
+	adapterv1.AdapterServiceClient
 	stream *recordStream
 }
 
-func (c *lateDialClient) Execute(ctx context.Context, _ ...grpc.CallOption) (grpc.BidiStreamingClient[adapterv0.ExecuteFrame, adapterv0.OutcomeFrame], error) {
-	c.stream = &recordStream{ctx: ctx, sent: make(chan *adapterv0.ExecuteFrame, 16)}
+func (c *lateDialClient) Execute(ctx context.Context, _ ...grpc.CallOption) (grpc.BidiStreamingClient[adapterv1.ExecuteRequest, adapterv1.ExecuteResponse], error) {
+	c.stream = &recordStream{ctx: ctx, sent: make(chan *adapterv1.ExecuteRequest, 16)}
 	return c.stream, nil
 }
 
 type recordStream struct {
 	grpc.ClientStream
 	ctx  context.Context
-	sent chan *adapterv0.ExecuteFrame
+	sent chan *adapterv1.ExecuteRequest
 }
 
-func (s *recordStream) Send(f *adapterv0.ExecuteFrame) error {
+func (s *recordStream) Send(f *adapterv1.ExecuteRequest) error {
 	s.sent <- f
 	return nil
 }
 
-func (s *recordStream) Recv() (*adapterv0.OutcomeFrame, error) {
+func (s *recordStream) Recv() (*adapterv1.ExecuteResponse, error) {
 	<-s.ctx.Done()
 	return nil, s.ctx.Err()
 }

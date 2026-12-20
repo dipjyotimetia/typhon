@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/tlsconf/tlstest"
 )
 
@@ -53,13 +53,13 @@ func TestHTTP2OverTLSWithCAFile(t *testing.T) {
 
 	a := New()
 	prep(t, a, map[string]string{"allow_hosts": "127.0.0.1"})
-	if out := mustExec(t, a, "", "get", map[string]any{"url": srv.URL}); out.GetStatus() == adapterv0.Status_OK {
+	if out := mustExec(t, a, "", "get", map[string]any{"url": srv.URL}); out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatal("untrusted certificate accepted without ca_file")
 	}
 
 	prep(t, a, map[string]string{"allow_hosts": "127.0.0.1", "tls.ca_file": pki.CAFile})
 	out := mustExec(t, a, "", "get", map[string]any{"url": srv.URL})
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("status %s %s", out.GetStatus(), out.GetErrorMessage())
 	}
 	if got := proto.Load(); got != "HTTP/2.0" {
@@ -67,7 +67,7 @@ func TestHTTP2OverTLSWithCAFile(t *testing.T) {
 	}
 
 	prep(t, a, map[string]string{"allow_hosts": "127.0.0.1", "tls.ca_file": pki.CAFile, "http2": "false"})
-	if out := mustExec(t, a, "", "get", map[string]any{"url": srv.URL}); out.GetStatus() != adapterv0.Status_OK {
+	if out := mustExec(t, a, "", "get", map[string]any{"url": srv.URL}); out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("http2=false: %s", out.GetErrorMessage())
 	}
 	if got := proto.Load(); got != "HTTP/1.1" {
@@ -75,7 +75,7 @@ func TestHTTP2OverTLSWithCAFile(t *testing.T) {
 	}
 
 	prep(t, a, map[string]string{"allow_hosts": "127.0.0.1", "tls.insecure_skip_verify": "true"})
-	if out := mustExec(t, a, "", "get", map[string]any{"url": srv.URL}); out.GetStatus() != adapterv0.Status_OK {
+	if out := mustExec(t, a, "", "get", map[string]any{"url": srv.URL}); out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("insecure_skip_verify: %s", out.GetErrorMessage())
 	}
 }
@@ -92,7 +92,7 @@ func TestMutualTLS(t *testing.T) {
 	})
 	a := New()
 	prep(t, a, map[string]string{"allow_hosts": "127.0.0.1", "tls.ca_file": pki.CAFile})
-	if out := mustExec(t, a, "", "get", map[string]any{"url": srv.URL}); out.GetStatus() == adapterv0.Status_OK {
+	if out := mustExec(t, a, "", "get", map[string]any{"url": srv.URL}); out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatal("mTLS server accepted a client without a certificate")
 	}
 	for _, cfg := range []map[string]string{
@@ -103,7 +103,7 @@ func TestMutualTLS(t *testing.T) {
 		cfg["tls.ca_file"] = pki.CAFile
 		prep(t, a, cfg)
 		out := mustExec(t, a, "", "get", map[string]any{"url": srv.URL})
-		if out.GetStatus() != adapterv0.Status_OK {
+		if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 			t.Fatalf("%v: %s %s", cfg, out.GetStatus(), out.GetErrorMessage())
 		}
 		var c fullCapture
@@ -122,7 +122,7 @@ func TestHostHeaderOverride(t *testing.T) {
 	a := New()
 	prep(t, a, map[string]string{"allow_hosts": hostOf(t, srv.URL)})
 	out := mustExec(t, a, "", "get", map[string]any{"url": srv.URL, "headers": map[string]string{"host": "vhost.example"}})
-	if out.GetStatus() != adapterv0.Status_OK || host != "vhost.example" {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK || host != "vhost.example" {
 		t.Fatalf("status %s host %q", out.GetStatus(), host)
 	}
 }
@@ -168,7 +168,7 @@ func TestLargeBodyKeepsStatusAndConnection(t *testing.T) {
 	prep(t, a, map[string]string{"allow_hosts": hostOf(t, srv.URL)})
 	for range 3 {
 		out := mustExec(t, a, "", "get", map[string]any{"url": srv.URL})
-		if out.GetStatus() != adapterv0.Status_OK || out.GetNativeCode() != 202 {
+		if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK || out.GetNativeCode() != 202 {
 			t.Fatalf("status %s code %d %s", out.GetStatus(), out.GetNativeCode(), out.GetErrorMessage())
 		}
 		var c fullCapture
@@ -193,12 +193,12 @@ func TestCapturesOnlyWhenRequested(t *testing.T) {
 	a := New()
 	prep(t, a, map[string]string{"allow_hosts": hostOf(t, srv.URL), "captures": "on_rules"})
 	out := mustExec(t, a, "", "get", map[string]any{"url": srv.URL})
-	if out.GetStatus() != adapterv0.Status_OK || len(out.GetCapturesJson()) != 0 {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK || len(out.GetCapturesJson()) != 0 {
 		t.Fatalf("status %s captures %q", out.GetStatus(), out.GetCapturesJson())
 	}
 	raw, _ := json.Marshal(map[string]any{"url": srv.URL})
-	out, _ = a.Execute(context.Background(), "", &adapterv0.Operation{OpId: 2, Kind: "get", Payload: raw,
-		Captures: []*adapterv0.CaptureRule{{RuleType: "json_pointer", Rule: "/body", JsonPointer: "/body"}}})
+	out, _ = a.Execute(context.Background(), "", &adapterv1.Operation{OpId: 2, Kind: "get", Payload: raw,
+		Captures: []*adapterv1.CaptureRule{{Source: adapterv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER, Rule: "/body"}}})
 	var c fullCapture
 	if err := json.Unmarshal(out.GetCapturesJson(), &c); err != nil {
 		t.Fatal(err)

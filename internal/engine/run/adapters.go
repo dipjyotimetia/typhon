@@ -13,7 +13,7 @@ import (
 
 	"github.com/dipjyotimetia/typhon/internal/envvar"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/adapters/kafka"
 	"github.com/dipjyotimetia/typhon/internal/engine/data"
@@ -261,7 +261,7 @@ const kafkaStopGrace = 5 * time.Second
 
 // newKafkaServer builds the in-process Kafka adapter. Tests replace it to
 // watch the adapter's lifecycle.
-var newKafkaServer = func() adapterv0.AdapterServer { return kafka.New(kafka.NewMemory()) }
+var newKafkaServer = func() adapterv1.AdapterServiceServer { return kafka.New(kafka.NewMemory()) }
 
 func startKafka(ctx context.Context, cfg Config, h *host.Host, allow map[string]struct{}, warn io.Writer) (port.AdapterPort, map[string]string, func(), error) {
 	opts, _, err := adapterOptions(ctx, cfg, "kafka")
@@ -310,7 +310,7 @@ func startKafka(ctx context.Context, cfg Config, h *host.Host, allow map[string]
 		return nil, nil, nil, fmt.Errorf("run: kafka adapter socket: %w", err)
 	}
 	srv := grpc.NewServer()
-	adapterv0.RegisterAdapterServer(srv, newKafkaServer())
+	adapterv1.RegisterAdapterServiceServer(srv, newKafkaServer())
 	go func() { _ = srv.Serve(lis) }()
 	stop := func() {
 		// Let in-flight RPCs finish, but never wait on them for long.

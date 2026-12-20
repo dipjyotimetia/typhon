@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/tlsconf/tlstest"
 	"github.com/twmb/franz-go/pkg/kfake"
 	"google.golang.org/grpc"
@@ -33,7 +33,7 @@ func TestProduceHonoursOpDeadline(t *testing.T) {
 	lis := bufconn.Listen(1 << 20)
 	srv := grpc.NewServer()
 	s := New(stuckBroker{})
-	adapterv0.RegisterAdapterServer(srv, s)
+	adapterv1.RegisterAdapterServiceServer(srv, s)
 	go func() { _ = srv.Serve(lis) }()
 	defer srv.Stop()
 	conn, err := grpc.NewClient("passthrough:///bufnet",
@@ -45,15 +45,15 @@ func TestProduceHonoursOpDeadline(t *testing.T) {
 	defer conn.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	stream, err := adapterv0.NewAdapterClient(conn).Execute(ctx)
+	stream, err := adapterv1.NewAdapterServiceClient(conn).Execute(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = stream.Send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Credit{Credit: &adapterv0.Credit{WindowOps: 1}}})
+	_ = stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{WindowOps: 1}}})
 	body, _ := json.Marshal(map[string]string{"topic": "t", "value": "v"})
 	deadline := time.Now().Add(100 * time.Millisecond).UnixNano()
-	_ = stream.Send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Op{Op: &adapterv0.Operation{
-		OpId: 1, Kind: "produce", Payload: body, DeadlineMonoNano: deadline,
+	_ = stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Operation{Operation: &adapterv1.Operation{
+		OpId: 1, Kind: "produce", Payload: body, DeadlineUnixNano: deadline,
 	}}})
 	for {
 		fr, err := stream.Recv()
@@ -61,7 +61,7 @@ func TestProduceHonoursOpDeadline(t *testing.T) {
 			t.Fatalf("no outcome before the stream ended: %v", err)
 		}
 		if out := fr.GetOutcome(); out != nil {
-			if out.GetStatus() != adapterv0.Status_TIMEOUT {
+			if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT {
 				t.Fatalf("status %s", out.GetStatus())
 			}
 			return
@@ -90,11 +90,10 @@ func TestFranzTLSAndSASL(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	resp, err := s.Prepare(ctx, &adapterv0.PrepareRequest{Config: cfg, Secrets: map[string]string{"sasl.password": "s3cret"}})
-	if err != nil || !resp.GetReady() {
-		t.Fatalf("prepare: %v %s", err, resp.GetErrorMessage())
+	if _, err := s.Prepare(ctx, &adapterv1.PrepareRequest{Config: cfg, Secrets: map[string]string{"sasl.password": "s3cret"}}); err != nil {
+		t.Fatalf("prepare: %v", err)
 	}
-	defer s.Shutdown(ctx, &adapterv0.ShutdownRequest{})
+	defer s.Shutdown(ctx, &adapterv1.ShutdownRequest{})
 	s.h.mu.Lock()
 	b := s.h.broker
 	s.h.mu.Unlock()
@@ -105,19 +104,18 @@ func TestFranzTLSAndSASL(t *testing.T) {
 	bad := New(nil)
 	pctx, pcancel := context.WithTimeout(ctx, 3*time.Second)
 	defer pcancel()
-	resp, _ = bad.Prepare(pctx, &adapterv0.PrepareRequest{Config: cfg, Secrets: map[string]string{"sasl.password": "wrong"}})
-	if resp.GetReady() {
+	if _, err := bad.Prepare(pctx, &adapterv1.PrepareRequest{Config: cfg, Secrets: map[string]string{"sasl.password": "wrong"}}); err == nil {
 		bad.h.mu.Lock()
 		bb := bad.h.broker
 		bad.h.mu.Unlock()
 		if _, err := bb.Produce(pctx, Record{Topic: "orders", Value: []byte("x")}); err == nil {
 			t.Fatal("produce with a wrong SASL password succeeded")
 		}
-		_, _ = bad.Shutdown(ctx, &adapterv0.ShutdownRequest{})
+		_, _ = bad.Shutdown(ctx, &adapterv1.ShutdownRequest{})
 	}
 	for _, m := range []string{"GSSAPI"} {
 		c := map[string]string{"broker": "franz", "brokers": "127.0.0.1:1", "sasl.mechanism": m, "sasl.username": "u"}
-		if r, _ := New(nil).Prepare(ctx, &adapterv0.PrepareRequest{Config: c}); r.GetReady() {
+		if _, err := New(nil).Prepare(ctx, &adapterv1.PrepareRequest{Config: c}); err == nil {
 			t.Fatalf("mechanism %s accepted", m)
 		}
 	}

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -121,14 +121,14 @@ func TestNormalizeBuiltin(t *testing.T) {
 		name      string
 		ctx       context.Context
 		r         execResult
-		wantSt    adapterv0.Status
+		wantSt    adapterv1.OutcomeStatus
 		wantClass string
 	}{
-		{name: "nil outcome is ok", ctx: t.Context(), wantSt: adapterv0.Status_OK},
-		{name: "error", ctx: t.Context(), r: execResult{err: errors.New("boom")}, wantSt: adapterv0.Status_ERROR, wantClass: "error"},
-		{name: "ctx error while live is an error", ctx: t.Context(), r: execResult{err: context.Canceled}, wantSt: adapterv0.Status_ERROR, wantClass: "error"},
-		{name: "cancelled", ctx: cancelled, r: execResult{err: fmt.Errorf("wrapped: %w", context.Canceled)}, wantSt: adapterv0.Status_CANCELLED, wantClass: "cancelled"},
-		{name: "outcome wins over error", ctx: t.Context(), r: execResult{out: &adapterv0.Outcome{Status: adapterv0.Status_OK}, err: errors.New("ignored")}, wantSt: adapterv0.Status_OK},
+		{name: "nil outcome is ok", ctx: t.Context(), wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK},
+		{name: "error", ctx: t.Context(), r: execResult{err: errors.New("boom")}, wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, wantClass: "error"},
+		{name: "ctx error while live is an error", ctx: t.Context(), r: execResult{err: context.Canceled}, wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, wantClass: "error"},
+		{name: "cancelled", ctx: cancelled, r: execResult{err: fmt.Errorf("wrapped: %w", context.Canceled)}, wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, wantClass: "cancelled"},
+		{name: "outcome wins over error", ctx: t.Context(), r: execResult{out: &adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK}, err: errors.New("ignored")}, wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -146,23 +146,25 @@ func TestNormalizeBuiltin(t *testing.T) {
 func TestStamp(t *testing.T) {
 	clock := port.NewVirtual(100)
 	tests := []struct {
-		name     string
-		in       *adapterv0.Outcome
-		wantID   uint64
-		wantD    int64
-		wantC    int64
-		wantStat adapterv0.Status
+		name      string
+		in        *adapterv1.Outcome
+		wantID    uint64
+		wantD     int64
+		wantC     int64
+		wantStat  adapterv1.OutcomeStatus
+		wantClass string
 	}{
-		{name: "nil", wantID: 3, wantD: 100, wantC: 100, wantStat: adapterv0.Status_OK},
-		{name: "keeps own id", in: &adapterv0.Outcome{OpId: 9, DispatchedMonoNano: 10, CompletedMonoNano: 20}, wantID: 9, wantD: 10, wantC: 20},
-		{name: "clamps completed", in: &adapterv0.Outcome{DispatchedMonoNano: 50, CompletedMonoNano: 20}, wantID: 3, wantD: 50, wantC: 50},
-		{name: "fills completed", in: &adapterv0.Outcome{DispatchedMonoNano: 50}, wantID: 3, wantD: 50, wantC: 100},
+		{name: "nil", wantID: 3, wantD: 100, wantC: 100, wantStat: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK},
+		{name: "keeps own id", in: &adapterv1.Outcome{OpId: 9, Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, DispatchTimeUnixNano: 10, CompleteTimeUnixNano: 20}, wantID: 9, wantD: 10, wantC: 20, wantStat: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK},
+		{name: "clamps completed", in: &adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, DispatchTimeUnixNano: 50, CompleteTimeUnixNano: 20}, wantID: 3, wantD: 50, wantC: 50, wantStat: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK},
+		{name: "fills completed", in: &adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, DispatchTimeUnixNano: 50}, wantID: 3, wantD: 50, wantC: 100, wantStat: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK},
+		{name: "no status is a fault", in: &adapterv1.Outcome{DispatchTimeUnixNano: 10, CompleteTimeUnixNano: 20}, wantID: 3, wantD: 10, wantC: 20, wantStat: adapterv1.OutcomeStatus_OUTCOME_STATUS_ADAPTER_FAULT, wantClass: port.StatusUnspecifiedClass},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			out := stamp(tt.in, 3, clock)
-			if out.GetOpId() != tt.wantID || out.GetDispatchedMonoNano() != tt.wantD || out.GetCompletedMonoNano() != tt.wantC || out.GetStatus() != tt.wantStat {
-				t.Fatalf("got id=%d d=%d c=%d st=%s", out.GetOpId(), out.GetDispatchedMonoNano(), out.GetCompletedMonoNano(), out.GetStatus())
+			if out.GetOpId() != tt.wantID || out.GetDispatchTimeUnixNano() != tt.wantD || out.GetCompleteTimeUnixNano() != tt.wantC || out.GetStatus() != tt.wantStat || out.GetErrorClass() != tt.wantClass {
+				t.Fatalf("got id=%d d=%d c=%d st=%s class=%q", out.GetOpId(), out.GetDispatchTimeUnixNano(), out.GetCompleteTimeUnixNano(), out.GetStatus(), out.GetErrorClass())
 			}
 		})
 	}
@@ -197,15 +199,15 @@ func TestTimeoutOutcomeAt(t *testing.T) {
 	clock := port.NewVirtual(100)
 	req := port.ExecuteRequest{OpID: 2}
 	live := timeoutOutcomeAt(t.Context(), req, clock, 40)
-	if live.GetStatus() != adapterv0.Status_TIMEOUT || live.GetErrorClass() != "timeout" || live.GetErrorMessage() != context.DeadlineExceeded.Error() {
+	if live.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT || live.GetErrorClass() != "timeout" || live.GetErrorMessage() != context.DeadlineExceeded.Error() {
 		t.Fatalf("live ctx: %v", live)
 	}
-	if live.GetDispatchedMonoNano() != 40 {
-		t.Fatalf("dispatched = %d, want 40", live.GetDispatchedMonoNano())
+	if live.GetDispatchTimeUnixNano() != 40 {
+		t.Fatalf("dispatched = %d, want 40", live.GetDispatchTimeUnixNano())
 	}
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
-	if out := timeoutOutcomeAt(cancelled, req, clock, 40); out.GetStatus() != adapterv0.Status_CANCELLED {
+	if out := timeoutOutcomeAt(cancelled, req, clock, 40); out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED {
 		t.Fatalf("cancelled ctx: status %s", out.GetStatus())
 	}
 }
@@ -279,14 +281,14 @@ func TestTailWriter(t *testing.T) {
 // failingServer answers Describe and ends every Execute stream with an
 // error, as a sidecar that rejects the stream would.
 type failingServer struct {
-	adapterv0.UnimplementedAdapterServer
+	adapterv1.UnimplementedAdapterServiceServer
 }
 
-func (failingServer) Describe(context.Context, *adapterv0.DescribeRequest) (*adapterv0.AdapterDescriptor, error) {
-	return &adapterv0.AdapterDescriptor{Name: "failing", ContractVersion: "1.0.0"}, nil
+func (failingServer) Describe(context.Context, *adapterv1.DescribeRequest) (*adapterv1.DescribeResponse, error) {
+	return &adapterv1.DescribeResponse{Adapter: &adapterv1.AdapterDescriptor{Name: "failing", ContractVersion: "1.0.0"}}, nil
 }
 
-func (failingServer) Execute(stream grpc.BidiStreamingServer[adapterv0.ExecuteFrame, adapterv0.OutcomeFrame]) error {
+func (failingServer) Execute(stream grpc.BidiStreamingServer[adapterv1.ExecuteRequest, adapterv1.ExecuteResponse]) error {
 	if _, err := stream.Recv(); err != nil {
 		return err
 	}
@@ -301,7 +303,7 @@ func TestFailedStreamStopsItsLoops(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := grpc.NewServer()
-	adapterv0.RegisterAdapterServer(srv, failingServer{})
+	adapterv1.RegisterAdapterServiceServer(srv, failingServer{})
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)
 
@@ -320,7 +322,7 @@ func TestFailedStreamStopsItsLoops(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_ADAPTER_FAULT {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_ADAPTER_FAULT {
 		t.Fatalf("status = %s (%s)", out.GetStatus(), out.GetErrorMessage())
 	}
 	waitNoGoroutine(t, "(*adapter).sendLoop", 5*time.Second)
@@ -380,7 +382,7 @@ func TestSidecarCallsWithoutConnection(t *testing.T) {
 		t.Fatalf("Teardown = %v", err)
 	}
 	out, err := a.Execute(ctx, port.ExecuteRequest{OpID: 4})
-	if err != nil || out.GetStatus() != adapterv0.Status_ADAPTER_FAULT || out.GetErrorMessage() != "adapter unhealthy" {
+	if err != nil || out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_ADAPTER_FAULT || out.GetErrorMessage() != "adapter unhealthy" {
 		t.Fatalf("Execute = %v, %v", out, err)
 	}
 	if a.StderrTail() != "" {
@@ -388,5 +390,76 @@ func TestSidecarCallsWithoutConnection(t *testing.T) {
 	}
 	if err := a.shutdown(ctx); err != nil {
 		t.Fatalf("shutdown = %v", err)
+	}
+}
+
+// TestDialOtherContractIsNamed checks that a sidecar built against another
+// adapter contract (its Describe is UNIMPLEMENTED here) is refused at once
+// with a message that says to rebuild it, not retried as a slow start.
+func TestDialOtherContractIsNamed(t *testing.T) {
+	sock := fmt.Sprintf("/tmp/pfh-v0-%d.sock", time.Now().UnixNano())
+	t.Cleanup(func() { _ = os.Remove(sock) })
+	lis, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := grpc.NewServer()
+	adapterv1.RegisterAdapterServiceServer(srv, adapterv1.UnimplementedAdapterServiceServer{})
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	_, _, _, err = dialDescribeRetry(ctx, sock)
+	if !errors.Is(err, ErrWrongContract) {
+		t.Fatalf("dial = %v, want ErrWrongContract", err)
+	}
+	if !strings.Contains(err.Error(), "rebuild it against contract 1.x") {
+		t.Fatalf("message %q does not say to rebuild", err)
+	}
+}
+
+// refusingServer refuses Prepare as the contract says: FAILED_PRECONDITION
+// with the reason as the status message.
+type refusingServer struct {
+	adapterv1.UnimplementedAdapterServiceServer
+}
+
+func (refusingServer) Describe(context.Context, *adapterv1.DescribeRequest) (*adapterv1.DescribeResponse, error) {
+	return &adapterv1.DescribeResponse{Adapter: &adapterv1.AdapterDescriptor{Name: "refusing", ContractVersion: "1.0.0"}}, nil
+}
+
+func (refusingServer) Prepare(context.Context, *adapterv1.PrepareRequest) (*adapterv1.PrepareResponse, error) {
+	return nil, status.Error(codes.FailedPrecondition, "dsn required")
+}
+
+// TestPrepareRefusalText checks that a refused Prepare reads
+// "prepare: <reason>", as it did when the refusal was in the response.
+func TestPrepareRefusalText(t *testing.T) {
+	sock := fmt.Sprintf("/tmp/pfh-ref-%d.sock", time.Now().UnixNano())
+	t.Cleanup(func() { _ = os.Remove(sock) })
+	lis, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := grpc.NewServer()
+	adapterv1.RegisterAdapterServiceServer(srv, refusingServer{})
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+
+	h := New(Options{})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := h.Dial(ctx, "refusing", sock); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = h.Shutdown(context.Background()) })
+	p, err := h.Port("refusing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = p.Prepare(ctx, nil, map[string]string{"a": "b"})
+	if err == nil || err.Error() != "prepare: dsn required" {
+		t.Fatalf("prepare = %v, want \"prepare: dsn required\"", err)
 	}
 }

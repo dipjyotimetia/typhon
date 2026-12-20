@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
@@ -29,14 +29,14 @@ func TestOutcomeBytes(t *testing.T) {
 	defer conn.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	stream, err := adapterv0.NewAdapterClient(conn).Execute(ctx)
+	stream, err := adapterv1.NewAdapterServiceClient(conn).Execute(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := stream.Send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Credit{Credit: &adapterv0.Credit{WindowOps: 1}}}); err != nil {
+	if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{WindowOps: 1}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := stream.Send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Op{Op: &adapterv0.Operation{OpId: 1, Kind: "echo", Payload: []byte("hello")}}}); err != nil {
+	if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Operation{Operation: &adapterv1.Operation{OpId: 1, Kind: "echo", Payload: []byte("hello")}}}); err != nil {
 		t.Fatal(err)
 	}
 	for {
@@ -45,7 +45,7 @@ func TestOutcomeBytes(t *testing.T) {
 			t.Fatal(err)
 		}
 		if out := fr.GetOutcome(); out != nil {
-			if out.GetStatus() != adapterv0.Status_OK || out.GetBytesSent() != 5 || out.GetBytesReceived() != 5 {
+			if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK || out.GetBytesSent() != 5 || out.GetBytesReceived() != 5 {
 				t.Fatalf("status %s bytes sent=%d recv=%d", out.GetStatus(), out.GetBytesSent(), out.GetBytesReceived())
 			}
 			return

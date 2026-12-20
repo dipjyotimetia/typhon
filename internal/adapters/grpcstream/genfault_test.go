@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"testing"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -43,13 +43,13 @@ func TestServerStatusAboutResourcesIsTargetError(t *testing.T) {
 			t.Fatal(err)
 		}
 		payload, _ := json.Marshal(map[string]any{"target": lis.Addr().String(), "messages": []string{"one"}})
-		out, err := a.Execute(ctx, "s", &adapterv0.Operation{OpId: 1, Kind: "bidi", Payload: payload})
+		out, err := a.Execute(ctx, "s", &adapterv1.Operation{OpId: 1, Kind: "bidi", Payload: payload})
 		_ = a.Shutdown(ctx)
 		gs.Stop()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out.GetStatus() != adapterv0.Status_ERROR {
+		if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR {
 			t.Fatalf("%q: status %s class %s, want ERROR", text, out.GetStatus(), out.GetErrorClass())
 		}
 	}
@@ -58,17 +58,17 @@ func TestServerStatusAboutResourcesIsTargetError(t *testing.T) {
 func TestClassifyGeneratorFaultNeedsErrno(t *testing.T) {
 	ctx := context.Background()
 	server := status.Error(codes.Unavailable, "too many open files")
-	if st, _, _ := classify(ctx, server, false); st != adapterv0.Status_ERROR {
+	if st, _, _ := classify(ctx, server, false); st != adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR {
 		t.Fatalf("server status: %s", st)
 	}
-	if st, _, _ := classify(ctx, server, true); st != adapterv0.Status_GENERATOR_FAULT {
+	if st, _, _ := classify(ctx, server, true); st != adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT {
 		t.Fatalf("dial fault: %s", st)
 	}
 	local := &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.EADDRNOTAVAIL)}
-	if st, _, _ := classify(ctx, local, false); st != adapterv0.Status_GENERATOR_FAULT {
+	if st, _, _ := classify(ctx, local, false); st != adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT {
 		t.Fatalf("local errno: %s", st)
 	}
-	if st, _, _ := classify(ctx, errors.New("socket: too many open files"), false); st == adapterv0.Status_GENERATOR_FAULT {
+	if st, _, _ := classify(ctx, errors.New("socket: too many open files"), false); st == adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT {
 		t.Fatal("text alone must not be a generator fault")
 	}
 }

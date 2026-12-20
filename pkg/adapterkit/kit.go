@@ -1,4 +1,4 @@
-// Package adapterkit runs adapter contract v0 conformance against any server.
+// Package adapterkit runs typhon.adapter.v1 conformance against any server.
 package adapterkit
 
 import (
@@ -6,10 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/dipjyotimetia/typhon/contracts"
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // Far-future monotonic deadline. Adapter clocks start at process boot, so a
@@ -17,17 +21,18 @@ import (
 const farDeadlineMono int64 = 1 << 62
 
 // Case is one Execute operation. Check, when set, judges the outcome.
-// A nil Check requires Status_OK.
+// A nil Check requires OutcomeStatus_OUTCOME_STATUS_OK.
 type Case struct {
 	Kind    string
 	Payload []byte
-	Check   func(*adapterv0.Outcome) error
+	Check   func(*adapterv1.Outcome) error
 }
 
 // Run exercises Describe, Validate, Prepare, Execute, and Shutdown twice.
 //
-// Validate sends a single kind named "step" and requires ok == false.
-// Prepare sends config ready=1 and requires ready. Execute grants a credit
+// Describe must report a contract_version with this module's major
+// version. Validate sends a single kind named "step" and requires at least
+// one problem. Prepare sends config ready=1 and requires success. Execute grants a credit
 // window large enough for every case, then waits until each operation has
 // an outcome. Both Shutdown calls run while the execute stream is still
 // open; the stream is closed after they return.
@@ -35,37 +40,37 @@ func Run(ctx context.Context, conn *grpc.ClientConn, cases []Case) error {
 	if conn == nil {
 		return errors.New("conn required")
 	}
-	cli := adapterv0.NewAdapterClient(conn)
+	cli := adapterv1.NewAdapterServiceClient(conn)
 
-	desc, err := cli.Describe(ctx, &adapterv0.DescribeRequest{})
+	resp, err := cli.Describe(ctx, &adapterv1.DescribeRequest{})
+	if status.Code(err) == codes.Unimplemented {
+		return fmt.Errorf("describe: server does not implement typhon.adapter.v1; rebuild it against contract 1.x: %w", err)
+	}
 	if err != nil {
 		return fmt.Errorf("describe: %w", err)
 	}
-	if desc.GetContractVersion() != contracts.Version {
-		return fmt.Errorf("contract_version %q, want %s", desc.GetContractVersion(), contracts.Version)
+	desc := resp.GetAdapter()
+	if !contracts.SameMajor(desc.GetContractVersion()) {
+		return fmt.Errorf("contract_version %q, want %s.x", desc.GetContractVersion(), strings.SplitN(contracts.Version, ".", 2)[0])
 	}
 	if len(desc.GetKinds()) == 0 {
 		return errors.New("describe returned no kinds")
 	}
 
-	val, err := cli.Validate(ctx, &adapterv0.ValidateRequest{
-		Kinds: []*adapterv0.OperationKind{{Name: "step"}},
+	val, err := cli.Validate(ctx, &adapterv1.ValidateRequest{
+		Kinds: []*adapterv1.OperationKind{{Name: "step"}},
 	})
 	if err != nil {
 		return fmt.Errorf("validate: %w", err)
 	}
-	if val.GetOk() {
+	if len(val.GetProblems()) == 0 {
 		return errors.New("validate accepted reserved kind step")
 	}
 
-	prep, err := cli.Prepare(ctx, &adapterv0.PrepareRequest{
+	if _, err := cli.Prepare(ctx, &adapterv1.PrepareRequest{
 		Config: map[string]string{"ready": "1"},
-	})
-	if err != nil {
+	}); err != nil {
 		return fmt.Errorf("prepare: %w", err)
-	}
-	if !prep.GetReady() {
-		return fmt.Errorf("prepare not ready: %s", prep.GetErrorMessage())
 	}
 
 	closeStream, err := executeCases(ctx, cli, cases)
@@ -76,11 +81,11 @@ func Run(ctx context.Context, conn *grpc.ClientConn, cases []Case) error {
 		return err
 	}
 
-	if _, err := cli.Shutdown(ctx, &adapterv0.ShutdownRequest{Reason: "conformance"}); err != nil {
+	if _, err := cli.Shutdown(ctx, &adapterv1.ShutdownRequest{Reason: "conformance"}); err != nil {
 		_ = closeStream()
 		return fmt.Errorf("shutdown: %w", err)
 	}
-	if _, err := cli.Shutdown(ctx, &adapterv0.ShutdownRequest{Reason: "conformance"}); err != nil {
+	if _, err := cli.Shutdown(ctx, &adapterv1.ShutdownRequest{Reason: "conformance"}); err != nil {
 		_ = closeStream()
 		return fmt.Errorf("shutdown again: %w", err)
 	}
@@ -93,14 +98,14 @@ func Run(ctx context.Context, conn *grpc.ClientConn, cases []Case) error {
 // executeCases sends one credit window and one operation per case, then waits
 // for every outcome. The returned function half-closes the stream and reads
 // until EOF.
-func executeCases(ctx context.Context, cli adapterv0.AdapterClient, cases []Case) (func() error, error) {
+func executeCases(ctx context.Context, cli adapterv1.AdapterServiceClient, cases []Case) (func() error, error) {
 	stream, err := cli.Execute(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("execute: %w", err)
 	}
 
 	type recvd struct {
-		frame *adapterv0.OutcomeFrame
+		frame *adapterv1.ExecuteResponse
 		err   error
 	}
 	recv := make(chan recvd, 64)
@@ -143,25 +148,25 @@ func executeCases(ctx context.Context, cli adapterv0.AdapterClient, cases []Case
 	}
 
 	window := uint32(len(cases))
-	if err := stream.Send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Credit{
-		Credit: &adapterv0.Credit{WindowOps: window},
+	if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{
+		Credit: &adapterv1.Credit{WindowOps: window},
 	}}); err != nil {
 		return closeStream, fmt.Errorf("credit: %w", err)
 	}
 
 	for i, c := range cases {
-		op := &adapterv0.Operation{
+		op := &adapterv1.Operation{
 			OpId:             uint64(i + 1),
 			Kind:             c.Kind,
 			Payload:          c.Payload,
-			DeadlineMonoNano: farDeadlineMono,
+			DeadlineUnixNano: farDeadlineMono,
 		}
-		if err := stream.Send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Op{Op: op}}); err != nil {
+		if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Operation{Operation: op}}); err != nil {
 			return closeStream, fmt.Errorf("op %d: %w", i+1, err)
 		}
 	}
 
-	got := make(map[uint64]*adapterv0.Outcome, len(cases))
+	got := make(map[uint64]*adapterv1.Outcome, len(cases))
 	for len(got) < len(cases) {
 		select {
 		case <-ctx.Done():
@@ -174,7 +179,7 @@ func executeCases(ctx context.Context, cli adapterv0.AdapterClient, cases []Case
 				return closeStream, fmt.Errorf("execute recv: %w", r.err)
 			}
 			switch f := r.frame.GetFrame().(type) {
-			case *adapterv0.OutcomeFrame_Outcome:
+			case *adapterv1.ExecuteResponse_Outcome:
 				id := f.Outcome.GetOpId()
 				if _, exists := got[id]; !exists {
 					got[id] = f.Outcome
@@ -195,8 +200,8 @@ func executeCases(ctx context.Context, cli adapterv0.AdapterClient, cases []Case
 			}
 			continue
 		}
-		if o.GetStatus() != adapterv0.Status_OK {
-			return closeStream, fmt.Errorf("op %d status %s, want OK", id, o.GetStatus())
+		if o.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
+			return closeStream, fmt.Errorf("op %d status %q, want ok", id, plantoken.OutcomeStatusToken(o.GetStatus()))
 		}
 	}
 	return closeStream, nil

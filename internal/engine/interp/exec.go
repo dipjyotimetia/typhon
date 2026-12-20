@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
@@ -16,7 +16,7 @@ import (
 var (
 	defaultClock   port.Clock       = port.NewSystem()
 	defaultAdapter port.AdapterPort = nopAdapter{}
-	okOutcome                       = &adapterv0.Outcome{Status: adapterv0.Status_OK}
+	okOutcome                       = &adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK}
 )
 
 type nopAdapter struct{}
@@ -24,11 +24,11 @@ type nopAdapter struct{}
 func (nopAdapter) Prepare(context.Context, map[string]string, map[string]string) error { return nil }
 func (nopAdapter) OpenSession(context.Context, string, map[string]string) error        { return nil }
 func (nopAdapter) CloseSession(context.Context, string) error                          { return nil }
-func (nopAdapter) Execute(_ context.Context, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
-	return &adapterv0.Outcome{Status: adapterv0.Status_OK, OpId: req.OpID}, nil
+func (nopAdapter) Execute(_ context.Context, req port.ExecuteRequest) (*adapterv1.Outcome, error) {
+	return &adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, OpId: req.OpID}, nil
 }
-func (nopAdapter) Stream(_ context.Context, _ planv1.Opcode, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
-	return &adapterv0.Outcome{Status: adapterv0.Status_OK, OpId: req.OpID}, nil
+func (nopAdapter) Stream(_ context.Context, _ planv1.Opcode, req port.ExecuteRequest) (*adapterv1.Outcome, error) {
+	return &adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, OpId: req.OpID}, nil
 }
 func (nopAdapter) Teardown(context.Context) error { return nil }
 func (nopAdapter) Credits() int                   { return 1 }
@@ -289,7 +289,7 @@ func (s *Session) dispatch(pc uint32) (Result, error) {
 				}
 				return s.fail(0, detailAwait)
 			}
-			s.outcome = &adapterv0.Outcome{Status: adapterv0.Status_OK, CapturesJson: payload}
+			s.outcome = &adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, CapturesJson: payload}
 			pc++
 		case planv1.Opcode_OPCODE_BIND:
 			if s.outcome == nil || len(step.CaptureIndexes) == 0 || s.plan == nil {
@@ -405,7 +405,7 @@ func (s *Session) invoke(step *planv1.Step, stream bool) (Result, error, bool) {
 		IntendedMono: opIntended,
 	}
 	var (
-		out *adapterv0.Outcome
+		out *adapterv1.Outcome
 		err error
 	)
 	if s.adapter == nil {
@@ -467,11 +467,11 @@ func (s *Session) invoke(step *planv1.Step, stream bool) (Result, error, bool) {
 	sample := OpSample{
 		Intended:       opIntended,
 		FirstOfJourney: s.firstSample(),
-		Dispatched:     out.DispatchedMonoNano,
-		FirstByte:      out.FirstByteMonoNano,
-		Completed:      out.CompletedMonoNano,
-		OK:             out.Status == adapterv0.Status_OK,
-		Tolerated:      out.Status != adapterv0.Status_OK && step.FailureClass == 0,
+		Dispatched:     out.DispatchTimeUnixNano,
+		FirstByte:      out.FirstByteTimeUnixNano,
+		Completed:      out.CompleteTimeUnixNano,
+		OK:             out.Status == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK,
+		Tolerated:      out.Status != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK && step.FailureClass == 0,
 		ErrorClass:     errorClass(out),
 		NativeCode:     out.NativeCode,
 		MetricID:       plantoken.StepMetricID(step),
@@ -482,13 +482,13 @@ func (s *Session) invoke(step *planv1.Step, stream bool) (Result, error, bool) {
 		sample.Phases = opmeta.PhasesFrom(out.PhasesNano)
 	}
 	s.emit(sample)
-	if out.Status != adapterv0.Status_OK && step.FailureClass != 0 {
+	if out.Status != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK && step.FailureClass != 0 {
 		res, ferr := s.fail(step.FailureClass, detailAdapter)
 		return res, ferr, true
 	}
 	// An op step's captures fill their slots from this outcome, the same
 	// way a bind step does, so a login step can capture its token.
-	if out.Status == adapterv0.Status_OK && len(step.CaptureIndexes) > 0 && s.plan != nil {
+	if out.Status == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK && len(step.CaptureIndexes) > 0 && s.plan != nil {
 		for _, id := range step.CaptureIndexes {
 			if int(id) >= len(s.plan.Captures) || s.plan.Captures[id] == nil {
 				res, ferr := s.fail(0, detailBind)
@@ -798,19 +798,19 @@ func (s *Session) build(status Status, class uint32) Result {
 // completedOK reports whether the adapter returned a complete successful
 // outcome: the target answered, whatever happened to the run's context
 // meanwhile.
-func completedOK(out *adapterv0.Outcome, err error) bool {
-	return err == nil && out != nil && out.GetStatus() == adapterv0.Status_OK && out.GetCompletedMonoNano() > 0
+func completedOK(out *adapterv1.Outcome, err error) bool {
+	return err == nil && out != nil && out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK && out.GetCompleteTimeUnixNano() > 0
 }
 
 // okSample is the sample of a successful op whose context ended as it
 // completed.
-func (s *Session) okSample(intended int64, out *adapterv0.Outcome, meta *opmeta.Op, step *planv1.Step) OpSample {
+func (s *Session) okSample(intended int64, out *adapterv1.Outcome, meta *opmeta.Op, step *planv1.Step) OpSample {
 	op := OpSample{
 		Intended:       intended,
 		FirstOfJourney: s.firstSample(),
-		Dispatched:     out.DispatchedMonoNano,
-		FirstByte:      out.FirstByteMonoNano,
-		Completed:      out.CompletedMonoNano,
+		Dispatched:     out.DispatchTimeUnixNano,
+		FirstByte:      out.FirstByteTimeUnixNano,
+		Completed:      out.CompleteTimeUnixNano,
 		OK:             true,
 		NativeCode:     out.NativeCode,
 		MetricID:       plantoken.StepMetricID(step),
@@ -827,7 +827,7 @@ func (s *Session) okSample(intended int64, out *adapterv0.Outcome, meta *opmeta.
 // sent at sentAt: failed, class CutOffClass, completed when the cut reached
 // it. A partial outcome's send time and bytes are kept when the adapter
 // returned one.
-func cutOffSample(intended, sentAt, now int64, first bool, out *adapterv0.Outcome, step *planv1.Step) OpSample {
+func cutOffSample(intended, sentAt, now int64, first bool, out *adapterv1.Outcome, step *planv1.Step) OpSample {
 	op := OpSample{
 		Intended:       intended,
 		FirstOfJourney: first,
@@ -838,30 +838,35 @@ func cutOffSample(intended, sentAt, now int64, first bool, out *adapterv0.Outcom
 		PlanStep:       step,
 	}
 	if out != nil {
-		if d := out.GetDispatchedMonoNano(); d > 0 && d <= op.Completed {
+		if d := out.GetDispatchTimeUnixNano(); d > 0 && d <= op.Completed {
 			op.Dispatched = d
 		}
-		op.FirstByte = out.GetFirstByteMonoNano()
+		op.FirstByte = out.GetFirstByteTimeUnixNano()
 		op.BytesSent, op.BytesRecv = out.GetBytesSent(), out.GetBytesReceived()
 	}
 	return op
 }
 
-// errorClass names why an op failed: the adapter's class, or its status.
-func errorClass(out *adapterv0.Outcome) string {
-	if out.Status == adapterv0.Status_OK {
+// errorClass names why an op failed: the adapter's class, or its status
+// token. An outcome with no status is a fault of the adapter that sent it
+// and is classed status_unspecified, as the host classes it.
+func errorClass(out *adapterv1.Outcome) string {
+	if out.Status == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		return ""
 	}
 	if c := out.GetErrorClass(); c != "" {
 		return c
 	}
-	return strings.ToLower(out.Status.String())
+	if out.Status == adapterv1.OutcomeStatus_OUTCOME_STATUS_UNSPECIFIED {
+		return port.StatusUnspecifiedClass
+	}
+	return plantoken.OutcomeStatusToken(out.Status)
 }
 
 // opBytes is an op's bytes: what the adapter reported through
 // opmeta.AddBytes, or, for a direction it reported nothing there, the
 // Outcome's own fields (out-of-process adapters cannot reach opmeta).
-func opBytes(meta *opmeta.Op, out *adapterv0.Outcome) (sent, recv int64) {
+func opBytes(meta *opmeta.Op, out *adapterv1.Outcome) (sent, recv int64) {
 	sent, recv = meta.Bytes()
 	if sent == 0 {
 		sent = max(out.GetBytesSent(), 0)

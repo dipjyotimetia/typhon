@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	sdk "github.com/dipjyotimetia/typhon/pkg/adaptersdk"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -19,9 +19,9 @@ type countShutdown struct {
 	calls atomic.Int32
 }
 
-func (h *countShutdown) Shutdown(context.Context, *adapterv0.ShutdownRequest) (*adapterv0.ShutdownResponse, error) {
+func (h *countShutdown) Shutdown(context.Context, *adapterv1.ShutdownRequest) (*adapterv1.ShutdownResponse, error) {
 	h.calls.Add(1)
-	return &adapterv0.ShutdownResponse{}, nil
+	return &adapterv1.ShutdownResponse{}, nil
 }
 
 // Regression: cancelling Serve's context returns promptly and runs
@@ -42,12 +42,12 @@ func TestServeReturnsWithOpenExecuteStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	stream, err := adapterv0.NewAdapterClient(conn).Execute(t.Context())
+	stream, err := adapterv1.NewAdapterServiceClient(conn).Execute(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	// One credit round trip proves the stream is open on the server.
-	if err := stream.Send(&adapterv0.ExecuteFrame{Frame: &adapterv0.ExecuteFrame_Credit{Credit: &adapterv0.Credit{WindowOps: 1}}}); err != nil {
+	if err := stream.Send(&adapterv1.ExecuteRequest{Frame: &adapterv1.ExecuteRequest_Credit{Credit: &adapterv1.Credit{WindowOps: 1}}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := stream.Recv(); err != nil {

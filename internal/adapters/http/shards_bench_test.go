@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 )
 
 // BenchmarkParallelRequests is many journeys sending at once through one
@@ -31,8 +31,8 @@ func BenchmarkParallelRequests(b *testing.B) {
 			b.RunParallel(func(pb *testing.PB) {
 				key := "s-" + strconv.FormatInt(seq.Add(1), 10)
 				for pb.Next() {
-					out, err := a.Execute(context.Background(), key, &adapterv0.Operation{OpId: 1, Kind: "get", Payload: payload})
-					if err != nil || out.GetStatus() != adapterv0.Status_OK {
+					out, err := a.Execute(context.Background(), key, &adapterv1.Operation{OpId: 1, Kind: "get", Payload: payload})
+					if err != nil || out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 						b.Fatalf("out %v err %v", out, err)
 					}
 				}

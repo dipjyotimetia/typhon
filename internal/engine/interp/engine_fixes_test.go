@@ -6,7 +6,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 )
@@ -17,14 +17,14 @@ type hangAdapter struct {
 	deadline chan time.Duration
 }
 
-func (h hangAdapter) Execute(ctx context.Context, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
+func (h hangAdapter) Execute(ctx context.Context, req port.ExecuteRequest) (*adapterv1.Outcome, error) {
 	if d, ok := ctx.Deadline(); ok {
 		h.deadline <- time.Until(d)
 	} else {
 		h.deadline <- -1
 	}
 	<-ctx.Done()
-	return &adapterv0.Outcome{OpId: req.OpID, Status: adapterv0.Status_TIMEOUT}, nil
+	return &adapterv1.Outcome{OpId: req.OpID, Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT}, nil
 }
 
 // An op step without a timeout is bounded by the session's default, so a

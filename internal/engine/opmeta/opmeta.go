@@ -119,7 +119,7 @@ func (o *Op) Bytes() (sent, recv int64) {
 }
 
 // Canonical phase names (k6-aligned) an adapter reports in
-// adapterv0.Outcome.PhasesNano, in wire order. See contracts/TIMING.md.
+// adapterv1.Outcome.PhasesNano, in wire order. See contracts/TIMING.md.
 const (
 	// PhaseBlocked is time spent waiting for a connection or stream slot
 	// before the request could start (HTTP pool wait, gRPC conn ready).

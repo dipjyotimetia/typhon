@@ -5,7 +5,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	"github.com/dipjyotimetia/typhon/internal/plantoken"
 )
 
 func TestPublishPullIndependentGroups(t *testing.T) {
@@ -33,7 +34,7 @@ func TestPublishPullIndependentGroups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("status %s %s", out.GetStatus(), out.GetErrorMessage())
 	}
 	if body := decodeBody(t, out); body != "hello" {
@@ -48,7 +49,7 @@ func TestPublishPullIndependentGroups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pub.GetStatus() != adapterv0.Status_OK || decodeBody(t, pub) != "one" {
+	if pub.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK || decodeBody(t, pub) != "one" {
 		t.Fatalf("publish %+v %s", pub.GetStatus(), pub.GetCapturesJson())
 	}
 	p1, err := fresh.Execute(ctx, "s", op("pull", map[string]string{"topic": "ticks", "group": "a"}))
@@ -78,15 +79,15 @@ func TestEmptyTopicRejected(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out.GetStatus() != adapterv0.Status_REJECTED {
+		if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 			t.Fatalf("%s status %s", kind, out.GetStatus())
 		}
 	}
-	out, err := a.Execute(ctx, "s", &adapterv0.Operation{Kind: "step", Payload: []byte(`{"topic":"t"}`)})
+	out, err := a.Execute(ctx, "s", &adapterv1.Operation{Kind: "step", Payload: []byte(`{"topic":"t"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_REJECTED {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 		t.Fatalf("unknown %s", out.GetStatus())
 	}
 }
@@ -101,22 +102,22 @@ func TestDescriptorOmitsStep(t *testing.T) {
 		if k.GetName() == "step" {
 			t.Fatal("descriptor lists kind step")
 		}
-		got[k.GetName()] = k.GetInteractionShape()
+		got[k.GetName()] = plantoken.InteractionShapeToken(k.GetInteractionShape())
 	}
 	if got["publish"] != "Call" || got["pull"] != "Call" || len(got) != 2 {
 		t.Fatalf("kinds %+v", got)
 	}
 }
 
-func op(kind string, body map[string]string) *adapterv0.Operation {
+func op(kind string, body map[string]string) *adapterv1.Operation {
 	raw, err := json.Marshal(body)
 	if err != nil {
 		panic(err)
 	}
-	return &adapterv0.Operation{Kind: kind, Payload: raw}
+	return &adapterv1.Operation{Kind: kind, Payload: raw}
 }
 
-func decodeBody(t *testing.T, out *adapterv0.Outcome) string {
+func decodeBody(t *testing.T, out *adapterv1.Outcome) string {
 	t.Helper()
 	raw := out.GetCapturesJson()
 	if len(raw) == 0 || raw[0] != '{' {

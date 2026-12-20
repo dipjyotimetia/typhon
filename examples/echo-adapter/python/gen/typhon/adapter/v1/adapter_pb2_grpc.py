@@ -2,11 +2,12 @@
 """Client and server classes corresponding to protobuf-defined services."""
 import grpc
 
-from contracts.adapter.v0 import adapter_pb2 as contracts_dot_adapter_dot_v0_dot_adapter__pb2
+from typhon.adapter.v1 import adapter_pb2 as typhon_dot_adapter_dot_v1_dot_adapter__pb2
 
 
-class AdapterStub:
-    """Adapter is the host↔sidecar contract for protocol drivers.
+class AdapterServiceStub:
+    """AdapterService is the host-to-sidecar contract for protocol drivers. Its
+    RPCs are the handler names of the adapter SPI: the service is the noun.
     """
 
     def __init__(self, channel):
@@ -16,44 +17,45 @@ class AdapterStub:
             channel: A grpc.Channel.
         """
         self.Describe = channel.unary_unary(
-                '/typhon.adapter.v0.Adapter/Describe',
-                request_serializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.DescribeRequest.SerializeToString,
-                response_deserializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.AdapterDescriptor.FromString,
+                '/typhon.adapter.v1.AdapterService/Describe',
+                request_serializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.DescribeRequest.SerializeToString,
+                response_deserializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.DescribeResponse.FromString,
                 _registered_method=True)
         self.Validate = channel.unary_unary(
-                '/typhon.adapter.v0.Adapter/Validate',
-                request_serializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.ValidateRequest.SerializeToString,
-                response_deserializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.ValidateResponse.FromString,
+                '/typhon.adapter.v1.AdapterService/Validate',
+                request_serializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.ValidateRequest.SerializeToString,
+                response_deserializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.ValidateResponse.FromString,
                 _registered_method=True)
         self.Prepare = channel.unary_unary(
-                '/typhon.adapter.v0.Adapter/Prepare',
-                request_serializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.PrepareRequest.SerializeToString,
-                response_deserializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.PrepareResponse.FromString,
+                '/typhon.adapter.v1.AdapterService/Prepare',
+                request_serializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.PrepareRequest.SerializeToString,
+                response_deserializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.PrepareResponse.FromString,
                 _registered_method=True)
-        self.Sessions = channel.stream_stream(
-                '/typhon.adapter.v0.Adapter/Sessions',
-                request_serializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.SessionCommand.SerializeToString,
-                response_deserializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.SessionEvent.FromString,
+        self.ManageSessions = channel.stream_stream(
+                '/typhon.adapter.v1.AdapterService/ManageSessions',
+                request_serializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.ManageSessionsRequest.SerializeToString,
+                response_deserializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.ManageSessionsResponse.FromString,
                 _registered_method=True)
         self.Execute = channel.stream_stream(
-                '/typhon.adapter.v0.Adapter/Execute',
-                request_serializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.ExecuteFrame.SerializeToString,
-                response_deserializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.OutcomeFrame.FromString,
+                '/typhon.adapter.v1.AdapterService/Execute',
+                request_serializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.ExecuteRequest.SerializeToString,
+                response_deserializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.ExecuteResponse.FromString,
                 _registered_method=True)
         self.Subscribe = channel.unary_stream(
-                '/typhon.adapter.v0.Adapter/Subscribe',
-                request_serializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.SubscribeRequest.SerializeToString,
-                response_deserializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.EventFrame.FromString,
+                '/typhon.adapter.v1.AdapterService/Subscribe',
+                request_serializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.SubscribeRequest.SerializeToString,
+                response_deserializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.SubscribeResponse.FromString,
                 _registered_method=True)
         self.Shutdown = channel.unary_unary(
-                '/typhon.adapter.v0.Adapter/Shutdown',
-                request_serializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.ShutdownRequest.SerializeToString,
-                response_deserializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.ShutdownResponse.FromString,
+                '/typhon.adapter.v1.AdapterService/Shutdown',
+                request_serializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.ShutdownRequest.SerializeToString,
+                response_deserializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.ShutdownResponse.FromString,
                 _registered_method=True)
 
 
-class AdapterServicer:
-    """Adapter is the host↔sidecar contract for protocol drivers.
+class AdapterServiceServicer:
+    """AdapterService is the host-to-sidecar contract for protocol drivers. Its
+    RPCs are the handler names of the adapter SPI: the service is the noun.
     """
 
     def Describe(self, request, context):
@@ -74,14 +76,16 @@ class AdapterServicer:
     def Prepare(self, request, context):
         """Prepare does one-time setup before any operation. It is the only call
         that carries secrets. The host calls it again after a sidecar restart.
+        An adapter that cannot get ready fails the call with FAILED_PRECONDITION
+        and a message saying why.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def Sessions(self, request_iterator, context):
-        """Sessions opens and closes adapter sessions (connections, logins) for
-        adapters whose session_model needs them.
+    def ManageSessions(self, request_iterator, context):
+        """ManageSessions opens and closes adapter sessions (connections, logins)
+        for adapters whose session_model needs them.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -89,8 +93,8 @@ class AdapterServicer:
 
     def Execute(self, request_iterator, context):
         """Execute is the operation stream: the host sends operations, cancels and
-        credits; the adapter answers with one Outcome per operation, credits
-        and periodic stats.
+        credits; the adapter answers with one Outcome per operation and
+        periodic stats.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -106,60 +110,62 @@ class AdapterServicer:
         raise NotImplementedError('Method not implemented!')
 
     def Shutdown(self, request, context):
-        """Shutdown tears the adapter down after every stream has closed.
+        """Shutdown tears the adapter down after every stream has closed. The host
+        bounds the call with its own timeout.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
 
-def add_AdapterServicer_to_server(servicer, server):
+def add_AdapterServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
             'Describe': grpc.unary_unary_rpc_method_handler(
                     servicer.Describe,
-                    request_deserializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.DescribeRequest.FromString,
-                    response_serializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.AdapterDescriptor.SerializeToString,
+                    request_deserializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.DescribeRequest.FromString,
+                    response_serializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.DescribeResponse.SerializeToString,
             ),
             'Validate': grpc.unary_unary_rpc_method_handler(
                     servicer.Validate,
-                    request_deserializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.ValidateRequest.FromString,
-                    response_serializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.ValidateResponse.SerializeToString,
+                    request_deserializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.ValidateRequest.FromString,
+                    response_serializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.ValidateResponse.SerializeToString,
             ),
             'Prepare': grpc.unary_unary_rpc_method_handler(
                     servicer.Prepare,
-                    request_deserializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.PrepareRequest.FromString,
-                    response_serializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.PrepareResponse.SerializeToString,
+                    request_deserializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.PrepareRequest.FromString,
+                    response_serializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.PrepareResponse.SerializeToString,
             ),
-            'Sessions': grpc.stream_stream_rpc_method_handler(
-                    servicer.Sessions,
-                    request_deserializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.SessionCommand.FromString,
-                    response_serializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.SessionEvent.SerializeToString,
+            'ManageSessions': grpc.stream_stream_rpc_method_handler(
+                    servicer.ManageSessions,
+                    request_deserializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.ManageSessionsRequest.FromString,
+                    response_serializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.ManageSessionsResponse.SerializeToString,
             ),
             'Execute': grpc.stream_stream_rpc_method_handler(
                     servicer.Execute,
-                    request_deserializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.ExecuteFrame.FromString,
-                    response_serializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.OutcomeFrame.SerializeToString,
+                    request_deserializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.ExecuteRequest.FromString,
+                    response_serializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.ExecuteResponse.SerializeToString,
             ),
             'Subscribe': grpc.unary_stream_rpc_method_handler(
                     servicer.Subscribe,
-                    request_deserializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.SubscribeRequest.FromString,
-                    response_serializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.EventFrame.SerializeToString,
+                    request_deserializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.SubscribeRequest.FromString,
+                    response_serializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.SubscribeResponse.SerializeToString,
             ),
             'Shutdown': grpc.unary_unary_rpc_method_handler(
                     servicer.Shutdown,
-                    request_deserializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.ShutdownRequest.FromString,
-                    response_serializer=contracts_dot_adapter_dot_v0_dot_adapter__pb2.ShutdownResponse.SerializeToString,
+                    request_deserializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.ShutdownRequest.FromString,
+                    response_serializer=typhon_dot_adapter_dot_v1_dot_adapter__pb2.ShutdownResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
-            'typhon.adapter.v0.Adapter', rpc_method_handlers)
+            'typhon.adapter.v1.AdapterService', rpc_method_handlers)
     server.add_generic_rpc_handlers((generic_handler,))
-    server.add_registered_method_handlers('typhon.adapter.v0.Adapter', rpc_method_handlers)
+    server.add_registered_method_handlers('typhon.adapter.v1.AdapterService', rpc_method_handlers)
 
 
  # This class is part of an EXPERIMENTAL API.
-class Adapter:
-    """Adapter is the host↔sidecar contract for protocol drivers.
+class AdapterService:
+    """AdapterService is the host-to-sidecar contract for protocol drivers. Its
+    RPCs are the handler names of the adapter SPI: the service is the noun.
     """
 
     @staticmethod
@@ -176,9 +182,9 @@ class Adapter:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/typhon.adapter.v0.Adapter/Describe',
-            contracts_dot_adapter_dot_v0_dot_adapter__pb2.DescribeRequest.SerializeToString,
-            contracts_dot_adapter_dot_v0_dot_adapter__pb2.AdapterDescriptor.FromString,
+            '/typhon.adapter.v1.AdapterService/Describe',
+            typhon_dot_adapter_dot_v1_dot_adapter__pb2.DescribeRequest.SerializeToString,
+            typhon_dot_adapter_dot_v1_dot_adapter__pb2.DescribeResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -203,9 +209,9 @@ class Adapter:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/typhon.adapter.v0.Adapter/Validate',
-            contracts_dot_adapter_dot_v0_dot_adapter__pb2.ValidateRequest.SerializeToString,
-            contracts_dot_adapter_dot_v0_dot_adapter__pb2.ValidateResponse.FromString,
+            '/typhon.adapter.v1.AdapterService/Validate',
+            typhon_dot_adapter_dot_v1_dot_adapter__pb2.ValidateRequest.SerializeToString,
+            typhon_dot_adapter_dot_v1_dot_adapter__pb2.ValidateResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -230,9 +236,9 @@ class Adapter:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/typhon.adapter.v0.Adapter/Prepare',
-            contracts_dot_adapter_dot_v0_dot_adapter__pb2.PrepareRequest.SerializeToString,
-            contracts_dot_adapter_dot_v0_dot_adapter__pb2.PrepareResponse.FromString,
+            '/typhon.adapter.v1.AdapterService/Prepare',
+            typhon_dot_adapter_dot_v1_dot_adapter__pb2.PrepareRequest.SerializeToString,
+            typhon_dot_adapter_dot_v1_dot_adapter__pb2.PrepareResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -244,7 +250,7 @@ class Adapter:
             _registered_method=True)
 
     @staticmethod
-    def Sessions(request_iterator,
+    def ManageSessions(request_iterator,
             target,
             options=(),
             channel_credentials=None,
@@ -257,9 +263,9 @@ class Adapter:
         return grpc.experimental.stream_stream(
             request_iterator,
             target,
-            '/typhon.adapter.v0.Adapter/Sessions',
-            contracts_dot_adapter_dot_v0_dot_adapter__pb2.SessionCommand.SerializeToString,
-            contracts_dot_adapter_dot_v0_dot_adapter__pb2.SessionEvent.FromString,
+            '/typhon.adapter.v1.AdapterService/ManageSessions',
+            typhon_dot_adapter_dot_v1_dot_adapter__pb2.ManageSessionsRequest.SerializeToString,
+            typhon_dot_adapter_dot_v1_dot_adapter__pb2.ManageSessionsResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -284,9 +290,9 @@ class Adapter:
         return grpc.experimental.stream_stream(
             request_iterator,
             target,
-            '/typhon.adapter.v0.Adapter/Execute',
-            contracts_dot_adapter_dot_v0_dot_adapter__pb2.ExecuteFrame.SerializeToString,
-            contracts_dot_adapter_dot_v0_dot_adapter__pb2.OutcomeFrame.FromString,
+            '/typhon.adapter.v1.AdapterService/Execute',
+            typhon_dot_adapter_dot_v1_dot_adapter__pb2.ExecuteRequest.SerializeToString,
+            typhon_dot_adapter_dot_v1_dot_adapter__pb2.ExecuteResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -311,9 +317,9 @@ class Adapter:
         return grpc.experimental.unary_stream(
             request,
             target,
-            '/typhon.adapter.v0.Adapter/Subscribe',
-            contracts_dot_adapter_dot_v0_dot_adapter__pb2.SubscribeRequest.SerializeToString,
-            contracts_dot_adapter_dot_v0_dot_adapter__pb2.EventFrame.FromString,
+            '/typhon.adapter.v1.AdapterService/Subscribe',
+            typhon_dot_adapter_dot_v1_dot_adapter__pb2.SubscribeRequest.SerializeToString,
+            typhon_dot_adapter_dot_v1_dot_adapter__pb2.SubscribeResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -338,9 +344,9 @@ class Adapter:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/typhon.adapter.v0.Adapter/Shutdown',
-            contracts_dot_adapter_dot_v0_dot_adapter__pb2.ShutdownRequest.SerializeToString,
-            contracts_dot_adapter_dot_v0_dot_adapter__pb2.ShutdownResponse.FromString,
+            '/typhon.adapter.v1.AdapterService/Shutdown',
+            typhon_dot_adapter_dot_v1_dot_adapter__pb2.ShutdownRequest.SerializeToString,
+            typhon_dot_adapter_dot_v1_dot_adapter__pb2.ShutdownResponse.FromString,
             options,
             channel_credentials,
             insecure,

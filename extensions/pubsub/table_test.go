@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 )
 
 // stubBackend returns fixed results from Publish and Pull.
@@ -33,23 +33,23 @@ func TestExecuteOutcomes(t *testing.T) {
 	tests := []struct {
 		name      string
 		backend   Backend
-		op        *adapterv0.Operation
+		op        *adapterv1.Operation
 		shut      bool
-		wantSt    adapterv0.Status
+		wantSt    adapterv1.OutcomeStatus
 		wantClass string
 		wantMsg   string
 	}{
-		{name: "nil op", op: nil, wantSt: adapterv0.Status_REJECTED, wantClass: "rejected", wantMsg: "unknown kind "},
-		{name: "unknown kind", op: &adapterv0.Operation{Kind: "ack", Payload: valid}, wantSt: adapterv0.Status_REJECTED, wantClass: "rejected", wantMsg: "unknown kind ack"},
-		{name: "empty payload", op: &adapterv0.Operation{Kind: "publish"}, wantSt: adapterv0.Status_REJECTED, wantClass: "rejected", wantMsg: "invalid payload"},
-		{name: "bad json", op: &adapterv0.Operation{Kind: "publish", Payload: []byte(`{`)}, wantSt: adapterv0.Status_REJECTED, wantClass: "rejected", wantMsg: "invalid payload"},
-		{name: "blank topic", op: &adapterv0.Operation{Kind: "pull", Payload: []byte(`{"topic":"  "}`)}, wantSt: adapterv0.Status_REJECTED, wantClass: "rejected", wantMsg: "topic is required"},
-		{name: "shut down", shut: true, op: &adapterv0.Operation{Kind: "publish", Payload: valid}, wantSt: adapterv0.Status_ERROR, wantClass: "error", wantMsg: "adapter shut down"},
-		{name: "publish error", backend: stubBackend{pubErr: errors.New("down")}, op: &adapterv0.Operation{Kind: "publish", Payload: valid}, wantSt: adapterv0.Status_ERROR, wantClass: "error", wantMsg: "down"},
-		{name: "publish timeout", backend: stubBackend{pubErr: fmt.Errorf("post: %w", context.DeadlineExceeded)}, op: &adapterv0.Operation{Kind: "publish", Payload: valid}, wantSt: adapterv0.Status_TIMEOUT, wantClass: "timeout"},
-		{name: "pull cancelled", backend: stubBackend{pullErr: context.Canceled}, op: &adapterv0.Operation{Kind: "pull", Payload: valid}, wantSt: adapterv0.Status_CANCELLED, wantClass: "cancelled", wantMsg: "context canceled"},
-		{name: "pull empty", backend: stubBackend{}, op: &adapterv0.Operation{Kind: "pull", Payload: valid}, wantSt: adapterv0.Status_ERROR, wantClass: "empty", wantMsg: "no message available"},
-		{name: "pull ok", backend: stubBackend{body: "m", ok: true}, op: &adapterv0.Operation{Kind: "pull", Payload: valid}, wantSt: adapterv0.Status_OK},
+		{name: "nil op", op: nil, wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, wantClass: "rejected", wantMsg: "unknown kind "},
+		{name: "unknown kind", op: &adapterv1.Operation{Kind: "ack", Payload: valid}, wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, wantClass: "rejected", wantMsg: "unknown kind ack"},
+		{name: "empty payload", op: &adapterv1.Operation{Kind: "publish"}, wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, wantClass: "rejected", wantMsg: "invalid payload"},
+		{name: "bad json", op: &adapterv1.Operation{Kind: "publish", Payload: []byte(`{`)}, wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, wantClass: "rejected", wantMsg: "invalid payload"},
+		{name: "blank topic", op: &adapterv1.Operation{Kind: "pull", Payload: []byte(`{"topic":"  "}`)}, wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, wantClass: "rejected", wantMsg: "topic is required"},
+		{name: "shut down", shut: true, op: &adapterv1.Operation{Kind: "publish", Payload: valid}, wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, wantClass: "error", wantMsg: "adapter shut down"},
+		{name: "publish error", backend: stubBackend{pubErr: errors.New("down")}, op: &adapterv1.Operation{Kind: "publish", Payload: valid}, wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, wantClass: "error", wantMsg: "down"},
+		{name: "publish timeout", backend: stubBackend{pubErr: fmt.Errorf("post: %w", context.DeadlineExceeded)}, op: &adapterv1.Operation{Kind: "publish", Payload: valid}, wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, wantClass: "timeout"},
+		{name: "pull cancelled", backend: stubBackend{pullErr: context.Canceled}, op: &adapterv1.Operation{Kind: "pull", Payload: valid}, wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, wantClass: "cancelled", wantMsg: "context canceled"},
+		{name: "pull empty", backend: stubBackend{}, op: &adapterv1.Operation{Kind: "pull", Payload: valid}, wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, wantClass: "empty", wantMsg: "no message available"},
+		{name: "pull ok", backend: stubBackend{body: "m", ok: true}, op: &adapterv1.Operation{Kind: "pull", Payload: valid}, wantSt: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -72,7 +72,7 @@ func TestExecuteOutcomes(t *testing.T) {
 			if tt.wantMsg != "" && out.GetErrorMessage() != tt.wantMsg {
 				t.Fatalf("message %q, want %q", out.GetErrorMessage(), tt.wantMsg)
 			}
-			if out.GetCompletedMonoNano() < out.GetDispatchedMonoNano() || len(out.GetCapturesJson()) == 0 {
+			if out.GetCompleteTimeUnixNano() < out.GetDispatchTimeUnixNano() || len(out.GetCapturesJson()) == 0 {
 				t.Fatalf("bad bracket or captures: %v", out)
 			}
 		})
@@ -87,10 +87,10 @@ func TestExecuteDoneContext(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		ctx  context.Context
-		want adapterv0.Status
+		want adapterv1.OutcomeStatus
 	}{
-		{"cancelled", cancelled, adapterv0.Status_CANCELLED},
-		{"expired", expired, adapterv0.Status_TIMEOUT},
+		{"cancelled", cancelled, adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED},
+		{"expired", expired, adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			out, err := New().Execute(tt.ctx, "s", op("publish", map[string]string{"topic": "t"}))

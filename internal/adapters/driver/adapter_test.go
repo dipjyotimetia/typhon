@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	grpcadapter "github.com/dipjyotimetia/typhon/internal/adapters/grpc"
 	httpadapter "github.com/dipjyotimetia/typhon/internal/adapters/http"
 )
@@ -26,11 +26,11 @@ func TestStepEchoesNameAndInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := a.Execute(ctx, "s", &adapterv0.Operation{OpId: 1, Kind: "step", Payload: payload})
+	out, err := a.Execute(ctx, "s", &adapterv1.Operation{OpId: 1, Kind: "step", Payload: payload})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("status %s (%s)", out.GetStatus(), out.GetErrorMessage())
 	}
 	if got := decodeOutput(t, out); got != "pay:42" {
@@ -48,19 +48,19 @@ func TestMissingNameRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, raw := range []string{`{"input":"x"}`, `{"name":"  ","input":"x"}`, `{`} {
-		out, err := a.Execute(ctx, "s", &adapterv0.Operation{Kind: "step", Payload: []byte(raw)})
+		out, err := a.Execute(ctx, "s", &adapterv1.Operation{Kind: "step", Payload: []byte(raw)})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out.GetStatus() != adapterv0.Status_REJECTED {
+		if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 			t.Fatalf("payload %s status %s", raw, out.GetStatus())
 		}
 	}
-	out, err := a.Execute(ctx, "s", &adapterv0.Operation{Kind: "unary", Payload: []byte(`{"name":"pay"}`)})
+	out, err := a.Execute(ctx, "s", &adapterv1.Operation{Kind: "unary", Payload: []byte(`{"name":"pay"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_REJECTED {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 		t.Fatalf("unknown %s", out.GetStatus())
 	}
 }
@@ -73,11 +73,11 @@ func TestHandlerError(t *testing.T) {
 	if err := a.Prepare(ctx, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	out, err := a.Execute(ctx, "s", &adapterv0.Operation{Kind: "step", Payload: []byte(`{"name":"pay","input":"1"}`)})
+	out, err := a.Execute(ctx, "s", &adapterv1.Operation{Kind: "step", Payload: []byte(`{"name":"pay","input":"1"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_ERROR {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR {
 		t.Fatalf("status %s", out.GetStatus())
 	}
 	if out.GetErrorMessage() != "step failed" {
@@ -103,9 +103,9 @@ func TestCancellationVisibleToHandler(t *testing.T) {
 	if err := a.Prepare(ctx, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan *adapterv0.Outcome, 1)
+	done := make(chan *adapterv1.Outcome, 1)
 	go func() {
-		out, err := a.Execute(ctx, "s", &adapterv0.Operation{Kind: "step", Payload: []byte(`{"name":"wait","input":""}`)})
+		out, err := a.Execute(ctx, "s", &adapterv1.Operation{Kind: "step", Payload: []byte(`{"name":"wait","input":""}`)})
 		if err != nil {
 			t.Errorf("execute err %v", err)
 		}
@@ -114,13 +114,13 @@ func TestCancellationVisibleToHandler(t *testing.T) {
 	<-started
 	cancel()
 	out := <-done
-	if out.GetStatus() != adapterv0.Status_CANCELLED {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED {
 		t.Fatalf("status %s (%s)", out.GetStatus(), out.GetErrorMessage())
 	}
 }
 
 func TestNetworkAdaptersDoNotAdvertiseStep(t *testing.T) {
-	check := func(name string, d *adapterv0.AdapterDescriptor) {
+	check := func(name string, d *adapterv1.AdapterDescriptor) {
 		t.Helper()
 		if d == nil {
 			t.Fatalf("%s descriptor is nil", name)
@@ -141,12 +141,12 @@ func TestDescriptor(t *testing.T) {
 		t.Fatalf("descriptor %+v", d)
 	}
 	kinds := d.GetKinds()
-	if len(kinds) != 1 || kinds[0].GetName() != "step" || kinds[0].GetInteractionShape() != "Call" {
+	if len(kinds) != 1 || kinds[0].GetName() != "step" || kinds[0].GetInteractionShape() != adapterv1.InteractionShape_INTERACTION_SHAPE_CALL {
 		t.Fatalf("kinds %+v", kinds)
 	}
 }
 
-func decodeOutput(t *testing.T, out *adapterv0.Outcome) string {
+func decodeOutput(t *testing.T, out *adapterv1.Outcome) string {
 	t.Helper()
 	raw := out.GetCapturesJson()
 	if len(raw) == 0 || raw[0] != '{' {

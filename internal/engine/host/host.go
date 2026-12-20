@@ -13,10 +13,12 @@ import (
 	"sync"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 )
 
 const (
@@ -38,6 +40,10 @@ var (
 	// ErrNotConnected reports a sidecar call made while the adapter has no
 	// connection (after shutdown, or between a crash and its restart).
 	ErrNotConnected = errors.New("adapter not connected")
+	// ErrWrongContract reports a sidecar that answers Describe with
+	// UNIMPLEMENTED: it serves another adapter contract, such as
+	// typhon.adapter.v0.
+	ErrWrongContract = errors.New("sidecar does not implement typhon.adapter.v1; rebuild it against contract 1.x")
 )
 
 // Options configures the host-wide execute window and deadline grace.
@@ -320,25 +326,29 @@ func waitSocket(ctx context.Context, path string) error {
 // for its kinds. The interaction shapes it returns are kept for the life of
 // that connection: every op consults them, and asking per op made a burst
 // of first ops each send its own Describe.
-func dialDescribe(ctx context.Context, socketPath string) (*grpc.ClientConn, adapterv0.AdapterClient, map[string]string, error) {
+func dialDescribe(ctx context.Context, socketPath string) (*grpc.ClientConn, adapterv1.AdapterServiceClient, map[string]adapterv1.InteractionShape, error) {
 	conn, err := grpc.NewClient("unix://"+socketPath, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	client := adapterv0.NewAdapterClient(conn)
-	d, err := client.Describe(ctx, &adapterv0.DescribeRequest{})
+	client := adapterv1.NewAdapterServiceClient(conn)
+	resp, err := client.Describe(ctx, &adapterv1.DescribeRequest{})
 	if err != nil {
 		_ = conn.Close()
+		if status.Code(err) == codes.Unimplemented {
+			return nil, nil, nil, fmt.Errorf("%w: %v", ErrWrongContract, err)
+		}
 		return nil, nil, nil, err
 	}
-	shapes := make(map[string]string, len(d.GetKinds()))
-	for _, k := range d.GetKinds() {
+	kinds := resp.GetAdapter().GetKinds()
+	shapes := make(map[string]adapterv1.InteractionShape, len(kinds))
+	for _, k := range kinds {
 		shapes[k.GetName()] = k.GetInteractionShape()
 	}
 	return conn, client, shapes, nil
 }
 
-func dialDescribeRetry(ctx context.Context, socketPath string) (*grpc.ClientConn, adapterv0.AdapterClient, map[string]string, error) {
+func dialDescribeRetry(ctx context.Context, socketPath string) (*grpc.ClientConn, adapterv1.AdapterServiceClient, map[string]adapterv1.InteractionShape, error) {
 	var last error
 	for range 50 {
 		if err := ctx.Err(); err != nil {
@@ -352,6 +362,9 @@ func dialDescribeRetry(ctx context.Context, socketPath string) (*grpc.ClientConn
 		cancel()
 		if err == nil {
 			return conn, client, shapes, nil
+		}
+		if errors.Is(err, ErrWrongContract) {
+			return nil, nil, nil, err
 		}
 		last = err
 		select {

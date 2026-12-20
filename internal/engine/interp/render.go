@@ -8,9 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
-	"github.com/dipjyotimetia/typhon/internal/plantoken"
 	"github.com/dipjyotimetia/typhon/internal/syncmap"
 )
 
@@ -95,11 +94,11 @@ func (s *Session) appendCaptureStr(v string, limit int) bool {
 	return true
 }
 
-func (s *Session) captureRules(ids []uint32) []*adapterv0.CaptureRule {
+func (s *Session) captureRules(ids []uint32) []*adapterv1.CaptureRule {
 	if len(ids) == 0 || s.plan == nil {
 		return nil
 	}
-	out := make([]*adapterv0.CaptureRule, 0, len(ids))
+	out := make([]*adapterv1.CaptureRule, 0, len(ids))
 	for _, id := range ids {
 		if int(id) >= len(s.plan.Captures) {
 			continue
@@ -108,11 +107,9 @@ func (s *Session) captureRules(ids []uint32) []*adapterv0.CaptureRule {
 		if c == nil {
 			continue
 		}
-		rule := &adapterv0.CaptureRule{RuleType: plantoken.CaptureSourceToken(c.GetSource()), Rule: c.Rule}
-		if c.GetSource() == planv1.CaptureSource_CAPTURE_SOURCE_JSON_POINTER {
-			rule.JsonPointer = c.Rule
-		}
-		out = append(out, rule)
+		// The plan and adapter CaptureSource enums share numbers and
+		// tokens (plantoken.TestPlanAndAdapterCaptureSourcesAgree).
+		out = append(out, &adapterv1.CaptureRule{Source: adapterv1.CaptureSource(c.GetSource()), Rule: c.Rule})
 	}
 	return out
 }

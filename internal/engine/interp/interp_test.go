@@ -13,7 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 	"google.golang.org/protobuf/proto"
@@ -64,7 +64,7 @@ func TestOpcodes(t *testing.T) {
 
 func testOPOK(t *testing.T) {
 	clk := port.NewVirtual(1000)
-	fake := &fakeAdapter{}
+	fake := &fakeAdapter{status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK}
 	plan := basePlan(
 		&planv1.Step{Opcode: planv1.Opcode_OPCODE_SET, HandleSlot: 0, TemplateIndex: 0},
 		&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "echo", TemplateIndex: 1, TimeoutNano: 50},
@@ -97,7 +97,7 @@ func testOPOK(t *testing.T) {
 }
 
 func testOPFailureClass(t *testing.T) {
-	fake := &fakeAdapter{status: adapterv0.Status_ERROR}
+	fake := &fakeAdapter{status: adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR}
 	plan := basePlan(
 		&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "echo", FailureClass: 7},
 		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
@@ -112,7 +112,7 @@ func testOPFailureClass(t *testing.T) {
 }
 
 func testOPFailureContinues(t *testing.T) {
-	fake := &fakeAdapter{status: adapterv0.Status_ERROR}
+	fake := &fakeAdapter{status: adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR}
 	plan := basePlan(
 		&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "echo", FailureClass: 0},
 		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
@@ -266,7 +266,7 @@ func testJUMPIF(t *testing.T) {
 }
 
 func testLOOPVisits(t *testing.T) {
-	fake := &fakeAdapter{}
+	fake := &fakeAdapter{status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK}
 	plan := basePlan(
 		&planv1.Step{Opcode: planv1.Opcode_OPCODE_LOOP, LoopBound: 3, BodyStartIndex: 1, BodyEndIndex: 2},
 		&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "echo"},
@@ -283,7 +283,7 @@ func testLOOPVisits(t *testing.T) {
 }
 
 func testFORKJOINOK(t *testing.T) {
-	fake := &fakeAdapter{}
+	fake := &fakeAdapter{status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK}
 	pool := NewPool(2, 4, 1024)
 	plan := basePlan(
 		&planv1.Step{Opcode: planv1.Opcode_OPCODE_SET, HandleSlot: 0, TemplateIndex: 0},
@@ -408,7 +408,7 @@ func testNilCorrelator(t *testing.T) {
 }
 
 func testBINDPointer(t *testing.T) {
-	fake := &fakeAdapter{captures: []byte(`{"a":{"b":"v"}}`)}
+	fake := &fakeAdapter{status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, captures: []byte(`{"a":{"b":"v"}}`)}
 	plan := basePlan(
 		&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "echo"},
 		&planv1.Step{Opcode: planv1.Opcode_OPCODE_BIND, CaptureIndexes: []uint32{0}},
@@ -420,7 +420,7 @@ func testBINDPointer(t *testing.T) {
 		t.Fatalf("status %s slots %#v", res.Status, res.Slots)
 	}
 
-	fake = &fakeAdapter{captures: []byte(`["z","y"]`)}
+	fake = &fakeAdapter{status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, captures: []byte(`["z","y"]`)}
 	plan = basePlan(
 		&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "echo"},
 		&planv1.Step{Opcode: planv1.Opcode_OPCODE_BIND, CaptureIndexes: []uint32{0}},
@@ -435,7 +435,7 @@ func testBINDPointer(t *testing.T) {
 
 func testBINDHeaderBody(t *testing.T) {
 	raw := []byte(`{"headers":{"Content-Type":"application/json","X-Request-Id":"abc"},"body":"payload","status":204}`)
-	fake := &fakeAdapter{captures: raw}
+	fake := &fakeAdapter{status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, captures: raw}
 	plan := basePlan(
 		&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "echo"},
 		&planv1.Step{Opcode: planv1.Opcode_OPCODE_BIND, CaptureIndexes: []uint32{0, 1}},
@@ -455,7 +455,7 @@ func testBINDHeaderBody(t *testing.T) {
 }
 
 func testSTREAMOpen(t *testing.T) {
-	fake := &fakeAdapter{}
+	fake := &fakeAdapter{status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK}
 	plan := basePlan(
 		&planv1.Step{Opcode: planv1.Opcode_OPCODE_STREAM_OPEN, Kind: "sub"},
 		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
@@ -468,7 +468,7 @@ func testSTREAMOpen(t *testing.T) {
 		t.Fatalf("streams %#v kinds %#v", fake.streams, fake.kinds)
 	}
 
-	fake = &fakeAdapter{status: adapterv0.Status_ERROR}
+	fake = &fakeAdapter{status: adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR}
 	plan = basePlan(
 		&planv1.Step{Opcode: planv1.Opcode_OPCODE_STREAM_OPEN, Kind: "sub", FailureClass: 3},
 		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
@@ -553,7 +553,7 @@ func testCaptureOverflow(t *testing.T) {
 		&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 	)
 	plan.Templates = []*planv1.Template{lit("0123456789abcdef")}
-	res := execOK(t, plan, Request{CaptureLimit: 8, Adapter: &fakeAdapter{}})
+	res := execOK(t, plan, Request{CaptureLimit: 8, Adapter: &fakeAdapter{status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK}})
 	if res.Status != StatusFailed {
 		t.Fatalf("status %s", res.Status)
 	}
@@ -883,7 +883,7 @@ func mustRSS(t *testing.T) uint64 {
 
 type fakeAdapter struct {
 	mu        sync.Mutex
-	status    adapterv0.Status
+	status    adapterv1.OutcomeStatus
 	captures  []byte
 	err       error
 	ops       int
@@ -902,7 +902,7 @@ func (f *fakeAdapter) CloseSession(context.Context, string) error               
 func (f *fakeAdapter) Teardown(context.Context) error                               { return nil }
 func (f *fakeAdapter) Credits() int                                                 { return 1 }
 
-func (f *fakeAdapter) Execute(_ context.Context, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
+func (f *fakeAdapter) Execute(_ context.Context, req port.ExecuteRequest) (*adapterv1.Outcome, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ops++
@@ -913,14 +913,14 @@ func (f *fakeAdapter) Execute(_ context.Context, req port.ExecuteRequest) (*adap
 	if f.err != nil {
 		return nil, f.err
 	}
-	return &adapterv0.Outcome{
+	return &adapterv1.Outcome{
 		Status:       f.status,
 		OpId:         req.OpID,
 		CapturesJson: append([]byte(nil), f.captures...),
 	}, nil
 }
 
-func (f *fakeAdapter) Stream(_ context.Context, op planv1.Opcode, req port.ExecuteRequest) (*adapterv0.Outcome, error) {
+func (f *fakeAdapter) Stream(_ context.Context, op planv1.Opcode, req port.ExecuteRequest) (*adapterv1.Outcome, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.streams = append(f.streams, op)
@@ -928,14 +928,14 @@ func (f *fakeAdapter) Stream(_ context.Context, op planv1.Opcode, req port.Execu
 	if f.err != nil {
 		return nil, f.err
 	}
-	return &adapterv0.Outcome{Status: f.status, OpId: req.OpID}, nil
+	return &adapterv1.Outcome{Status: f.status, OpId: req.OpID}, nil
 }
 
 // A step without an opcode is a plan error, never an OP: in typhon.plan.v1
 // the zero opcode is OPCODE_UNSPECIFIED.
 func TestUnspecifiedOpcodeFails(t *testing.T) {
 	plan := basePlan(&planv1.Step{Kind: "get"}, &planv1.Step{Opcode: planv1.Opcode_OPCODE_END})
-	adapter := &fakeAdapter{}
+	adapter := &fakeAdapter{status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK}
 	res := execOK(t, plan, Request{Adapter: adapter})
 	if res.Status != StatusFailed {
 		t.Fatalf("status %s, want failed", res.Status)

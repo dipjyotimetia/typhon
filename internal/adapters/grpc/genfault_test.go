@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"testing"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -30,11 +30,11 @@ func TestServerStatusAboutResourcesIsTargetError(t *testing.T) {
 		"bind: address already in use",
 	} {
 		payload, _ := json.Marshal(map[string]any{"target": addr, "method": "/echo.Echo/Echo", "body": "unavailable:" + text})
-		out, err := a.Execute(ctx, "", &adapterv0.Operation{Kind: "unary", Payload: payload})
+		out, err := a.Execute(ctx, "", &adapterv1.Operation{Kind: "unary", Payload: payload})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out.GetStatus() != adapterv0.Status_ERROR || out.GetErrorClass() != "unavailable" {
+		if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR || out.GetErrorClass() != "unavailable" {
 			t.Fatalf("%q: status %s class %s, want ERROR unavailable", text, out.GetStatus(), out.GetErrorClass())
 		}
 	}
@@ -43,23 +43,23 @@ func TestServerStatusAboutResourcesIsTargetError(t *testing.T) {
 func TestClassifyGeneratorFaultNeedsErrno(t *testing.T) {
 	ctx := context.Background()
 	server := status.Error(codes.Unavailable, "socket: too many open files")
-	if st, _, class, _ := classify(ctx, server, false); st != adapterv0.Status_ERROR || class != "unavailable" {
+	if st, _, class, _ := classify(ctx, server, false); st != adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR || class != "unavailable" {
 		t.Fatalf("server status: %s %s", st, class)
 	}
 	// The connection's own dialer just failed with EMFILE: the
 	// Unavailable is the generator's.
-	if st, _, class, _ := classify(ctx, server, true); st != adapterv0.Status_GENERATOR_FAULT || class != "generator_fault" {
+	if st, _, class, _ := classify(ctx, server, true); st != adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT || class != "generator_fault" {
 		t.Fatalf("dial fault: %s %s", st, class)
 	}
 	// Other codes are the server's answer even then.
-	if st, _, _, _ := classify(ctx, status.Error(codes.ResourceExhausted, "too many open files"), true); st != adapterv0.Status_ERROR {
+	if st, _, _, _ := classify(ctx, status.Error(codes.ResourceExhausted, "too many open files"), true); st != adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR {
 		t.Fatalf("resource_exhausted: %s", st)
 	}
 	local := &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("socket", syscall.EMFILE)}
-	if st, _, _, _ := classify(ctx, local, false); st != adapterv0.Status_GENERATOR_FAULT {
+	if st, _, _, _ := classify(ctx, local, false); st != adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT {
 		t.Fatalf("local errno: %s", st)
 	}
-	if st, _, _, _ := classify(ctx, errors.New("dial tcp: socket: too many open files"), false); st == adapterv0.Status_GENERATOR_FAULT {
+	if st, _, _, _ := classify(ctx, errors.New("dial tcp: socket: too many open files"), false); st == adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT {
 		t.Fatal("text alone must not be a generator fault")
 	}
 }

@@ -12,7 +12,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 )
 
 // TestSubscribeStopsAtCount models the host's consume op (see
@@ -25,14 +25,14 @@ func TestSubscribeStopsAtCount(t *testing.T) {
 	c := startServer(t)
 	for i := range 3 {
 		out := produce(t, c, "produce", map[string]string{"topic": "orders", "key": "k", "value": "v"})
-		if out.GetStatus() != adapterv0.Status_OK {
+		if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 			t.Fatalf("produce %d: %s", i, out.GetStatus())
 		}
 	}
 	consumeOne := func() (int64, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		stream, err := c.Subscribe(ctx, &adapterv0.SubscribeRequest{
+		stream, err := c.Subscribe(ctx, &adapterv1.SubscribeRequest{
 			SubscriptionId: 1, Channel: "kafka:orders",
 			FilterJson: []byte(`{"topic":"orders","group":"g","count":1}`),
 		})
@@ -80,7 +80,7 @@ func TestSubscribeStopsAtCountFranz(t *testing.T) {
 	}
 	lis := bufconn.Listen(1 << 20)
 	srv := grpc.NewServer()
-	adapterv0.RegisterAdapterServer(srv, New(b))
+	adapterv1.RegisterAdapterServiceServer(srv, New(b))
 	go func() { _ = srv.Serve(lis) }()
 	conn, err := grpc.NewClient("passthrough:///bufnet",
 		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return lis.Dial() }),
@@ -89,7 +89,7 @@ func TestSubscribeStopsAtCountFranz(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close(); srv.Stop(); _ = b.Close() }()
-	c := adapterv0.NewAdapterClient(conn)
+	c := adapterv1.NewAdapterServiceClient(conn)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	for _, v := range []string{"a", "b", "c"} {
@@ -100,7 +100,7 @@ func TestSubscribeStopsAtCountFranz(t *testing.T) {
 	consumeOne := func(wait time.Duration) (string, error) {
 		sctx, scancel := context.WithTimeout(ctx, wait)
 		defer scancel()
-		stream, err := c.Subscribe(sctx, &adapterv0.SubscribeRequest{
+		stream, err := c.Subscribe(sctx, &adapterv1.SubscribeRequest{
 			SubscriptionId: 1, Channel: "kafka:orders",
 			FilterJson: []byte(`{"topic":"orders","group":"g","count":1}`),
 		})
@@ -132,13 +132,13 @@ func TestSubscribeCountsMatchingEvents(t *testing.T) {
 	c := startServer(t)
 	for _, v := range []string{"skip", "hit-1", "skip", "hit-2", "after"} {
 		out := produce(t, c, "produce", map[string]string{"topic": "m", "key": "k", "value": v})
-		if out.GetStatus() != adapterv0.Status_OK {
+		if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 			t.Fatalf("produce %s: %s", v, out.GetStatus())
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	stream, err := c.Subscribe(ctx, &adapterv0.SubscribeRequest{
+	stream, err := c.Subscribe(ctx, &adapterv1.SubscribeRequest{
 		SubscriptionId: 1, Channel: "kafka:m",
 		FilterJson: []byte(`{"topic":"m","group":"g","count":2,"match":"hit-"}`),
 	})

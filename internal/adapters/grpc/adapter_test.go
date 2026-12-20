@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/netguard"
 	"github.com/dipjyotimetia/typhon/pkg/adaptersdk"
 	"google.golang.org/grpc"
@@ -23,7 +23,7 @@ import (
 
 func TestDescriptor(t *testing.T) {
 	d := New().Descriptor()
-	if d.GetName() != "grpc" || d.GetContractVersion() != "1.0.0" || d.GetSessionModel() != "session" {
+	if d.GetName() != "grpc" || d.GetContractVersion() != "1.0.0" || d.GetSessionModel() != adapterv1.SessionModel_SESSION_MODEL_SESSION {
 		t.Fatalf("descriptor %+v", d)
 	}
 	kinds := d.GetKinds()
@@ -31,7 +31,7 @@ func TestDescriptor(t *testing.T) {
 		t.Fatalf("kinds = %d", len(kinds))
 	}
 	k := kinds[0]
-	if k.GetName() != "unary" || k.GetInteractionShape() != "Call" {
+	if k.GetName() != "unary" || k.GetInteractionShape() != adapterv1.InteractionShape_INTERACTION_SHAPE_CALL {
 		t.Fatalf("kind %+v", k)
 	}
 	schema := k.GetJsonSchema()
@@ -69,7 +69,7 @@ func TestUnaryRoundTripAndTrace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := a.Execute(ctx, "s1", &adapterv0.Operation{
+	out, err := a.Execute(ctx, "s1", &adapterv1.Operation{
 		OpId:         7,
 		Kind:         "unary",
 		Payload:      payload,
@@ -78,7 +78,7 @@ func TestUnaryRoundTripAndTrace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("status %s (%s)", out.GetStatus(), out.GetErrorMessage())
 	}
 	if out.GetOpId() != 7 || out.GetNativeCode() != int32(codes.OK) {
@@ -120,11 +120,11 @@ func TestUnaryRoundTripAndTrace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err = a.Execute(ctx, "s1", &adapterv0.Operation{OpId: 8, Kind: "unary", Payload: payload})
+	out, err = a.Execute(ctx, "s1", &adapterv1.Operation{OpId: 8, Kind: "unary", Payload: payload})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_OK {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatalf("b64 status %s (%s)", out.GetStatus(), out.GetErrorMessage())
 	}
 	cap = decodeCap(t, out)
@@ -157,7 +157,7 @@ func TestContextTimeoutAndCancel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	op := &adapterv0.Operation{OpId: 3, Kind: "unary", Payload: payload}
+	op := &adapterv1.Operation{OpId: 3, Kind: "unary", Payload: payload}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
@@ -165,7 +165,7 @@ func TestContextTimeoutAndCancel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_TIMEOUT {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT {
 		t.Fatalf("timeout status %s (%s)", out.GetStatus(), out.GetErrorMessage())
 	}
 	assertClock(t, out)
@@ -180,7 +180,7 @@ func TestContextTimeoutAndCancel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_CANCELLED {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED {
 		t.Fatalf("cancel status %s (%s)", out.GetStatus(), out.GetErrorMessage())
 	}
 }
@@ -194,7 +194,7 @@ func TestTargetPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_REJECTED {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 		t.Fatalf("private status %s (%s)", out.GetStatus(), out.GetErrorMessage())
 	}
 	if out.GetErrorMessage() == "" {
@@ -208,7 +208,7 @@ func TestTargetPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_REJECTED {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 		t.Fatalf("metadata status %s (%s)", out.GetStatus(), out.GetErrorMessage())
 	}
 	if len(a.conns) != 0 {
@@ -229,7 +229,7 @@ func TestTargetPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	switch out.GetStatus() {
-	case adapterv0.Status_ERROR, adapterv0.Status_ADAPTER_FAULT, adapterv0.Status_TIMEOUT, adapterv0.Status_CANCELLED:
+	case adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, adapterv1.OutcomeStatus_OUTCOME_STATUS_ADAPTER_FAULT, adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED:
 	default:
 		t.Fatalf("lab dial status %s (%s)", out.GetStatus(), out.GetErrorMessage())
 	}
@@ -240,25 +240,25 @@ func TestTargetPolicy(t *testing.T) {
 
 func TestUnknownKind(t *testing.T) {
 	a := New()
-	out, err := a.Execute(context.Background(), "", &adapterv0.Operation{Kind: "stream", Payload: []byte(`{}`)})
+	out, err := a.Execute(context.Background(), "", &adapterv1.Operation{Kind: "stream", Payload: []byte(`{}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_REJECTED {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 		t.Fatalf("status %s", out.GetStatus())
 	}
-	out, err = a.Execute(context.Background(), "", &adapterv0.Operation{Kind: "unary", Payload: []byte(`{`)})
+	out, err = a.Execute(context.Background(), "", &adapterv1.Operation{Kind: "unary", Payload: []byte(`{`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_REJECTED {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 		t.Fatalf("bad json status %s", out.GetStatus())
 	}
-	out, err = a.Execute(context.Background(), "", &adapterv0.Operation{Kind: "unary", Payload: []byte(`{"target":"127.0.0.1:1"}`)})
+	out, err = a.Execute(context.Background(), "", &adapterv1.Operation{Kind: "unary", Payload: []byte(`{"target":"127.0.0.1:1"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.GetStatus() != adapterv0.Status_REJECTED {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED {
 		t.Fatalf("missing method status %s", out.GetStatus())
 	}
 }
@@ -336,21 +336,21 @@ func startEcho(t *testing.T) (string, *echoServer) {
 // first byte at completion.
 func TestFinishWithoutCall(t *testing.T) {
 	dispatched := adaptersdk.MonoNano()
-	out := finish(&adapterv0.Operation{}, dispatched, adapterv0.Status_REJECTED, codes.OK, nil, "rejected", "x", nil)
-	if out.GetFirstByteMonoNano() != out.GetCompletedMonoNano() || out.GetCompletedMonoNano() < dispatched {
-		t.Fatalf("dispatched %d first %d completed %d", dispatched, out.GetFirstByteMonoNano(), out.GetCompletedMonoNano())
+	out := finish(&adapterv1.Operation{}, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, codes.OK, nil, "rejected", "x", nil)
+	if out.GetFirstByteTimeUnixNano() != out.GetCompleteTimeUnixNano() || out.GetCompleteTimeUnixNano() < dispatched {
+		t.Fatalf("dispatched %d first %d completed %d", dispatched, out.GetFirstByteTimeUnixNano(), out.GetCompleteTimeUnixNano())
 	}
 	if sum := assertPhases(t, out); sum != 0 {
 		t.Fatalf("phases %v", out.GetPhasesNano())
 	}
 }
 
-func opTo(target, method string) *adapterv0.Operation {
+func opTo(target, method string) *adapterv1.Operation {
 	payload, _ := json.Marshal(map[string]string{"target": target, "method": method})
-	return &adapterv0.Operation{Kind: "unary", Payload: payload}
+	return &adapterv1.Operation{Kind: "unary", Payload: payload}
 }
 
-func decodeCap(t *testing.T, out *adapterv0.Outcome) captured {
+func decodeCap(t *testing.T, out *adapterv1.Outcome) captured {
 	t.Helper()
 	var cap captured
 	if err := json.Unmarshal(out.GetCapturesJson(), &cap); err != nil {
@@ -359,10 +359,10 @@ func decodeCap(t *testing.T, out *adapterv0.Outcome) captured {
 	return cap
 }
 
-func assertClock(t *testing.T, out *adapterv0.Outcome) {
+func assertClock(t *testing.T, out *adapterv1.Outcome) {
 	t.Helper()
-	if out.GetDispatchedMonoNano() > out.GetFirstByteMonoNano() || out.GetFirstByteMonoNano() > out.GetCompletedMonoNano() {
-		t.Fatalf("clock dispatched=%d first=%d completed=%d", out.GetDispatchedMonoNano(), out.GetFirstByteMonoNano(), out.GetCompletedMonoNano())
+	if out.GetDispatchTimeUnixNano() > out.GetFirstByteTimeUnixNano() || out.GetFirstByteTimeUnixNano() > out.GetCompleteTimeUnixNano() {
+		t.Fatalf("clock dispatched=%d first=%d completed=%d", out.GetDispatchTimeUnixNano(), out.GetFirstByteTimeUnixNano(), out.GetCompleteTimeUnixNano())
 	}
 	assertPhases(t, out)
 }
@@ -371,7 +371,7 @@ var grpcPhases = []string{"blocked", "connect", "sending", "waiting", "receiving
 
 // assertPhases checks the outcome carries exactly the gRPC phases, none
 // negative, adding up to no more than the op's duration, and returns their sum.
-func assertPhases(t *testing.T, out *adapterv0.Outcome) int64 {
+func assertPhases(t *testing.T, out *adapterv1.Outcome) int64 {
 	t.Helper()
 	ph := out.GetPhasesNano()
 	if len(ph) != len(grpcPhases) {
@@ -385,7 +385,7 @@ func assertPhases(t *testing.T, out *adapterv0.Outcome) int64 {
 		}
 		sum += v
 	}
-	if total := out.GetCompletedMonoNano() - out.GetDispatchedMonoNano(); sum > total {
+	if total := out.GetCompleteTimeUnixNano() - out.GetDispatchTimeUnixNano(); sum > total {
 		t.Fatalf("phases sum %d > op duration %d: %v", sum, total, ph)
 	}
 	return sum

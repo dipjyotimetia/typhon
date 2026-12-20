@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 )
 
@@ -46,11 +46,11 @@ func slowServer(t *testing.T) string {
 
 // measured runs one op with an opmeta.Op attached and returns the outcome
 // and the bytes it reported.
-func measured(t *testing.T, a *Adapter, ctx context.Context, kind string, payload map[string]any) (*adapterv0.Outcome, int64, int64) {
+func measured(t *testing.T, a *Adapter, ctx context.Context, kind string, payload map[string]any) (*adapterv1.Outcome, int64, int64) {
 	t.Helper()
 	raw, _ := json.Marshal(payload)
 	op := &opmeta.Op{}
-	out, err := a.Execute(opmeta.With(ctx, op), "vu", &adapterv0.Operation{OpId: 1, Kind: kind, Payload: raw})
+	out, err := a.Execute(opmeta.With(ctx, op), "vu", &adapterv1.Operation{OpId: 1, Kind: kind, Payload: raw})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func measured(t *testing.T, a *Adapter, ctx context.Context, kind string, payloa
 // checkPhases checks out carries exactly names, none negative, adding up to
 // no more than the op's duration (extra, if set, is left out of the sum and
 // the count).
-func checkPhases(t *testing.T, out *adapterv0.Outcome, names []string, extra string) map[string]int64 {
+func checkPhases(t *testing.T, out *adapterv1.Outcome, names []string, extra string) map[string]int64 {
 	t.Helper()
 	ph := out.GetPhasesNano()
 	n := len(ph)
@@ -79,7 +79,7 @@ func checkPhases(t *testing.T, out *adapterv0.Outcome, names []string, extra str
 		}
 		sum += v
 	}
-	if total := out.GetCompletedMonoNano() - out.GetDispatchedMonoNano(); sum > total {
+	if total := out.GetCompleteTimeUnixNano() - out.GetDispatchTimeUnixNano(); sum > total {
 		t.Fatalf("phases sum %d > op duration %d: %v", sum, total, ph)
 	}
 	return ph
@@ -141,7 +141,7 @@ func TestSessionPhasesAndBytes(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	out = wsExec(t, a, ctx, "vu", KindReceive, map[string]any{})
-	if out.GetStatus() != adapterv0.Status_TIMEOUT {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT {
 		t.Fatalf("status %s", out.GetStatus())
 	}
 	if ph := checkPhases(t, out, []string{"waiting", "receiving"}, ""); ph["waiting"] < int64(80*time.Millisecond) {
@@ -167,13 +167,13 @@ func TestOneShotPhasesAndBytes(t *testing.T) {
 	if sent < int64(len("GET / HTTP/1.1\r\n")+len("ping")) || recv < int64(len("HTTP/1.1 101 Switching Protocols\r\n")+len("ping")) {
 		t.Fatalf("one-shot bytes sent=%d recv=%d", sent, recv)
 	}
-	if fb := out.GetFirstByteMonoNano(); fb < out.GetDispatchedMonoNano() || fb > out.GetCompletedMonoNano() {
+	if fb := out.GetFirstByteTimeUnixNano(); fb < out.GetDispatchTimeUnixNano() || fb > out.GetCompleteTimeUnixNano() {
 		t.Fatalf("first byte %d outside the op", fb)
 	}
 
 	// A refused handshake carries what was measured and every phase.
 	out, _, _ = measured(t, a, t.Context(), KindOneShot, map[string]any{"url": "ws://127.0.0.1:1/", "message": "x"})
-	if out.GetStatus() == adapterv0.Status_OK {
+	if out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 		t.Fatal("dial to port 1 succeeded")
 	}
 	if ph := checkPhases(t, out, handshakePhases, ""); ph["sending"] != 0 || ph["waiting"] != 0 {

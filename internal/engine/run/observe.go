@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/export"
 	"github.com/dipjyotimetia/typhon/internal/engine/interp"
@@ -359,13 +359,13 @@ func (o *observer) lag(nanos int64) {
 // request wraps one adapter call: the in-flight gauge and, with tracing on,
 // a client span that is a child of the journey span. The traceparent the
 // adapter sends names this span.
-func (o *observer) request(ctx context.Context, kind string) (context.Context, func(*adapterv0.Outcome, error)) {
+func (o *observer) request(ctx context.Context, kind string) (context.Context, func(*adapterv1.Outcome, error)) {
 	if o == nil {
-		return ctx, func(*adapterv0.Outcome, error) {}
+		return ctx, func(*adapterv1.Outcome, error) {}
 	}
 	o.reg.AddInFlight(1)
 	if !o.pipe.Tracing() {
-		return ctx, func(*adapterv0.Outcome, error) { o.reg.AddInFlight(-1) }
+		return ctx, func(*adapterv1.Outcome, error) { o.reg.AddInFlight(-1) }
 	}
 	info := o.steps[stepOf(ctx)]
 	name := kind
@@ -380,9 +380,9 @@ func (o *observer) request(ctx context.Context, kind string) (context.Context, f
 		attrs = append(attrs, attribute.String("url.template", info.urlTemplate))
 	}
 	ctx, end := o.pipe.StartRequest(ctx, name, attrs...)
-	return ctx, func(out *adapterv0.Outcome, err error) {
+	return ctx, func(out *adapterv1.Outcome, err error) {
 		o.reg.AddInFlight(-1)
-		ok := err == nil && out.GetStatus() == adapterv0.Status_OK
+		ok := err == nil && out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK
 		class := out.GetErrorClass()
 		if err != nil && class == "" {
 			class = "adapter"

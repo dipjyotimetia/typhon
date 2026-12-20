@@ -5,7 +5,7 @@
 //
 // The package holds no driver. A small main program imports the drivers it
 // needs (which keeps their dependencies out of typhon itself), and
-// serves New over the adapter.v0 contract with adaptersdk.Serve; the plan
+// serves New over the typhon.adapter.v1 contract with adaptersdk.Serve; the plan
 // declares that program as a sidecar adapter. extensions/sql-adapter in
 // this repository is one, with the Spanner, pgx and mysql drivers.
 //
@@ -64,8 +64,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/dipjyotimetia/typhon/contracts"
-	adapterv0 "github.com/dipjyotimetia/typhon/contracts/adapter/v0"
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/pkg/adaptersdk"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // Kinds this adapter runs.
@@ -123,25 +125,21 @@ func New(opt Options) *Adapter {
 }
 
 // Describe offers query, exec and tx.
-func (a *Adapter) Describe(context.Context) (*adapterv0.AdapterDescriptor, error) {
-	return &adapterv0.AdapterDescriptor{
+func (a *Adapter) Describe(context.Context) (*adapterv1.AdapterDescriptor, error) {
+	return &adapterv1.AdapterDescriptor{
 		Name:            a.opt.Name,
 		ContractVersion: contracts.Version,
-		SessionModel:    "none",
-		Kinds: []*adapterv0.OperationKind{
-			{Name: KindQuery, InteractionShape: "Call", JsonSchema: `{"type":"object","required":["sql"],"properties":{"sql":{"type":"string"},"args":{},"maxRows":{"type":"integer"}}}`},
-			{Name: KindExec, InteractionShape: "Call", JsonSchema: `{"type":"object","required":["sql"],"properties":{"sql":{"type":"string"},"args":{}}}`},
-			{Name: KindTx, InteractionShape: "Call", JsonSchema: `{"type":"object","required":["statements"],"properties":{"statements":{"type":"array"},"readOnly":{"type":"boolean"}}}`},
-		},
-		Limits: map[string]string{
-			"credit_window":       "1024",
-			"deadline_grace_nano": strconv.FormatInt(adaptersdk.DeadlineGrace.Nanoseconds(), 10),
+		SessionModel:    adapterv1.SessionModel_SESSION_MODEL_NONE,
+		Kinds: []*adapterv1.OperationKind{
+			{Name: KindQuery, InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_CALL, JsonSchema: `{"type":"object","required":["sql"],"properties":{"sql":{"type":"string"},"args":{},"maxRows":{"type":"integer"}}}`},
+			{Name: KindExec, InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_CALL, JsonSchema: `{"type":"object","required":["sql"],"properties":{"sql":{"type":"string"},"args":{}}}`},
+			{Name: KindTx, InteractionShape: adapterv1.InteractionShape_INTERACTION_SHAPE_CALL, JsonSchema: `{"type":"object","required":["statements"],"properties":{"statements":{"type":"array"},"readOnly":{"type":"boolean"}}}`},
 		},
 	}, nil
 }
 
 // Validate accepts the kinds Describe offers.
-func (a *Adapter) Validate(_ context.Context, req *adapterv0.ValidateRequest) (*adapterv0.ValidateResponse, error) {
+func (a *Adapter) Validate(_ context.Context, req *adapterv1.ValidateRequest) (*adapterv1.ValidateResponse, error) {
 	var errs []string
 	for _, k := range req.GetKinds() {
 		switch k.GetName() {
@@ -150,20 +148,20 @@ func (a *Adapter) Validate(_ context.Context, req *adapterv0.ValidateRequest) (*
 			errs = append(errs, "unknown kind "+k.GetName())
 		}
 	}
-	return &adapterv0.ValidateResponse{Ok: len(errs) == 0, Errors: errs}, nil
+	return &adapterv1.ValidateResponse{Problems: errs}, nil
 }
 
 // Prepare opens the pool and, unless ping is false, checks it connects, so
 // a wrong DSN or credential stops the run before any load.
-func (a *Adapter) Prepare(ctx context.Context, req *adapterv0.PrepareRequest) (*adapterv0.PrepareResponse, error) {
+func (a *Adapter) Prepare(ctx context.Context, req *adapterv1.PrepareRequest) (*adapterv1.PrepareResponse, error) {
 	get := func(k string) string {
 		if v, ok := req.GetSecrets()[k]; ok {
 			return v
 		}
 		return req.GetConfig()[k]
 	}
-	fail := func(format string, args ...any) (*adapterv0.PrepareResponse, error) {
-		return &adapterv0.PrepareResponse{Ready: false, ErrorMessage: fmt.Sprintf(format, args...)}, nil
+	fail := func(format string, args ...any) (*adapterv1.PrepareResponse, error) {
+		return nil, status.Errorf(codes.FailedPrecondition, format, args...)
 	}
 	drv, dsn := strings.TrimSpace(get("driver")), get("dsn")
 	if drv == "" || dsn == "" {
@@ -225,11 +223,11 @@ func (a *Adapter) Prepare(ctx context.Context, req *adapterv0.PrepareRequest) (*
 	if old != nil {
 		_ = old.Close()
 	}
-	return &adapterv0.PrepareResponse{Ready: true}, nil
+	return &adapterv1.PrepareResponse{}, nil
 }
 
 // Shutdown closes the pool.
-func (a *Adapter) Shutdown(context.Context, *adapterv0.ShutdownRequest) (*adapterv0.ShutdownResponse, error) {
+func (a *Adapter) Shutdown(context.Context, *adapterv1.ShutdownRequest) (*adapterv1.ShutdownResponse, error) {
 	a.mu.Lock()
 	db := a.db
 	a.db = nil
@@ -237,7 +235,7 @@ func (a *Adapter) Shutdown(context.Context, *adapterv0.ShutdownRequest) (*adapte
 	if db != nil {
 		_ = db.Close()
 	}
-	return &adapterv0.ShutdownResponse{}, nil
+	return &adapterv1.ShutdownResponse{}, nil
 }
 
 type statement struct {
@@ -253,7 +251,7 @@ type txPayload struct {
 }
 
 // Execute runs one query, exec or tx.
-func (a *Adapter) Execute(ctx context.Context, op *adapterv0.Operation) (*adapterv0.Outcome, error) {
+func (a *Adapter) Execute(ctx context.Context, op *adapterv1.Operation) (*adapterv1.Outcome, error) {
 	dispatched := adaptersdk.MonoNano()
 	a.mu.RLock()
 	db, maxRows := a.db, a.maxRows
@@ -317,7 +315,7 @@ func (a *Adapter) Execute(ctx context.Context, op *adapterv0.Operation) (*adapte
 		r.phases["commit"] = adaptersdk.MonoNano() - t
 		return r.ok(map[string]any{"results": results, "count": len(results)}), nil
 	default:
-		return &adapterv0.Outcome{OpId: op.GetOpId(), Status: adapterv0.Status_REJECTED, ErrorMessage: "sql adapter: unknown kind " + op.GetKind()}, nil
+		return &adapterv1.Outcome{OpId: op.GetOpId(), Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, ErrorMessage: "sql adapter: unknown kind " + op.GetKind()}, nil
 	}
 }
 
@@ -328,7 +326,7 @@ type querier interface {
 }
 
 type result struct {
-	op         *adapterv0.Operation
+	op         *adapterv1.Operation
 	dispatched int64
 	firstByte  int64
 	phases     map[string]int64
@@ -422,27 +420,27 @@ func (r *result) firstResult(start int64) {
 	}
 }
 
-func (r *result) ok(capt map[string]any) *adapterv0.Outcome {
+func (r *result) ok(capt map[string]any) *adapterv1.Outcome {
 	raw, err := json.Marshal(capt)
 	if err != nil {
 		return r.fail(ClassDB, fmt.Errorf("sql adapter: captures: %w", err))
 	}
-	return &adapterv0.Outcome{
-		OpId: r.op.GetOpId(), Status: adapterv0.Status_OK, CapturesJson: raw,
-		DispatchedMonoNano: r.dispatched, FirstByteMonoNano: r.firstByte, CompletedMonoNano: adaptersdk.MonoNano(),
+	return &adapterv1.Outcome{
+		OpId: r.op.GetOpId(), Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, CapturesJson: raw,
+		DispatchTimeUnixNano: r.dispatched, FirstByteTimeUnixNano: r.firstByte, CompleteTimeUnixNano: adaptersdk.MonoNano(),
 		PhasesNano: r.phases, BytesSent: r.sent, BytesReceived: r.recv,
 	}
 }
 
-func (r *result) fail(class string, err error) *adapterv0.Outcome {
+func (r *result) fail(class string, err error) *adapterv1.Outcome {
 	if r.classify != nil && class != ClassPayload {
 		if c := r.classify(err); c != "" {
 			class = c
 		}
 	}
-	return &adapterv0.Outcome{
-		OpId: r.op.GetOpId(), Status: adapterv0.Status_ERROR, ErrorClass: class, ErrorMessage: err.Error(),
-		DispatchedMonoNano: r.dispatched, FirstByteMonoNano: r.firstByte, CompletedMonoNano: adaptersdk.MonoNano(),
+	return &adapterv1.Outcome{
+		OpId: r.op.GetOpId(), Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, ErrorClass: class, ErrorMessage: err.Error(),
+		DispatchTimeUnixNano: r.dispatched, FirstByteTimeUnixNano: r.firstByte, CompleteTimeUnixNano: adaptersdk.MonoNano(),
 		PhasesNano: r.phases, BytesSent: r.sent, BytesReceived: r.recv,
 	}
 }
@@ -450,7 +448,7 @@ func (r *result) fail(class string, err error) *adapterv0.Outcome {
 // dbFail reports a failed statement. One cut short by the op's deadline or
 // a cancel is returned as the context error, which the SDK reports as
 // TIMEOUT or CANCELLED rather than a database error.
-func (r *result) dbFail(ctx context.Context, class string, err error) (*adapterv0.Outcome, error) {
+func (r *result) dbFail(ctx context.Context, class string, err error) (*adapterv1.Outcome, error) {
 	if ctx.Err() != nil {
 		return r.fail(class, err), ctx.Err()
 	}
