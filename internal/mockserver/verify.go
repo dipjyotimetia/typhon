@@ -167,6 +167,10 @@ type Row struct {
 	// checked (MeanOnly).
 	Server, Client [4]float64
 	MeanOnly       bool
+	// Total is true when Server holds the server's total time (queue and
+	// service) instead of its service time: the endpoint has a capacity
+	// that made requests wait or turned them away.
+	Total bool
 	// Note says why latency was not compared, when it was not.
 	Note     string
 	Problems []string
@@ -176,7 +180,10 @@ type Row struct {
 func (r Row) OK() bool { return len(r.Problems) == 0 }
 
 // Compare checks each mapping: request and error counts must match, and
-// each client latency figure must be within tol of the server's.
+// each client latency figure must be within tol of the server's: its
+// service time, or, on an endpoint whose capacity made requests wait for
+// a worker or turned them away, its total time (queue and service), which
+// is what the client timed.
 func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []Row {
 	rows := make([]Row, 0, len(maps))
 	for _, m := range maps {
@@ -188,6 +195,16 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 		}
 		row.ServerCount, row.ServerErrs = srv.Count, srv.Errors
 		row.Server = [4]float64{srv.P50MS, srv.P95MS, srv.P99MS, srv.MeanMS}
+		// An endpoint with a capacity makes requests wait for a worker,
+		// and the client times that wait too: it sees queue and service.
+		// The server's total time (handler entry to response written,
+		// over every request, rejected ones included) is then what the
+		// client's latency is compared with, not the service time alone.
+		total := srv.Queue.MaxMS > 0 || srv.Rejected > 0
+		if total {
+			row.Server = [4]float64{srv.Total.P50MS, srv.Total.P95MS, srv.Total.P99MS, srv.Total.MeanMS}
+			row.Total = true
+		}
 		var weights float64
 		for _, step := range m.Steps {
 			c, ok := sum.Metrics[step+".latency_nano"]
@@ -238,12 +255,15 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 			row.Problems = append(row.Problems, fmt.Sprintf("errors: client %d, server %d", row.ClientErrs, row.ServerErrs))
 		}
 		skip := false
-		if row.Latency && srv.Rejected > 0 {
-			// The client timed the rejected requests' quick answers; the
-			// server's service time leaves them out (never served), so the
-			// two distributions differ by design.
-			row.Note = joinNote(row.Note, fmt.Sprintf("latency not compared: the server rejected %d requests, which the client timed and the server's service time leaves out", srv.Rejected))
-			skip = true
+		if row.Latency && total {
+			// Rejected requests are in the total time as in the client's
+			// latency: both timed their quick answers (or their wait up
+			// to the queue timeout).
+			note := fmt.Sprintf("compared on the server's total time, queue and service (queue mean %.2f ms, max %.2f ms)", srv.Queue.MeanMS, srv.Queue.MaxMS)
+			if srv.Rejected > 0 {
+				note += fmt.Sprintf(", %d rejected requests included", srv.Rejected)
+			}
+			row.Note = joinNote(row.Note, note)
 		}
 		if hung := srv.ErrorsByKind["hang"]; row.Latency && !skip && hung > 0 {
 			// A hang lasts until the client gives up or the server's hold

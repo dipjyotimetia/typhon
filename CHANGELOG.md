@@ -9,6 +9,17 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Upgrade notes
 
+- **`typhon mock-server verify` compares an endpoint whose capacity made
+  requests wait, or rejected them, with the server's total time** (queue
+  and service, `total` in `/mock/stats`) instead of its service time, or
+  instead of skipping latency after rejections: the client times the wait
+  for a worker too. Endpoints without a capacity are compared as before.
+- **The demo's mock server has finite capacity** (`capacity` on every
+  endpoint in deploy/demo/mock-config.yaml, sized to be at most 30% busy
+  at the demo plan's load), so latency rises with load and a ramp finds a
+  knee (about 43 checkouts a second, 3.3 times the demo's); at the demo's
+  own load checkout queues for about 1 ms on average. Drop the
+  `capacity` lines for the old, unlimited behaviour.
 - **`summary.json` phases `dns`, `connect` and `tls` cover only the
   requests that opened a connection.** Their `count`, `avg_ms`, `min_ms`,
   `med_ms` and percentiles were over every request, with each reused
@@ -249,9 +260,9 @@ All notable changes to Typhon are listed here. The format follows
 - `typhon mock-server`: an endpoint can have a finite `capacity`
   (`workers`, `queue`, `overflowStatus`, `queueTimeout`): at most
   `workers` requests are served at once, up to `queue` more wait, and the
-  rest are rejected at once (503 by default). Off unless configured, so the
-  demo and CI configs behave as before. A new latency kind, `mixture`, is
-  a weighted list of fixed, uniform and lognormal parts for a multi-modal
+  rest are rejected at once (503 by default). Off unless configured; the
+  demo's config turns it on (see Upgrade notes). A new latency kind,
+  `mixture`, is a weighted list of fixed, uniform and lognormal parts for a multi-modal
   service. `/mock/stats` adds, per endpoint, `rejected`, `queue` (the wait
   for a worker) and `total` (handler entry to the response written);
   `/metrics` adds `outcome="rejected"` and
@@ -384,9 +395,9 @@ All notable changes to Typhon are listed here. The format follows
   mean and `typhon_mock_service_seconds` cover requests served, while
   `count`, `queue` and `total` still include rejected ones (they were in
   the service figures at about 0 ms, pulling them down).
-  `typhon mock-server verify` compares only counts and errors on an
-  endpoint that rejected requests. refserver truth records and the
-  accuracy harness leave `rejected` records out of service time.
+  `typhon mock-server verify` compares an endpoint that rejected
+  requests with its `total` time, which includes them. refserver truth
+  records and the accuracy harness leave `rejected` records out of service time.
 - `typhon mock-server` and refserver record a request whose client went
   away while it queued for a worker or was served, which they used to
   drop, so their counts agree with the client's: `/mock/stats`

@@ -128,11 +128,12 @@ than --overhead above the server's service time (the network and both HTTP
 or gRPC stacks) and no more than --under below it (histogram rounding).
 An endpoint that several steps call is compared on the steps' merged
 latency histograms, read from the evidence directory beside summary.json;
-without them only its mean is checked. An endpoint whose capacity rejected
-requests is compared on counts and errors only: the client timed the
-rejections, the server's service time leaves them out. So is one with
-hung requests (errors kind hang), which the client times to its own
-timeout. A reset or hang closes the connection unanswered and a client
+without them only its mean is checked. An endpoint whose capacity made
+requests wait for a worker, or rejected them, is compared with the server's
+total time (queue and service, rejected requests included), since the
+client timed the wait too. One with hung requests (errors kind hang),
+which the client times to its own timeout, is compared on counts and
+errors only. A reset or hang closes the connection unanswered and a client
 may resend the request, so the server may count up to that many more
 requests (and errors) than the client; the row says so when it does.
 

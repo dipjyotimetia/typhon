@@ -76,9 +76,10 @@ queued or served; also in `count` and errors, not in service time).
 `typhon_mock_queue_seconds_total`;
 `typhon_mock_service_seconds` counts served requests only.
 With a capacity on, a client's latency follows `total`, so
-`typhon mock-server verify`, which compares service time, reports the
-queueing as a gap; on an endpoint that rejected requests it compares
-counts and errors only, and says latency was not compared. [examples/mocks/saturation.yaml](../examples/mocks/saturation.yaml)
+`typhon mock-server verify` compares an endpoint that made requests wait
+for a worker, or turned them away, with its `total` time instead of its
+service time (the row says so), and every other endpoint with its service
+time. [examples/mocks/saturation.yaml](../examples/mocks/saturation.yaml)
 and [examples/scenarios/saturation.yaml](../examples/scenarios/saturation.yaml)
 ramp past such a service's knee.
 
