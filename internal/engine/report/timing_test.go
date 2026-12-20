@@ -348,7 +348,7 @@ func TestBlockedAdviceFitsConnectionCap(t *testing.T) {
 	if strings.Contains(blockedAdvice, "lower the in-flight ceiling") {
 		t.Errorf("blocked advice asks to lower the ceiling: %s", blockedAdvice)
 	}
-	for _, want := range []string{"one connection per journey or user", "rate x latency", "maxConnsPerHost", "connsPerTarget"} {
+	for _, want := range []string{"one connection per journey or user", "rate x latency", "maxConnsPerHost", "connsPerTarget", "fork", "maxConnsPerHost: 0"} {
 		if !strings.Contains(blockedAdvice, want) {
 			t.Errorf("blocked advice lacks %q: %s", want, blockedAdvice)
 		}

@@ -20,10 +20,13 @@ func TestShardShare(t *testing.T) {
 	for _, c := range []struct{ n, shards, want int }{
 		{0, 4, 0}, // no limit stays none
 		{12500, 1, 12500},
-		{12500, 2, 6250},
-		{12500, 3, 4167}, // rounded up: the shards together allow at least n
-		{1000, 8, 128},   // two shards' worth of load at least
+		{12500, 2, 6566}, // 6250 + 5% + 4: room for uneven hashing
+		{12500, 3, 4379}, // 4167 (rounded up) + 5% + 4
+		{1000, 8, 135},   // 125 + 5% + 4
+		{200, 8, 128},    // two shards' worth of load at least
+		{4000, 8, 529},   // 500 + 5% + 4
 		{40, 8, 40},      // a small run: never below its own concurrency
+		{100, 2, 100},    // never above n
 	} {
 		if got := shardShare(c.n, c.shards); got != c.want {
 			t.Errorf("shardShare(%d, %d) = %d, want %d", c.n, c.shards, got, c.want)
@@ -41,8 +44,8 @@ func TestConnBudgetPerShard(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, tr := range a.transport().shards {
-		if tr.MaxConnsPerHost != 250 || tr.MaxIdleConnsPerHost != 250 || tr.IdleConnTimeout != 10*time.Second {
-			t.Fatalf("shard %d: max conns %d, max idle %d, idle timeout %s; want 250, 250, 10s", i, tr.MaxConnsPerHost, tr.MaxIdleConnsPerHost, tr.IdleConnTimeout)
+		if tr.MaxConnsPerHost != 266 || tr.MaxIdleConnsPerHost != 266 || tr.IdleConnTimeout != 10*time.Second {
+			t.Fatalf("shard %d: max conns %d, max idle %d, idle timeout %s; want 266, 266, 10s", i, tr.MaxConnsPerHost, tr.MaxIdleConnsPerHost, tr.IdleConnTimeout)
 		}
 	}
 	b := New()
@@ -51,6 +54,16 @@ func TestConnBudgetPerShard(t *testing.T) {
 	}
 	if tr := b.transport().shards[0]; tr.MaxConnsPerHost != 10 || tr.IdleConnTimeout != 3*time.Second {
 		t.Fatalf("max conns %d, idle timeout %s; want 10, 3s", tr.MaxConnsPerHost, tr.IdleConnTimeout)
+	}
+	// max_conns_per_host 0 is no limit: it switches the run's budget off.
+	c := New()
+	if err := c.Prepare(context.Background(), nil, map[string]string{"allow_hosts": "127.0.0.1", "transport_shards": "2", "conn_budget": "1000", "max_conns_per_host": "0"}); err != nil {
+		t.Fatal(err)
+	}
+	for i, tr := range c.transport().shards {
+		if tr.MaxConnsPerHost != 0 {
+			t.Fatalf("shard %d: max conns %d with max_conns_per_host 0, want 0 (no limit)", i, tr.MaxConnsPerHost)
+		}
 	}
 	for _, bad := range []string{"0s", "-1s", "soon"} {
 		if err := New().Prepare(context.Background(), nil, map[string]string{"allow_hosts": "127.0.0.1", "idle_conn_timeout": bad}); err == nil {

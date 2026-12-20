@@ -477,8 +477,11 @@ func (a *Adapter) Prepare(_ context.Context, secrets, config map[string]string) 
 	}
 	shards = max(shards, 1)
 	// The per-host limits hold for the adapter, not for each shard.
+	// max_conns_per_host set to 0 is no limit at all: it switches the
+	// run's conn_budget off.
+	maxConnsSet := strings.TrimSpace(config["max_conns_per_host"]) != ""
 	shardConns := maxConns
-	if maxConns == 0 && budget > 0 {
+	if !maxConnsSet && budget > 0 {
 		shardConns = shardShare(budget, shards)
 	}
 	shardIdle := shardShare(maxIdle, shards)
@@ -590,15 +593,24 @@ const defaultIdleConnTimeout = 10 * time.Second
 
 // shardShare is one shard's part of a per-host limit n over shards
 // pools. Journeys hash to shards, so a shard can carry more than an even
-// share: it gets at least two shards' worth of load (2 x shardLoad), or
-// n when that is smaller, so a small run never waits on a shard's cap.
-// 0 (no limit) stays 0.
+// share: it gets the even share plus 5% and shardSlack, and at least two
+// shards' worth of load (2 x shardLoad), or n when that is smaller, so a
+// small run never waits on a shard's cap and uneven hashing does not
+// leave a few journeys of a large one waiting for a connection. The
+// shards together may then hold a little more than n. 0 (no limit) stays
+// 0.
 func shardShare(n, shards int) int {
 	if n <= 0 || shards <= 1 {
 		return n
 	}
-	return max((n+shards-1)/shards, min(n, 2*shardLoad))
+	even := (n + shards - 1) / shards
+	return min(n, max(even+even/20+shardSlack, 2*shardLoad))
 }
+
+// shardSlack is the connections a shard may open beyond its even share
+// and 5%, for the few journeys more than average a shard of a small
+// budget carries.
+const shardSlack = 4
 
 // shardLoad is how many requests in flight one shard carries before an
 // adaptive transports opens another: well under the point where one

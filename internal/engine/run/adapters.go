@@ -48,6 +48,17 @@ func planKinds(plan *planv1.Plan) map[string]bool {
 	return out
 }
 
+// planForks reports whether any journey of the plan forks: its branches
+// then have ops in flight at once on one session.
+func planForks(plan *planv1.Plan) bool {
+	for _, st := range plan.GetSteps() {
+		if st.GetOpcode() == planv1.Opcode_OPCODE_FORK {
+			return true
+		}
+	}
+	return false
+}
+
 func usesAny(kinds map[string]bool, names ...string) bool {
 	for _, n := range names {
 		if kinds[n] {

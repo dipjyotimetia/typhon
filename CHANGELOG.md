@@ -319,7 +319,12 @@ All notable changes to Typhon are listed here. The format follows
   for the rest of the run; now it stays under the ceiling and closes the
   surplus within 10 s. Waiting for a connection at the cap is reported as
   the `blocked` phase. A journey idle on a host for longer than
-  `idleConnTimeout` now reconnects.
+  `idleConnTimeout` now reconnects. A plan with a `fork` gets no default
+  cap: its branches send at once, and a cap sized by journeys made them
+  wait for each other (40 journeys of a request and two branches against
+  a 100 ms server reported p99 204 ms and passed). `maxConnsPerHost: 0`
+  removes the cap. Each pool's share of the cap has 5% and 4 connections
+  of headroom, so journeys that hash unevenly to pools do not wait.
 
 - `typhon local` gives each worker process its share of the CPU cores:
   `GOMAXPROCS` = usable cores / processes (at least 1), which follow CPU

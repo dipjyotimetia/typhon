@@ -519,7 +519,7 @@ adapters:
     proxy: http://proxy.internal:3128
     defaultTimeout: 30s      # for steps without a timeout (default 60s)
     maxBody: 10485760        # bytes kept for captures (default 1 MiB)
-    maxConnsPerHost: 200     # default: the run's concurrency
+    maxConnsPerHost: 200     # default: the run's concurrency; 0: no limit
     maxIdleConnsPerHost: 512 # default: the run's concurrency
     idleConnTimeout: 30s     # default 10s
     transportShards: 8       # connection pools (default: grows with load)
@@ -593,7 +593,10 @@ HTTP connections:
   stayed open: a run with `inFlight: 12500` held 17,000 sockets and 1 GB.
   A request that waits for a connection at the cap reports the wait as its
   `blocked` phase, and its latency still counts from its intended start.
-  A number caps the connections per host as written, on one pool.
+  A plan with a `fork` gets no default cap, because its branches send at
+  the same time as the journey that forked them and a cap sized by
+  journeys made them wait for each other's connections. A number caps the
+  connections per host as written, on one pool; `0` removes the cap.
 - **`maxIdleConnsPerHost`** overrides how many idle connections the adapter
   keeps per host, split over the pools (by default, the run's concurrency).
 - **`idleConnTimeout`** closes a connection idle that long (default 10s).

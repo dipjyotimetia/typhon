@@ -197,7 +197,8 @@ const (
 	blockedAdvice = "Every connection the adapter may open to the host was busy, or the server's stream limit was reached. " +
 		"The HTTP adapter opens at most one connection per journey or user the run can have in flight, so at that default the run's own journeys held them all: " +
 		"the target answered more slowly than the rate allows (set inFlight to about rate x latency, which raises the cap with it), or closed connections that then had to be opened again. " +
-		"If the plan sets adapters.http maxConnsPerHost or adapters.grpc connsPerTarget, raise it."
+		"A plan with a fork has no such default (its branches send at once), so there the wait is a cap the plan set. " +
+		"If the plan sets adapters.http maxConnsPerHost or adapters.grpc connsPerTarget, raise it (maxConnsPerHost: 0 removes the HTTP cap)."
 )
 
 // phaseHints explain phase mixes that point at the client side: new
