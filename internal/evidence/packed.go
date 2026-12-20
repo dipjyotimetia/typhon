@@ -5,6 +5,7 @@ import (
 	"compress/zlib"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"math"
 	"math/bits"
 	"sync"
@@ -60,9 +61,12 @@ func PackedToProto(seriesKey string, p *hdr.PackedHistogram) (*evidencev1.Histog
 //
 // It assumes a conversion ratio of 1, which every histogram Typhon creates
 // has. A histogram whose geometry is not Typhon's default is passed to the
-// library's encoder.
+// library's encoder. A nil histogram is an error.
 func EncodePacked(p *hdr.PackedHistogram) ([]byte, error) {
-	if p == nil || !defaultGeometry(p.LowestTrackableValue(), p.HighestTrackableValue(), p.SignificantFigures()) {
+	if p == nil {
+		return nil, errors.New("evidence: encode nil histogram")
+	}
+	if !defaultGeometry(p.LowestTrackableValue(), p.HighestTrackableValue(), p.SignificantFigures()) {
 		return p.Encode()
 	}
 	e := encoders.Get().(*packedEncoder)

@@ -161,3 +161,10 @@ func TestEncodePackedAllocations(t *testing.T) {
 		t.Fatalf("EncodePacked allocates %v times per call, want at most 10", n)
 	}
 }
+
+// A nil histogram is an error, not a nil dereference.
+func TestEncodePackedNil(t *testing.T) {
+	if b, err := EncodePacked(nil); err == nil || b != nil {
+		t.Fatalf("EncodePacked(nil) = %q, %v; want an error", b, err)
+	}
+}
