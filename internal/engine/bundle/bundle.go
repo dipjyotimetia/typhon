@@ -156,7 +156,7 @@ func WriteTarZst(path string, f Files) error {
 	}
 	defer os.RemoveAll(tmp)
 
-	out, err := os.CreateTemp(parent, ".pf-bundle-*.tar.zst")
+	out, err := os.CreateTemp(parent, ".ty-bundle-*.tar.zst")
 	if err != nil {
 		return err
 	}
@@ -199,7 +199,7 @@ func stage(parent string, f Files) (string, error) {
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return "", err
 	}
-	dir, err := os.MkdirTemp(parent, ".pf-bundle-")
+	dir, err := os.MkdirTemp(parent, ".ty-bundle-")
 	if err != nil {
 		return "", err
 	}

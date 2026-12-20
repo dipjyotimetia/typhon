@@ -289,7 +289,7 @@ func (a *adapter) executeInline(ctx context.Context, req port.ExecuteRequest) (o
 			out = stamp(&adapterv1.Outcome{
 				OpId:         req.OpID,
 				Status:       adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR,
-				ErrorClass:   "panic",
+				ErrorClass:   opmeta.ClassPanic,
 				ErrorMessage: fmt.Sprint(rec),
 			}, req.OpID, a.clock)
 		}
@@ -345,7 +345,7 @@ func (a *adapter) executeBuiltin(ctx context.Context, req port.ExecuteRequest) (
 				resCh <- execResult{out: &adapterv1.Outcome{
 					OpId:         req.OpID,
 					Status:       adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR,
-					ErrorClass:   "panic",
+					ErrorClass:   opmeta.ClassPanic,
 					ErrorMessage: fmt.Sprint(rec),
 				}}
 			}
@@ -383,7 +383,7 @@ func normalizeBuiltin(r execResult, ctx context.Context, req port.ExecuteRequest
 		return stamp(&adapterv1.Outcome{
 			OpId:         req.OpID,
 			Status:       adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR,
-			ErrorClass:   "error",
+			ErrorClass:   opmeta.ClassError,
 			ErrorMessage: r.err.Error(),
 		}, req.OpID, clock)
 	}
@@ -642,7 +642,7 @@ func (a *adapter) failPending(pending map[uint64]chan *adapterv1.Outcome, msg st
 		case ch <- &adapterv1.Outcome{
 			OpId:                 id,
 			Status:               adapterv1.OutcomeStatus_OUTCOME_STATUS_ADAPTER_FAULT,
-			ErrorClass:           "adapter_fault",
+			ErrorClass:           opmeta.ClassAdapterFault,
 			ErrorMessage:         msg,
 			DispatchTimeUnixNano: monoNow(a.clock),
 			CompleteTimeUnixNano: monoNow(a.clock),
@@ -897,12 +897,12 @@ const defaultSubscribeWait = 30 * time.Second
 func (a *adapter) executeSubscribe(ctx context.Context, req port.ExecuteRequest) *adapterv1.Outcome {
 	var p subscribePayload
 	if err := json.Unmarshal(req.Payload, &p); err != nil {
-		return stamp(&adapterv1.Outcome{OpId: req.OpID, Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, ErrorClass: "rejected", ErrorMessage: "invalid payload"}, req.OpID, a.clock)
+		return stamp(&adapterv1.Outcome{OpId: req.OpID, Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, ErrorClass: opmeta.ClassRejected, ErrorMessage: "invalid payload"}, req.OpID, a.clock)
 	}
 	channel := strings.TrimSpace(p.Channel)
 	if channel == "" {
 		if strings.TrimSpace(p.Topic) == "" {
-			return stamp(&adapterv1.Outcome{OpId: req.OpID, Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, ErrorClass: "rejected", ErrorMessage: "topic or channel required"}, req.OpID, a.clock)
+			return stamp(&adapterv1.Outcome{OpId: req.OpID, Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, ErrorClass: opmeta.ClassRejected, ErrorMessage: "topic or channel required"}, req.OpID, a.clock)
 		}
 		channel = a.name + ":" + strings.TrimSpace(p.Topic)
 	}
@@ -953,7 +953,7 @@ func (a *adapter) executeSubscribe(ctx context.Context, req port.ExecuteRequest)
 				msg = err.Error()
 			}
 			return stamp(&adapterv1.Outcome{
-				OpId: req.OpID, Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, ErrorClass: "subscribe",
+				OpId: req.OpID, Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, ErrorClass: opmeta.ClassSubscribe,
 				ErrorMessage:         fmt.Sprintf("%s after %d of %d events", msg, len(events), want),
 				DispatchTimeUnixNano: before, CompleteTimeUnixNano: monoNow(a.clock),
 			}, req.OpID, a.clock)
@@ -999,7 +999,7 @@ func timeoutOutcomeAt(ctx context.Context, req port.ExecuteRequest, clock port.C
 	}
 	out := outcomeFromCtxAt(ctx, req, clock, before)
 	out.Status = adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT
-	out.ErrorClass = "timeout"
+	out.ErrorClass = opmeta.ClassTimeout
 	out.ErrorMessage = context.DeadlineExceeded.Error()
 	return out
 }

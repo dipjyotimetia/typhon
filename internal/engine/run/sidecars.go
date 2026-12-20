@@ -72,7 +72,7 @@ func startSidecars(ctx context.Context, cfg Config, h *host.Host) (*sidecarSet, 
 				// Private (0700) and short: a unix socket path is limited
 				// to about 104 bytes.
 				var err error
-				sockDir, err = os.MkdirTemp("", "pf-ad-")
+				sockDir, err = os.MkdirTemp("", "ty-ad-")
 				if err != nil {
 					return nil, fmt.Errorf("run: adapter sockets: %w", err)
 				}

@@ -98,7 +98,7 @@ jobs:
             *) tags+=(-t "$image:latest") ;;
           esac
           docker buildx create --use --name pf
-          docker buildx build --push \
+          docker buildx build --push --target core \
             --platform linux/amd64,linux/arm64 \
             --sbom=true --provenance=mode=max \
             --metadata-file "$RUNNER_TEMP/build.json" \

@@ -883,7 +883,7 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 	}
 	if !statusExpected(resp.StatusCode, payload.ExpectStatus) {
 		out.Status = adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR
-		out.ErrorClass = "http_status"
+		out.ErrorClass = opmeta.ClassHTTPStatus
 		out.ErrorMessage = "unexpected status " + resp.Status
 	}
 	return out, nil
@@ -1154,18 +1154,18 @@ func newUUID() string {
 
 func classify(ctx context.Context, err error) (adapterv1.OutcomeStatus, string, string) {
 	if pe, ok := errors.AsType[*policyError](err); ok {
-		return adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, "rejected", pe.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, opmeta.ClassRejected, pe.Error()
 	}
 	if isGeneratorFault(err) {
-		return adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT, "generator_fault", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT, opmeta.ClassGeneratorFault, err.Error()
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, "timeout", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, opmeta.ClassTimeout, err.Error()
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, "cancelled", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, opmeta.ClassCancelled, err.Error()
 	}
-	return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, "transport", err.Error()
+	return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassTransport, err.Error()
 }
 
 // isGeneratorFault reports an error that is the generator running out of

@@ -62,7 +62,7 @@ func (l *lookupAdapter) Shutdown(context.Context, *adapterv1.ShutdownRequest) (*
 // serveSidecar serves h on a fresh unix socket until the test ends.
 func serveSidecar(t *testing.T, h adaptersdk.Handler) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "pf-sc-")
+	dir, err := os.MkdirTemp("", "ty-sc-")
 	if err != nil {
 		t.Fatal(err)
 	}

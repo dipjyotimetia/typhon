@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/dipjyotimetia/typhon/internal/engine/interp"
+	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/record"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 )
@@ -423,8 +424,7 @@ func (r *runner) countOpTx(tx record.Tx, scenario uint32, op *interp.OpSample) {
 		if !op.OK {
 			tx.Add("ops.failed", 1)
 			tx.Add(failedKey(op.ErrorClass), 1)
-			switch op.ErrorClass {
-			case "transport", "socket", "generator_fault":
+			if opmeta.SocketErrorClass(op.ErrorClass) {
 				tx.NoteSocketError()
 			}
 		}

@@ -5,7 +5,7 @@ import (
 	"strconv"
 
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
-	pfcel "github.com/dipjyotimetia/typhon/internal/cel"
+	tycel "github.com/dipjyotimetia/typhon/internal/cel"
 )
 
 // exprIndex maps a 1-based expression id (plantoken.StepExprID or
@@ -37,9 +37,9 @@ func (s *Session) eval(idx int) (any, bool, error) {
 		"arrival_index": s.arrival,
 		"slots":         s.slots,
 	}
-	v, err := env.EvalWithBudget(expr, vars, pfcel.DefaultStepBudget)
+	v, err := env.EvalWithBudget(expr, vars, tycel.DefaultStepBudget)
 	if err != nil {
-		return nil, errors.Is(err, pfcel.ErrCostLimit), err
+		return nil, errors.Is(err, tycel.ErrCostLimit), err
 	}
 	return v, false, nil
 }

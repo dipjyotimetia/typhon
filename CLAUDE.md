@@ -24,9 +24,10 @@ instrumented packages compete for the CPU.
   CHANGELOG upgrade note and, for plan or adapter, an ADR. Comment every
   element, run `make proto`, commit generated code (`gen/go`). Read
   contracts/README.md first.
-- The GitHub repository is still named pulseforge, but the project, binary
-  and Go module are Typhon (github.com/dipjyotimetia/typhon). Use Typhon in
-  new code and docs.
+- The GitHub repository is dipjyotimetia/typhon (it was renamed from
+  pulseforge; a local clone's remote URL may still say pulseforge, and
+  GitHub redirects it). The project, binary and Go module are Typhon
+  (github.com/dipjyotimetia/typhon). Use Typhon in new code and docs.
 - Clean room: don't copy code from other load testing tools, and don't read
   the source of AGPL or source-available ones such as k6 (ADR-020), so the
   project can stay Apache-2.0. Comparing behaviour through their binaries is

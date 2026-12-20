@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	pfcel "github.com/dipjyotimetia/typhon/internal/cel"
+	tycel "github.com/dipjyotimetia/typhon/internal/cel"
 )
 
 type exprVector struct {
@@ -28,7 +28,7 @@ func TestExpressionVectors(t *testing.T) {
 	}
 	defer f.Close()
 
-	env, err := pfcel.NewEnv()
+	env, err := tycel.NewEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestExpressionVectors(t *testing.T) {
 			t.Fatalf("line %d: both error and expect set", line)
 		}
 
-		got, err := pfcel.Eval(env, v.Expr, v.Vars)
+		got, err := tycel.Eval(env, v.Expr, v.Vars)
 		if v.Error != "" {
 			if err == nil {
 				t.Fatalf("line %d expr=%q: expected error containing %q, got %v", line, v.Expr, v.Error, got)

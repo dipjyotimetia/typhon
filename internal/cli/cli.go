@@ -1,4 +1,6 @@
-// Package cli is the standalone typhon command set.
+// Package cli implements the typhon command set: the standalone commands
+// (run, debug, report, compare and the rest) and the roles of a
+// distributed run (controller, worker, local, provision).
 package cli
 
 import (
@@ -21,6 +23,7 @@ import (
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
 	"github.com/dipjyotimetia/typhon/internal/compiler"
+	"github.com/dipjyotimetia/typhon/internal/engine/interp"
 	"github.com/dipjyotimetia/typhon/internal/engine/report"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
@@ -100,6 +103,9 @@ func exitCode(w io.Writer, err error) int {
 
 // allowLowFDHelp is the --allow-low-fd-limit flag's help.
 const allowLowFDHelp = "run even when the users or inFlight journeys that each hold a connection (HTTP/1.1, WebSocket, connectionMode perUser) cannot fit under this process's open-files limit (ulimit -n), instead of refusing before the load; requests that hit the limit are generator_resource_faults and make the run invalid"
+
+// labHelp is the --lab help on run, capacity, worker and local.
+const labHelp = "permit lab targets that are also allowlisted, in-memory Kafka (and Pub/Sub and Temporal sidecar) stand-ins, and sidecar adapters not pinned in adapters.lock (with a warning)"
 
 // Command groups in typhon --help.
 const (
@@ -300,7 +306,7 @@ func (f *runFlags) register(cmd *cobra.Command) {
 	cmd.Flags().Uint64Var(&f.maxN, "max-arrivals", 0, "cap arrivals per scenario (0 schedules what the profile needs)")
 	cmd.Flags().StringVar(&f.metricsAt, "metrics-listen", "", "serve live Prometheus metrics at http://ADDR/metrics during the run")
 	cmd.Flags().IntVar(&f.executors, "executors", 0, "a fixed number of journeys that may run at once; 0 (the default) is an elastic pool that grows while arrivals queue, up to the scenarios' inFlight ceilings or, for a scenario without one, a limit from the memory limit (100,000 when none is set); a fixed pool too small makes arrivals queue and fails the p99_queue_wait gate")
-	cmd.Flags().BoolVar(&f.lab, "lab", false, "permit lab targets that are also allowlisted")
+	cmd.Flags().BoolVar(&f.lab, "lab", false, labHelp)
 	cmd.Flags().BoolVar(&f.high, "allow-high-load", false, "allow a run that schedules more than 100,000,000 arrivals")
 	cmd.Flags().BoolVar(&f.lowFD, "allow-low-fd-limit", false, allowLowFDHelp)
 	cmd.Flags().StringSliceVar(&f.gates, "gate", nil, "override one validity gate: signal=lte:LIMIT, or signal=off; the other default gates stay. --gate ci loosens the timing gates for shared CI runners. no_load_offered is not a gate and cannot be turned off")
@@ -473,13 +479,25 @@ func hostPrompt(in io.Reader, w io.Writer) func(string) (bool, error) {
 	}
 }
 
+// traceLine is one `typhon debug` trace line: the step's source position,
+// its opcode, and what happened when there is more to say (a failure, a
+// fork), as FILE:LINE:COL: OPCODE[: DETAIL].
+func traceLine(step interp.StepTrace) string {
+	op := strings.ToLower(strings.TrimPrefix(step.Opcode.String(), "OPCODE_"))
+	line := fmt.Sprintf("%s:%d:%d: %s", step.File, step.Line, step.Column, op)
+	if step.Detail != "" {
+		line += ": " + step.Detail
+	}
+	return line
+}
+
 // report prints the run's trace (debug), JSON verdict and readable
 // summary, writes the HTML report and history, and maps the verdict to the
 // exit status.
 func (f *runFlags) report(cmd *cobra.Command, plan *planv1.Plan, summary run.Summary, debug bool) error {
 	if debug {
 		for _, step := range summary.Trace {
-			fmt.Fprintf(cmd.OutOrStdout(), "%s:%d:%d: %s\n", step.File, step.Line, step.Column, step.Detail)
+			fmt.Fprintln(cmd.OutOrStdout(), traceLine(step))
 		}
 	}
 	raw, err := summary.Report.SummaryJSON()

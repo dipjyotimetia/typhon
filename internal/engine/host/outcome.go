@@ -6,6 +6,7 @@ import (
 	"time"
 
 	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 )
 
@@ -62,10 +63,10 @@ func outcomeFromCtx(ctx context.Context, req port.ExecuteRequest, clock port.Clo
 // service time, not as scheduler lag with a service time of zero.
 func outcomeFromCtxAt(ctx context.Context, req port.ExecuteRequest, clock port.Clock, dispatched int64) *adapterv1.Outcome {
 	st := adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED
-	class := "cancelled"
+	class := opmeta.ClassCancelled
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		st = adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT
-		class = "timeout"
+		class = opmeta.ClassTimeout
 	}
 	msg := "context done"
 	if err := ctx.Err(); err != nil {
@@ -99,7 +100,7 @@ func faultOutcomeAt(req port.ExecuteRequest, msg string, clock port.Clock, dispa
 	return &adapterv1.Outcome{
 		OpId:                 req.OpID,
 		Status:               adapterv1.OutcomeStatus_OUTCOME_STATUS_ADAPTER_FAULT,
-		ErrorClass:           "adapter_fault",
+		ErrorClass:           opmeta.ClassAdapterFault,
 		ErrorMessage:         msg,
 		DispatchTimeUnixNano: dispatched,
 		CompleteTimeUnixNano: now,

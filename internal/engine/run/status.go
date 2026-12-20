@@ -2,6 +2,8 @@ package run
 
 import (
 	"time"
+
+	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 )
 
 // progress reports the live progress line and OnProgress: requests and
@@ -36,7 +38,7 @@ func (r *runner) progress(now time.Time, final bool) {
 }
 
 // startStatus starts the status goroutine: the progress line every second
-// and an interval snapshot every cfg.Interval (IntervalFor(hard) when
+// and an interval snapshot every cfg.Interval (scheduler.IntervalFor(hard) when
 // unset), so the bundle has a time series, not only run totals. Call the
 // returned stop once the run's load has finished; it returns when the
 // goroutine has exited.
@@ -47,7 +49,7 @@ func (r *runner) startStatus() (stop func()) {
 	r.lastTick = r.wallStart
 	every := r.cfg.Interval
 	if every <= 0 {
-		every = IntervalFor(r.hard)
+		every = scheduler.IntervalFor(r.hard)
 	}
 	r.lastSnap = time.Now().UnixNano()
 	r.partial = newPartialWriter(r.cfg.OutDir, r.cfg.Status)

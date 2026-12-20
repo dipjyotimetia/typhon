@@ -25,7 +25,7 @@ import (
 	"github.com/dipjyotimetia/typhon/internal/engine/host"
 	"github.com/dipjyotimetia/typhon/internal/engine/interp"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
-	pfotel "github.com/dipjyotimetia/typhon/internal/engine/otel"
+	tyotel "github.com/dipjyotimetia/typhon/internal/engine/otel"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 	"github.com/dipjyotimetia/typhon/internal/engine/record"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
@@ -85,7 +85,7 @@ type runner struct {
 	// copies it into the Summary after the closers have run.
 	teardownErr error
 	obs         *observer
-	pipe        *pfotel.Pipeline
+	pipe        *tyotel.Pipeline
 	adapter     *markingPort
 	// closeJourney ends a journey's adapter sessions (HTTP cookie jar,
 	// WebSocket connections).
@@ -516,7 +516,7 @@ func newMarkingPort(runID string, ports map[string]port.AdapterPort, kafka port.
 // startTelemetry starts the OTel pipeline and attaches the observer to it.
 func (r *runner) startTelemetry() error {
 	cfg := r.cfg
-	pipe, err := pfotel.NewPipeline(r.setupBound(), pfotel.Config{
+	pipe, err := tyotel.NewPipeline(r.setupBound(), tyotel.Config{
 		ServiceName: "typhon",
 		Endpoint:    cfg.OTELEndpoint,
 		Insecure:    cfg.OTELInsecure,

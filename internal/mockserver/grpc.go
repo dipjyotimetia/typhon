@@ -6,7 +6,7 @@ import (
 	"time"
 
 	refserverv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/refserver/v1"
-	"github.com/dipjyotimetia/typhon/internal/adapters/grpcstream"
+	"github.com/dipjyotimetia/typhon/internal/adapters/grpcstream/rawstream"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/reflection"
@@ -16,7 +16,7 @@ import (
 
 // TalkMethod is the bidi stream method the grpcstream adapter calls by
 // default: each frame is answered with the same bytes.
-const TalkMethod = "/typhon.stream.v1.EchoService/Talk"
+const TalkMethod = rawstream.TalkMethod
 
 // EchoMethod is the unary echo (protobuf, so `json` requests work through
 // server reflection).
@@ -43,10 +43,10 @@ func (e *echoGRPC) Echo(ctx context.Context, req *refserverv1.EchoRequest) (*ref
 	return resp, nil
 }
 
-// talkDesc mirrors grpcstream.EchoServiceDesc with a service time per
+// talkDesc mirrors rawstream.EchoServiceDesc with a service time per
 // frame. Frames use the grpcstream adapter's raw codec.
 func (s *Server) talkDesc() *grpc.ServiceDesc {
-	d := grpcstream.EchoServiceDesc
+	d := rawstream.EchoServiceDesc
 	d.Streams = []grpc.StreamDesc{{
 		StreamName:    "Talk",
 		ServerStreams: true,

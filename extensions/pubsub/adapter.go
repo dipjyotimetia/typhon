@@ -142,26 +142,26 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 		return finish(op, dispatched, st, nil, class, msg), nil
 	}
 	if a.closed() {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, "error", "adapter shut down"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassError, "adapter shut down"), nil
 	}
 	kind := op.GetKind()
 	if kind != "publish" && kind != "pull" {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "unknown kind "+kind), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "unknown kind "+kind), nil
 	}
 	var payload requestPayload
 	if len(op.GetPayload()) == 0 {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "invalid payload"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "invalid payload"), nil
 	}
 	if err := json.Unmarshal(op.GetPayload(), &payload); err != nil {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "invalid payload"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "invalid payload"), nil
 	}
 	payload.Topic = strings.TrimSpace(payload.Topic)
 	if payload.Topic == "" {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, "rejected", "topic is required"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, nil, opmeta.ClassRejected, "topic is required"), nil
 	}
 	b := a.current()
 	if b == nil {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, "error", "broker is not configured"), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassError, "broker is not configured"), nil
 	}
 	switch kind {
 	case "publish":
@@ -188,7 +188,7 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 		if !ok {
 			// Nothing was there to consume. Reporting OK with an empty body
 			// would count it as a delivered message and overstate throughput.
-			return withPhases(finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, "empty", "no message available"), ph), nil
+			return withPhases(finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, nil, opmeta.ClassEmpty, "no message available"), ph), nil
 		}
 		opmeta.AddBytes(ctx, 0, int64(len(body)))
 		return withPhases(finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, mustJSON(capturedBody(body)), "", ""), ph), nil
@@ -246,12 +246,12 @@ func (a *Adapter) closed() bool {
 
 func classify(ctx context.Context, err error) (adapterv1.OutcomeStatus, string, string) {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, "timeout", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, opmeta.ClassTimeout, err.Error()
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, "cancelled", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, opmeta.ClassCancelled, err.Error()
 	}
-	return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, "error", err.Error()
+	return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassError, err.Error()
 }
 
 func mustJSON(v any) []byte {

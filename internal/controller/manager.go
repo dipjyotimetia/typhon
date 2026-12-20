@@ -28,7 +28,6 @@ import (
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
-	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 	"github.com/dipjyotimetia/typhon/internal/logging"
@@ -652,7 +651,7 @@ func (m *Manager) Open(id Identity, plan *planv1.Plan) error {
 	if plan == nil {
 		return fmt.Errorf("controller: nil plan")
 	}
-	if run.PlanHasAbsoluteHardEnd(plan) {
+	if scheduler.PlanHasAbsoluteHardEnd(plan) {
 		// Distributed sharding and the sealed admission record bind a
 		// duration. Do not reinterpret a Unix timestamp as that duration.
 		return errors.New("controller: distributed plans need a relative hard-end duration; use standalone run for an absolute deadline")
@@ -796,7 +795,7 @@ func (m *Manager) Open(id Identity, plan *planv1.Plan) error {
 	m.openedAt = m.now()
 	m.startAt = time.Time{}
 	m.hardEnd = hard
-	m.grace = run.PlanGracefulStop(cloned)
+	m.grace = scheduler.PlanGracefulStop(cloned)
 	m.bindings = bindings
 	m.slots = nil
 	if m.expected >= 1 {

@@ -9,7 +9,7 @@ import (
 	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
-	pfotel "github.com/dipjyotimetia/typhon/internal/engine/otel"
+	tyotel "github.com/dipjyotimetia/typhon/internal/engine/otel"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 )
 
@@ -131,7 +131,7 @@ func (m *markingPort) CloseSession(ctx context.Context, key string) error {
 func (m *markingPort) Execute(ctx context.Context, req port.ExecuteRequest) (*adapterv1.Outcome, error) {
 	m.markUnbound(ctx)
 	ctx, done := m.obs.request(ctx, req.Kind)
-	req.Trace = pfotel.Inject(req.Trace, ctx)
+	req.Trace = tyotel.Inject(req.Trace, ctx)
 	p := m.byAdapter[req.AdapterID]
 	if p == nil {
 		req.IdempotencyKey = m.key()
@@ -145,7 +145,7 @@ func (m *markingPort) Execute(ctx context.Context, req port.ExecuteRequest) (*ad
 func (m *markingPort) Stream(ctx context.Context, op planv1.Opcode, req port.ExecuteRequest) (*adapterv1.Outcome, error) {
 	m.markUnbound(ctx)
 	ctx, done := m.obs.request(ctx, req.Kind)
-	req.Trace = pfotel.Inject(req.Trace, ctx)
+	req.Trace = tyotel.Inject(req.Trace, ctx)
 	p := m.byAdapter[req.AdapterID]
 	if p == nil {
 		req.IdempotencyKey = m.key()

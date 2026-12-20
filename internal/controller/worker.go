@@ -34,6 +34,7 @@ import (
 	"github.com/dipjyotimetia/typhon/internal/engine/data"
 	"github.com/dipjyotimetia/typhon/internal/engine/export"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
+	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 	"github.com/dipjyotimetia/typhon/internal/execid"
 	"github.com/dipjyotimetia/typhon/internal/logging"
 	"github.com/dipjyotimetia/typhon/internal/pbtime"
@@ -513,7 +514,7 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 		rc.AwaitStart = func(ctx context.Context) (run.StartWindow, error) {
 			window, err := sess.waitWindow(ctx, start, false)
 			if err == nil {
-				sess.grantAutonomy(reg, window, run.PlanGracefulStop(plan))
+				sess.grantAutonomy(reg, window, scheduler.PlanGracefulStop(plan))
 			}
 			return window, err
 		}
@@ -554,7 +555,7 @@ func RunWorker(ctx context.Context, cfg WorkerConfig) error {
 			if err == nil {
 				preparation.Stop()
 				activated = true
-				sess.grantAutonomy(reg, window, run.PlanGracefulStop(plan))
+				sess.grantAutonomy(reg, window, scheduler.PlanGracefulStop(plan))
 			}
 			return window, err
 		}

@@ -1,3 +1,7 @@
+// Package evidence is the evidence bundle conformance validator: it checks
+// that a bundle directory has the members the evidence contract requires,
+// that their digests match the manifest, and that every JSON member matches
+// its schema. cmd/genbundle writes the sample bundle it is tested on.
 package evidence
 
 import (

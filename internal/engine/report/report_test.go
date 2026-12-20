@@ -174,13 +174,13 @@ func TestHTMLSelfContained(t *testing.T) {
 	if regexp.MustCompile(`(src|href)="[^#"]|@import|url\((?:[^#)])`).MatchString(out) {
 		t.Error("report loads an external resource")
 	}
-	for _, want := range []string{`@media (prefers-color-scheme: dark)`, `:root[data-theme="dark"]`, `@media print`, `id="theme-toggle"`, `<script type="application/json" id="pf-data">`} {
+	for _, want := range []string{`@media (prefers-color-scheme: dark)`, `:root[data-theme="dark"]`, `@media print`, `id="theme-toggle"`, `<script type="application/json" id="ty-data">`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("report lacks %q", want)
 		}
 	}
 	// The chart data parses as JSON.
-	m := regexp.MustCompile(`(?s)<script type="application/json" id="pf-data">(.*?)</script>`).FindStringSubmatch(out)
+	m := regexp.MustCompile(`(?s)<script type="application/json" id="ty-data">(.*?)</script>`).FindStringSubmatch(out)
 	if m == nil {
 		t.Fatal("no chart data")
 	}

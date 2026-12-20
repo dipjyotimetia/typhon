@@ -172,7 +172,7 @@ func hardEndSource(cfg Config) string {
 	switch {
 	case cfg.HardEnd > 0:
 		return "--duration"
-	case planHasHardEnd(cfg.Plan):
+	case scheduler.PlanHasHardEnd(cfg.Plan):
 		return "the plan's hardEnd"
 	default:
 		return fmt.Sprintf("no hardEnd is set, so the %s default applies", defaultHardEnd)
@@ -321,38 +321,13 @@ func runDeadline(cfg Config, hard time.Duration, wallStart time.Time) (time.Dura
 // has an absolute deadline, unless the deadline is a distributed worker's
 // hard end and its controller waits out the graceful stop after it.
 func graceFor(cfg Config) time.Duration {
-	if PlanHasAbsoluteHardEnd(cfg.Plan) {
+	if scheduler.PlanHasAbsoluteHardEnd(cfg.Plan) {
 		return 0
 	}
 	if cfg.HardEndUnix > 0 && !cfg.GraceAfterHardEnd {
 		return 0
 	}
 	return gracefulStop(cfg)
-}
-
-// PlanHasAbsoluteHardEnd reports whether the plan uses a fixed wall-clock
-// deadline instead of a duration from the start.
-func PlanHasAbsoluteHardEnd(plan *planv1.Plan) bool {
-	_, abs := plantoken.HardEnd(plan)
-	return abs > 0
-}
-
-// planHasHardEnd reports whether the plan sets a hard end of either kind.
-func planHasHardEnd(plan *planv1.Plan) bool {
-	offset, abs := plantoken.HardEnd(plan)
-	return offset > 0 || abs > 0
-}
-
-// PlanGracefulStop is the graceful stop a run of plan gets with no config
-// override: the largest gracefulStop any scenario sets, else
-// DefaultGracefulStop. It is zero for a plan with an absolute hard end.
-// The controller allows this long after the fleet's hard end for journeys
-// in flight to finish.
-func PlanGracefulStop(plan *planv1.Plan) time.Duration {
-	if PlanHasAbsoluteHardEnd(plan) {
-		return 0
-	}
-	return gracefulStop(Config{Plan: plan})
 }
 
 // warnAll writes each warning on its own line to w, if w is set.

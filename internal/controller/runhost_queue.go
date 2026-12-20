@@ -17,7 +17,6 @@ import (
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	workerv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1"
 	"github.com/dipjyotimetia/typhon/gen/go/typhon/worker/v1/workerv1connect"
-	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 	"github.com/dipjyotimetia/typhon/internal/logging"
 	"github.com/dipjyotimetia/typhon/internal/pbtime"
@@ -214,7 +213,7 @@ func precheckPlan(plan *planv1.Plan, workers int, limits Limits) error {
 	if plan == nil {
 		return errors.New("controller: nil plan")
 	}
-	if run.PlanHasAbsoluteHardEnd(plan) {
+	if scheduler.PlanHasAbsoluteHardEnd(plan) {
 		return errors.New("controller: distributed plans need a relative hard-end duration; use standalone run for an absolute deadline")
 	}
 	var vu uint64

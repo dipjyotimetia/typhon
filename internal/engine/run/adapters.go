@@ -299,7 +299,7 @@ func startKafka(ctx context.Context, cfg Config, h *host.Host, allow map[string]
 		prep["brokers"] = brokers
 	}
 
-	dir, err := os.MkdirTemp("", "pf-kafka-")
+	dir, err := os.MkdirTemp("", "ty-kafka-")
 	if err != nil {
 		return nil, nil, nil, err
 	}

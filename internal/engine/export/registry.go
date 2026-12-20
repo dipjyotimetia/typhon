@@ -278,7 +278,7 @@ func (r *Registry) Declare(scenarios ...string) {
 // DeclaredErrorClasses are the error classes DeclareStep pre-creates for
 // every op step, with status "error" (a failure with no protocol status):
 // the generic classes the engine and the built-in adapters report.
-var DeclaredErrorClasses = []string{"error", "timeout", "transport", "socket", "cancelled", "cut_off"}
+var DeclaredErrorClasses = []string{opmeta.ClassError, opmeta.ClassTimeout, opmeta.ClassTransport, opmeta.ClassSocket, opmeta.ClassCancelled, opmeta.ClassCutOff}
 
 // DeclaredHTTPErrorStatuses are the HTTP statuses DeclareStep pre-creates
 // for an HTTP step, with error class http_status: the common 5xx, rate

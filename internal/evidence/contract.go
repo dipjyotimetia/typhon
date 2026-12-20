@@ -1,3 +1,8 @@
+// Package evidence holds the evidence format helpers shared by everything
+// that writes or reads a bundle: the latency histogram configuration and
+// its compressed encoding, histogram merging and percentiles, interval
+// series, member and bundle digests, and the evidence contract version
+// check. It does no I/O beyond reading bundle members.
 package evidence
 
 import (

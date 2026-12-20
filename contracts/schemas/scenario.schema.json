@@ -210,8 +210,7 @@
       "additionalProperties": false,
       "properties": {
         "setup": { "type": "array", "items": { "type": "string" } },
-        "teardown": { "type": "array", "items": { "type": "string" } },
-        "sessionInit": { "type": "array", "items": { "type": "string" } }
+        "teardown": { "type": "array", "items": { "type": "string" } }
       }
     },
     "checkItem": {

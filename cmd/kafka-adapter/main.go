@@ -1,3 +1,7 @@
+// Command kafka-adapter serves the Kafka adapter as a standalone sidecar on
+// the Unix socket given by -socket, using the adapter protocol
+// (typhon.adapter.v1). `typhon run` serves the same adapter in-process, so
+// this binary is only needed to run the adapter on its own.
 package main
 
 import (

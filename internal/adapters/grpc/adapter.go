@@ -271,24 +271,24 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 	}
 	dispatched := adaptersdk.MonoNano()
 	if op.GetKind() != "unary" {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, 0, nil, "rejected", "unknown kind "+op.GetKind(), nil), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, 0, nil, opmeta.ClassRejected, "unknown kind "+op.GetKind(), nil), nil
 	}
 	var payload requestPayload
 	if err := json.Unmarshal(op.GetPayload(), &payload); err != nil {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, 0, nil, "rejected", "invalid payload", nil), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, 0, nil, opmeta.ClassRejected, "invalid payload", nil), nil
 	}
 	payload.Target = strings.TrimSpace(payload.Target)
 	payload.Method = strings.TrimSpace(payload.Method)
 	if payload.Target == "" || payload.Method == "" {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, 0, nil, "rejected", "target and method are required", nil), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, 0, nil, opmeta.ClassRejected, "target and method are required", nil), nil
 	}
 	host, err := hostOf(payload.Target)
 	if err != nil {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, 0, nil, "rejected", "invalid target", nil), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, 0, nil, opmeta.ClassRejected, "invalid target", nil), nil
 	}
 	pol := a.policy()
 	if err := pol.vet(host); err != nil {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, 0, nil, "rejected", err.Error(), nil), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, 0, nil, opmeta.ClassRejected, err.Error(), nil), nil
 	}
 	if _, has := ctx.Deadline(); !has && pol.timeout > 0 {
 		// Only when the step set no timeout (and the engine no default),
@@ -325,14 +325,14 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 			if ctx.Err() != nil {
 				return failOutcome(ctx, op, dispatched, ctx.Err(), nil, call, false), nil
 			}
-			return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, 0, nil, "rejected", err.Error(), call), nil
+			return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, 0, nil, opmeta.ClassRejected, err.Error(), call), nil
 		}
 		raw, err = sch.encodeJSON(mdesc, jsonBody(payload.JSON))
 	} else {
 		raw, err = encodeRequest(payload)
 	}
 	if err != nil {
-		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, 0, nil, "rejected", err.Error(), call), nil
+		return finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_REJECTED, 0, nil, opmeta.ClassRejected, err.Error(), call), nil
 	}
 
 	md := metadata.New(payload.Metadata)
@@ -619,10 +619,10 @@ func classify(ctx context.Context, err error, dialFault bool) (adapterv1.Outcome
 	}
 	if s, isStatus := status.FromError(err); isStatus {
 		if dialFault && s.Code() == codes.Unavailable {
-			return adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT, codes.Unavailable, "generator_fault", err.Error()
+			return adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT, codes.Unavailable, opmeta.ClassGeneratorFault, err.Error()
 		}
 	} else if sysres.IsResourceExhausted(err) {
-		return adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT, codes.Unavailable, "generator_fault", err.Error()
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_GENERATOR_FAULT, codes.Unavailable, opmeta.ClassGeneratorFault, err.Error()
 	}
 	st, ok := status.FromError(err)
 	code := codes.Unknown
@@ -635,26 +635,26 @@ func classify(ctx context.Context, err error, dialFault bool) (adapterv1.Outcome
 	}
 	switch code {
 	case codes.DeadlineExceeded:
-		return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, code, "timeout", msg
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, code, opmeta.ClassTimeout, msg
 	case codes.Canceled:
-		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, code, "cancelled", msg
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, code, opmeta.ClassCancelled, msg
 	case codes.Unavailable:
 		// The server (or its proxy) is overloaded or down: the target's
 		// failure, not the adapter's.
-		return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, code, "unavailable", msg
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, code, opmeta.ClassUnavailable, msg
 	case codes.ResourceExhausted:
-		return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, code, "resource_exhausted", msg
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, code, opmeta.ClassResourceExhausted, msg
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, codes.DeadlineExceeded, "timeout", msg
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, codes.DeadlineExceeded, opmeta.ClassTimeout, msg
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, codes.Canceled, "cancelled", msg
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, codes.Canceled, opmeta.ClassCancelled, msg
 	}
 	if code == codes.OK {
 		code = codes.Unknown
 	}
-	return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, code, "error", msg
+	return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, code, opmeta.ClassError, msg
 }
 
 func capture(code codes.Code, raw []byte) []byte {

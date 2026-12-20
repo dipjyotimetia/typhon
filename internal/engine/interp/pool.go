@@ -4,7 +4,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	pfcel "github.com/dipjyotimetia/typhon/internal/cel"
+	tycel "github.com/dipjyotimetia/typhon/internal/cel"
 )
 
 const (
@@ -35,7 +35,7 @@ type Pool struct {
 	captureLimit int
 
 	celOnce sync.Once
-	celEnv  *pfcel.Env
+	celEnv  *tycel.Env
 	celErr  error
 }
 
@@ -163,9 +163,9 @@ func (p *Pool) newSession() *Session {
 	}
 }
 
-func (p *Pool) environment() (*pfcel.Env, error) {
+func (p *Pool) environment() (*tycel.Env, error) {
 	p.celOnce.Do(func() {
-		p.celEnv, p.celErr = pfcel.NewEnv()
+		p.celEnv, p.celErr = tycel.NewEnv()
 	})
 	return p.celEnv, p.celErr
 }
