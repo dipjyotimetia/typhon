@@ -39,7 +39,7 @@ export interface TyphonClientOptions {
   token?: string;
   /** Dial over TLS. Implied by an https:// controller URL. */
   tls?: boolean | TlsOptions;
-  /** A Connect transport of your own (a browser, a test). The token is still sent on every call. */
+  /** A Connect transport of your own (a proxy, a test). The token is still sent on every call. This module runs on Node.js only. */
   transport?: Transport;
   /** Interceptors for the transport this client creates (not used with transport). */
   interceptors?: Interceptor[];

@@ -66,6 +66,42 @@ function outcomes(sent: ExecuteResponse[]): Outcome[] {
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 describe("ExecLoop", () => {
+  it("answers a malformed or non-object result ERROR for that op only", async () => {
+    const sent: ExecuteResponse[] = [];
+    const handler: AdapterHandler = {
+      describe: () => ({ name: "t", kinds: [{ name: "echo" }] }),
+      // biome-ignore lint/suspicious/noExplicitAny: a JavaScript caller's mistakes.
+      execute: async (o): Promise<any> => (o.opId === 1n ? { status: "OK" } : o.opId === 2n ? "done" : {}),
+    };
+    const loop = new ExecLoop(handler, (r) => sent.push(r));
+    loop.onFrame(frame.credit(3));
+    for (let i = 1; i <= 3; i++) loop.onFrame(frame.op(i));
+    await loop.close();
+    const byId = new Map(outcomes(sent).map((o) => [o.opId, o.status]));
+    expect(byId.get(1n)).toBe(OutcomeStatus.ERROR);
+    expect(byId.get(2n)).toBe(OutcomeStatus.ERROR);
+    expect(byId.get(3n)).toBe(OutcomeStatus.OK);
+  });
+
+  it("answers CANCELLED when a handler throws its own error after the abort", async () => {
+    const sent: ExecuteResponse[] = [];
+    class CanceledError extends Error {}
+    const handler: AdapterHandler = {
+      describe: () => ({ name: "t", kinds: [{ name: "echo" }] }),
+      execute: (_o, ctx) =>
+        new Promise((_resolve, reject) => {
+          ctx.signal.addEventListener("abort", () => reject(new CanceledError("canceled")));
+        }),
+    };
+    const loop = new ExecLoop(handler, (r) => sent.push(r));
+    loop.onFrame(frame.credit(1));
+    loop.onFrame(frame.op(1));
+    await tick();
+    loop.onFrame(frame.cancel(1));
+    await loop.close();
+    expect(outcomes(sent).map((o) => o.status)).toEqual([OutcomeStatus.CANCELLED]);
+  });
+
   it("runs no more operations than the credits it holds", async () => {
     const g = gated();
     const sent: ExecuteResponse[] = [];

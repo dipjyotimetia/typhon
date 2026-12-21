@@ -30,16 +30,16 @@ from typhon_sdk._proto.typhon.adapter.v1.adapter_pb2 import (
     ValidateRequest,
 )
 from typhon_sdk.adapter._builder import AdapterBuilder, KindHandler, Shape, encode_json
-from typhon_sdk.adapter._exec import ExecLoop, materialize
 from typhon_sdk.adapter._handler import (
     RESERVED_KIND,
     Adapter,
+    OperationCancelled,
     OperationContext,
     OutcomeError,
     SessionError,
     SubscribeEvent,
 )
-from typhon_sdk.adapter._server import add_to_server, check_descriptor, run, serve, socket_from_args
+from typhon_sdk.adapter._server import add_to_server, run, serve, socket_from_args
 
 __all__ = [
     "RESERVED_KIND",
@@ -47,10 +47,10 @@ __all__ = [
     "AdapterBuilder",
     "AdapterDescriptor",
     "CaptureRule",
-    "ExecLoop",
     "InteractionShape",
     "KindHandler",
     "Operation",
+    "OperationCancelled",
     "OperationContext",
     "OperationKind",
     "Outcome",
@@ -65,9 +65,7 @@ __all__ = [
     "SubscribeRequest",
     "ValidateRequest",
     "add_to_server",
-    "check_descriptor",
     "encode_json",
-    "materialize",
     "run",
     "serve",
     "socket_from_args",

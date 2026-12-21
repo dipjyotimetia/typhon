@@ -25,7 +25,7 @@ def main(files: list[str]) -> int:
             print(f"{s.run_id} {phase_name(s.phase)} registered={s.registered_count}/{s.worker_count}", file=sys.stderr)
 
         done = typhon.with_token(run.operator_token).wait_for_run(run.run_id, on_update=progress)
-    print(f"{done.run_id}: {verdict_of(done.exit_code)} (exit {done.exit_code})")
+    print(f"{done.run_id}: {verdict_of(done)} (exit {done.exit_code})")
     return done.exit_code
 
 

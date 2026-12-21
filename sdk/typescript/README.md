@@ -15,8 +15,7 @@ the load and journey testing tool. It does two things:
 (adapter, worker, plan, evidence), built with
 [protobuf-es](https://github.com/bufbuild/protobuf-es).
 
-Node.js 20.19 or later. ESM only (`require()` of it works on Node 20.19+
-and 22.12+). Contract version 1.x (`CONTRACT_VERSION`); the package is beta
+Node.js 22.12 or later. ESM only (`require()` of it works too). Contract version 1.x (`CONTRACT_VERSION`); the package is beta
 until Typhon 1.0, as the contracts are.
 
 ```sh
@@ -62,8 +61,9 @@ scenarios:
       - {name: get, op: kv, kind: get, payload: {key: user-1}}
 ```
 
-What the SDK does for you, rule for rule as the Go SDK (`pkg/adaptersdk`),
-so every language reports the same numbers:
+What the SDK does for you, following the Go SDK (`pkg/adaptersdk`) so
+every language reports the same numbers (the differences are listed at
+the end):
 
 - **Credits.** At most as many operations run at once as the host has
   granted credits; the rest wait in order.
@@ -74,7 +74,9 @@ so every language reports the same numbers:
   running. The outcome is sent once `execute` returns, so a handler that
   ignores the signal keeps its credit until the work ends.
 - **Statuses.** Returning (or returning nothing) is `OK`. Throwing is
-  `ERROR`, `AbortError` is `CANCELLED`, `TimeoutError` is `TIMEOUT`, and an
+  `ERROR`, `AbortError` is `CANCELLED`, `TimeoutError` is `TIMEOUT` (and
+  any error thrown once `ctx.signal` has aborted takes the signal's
+  reason, so a client's own cancel error counts too), and an
   `OutcomeError` carries its own status (`REJECTED`, say), error class and
   native code. An operation of a kind the adapter lacks is `REJECTED`
   with class `unknown_kind`.
@@ -85,6 +87,10 @@ so every language reports the same numbers:
 - **The rest.** Stats every second, session pings, `Prepare` errors as
   `FAILED_PRECONDITION`, `Shutdown` once, and a clean stop on SIGINT and
   SIGTERM.
+
+Where TypeScript differs from Go: returning nothing is `OK` (Go answers a
+nil outcome with `ERROR`), and a result that is not an outcome object, or
+does not serialize, is `ERROR` for that operation alone.
 
 For more control implement `AdapterHandler` yourself (`describe`,
 `execute`, and optionally `validate`, `prepare`, `openSession`,

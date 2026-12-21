@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import inspect
 import json
 import threading
 from collections.abc import AsyncIterator
@@ -60,6 +61,25 @@ class SubscribeEvent:
     receive_time_unix_nano: int = 0
 
 
+class OperationCancelled(Exception):  # noqa: N818 - reads as the event, like asyncio.CancelledError
+    """The host cancelled the operation, or its stream ended. Raise it (or
+    let :meth:`OperationContext.raise_if_cancelled` raise it) to answer
+    CANCELLED; the SDK also answers CANCELLED for it whatever else the
+    handler set."""
+
+
+class _CancelState:
+    """Why and whether an operation was cancelled, shared with its context."""
+
+    __slots__ = ("event", "reason")
+
+    def __init__(self) -> None:
+        # Set on cancel; what a plain-def handler waits on or polls.
+        self.event = threading.Event()
+        # "cancelled" or "timeout" once the SDK cancelled the operation.
+        self.reason: str | None = None
+
+
 class OperationContext:
     """What :meth:`Adapter.execute` runs with besides the operation.
 
@@ -67,17 +87,18 @@ class OperationContext:
     plus :data:`typhon_sdk.clock.DEADLINE_GRACE` passes, or when the stream
     ends. An ``async def`` execute then sees :class:`asyncio.CancelledError`
     at its next ``await``; a plain ``def`` execute, which runs in a worker
-    thread that cannot be interrupted, should poll :attr:`cancelled`. The
-    SDK sends the outcome only once ``execute`` has returned, so a handler
-    that ignores cancellation keeps its credit until the work ends.
+    thread that cannot be interrupted, should check :attr:`cancelled` or
+    call :meth:`raise_if_cancelled` between steps (or :meth:`wait` instead
+    of sleeping). The SDK sends the outcome only once ``execute`` has
+    returned, so a handler that ignores cancellation keeps its credit until
+    the work ends, and an outcome it returns is reported as returned.
     """
 
-    __slots__ = ("_json", "cancelled", "deadline", "operation")
+    __slots__ = ("_json", "_state", "deadline", "operation")
 
-    def __init__(self, operation: pb.Operation, cancelled: threading.Event | None = None) -> None:
+    def __init__(self, operation: pb.Operation, state: _CancelState | None = None) -> None:
         self.operation = operation
-        #: Set once the operation is cancelled or past its deadline plus grace.
-        self.cancelled = cancelled if cancelled is not None else threading.Event()
+        self._state = state if state is not None else _CancelState()
         #: The deadline as an aware UTC datetime, or None when the operation has none.
         self.deadline: datetime.datetime | None = None
         if operation.deadline_unix_nano >= UNIX_DEADLINE_FLOOR:
@@ -85,6 +106,27 @@ class OperationContext:
                 operation.deadline_unix_nano / 1e9, tz=datetime.timezone.utc
             )
         self._json: tuple[Any] | None = None
+
+    @property
+    def cancelled(self) -> bool:
+        """True once the operation is cancelled or past its deadline plus grace."""
+        return self._state.event.is_set()
+
+    def wait(self, timeout: float | None = None) -> bool:
+        """Blocks a plain-def handler for up to timeout seconds, waking early
+        on cancellation; returns :attr:`cancelled`. Use it instead of
+        :func:`time.sleep`. Do not call it from ``async def`` code."""
+        return self._state.event.wait(timeout)
+
+    def raise_if_cancelled(self) -> None:
+        """Raises :class:`OperationCancelled` once the operation is cancelled,
+        or :class:`TimeoutError` once it is past its deadline plus grace, so
+        the outcome is CANCELLED or TIMEOUT."""
+        if not self._state.event.is_set():
+            return
+        if self._state.reason == "timeout":
+            raise TimeoutError("operation deadline exceeded")
+        raise OperationCancelled("operation cancelled")
 
     def json(self) -> Any:
         """The operation's payload parsed as JSON (the plan compiler sends JSON)."""
@@ -120,7 +162,10 @@ class Adapter:
         """Dry-runs kinds and a sample payload; returns one string per problem.
         The default refuses the reserved kind "step" and kinds that
         :meth:`describe` does not list."""
-        offered = {k.name for k in self.describe().kinds}
+        descriptor = self.describe()
+        if inspect.isawaitable(descriptor):
+            descriptor = await descriptor
+        offered = {k.name for k in descriptor.kinds}
         problems = []
         for kind in request.kinds:
             if kind.name == RESERVED_KIND:

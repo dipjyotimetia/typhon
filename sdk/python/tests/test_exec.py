@@ -5,7 +5,8 @@ import time
 
 import pytest
 
-from typhon_sdk.adapter import Adapter, ExecLoop, OperationContext, OutcomeError, materialize
+from typhon_sdk.adapter import Adapter, AdapterBuilder, OperationCancelled, OperationContext, OutcomeError
+from typhon_sdk.adapter._exec import ExecLoop, materialize
 from typhon_sdk.clock import seconds_until
 from typhon_sdk.proto import adapter_pb2 as pb
 
@@ -178,7 +179,7 @@ class Sync(Adapter):
             raise ValueError("boom")
         if operation.op_id == 3:
             # A thread cannot be interrupted: it polls instead.
-            self.saw_cancel = context.cancelled.wait(5)
+            self.saw_cancel = context.wait(5)
             return pb.Outcome(error_class="late")
         return None
 
@@ -258,3 +259,98 @@ def test_seconds_until() -> None:
     assert seconds_until(0, now) is None
     assert seconds_until(5_000_000, now) is None
     assert seconds_until(now + 2 * 10**9, now) == 2.0
+
+
+async def test_cancel_before_the_task_starts_still_answers() -> None:
+    class Never(Adapter):
+        calls = 0
+
+        def describe(self) -> pb.AdapterDescriptor:
+            return pb.AdapterDescriptor(name="t", kinds=[pb.OperationKind(name="echo")])
+
+        async def execute(self, operation: pb.Operation, context: OperationContext) -> pb.Outcome | None:
+            Never.calls += 1
+            return None
+
+    sent: list[pb.ExecuteResponse] = []
+    loop = ExecLoop(Never(), sent.append)
+    # No await between these: the op's task has not started when it is cancelled.
+    loop.on_frame(credit(1))
+    loop.on_frame(op_frame(1))
+    loop.on_frame(cancel(1))
+    await loop.close(cancel=False)
+    assert [(o.op_id, o.status) for o in outcomes(sent)] == [(1, pb.OUTCOME_STATUS_CANCELLED)]
+    assert Never.calls == 0
+    assert loop.stats().stats.in_flight_count == 0
+
+
+async def test_plain_def_runs_concurrently_and_stamps_dispatch_on_the_thread() -> None:
+    n = 40
+    sent: list[pb.ExecuteResponse] = []
+
+    class Slow(Adapter):
+        def describe(self) -> pb.AdapterDescriptor:
+            return pb.AdapterDescriptor(name="t", kinds=[pb.OperationKind(name="echo")])
+
+        def execute(self, operation: pb.Operation, context: OperationContext) -> pb.Outcome | None:  # type: ignore[override]
+            time.sleep(0.2)
+            return None
+
+    loop = ExecLoop(Slow(), sent.append)
+    start = time.monotonic()
+    loop.on_frame(credit(n))
+    for i in range(1, n + 1):
+        loop.on_frame(op_frame(i))
+    await loop.close(cancel=False)
+    assert time.monotonic() - start < 1.5
+    got = outcomes(sent)
+    assert len(got) == n
+    worst = max(o.complete_time_unix_nano - o.dispatch_time_unix_nano for o in got)
+    assert worst < 0.5e9
+
+
+async def test_plain_def_builder_kind_runs_on_a_thread() -> None:
+    b = AdapterBuilder("t")
+
+    @b.kind("echo")
+    def echo(op: pb.Operation, ctx: OperationContext) -> None:
+        time.sleep(0.2)
+
+    sent: list[pb.ExecuteResponse] = []
+    loop = ExecLoop(b.build(), sent.append)
+    start = time.monotonic()
+    loop.on_frame(credit(5))
+    for i in range(1, 6):
+        loop.on_frame(op_frame(i))
+    await loop.close(cancel=False)
+    assert time.monotonic() - start < 0.6
+    assert [o.status for o in outcomes(sent)] == [pb.OUTCOME_STATUS_OK] * 5
+
+
+async def test_plain_def_reports_cancel_and_deadline_through_the_context() -> None:
+    class Polite(Adapter):
+        def describe(self) -> pb.AdapterDescriptor:
+            return pb.AdapterDescriptor(name="t", kinds=[pb.OperationKind(name="echo")])
+
+        def execute(self, operation: pb.Operation, context: OperationContext) -> pb.Outcome | None:  # type: ignore[override]
+            assert not context.cancelled
+            context.wait(5)
+            assert context.cancelled
+            context.raise_if_cancelled()
+            return None
+
+    sent: list[pb.ExecuteResponse] = []
+    loop = ExecLoop(Polite(), sent.append)
+    loop.on_frame(credit(2))
+    loop.on_frame(op_frame(1))
+    # Op 2 passes its deadline (plus the 1 s grace) while it runs.
+    loop.on_frame(op_frame(2, deadline_unix_nano=time.time_ns() + 10_000_000))
+    await asyncio.sleep(0.05)
+    loop.on_frame(cancel(1))
+    await loop.close(cancel=False)
+    by_id = {o.op_id: o.status for o in outcomes(sent)}
+    assert by_id == {1: pb.OUTCOME_STATUS_CANCELLED, 2: pb.OUTCOME_STATUS_TIMEOUT}
+
+
+def test_operation_cancelled_maps_to_cancelled() -> None:
+    assert materialize(OP, 1, 2, None, OperationCancelled("x")).status == pb.OUTCOME_STATUS_CANCELLED

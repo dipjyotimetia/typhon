@@ -122,6 +122,8 @@ def test_run_request_from_files(tmp_path: pathlib.Path) -> None:
 def test_names() -> None:
     assert phase_name(RunPhase.RUN_PHASE_FINALIZING) == "finalizing"
     assert [verdict_of(c) for c in (0, 1, 2, 3)] == ["pass", "fail", "invalid", "error"]
+    assert verdict_of(admin.RunSummary(run_id="r")) is None
+    assert verdict_of(admin.RunSummary(run_id="r", exit_code=0)) == "pass"
 
 
 Ctx = grpc.aio.ServicerContext[Any, Any]
@@ -203,7 +205,7 @@ async def test_async_client(controller: tuple[str, FakeAdmin]) -> None:
         done = await typhon.with_token("op-tok").wait_for_run(
             "r1", poll_interval=0.001, on_update=lambda s: updates.append(s.phase)
         )
-        assert verdict_of(done.exit_code) == "fail"
+        assert verdict_of(done) == "fail"
         assert updates == [RunPhase.RUN_PHASE_RUNNING, RunPhase.RUN_PHASE_RUNNING, RunPhase.RUN_PHASE_COMPLETED]
         assert fake.auth[1:] == ["Bearer op-tok"] * 3
         assert (await typhon.cancel_run("r1")).phase == RunPhase.RUN_PHASE_ABORTED

@@ -14,11 +14,14 @@ on:
       - "proto/**"
       - "conformance/adapter/**"
       - "pkg/adapterkit/**"
+      - "pkg/adaptersdk/**"
+      - "Makefile"
       - "internal/engine/host/**"
       - "contracts/VERSION"
       - "buf.yaml"
       - "buf.lock"
       - ".github/workflows/sdk.yml"
+      - ".github/workflows/sdk-release.yml"
 
 permissions:
   contents: read
@@ -29,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ["20", "22", "24"]
+        node: ["22", "24"]
     defaults:
       run:
         working-directory: sdk/typescript

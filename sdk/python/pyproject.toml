@@ -28,10 +28,11 @@ classifiers = [
   "Typing :: Typed",
 ]
 # The generated code checks these at import: protobuf gencode 7.36.2 needs a
-# runtime at least that new, and the gRPC stubs need grpcio 1.86.
+# runtime at least that new and supports one runtime major past its own,
+# and the gRPC stubs need grpcio 1.86.
 dependencies = [
   "grpcio>=1.86.0",
-  "protobuf>=7.36.2",
+  "protobuf>=7.36.2,<9",
 ]
 
 [project.urls]

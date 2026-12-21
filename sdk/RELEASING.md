@@ -13,11 +13,14 @@ approval of the job's GitHub environment.
 2. **npm.** Create the `typhon-sdk` package's trusted publisher on
    npmjs.com (package Settings > Trusted publishing > GitHub Actions):
    repository `dipjyotimetia/typhon`, workflow `sdk-release.yml`,
-   environment `npm`. For the very first publish, when the package does not
-   exist yet, publish 0.1.0 once by hand from a clean checkout
-   (`cd sdk/typescript && npm ci && npm publish --access public`), then add
-   the trusted publisher and turn on *Require two-factor authentication and
-   disallow tokens*.
+   environment `npm`. A trusted publisher can only be added to a package
+   that exists, so the first release (0.1.0) goes through the same workflow
+   with a one-off token: create a granular access token on npmjs.com
+   (*Read and write*, expiring in a day), store it as the secret
+   `NPM_BOOTSTRAP_TOKEN` of the `npm` environment, push the tag and approve
+   the job. Then delete the secret and the token, add the trusted
+   publisher, and turn on *Require two-factor authentication and disallow
+   tokens*. Do not publish from a laptop: such a release has no provenance.
 3. **PyPI.** Add a pending trusted publisher on pypi.org (Account >
    Publishing): project `typhon-sdk`, owner `dipjyotimetia`, repository
    `typhon`, workflow `sdk-release.yml`, environment `pypi`. The first
@@ -41,8 +44,10 @@ attestations) that links each artifact to the commit and workflow run.
    git tag -s sdk-py-v0.2.0 -m "typhon-sdk (Python) 0.2.0" && git push origin sdk-py-v0.2.0
    ```
 
-4. The workflow checks that the tag matches the package version, runs the
-   SDK's checks, builds the package once, and waits for approval in the
+4. The workflow checks that the tagged commit is on main and the tag
+   matches the package version, checks the generated code, runs both SDKs'
+   echo adapters against the engine and the SDK's own checks, builds the
+   package once, and waits for approval in the
    `npm` or `pypi` environment. Approve it to publish the artifact it
    built. A pre-release goes to npm's `next` dist-tag.
 

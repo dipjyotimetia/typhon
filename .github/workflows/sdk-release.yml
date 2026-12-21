@@ -16,6 +16,10 @@ name: SDK release
 # require approval, so a pushed tag waits for a person before anything is
 # published. One-time setup is in sdk/RELEASING.md.
 #
+# A tag must point at a commit on main, and the release reruns the checks
+# CI runs on main (generated code, both SDKs' echo adapters against the
+# engine) before it builds.
+#
 # Run it by hand (workflow_dispatch) for a dry run: it builds and checks
 # both packages and publishes nothing.
 on:
@@ -51,8 +55,37 @@ jobs:
           case "$version" in *-*) pre=true ;; *) pre=false ;; esac
           { echo "sdk=$sdk"; echo "version=$version"; echo "prerelease=$pre"; } >> "$GITHUB_OUTPUT"
 
-  typescript-build:
+  # The tagged commit is on main, its generated code is fresh, and both
+  # SDKs' echo adapters pass the conformance kits and a `typhon run`.
+  verify:
     needs: plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: the tag is on main
+        if: needs.plan.outputs.sdk != 'none'
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main ||
+            { echo "$GITHUB_SHA is not on main: tag a commit that has merged" >&2; exit 1; }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: prepare the SDKs
+        run: |
+          (cd sdk/typescript && npm ci)
+          (cd sdk/python && uv sync --locked)
+      - run: make sdk-proto-check
+      - run: bash sdk/scripts/e2e.sh
+
+  typescript-build:
+    needs: [plan, verify]
     if: needs.plan.outputs.sdk == 'typescript' || needs.plan.outputs.sdk == 'none'
     runs-on: ubuntu-latest
     defaults:
@@ -100,16 +133,21 @@ jobs:
         with:
           name: npm-package
       # Publish the tarball that was built and tested, not a rebuild.
+      # npm authenticates through trusted publishing (OIDC). Only the very
+      # first publish, before the package exists on npm, uses a one-off
+      # granular token stored as the npm environment's NPM_BOOTSTRAP_TOKEN
+      # secret; delete it afterwards (sdk/RELEASING.md).
       - name: npm publish
         env:
           PRE: ${{ needs.plan.outputs.prerelease }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_BOOTSTRAP_TOKEN }}
         run: |
           tag=latest
           [ "$PRE" = true ] && tag=next
           npm publish typhon-sdk-*.tgz --provenance --access public --tag "$tag"
 
   python-build:
-    needs: plan
+    needs: [plan, verify]
     if: needs.plan.outputs.sdk == 'python' || needs.plan.outputs.sdk == 'none'
     runs-on: ubuntu-latest
     defaults:

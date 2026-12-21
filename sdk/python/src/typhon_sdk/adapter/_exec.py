@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from typhon_sdk._proto.typhon.adapter.v1 import adapter_pb2 as pb
-from typhon_sdk.adapter._handler import Adapter, OperationContext, OutcomeError
+from typhon_sdk.adapter._handler import Adapter, OperationCancelled, OperationContext, OutcomeError, _CancelState
 from typhon_sdk.clock import DEADLINE_GRACE, mono_nano, past_deadline, seconds_until
 
 _CANCELLED = "cancelled"
@@ -23,24 +23,26 @@ async def maybe_await(value: Any) -> Any:
     return value
 
 
-class _Running:
-    __slots__ = ("event", "interrupt", "reason", "task")
+class _Running(_CancelState):
+    __slots__ = ("started", "sync", "task")
 
-    def __init__(self, interrupt: bool) -> None:
+    def __init__(self) -> None:
+        super().__init__()
         self.task: asyncio.Task[None] | None = None
-        # Why the SDK cancelled the operation: _CANCELLED or _TIMEOUT.
-        self.reason: str | None = None
-        # Set on cancel; what a plain-def handler polls (context.cancelled).
-        self.event = threading.Event()
-        # Cancel the task too. Not for a plain-def handler: its thread
-        # cannot be stopped, and the outcome must wait for it.
-        self.interrupt = interrupt
+        # The task has entered _run: cancelling it now reaches the handler.
+        self.started = False
+        # A plain-def handler runs in a thread that cannot be stopped: its
+        # outcome must wait for it, so its task is never cancelled.
+        self.sync = False
 
     def cancel(self, reason: str) -> None:
         if self.reason is None:
             self.reason = reason
         self.event.set()
-        if self.interrupt and self.task is not None:
+        # A task that has not started yet sees reason in _run and answers
+        # without calling the handler; cancelling it would skip _run's body
+        # and lose the outcome.
+        if self.started and not self.sync and self.task is not None:
             self.task.cancel()
 
 
@@ -58,13 +60,20 @@ class ExecLoop:
     - Every operation gets exactly one outcome, sent once its handler has
       returned.
 
+    Plain-def handlers run on threads of the loop's own pool, at most
+    max_threads at once; the dispatch stamp is taken on the thread, so time
+    spent waiting for one is not counted as latency.
+
     Not thread-safe: use it from one event loop.
     """
 
-    def __init__(self, handler: Adapter, send: Callable[[pb.ExecuteResponse], None]) -> None:
+    def __init__(
+        self, handler: Adapter, send: Callable[[pb.ExecuteResponse], None], *, max_threads: int = 1024
+    ) -> None:
         self._handler = handler
         self._send = send
-        self._sync_execute = not inspect.iscoroutinefunction(handler.execute)
+        self._max_threads = max_threads
+        self._pool: ThreadPoolExecutor | None = None
         self._credits = 0
         self._refund = 0
         self._errors = 0
@@ -104,6 +113,8 @@ class ExecLoop:
                 running.cancel(_CANCELLED)
         while self._tasks:
             await asyncio.gather(*list(self._tasks), return_exceptions=True)
+        if self._pool is not None:
+            self._pool.shutdown(wait=False)
 
     def _add_credit(self, n: int) -> None:
         absorbed = min(n, self._refund)
@@ -122,7 +133,7 @@ class ExecLoop:
             op_id = next(iter(self._queued))
             op = self._queued.pop(op_id)
             self._credits -= 1
-            running = _Running(interrupt=not self._sync_execute)
+            running = _Running()
             self._active[op_id] = running
             task = asyncio.get_running_loop().create_task(self._run(op, running), name=f"typhon-op-{op_id}")
             running.task = task
@@ -130,36 +141,46 @@ class ExecLoop:
             task.add_done_callback(self._tasks.discard)
 
     async def _run(self, op: pb.Operation, running: _Running) -> None:
+        running.started = True
         dispatched = mono_nano()
-        if past_deadline(op.deadline_unix_nano):
+        if running.reason is not None:
+            # Cancelled after it took its credit but before it started.
+            outcome = materialize(op, dispatched, dispatched, None, OperationCancelled("operation cancelled"))
+        elif past_deadline(op.deadline_unix_nano):
             # It waited for a credit past its deadline: answer without running.
             outcome = materialize(op, dispatched, dispatched, None, TimeoutError("operation deadline exceeded"))
         else:
+            fn = _route(self._handler, op)
+            running.sync = not _is_async(fn)
             loop = asyncio.get_running_loop()
             timer = None
             left = seconds_until(op.deadline_unix_nano)
             if left is not None:
                 timer = loop.call_later(max(0.0, left + DEADLINE_GRACE), running.cancel, _TIMEOUT)
+            context = OperationContext(op, running)
             result: Any = None
             error: BaseException | None = None
             try:
-                result = await self._call(op, running)
+                if running.sync:
+                    dispatched, result, error = await loop.run_in_executor(
+                        self._thread_pool(), _call_sync, fn, op, context
+                    )
+                else:
+                    result = await fn(op, context)
             except asyncio.CancelledError as exc:
                 if running.reason is None:
                     # Not ours: the stream's own task is being torn down.
-                    error = exc
+                    error = OperationCancelled(str(exc) or "operation cancelled")
                 elif running.reason == _TIMEOUT:
                     error = TimeoutError("operation deadline exceeded")
                 else:
-                    error = _CancelledError("operation cancelled")
+                    error = OperationCancelled("operation cancelled")
             except Exception as exc:
                 error = exc
             finally:
                 if timer is not None:
                     timer.cancel()
             completed = max(mono_nano(), dispatched)
-            if isinstance(error, asyncio.CancelledError):
-                error = _CancelledError("operation cancelled")
             try:
                 outcome = materialize(op, dispatched, completed, result, error)
             except TypeError as exc:
@@ -170,11 +191,10 @@ class ExecLoop:
             self._errors += 1
         self._send(pb.ExecuteResponse(outcome=outcome))
 
-    async def _call(self, op: pb.Operation, running: _Running) -> Any:
-        context = OperationContext(op, running.event)
-        if self._sync_execute:
-            return await asyncio.to_thread(self._handler.execute, op, context)
-        return await self._handler.execute(op, context)
+    def _thread_pool(self) -> ThreadPoolExecutor:
+        if self._pool is None:
+            self._pool = ThreadPoolExecutor(max_workers=self._max_threads, thread_name_prefix="typhon-op")
+        return self._pool
 
     def _apply_cancel(self, cancel: pb.Cancel) -> None:
         dropped: list[pb.Operation] = []
@@ -203,12 +223,35 @@ class ExecLoop:
             now = mono_nano()
             self._errors += 1
             self._send(
-                pb.ExecuteResponse(outcome=materialize(op, now, now, None, _CancelledError("operation cancelled")))
+                pb.ExecuteResponse(outcome=materialize(op, now, now, None, OperationCancelled("operation cancelled")))
             )
 
 
-class _CancelledError(Exception):
-    """An operation the host cancelled (or whose stream ended)."""
+def _route(handler: Adapter, op: pb.Operation) -> Callable[[pb.Operation, OperationContext], Any]:
+    """The function that runs op: a builder adapter picks one per kind, so a
+    plain-def kind runs on a thread even though the adapter is built."""
+    route = getattr(handler, "_typhon_route", None)
+    if route is not None:
+        fn: Callable[[pb.Operation, OperationContext], Any] = route(op)
+        return fn
+    return handler.execute
+
+
+def _is_async(fn: Callable[..., Any]) -> bool:
+    # A function or method defined with async def; anything else is called
+    # on a thread (a plain def that returns an awaitable is not supported).
+    return inspect.iscoroutinefunction(fn)
+
+
+def _call_sync(
+    fn: Callable[[pb.Operation, OperationContext], Any], op: pb.Operation, context: OperationContext
+) -> tuple[int, Any, BaseException | None]:
+    """Runs a plain-def handler on a pool thread, stamping dispatch there."""
+    dispatched = mono_nano()
+    try:
+        return dispatched, fn(op, context), None
+    except Exception as exc:
+        return dispatched, None, exc
 
 
 def materialize(
@@ -248,7 +291,7 @@ def materialize(
                 out.native_code = error.native_code
         else:
             out.status = pb.OUTCOME_STATUS_ERROR
-        if isinstance(error, (_CancelledError, asyncio.CancelledError)):
+        if isinstance(error, (OperationCancelled, asyncio.CancelledError)):
             out.status = pb.OUTCOME_STATUS_CANCELLED
         elif isinstance(error, (TimeoutError, asyncio.TimeoutError)):
             out.status = pb.OUTCOME_STATUS_TIMEOUT

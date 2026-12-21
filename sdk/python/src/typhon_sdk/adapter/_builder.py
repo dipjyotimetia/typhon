@@ -166,6 +166,15 @@ class _Built(Adapter):
         if self._b._prepare is not None:
             await maybe_await(self._b._prepare(request))
 
+    def _typhon_route(self, operation: pb.Operation) -> Callable[[pb.Operation, OperationContext], Any]:
+        # The SDK's exec loop calls this to run each kind's own function, so
+        # a plain-def kind runs on a worker thread.
+        kind = self._kinds.get(operation.kind)
+        if kind is None or kind.run is None:
+            return self.execute
+        fn: Callable[[pb.Operation, OperationContext], Any] = kind.run
+        return fn
+
     async def execute(self, operation: pb.Operation, context: OperationContext) -> pb.Outcome | None:
         kind = self._kinds.get(operation.kind)
         if kind is None or kind.run is None:

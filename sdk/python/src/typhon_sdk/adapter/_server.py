@@ -73,8 +73,9 @@ def check_descriptor(descriptor: pb.AdapterDescriptor) -> pb.AdapterDescriptor:
 
 
 class _Servicer(pb_grpc.AdapterServiceServicer):
-    def __init__(self, handler: Adapter, life: asyncio.Event, stats_interval: float) -> None:
+    def __init__(self, handler: Adapter, life: asyncio.Event, stats_interval: float, max_threads: int) -> None:
         self._handler = handler
+        self._max_threads = max_threads
         self._life = life
         self._stats_interval = stats_interval
         self._shutdown_task: asyncio.Task[None] | None = None
@@ -133,7 +134,7 @@ class _Servicer(pb_grpc.AdapterServiceServicer):
         context: _Ctx,
     ) -> AsyncIterator[pb.ExecuteResponse]:
         out: asyncio.Queue[pb.ExecuteResponse | None] = asyncio.Queue()
-        loop = ExecLoop(self._handler, out.put_nowait)
+        loop = ExecLoop(self._handler, out.put_nowait, max_threads=self._max_threads)
         failure: list[BaseException] = []
         stopping = asyncio.Event()
 
@@ -259,14 +260,19 @@ async def _deadline(timeout: float | None) -> AsyncIterator[None]:
 
 
 def add_to_server(
-    handler: Adapter, server: grpc.aio.Server, *, stop: asyncio.Event | None = None, stats_interval: float = 1.0
+    handler: Adapter,
+    server: grpc.aio.Server,
+    *,
+    stop: asyncio.Event | None = None,
+    stats_interval: float = 1.0,
+    max_threads: int = 1024,
 ) -> None:
     """Registers handler as a typhon.adapter.v1 AdapterService on a
     grpc.aio server of your own. Setting ``stop`` ends every open Execute
     stream with UNAVAILABLE and cancels its operations. :func:`serve` is
     this plus the server."""
     pb_grpc.add_AdapterServiceServicer_to_server(  # type: ignore[no-untyped-call]
-        _Servicer(handler, stop or asyncio.Event(), stats_interval), server
+        _Servicer(handler, stop or asyncio.Event(), stats_interval, max_threads), server
     )
 
 
@@ -279,6 +285,7 @@ async def serve(
     stats_interval: float = 1.0,
     shutdown_grace: float = 5.0,
     ready: asyncio.Event | None = None,
+    max_threads: int = 1024,
 ) -> None:
     """Serves handler as a typhon.adapter.v1 AdapterService (gRPC) on a Unix
     socket, until ``stop`` is set or the process gets SIGINT or SIGTERM.
@@ -287,7 +294,9 @@ async def serve(
     handler's shutdown runs once before serve returns.
 
     The socket defaults to the ``-socket <path>`` argument the engine passes
-    when it starts the adapter.
+    when it starts the adapter. Plain-def handlers run on up to
+    ``max_threads`` threads per Execute stream; give it at least the
+    concurrency the plan asks of the adapter.
     """
     path = socket or socket_from_args()
     if not path:
@@ -296,7 +305,7 @@ async def serve(
     check_descriptor(await maybe_await(handler.describe()))
 
     life = asyncio.Event()
-    servicer = _Servicer(handler, life, stats_interval)
+    servicer = _Servicer(handler, life, stats_interval, max_threads)
     server = grpc.aio.server()
     pb_grpc.add_AdapterServiceServicer_to_server(servicer, server)  # type: ignore[no-untyped-call]
     _remove_stale_socket(path)

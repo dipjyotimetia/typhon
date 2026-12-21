@@ -69,8 +69,9 @@ scenarios:
       - {name: get, op: kv, kind: get, payload: {key: user-1}}
 ```
 
-What the SDK does for you, rule for rule as the Go SDK (`pkg/adaptersdk`),
-so every language reports the same numbers:
+What the SDK does for you, following the Go SDK (`pkg/adaptersdk`) so
+every language reports the same numbers (the differences are listed at
+the end):
 
 - **Credits.** At most as many operations run at once as the host has
   granted credits; the rest wait in order.
@@ -78,13 +79,19 @@ so every language reports the same numbers:
   second after its deadline, the task running your `async def` handler is
   cancelled (`asyncio.CancelledError` at its next `await`). A queued
   operation already past its deadline is answered `TIMEOUT` without
-  running. A plain `def` handler runs in a worker thread, which cannot be
-  interrupted: poll `ctx.cancelled` (a `threading.Event`). The outcome is
-  sent once the handler returns, so one that ignores cancellation keeps
-  its credit until the work ends.
+  running. A plain `def` handler (or builder kind) runs on a worker thread,
+  which cannot be interrupted: check `ctx.cancelled` (a bool) or call
+  `ctx.raise_if_cancelled()` between steps, and use `ctx.wait(seconds)`
+  instead of `time.sleep`. Each Execute stream has its own pool of up to
+  `max_threads` (default 1024, a `serve` argument) threads, and the
+  dispatch stamp is taken on the thread, so waiting for one is not
+  latency. The outcome is sent once the handler returns, so one that
+  ignores cancellation keeps its credit until the work ends, and what it
+  returns is reported as returned.
 - **Statuses.** Returning an `Outcome` (or `None`) is `OK`. Raising is
   `ERROR`, `TimeoutError` is `TIMEOUT`, a cancellation is `CANCELLED` (or
-  `TIMEOUT` when the deadline caused it), and an `OutcomeError` carries its
+  `TIMEOUT` when the deadline caused it; raise `OperationCancelled` to
+  answer `CANCELLED` yourself), and an `OutcomeError` carries its
   own status (`OUTCOME_STATUS_REJECTED`, say), error class and native
   code. An operation of a kind the adapter lacks is `REJECTED` with class
   `unknown_kind`.
@@ -96,6 +103,11 @@ so every language reports the same numbers:
 - **The rest.** Stats every second, session pings, `prepare` errors as
   `FAILED_PRECONDITION`, `shutdown` once, and a clean stop on SIGINT and
   SIGTERM.
+
+Where Python differs from Go: returning `None` is `OK` (Go answers a nil
+outcome with `ERROR`), and every `TimeoutError` is `TIMEOUT`, including a
+socket or `asyncio.timeout` your handler raises (Go maps only a context
+deadline).
 
 For more control subclass `Adapter` (override `describe` and `execute`;
 `validate`, `prepare`, `open_session`, `close_session`, `subscribe` and

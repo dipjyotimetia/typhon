@@ -24,10 +24,19 @@ Duration = datetime.timedelta | float | str
 Verdict = Literal["pass", "fail", "invalid", "error"]
 
 
-def verdict_of(exit_code: int) -> Verdict:
-    """Maps a finished run's exit code to its verdict: 0 pass, 1 an objective
-    failed, 2 invalid, 3 tool or config error."""
-    return {0: "pass", 1: "fail", 2: "invalid"}.get(exit_code, "error")  # type: ignore[return-value]
+def verdict_of(run: admin_pb.RunSummary | status_pb.RunStatus | int) -> Verdict | None:
+    """A finished run's verdict from its exit code: 0 pass, 1 an objective
+    failed, 2 invalid, 3 tool or config error. Pass the RunSummary (or
+    RunStatus) itself:
+    a run that has not finished has no exit code, and its verdict is None
+    (proto3 would read the unset code as 0, a pass)."""
+    if not isinstance(run, int):
+        if not run.HasField("exit_code"):
+            return None
+        code = run.exit_code
+    else:
+        code = run
+    return {0: "pass", 1: "fail", 2: "invalid"}.get(code, "error")  # type: ignore[return-value]
 
 
 def phase_name(phase: int) -> str:

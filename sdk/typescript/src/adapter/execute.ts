@@ -1,4 +1,4 @@
-import { create } from "@bufbuild/protobuf";
+import { create, toBinary } from "@bufbuild/protobuf";
 import { abortDelayMs, monoNano, pastDeadline, UNIX_DEADLINE_FLOOR } from "../clock.js";
 import {
   type Cancel,
@@ -156,6 +156,12 @@ export class ExecLoop {
         result = await this.handler.execute(op, operationContext(op, controller.signal));
       } catch (err) {
         error = err ?? new Error("execute threw a nullish value");
+        // A client library that throws its own error when the signal aborts
+        // (not an AbortError) still answers CANCELLED or TIMEOUT, as Go's
+        // errors.Is(err, context.Canceled) would.
+        if (controller.signal.aborted && !(error instanceof OutcomeError)) {
+          error = controller.signal.reason;
+        }
       } finally {
         if (timer !== undefined) {
           clearTimeout(timer);
@@ -165,7 +171,13 @@ export class ExecLoop {
       // biome-ignore lint/complexity/useMathMinMax: bigint has no Math.max.
       const completed = now > dispatched ? now : dispatched;
       try {
+        if (error === undefined && result !== undefined && result !== null && typeof result !== "object") {
+          throw new TypeError(`execute returned ${typeof result}, want an outcome object or undefined`);
+        }
         outcome = materialize(op, dispatched, completed, result, error);
+        // Serialize now: a malformed field (a string status, say) would
+        // otherwise fail the whole stream when the outcome is sent.
+        toBinary(OutcomeSchema, outcome);
       } catch (err) {
         // A handler bug (a result that is not an outcome) still answers the op.
         outcome = materialize(op, dispatched, completed, undefined, err);

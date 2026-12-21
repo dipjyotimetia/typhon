@@ -1,7 +1,7 @@
 /**
  * The echo adapter, the reference sidecar the conformance host certifies,
  * written with typhon-sdk. Kind "echo" answers OK with the payload in its
- * captures, base64-encoded; the payload "slow" takes 5 seconds unless the
+ * captures, base64-encoded; the payload "slow" takes 1 second unless the
  * host cancels it first.
  *
  *   npm run build && node dist-examples/echo-adapter.js -socket /tmp/echo.sock

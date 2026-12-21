@@ -19,11 +19,11 @@ from typhon_sdk.adapter import (
     Outcome,
     SessionError,
     SubscribeEvent,
-    check_descriptor,
     encode_json,
     serve,
     socket_from_args,
 )
+from typhon_sdk.adapter._server import check_descriptor
 from typhon_sdk.proto import adapter_pb2 as pb
 from typhon_sdk.proto import adapter_pb2_grpc as pb_grpc
 
