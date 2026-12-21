@@ -98,7 +98,9 @@ func version() string { return currentBuild().Version }
 // version in full (a pre-release such as 0.2.0-rc.1 counts) that is not a Go
 // pseudo-version, a GoReleaser snapshot or a version with build metadata.
 // A binary built from a release tag has the same code whichever way it was
-// installed, so its commit need not be compared.
+// installed, so its commit need not be compared. A build given a release
+// version by ldflags (-X ...Version=0.2.0, or the image's VERSION build
+// argument) counts as that release whatever its commit.
 func isRelease(v string) bool {
 	sv := "v" + v
 	// Canonical also rejects shorthand such as 0.2 and build metadata.
@@ -118,14 +120,19 @@ func isRelease(v string) bool {
 func engineVersion() string {
 	b := currentBuild()
 	v := b.Version
-	if isRelease(v) || b.Commit == "" || strings.Contains(v, b.Commit) {
+	if isRelease(v) || b.Commit == "" {
 		return v
 	}
-	v += "+" + b.Commit
-	if b.Modified {
-		v += ".dirty"
+	// A dirty build at a tag is stamped 0.2.0+dirty, without the commit.
+	base := strings.TrimSuffix(v, "+dirty")
+	if strings.Contains(base, b.Commit) {
+		return v
 	}
-	return v
+	base += "+" + b.Commit
+	if b.Modified {
+		base += ".dirty"
+	}
+	return base
 }
 
 func newVersion() *cobra.Command {

@@ -95,7 +95,9 @@ go build -o ./typhon ./cmd/typhon
 ./typhon version
 ```
 
-A build in a clone reports `dev` and the commit it was built from. The
+A build in a clone reports the pseudo-version Go stamps from git, which
+names the commit (with `+dirty` for local changes); `go run` and a
+`docker build` without build arguments report `dev`. The
 local lab needs no registry image or release archive. Put the compiled
 binary on your PATH (or use its full path) for the `typhon` commands below.
 

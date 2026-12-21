@@ -89,7 +89,7 @@ Ctrl+C in the first terminal.
 
 ```bash
 brew install --cask dipjyotimetia/tap/typhon                       # macOS, Linux
-curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/typhon/main/scripts/install.sh | sh   # checks SHA-256 and signature
+curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/typhon/main/scripts/install.sh | sh   # checks SHA-256, and the signature with cosign
 go install github.com/dipjyotimetia/typhon/cmd/typhon@latest      # from source
 ```
 

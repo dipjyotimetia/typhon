@@ -93,6 +93,14 @@ func TestEngineVersionSameAcrossInstallPaths(t *testing.T) {
 			wantCommit: "abc1234", wantModified: true,
 		},
 		{
+			name: "dirty build at a tag", version: "dev",
+			bi: &debug.BuildInfo{
+				Main:     debug.Module{Version: "v0.2.0+dirty"},
+				Settings: []debug.BuildSetting{{Key: "vcs.revision", Value: fullRev}, {Key: "vcs.modified", Value: "true"}},
+			},
+			wantVersion: "0.2.0+dirty", wantEngine: "0.2.0+abc1234.dirty", wantCommit: "abc1234", wantModified: true,
+		},
+		{
 			name: "no build info", version: "dev",
 			wantVersion: "dev", wantEngine: "dev",
 		},

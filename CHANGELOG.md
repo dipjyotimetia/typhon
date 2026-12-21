@@ -15,8 +15,10 @@ All notable changes to Typhon are listed here. The format follows
   (which said `v0.1.0+abc1234`) or `go install` (which said `v0.1.0`).
   A build that is not a release (a clone, a snapshot, `go install` of a
   commit) is still named with its commit, now read from the toolchain when
-  no ldflags set it, with `.dirty` for local changes, so it cannot join a
-  fleet of another build. Scripts that parse the version should use
+  no ldflags set it, with `.dirty` for local changes, so it does not join
+  a fleet of another build. A build with no version and no git
+  information (`go run`, a `docker build` without build arguments) is
+  still just `dev`. Scripts that parse the version should use
   `typhon version --short` or `--json`.
 
 - **HTTP requests are no longer resent after a reset or a hang**: when a

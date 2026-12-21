@@ -71,11 +71,13 @@ runs:
           ARM64) arch=arm64 ;;
           *) echo "found=false" >> "$GITHUB_OUTPUT"; exit 0 ;;
         esac
-        tag=()
-        if [ "$TYPHON_VERSION" != "latest" ]; then tag=("$TYPHON_VERSION"); fi
+        # One non-empty array: macOS runs bash 3.2, where an empty array
+        # is unbound under set -u.
+        args=(release download --repo dipjyotimetia/typhon)
+        if [ "$TYPHON_VERSION" != "latest" ]; then args+=("$TYPHON_VERSION"); fi
         dir="$RUNNER_TEMP/typhon-release"
         rm -rf "$dir" && mkdir -p "$dir"
-        if ! gh release download "${tag[@]}" --repo dipjyotimetia/typhon --dir "$dir" \
+        if ! gh "${args[@]}" --dir "$dir" \
             --pattern "typhon_*_${os}_${arch}.${ext}" --pattern checksums.txt 2>"$dir/err"; then
           echo "No Typhon release for '$TYPHON_VERSION': $(cat "$dir/err"); building with go install"
           echo "found=false" >> "$GITHUB_OUTPUT"
