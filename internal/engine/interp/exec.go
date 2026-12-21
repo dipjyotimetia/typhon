@@ -388,7 +388,8 @@ func (s *Session) invoke(step *planv1.Step, stream bool) (Result, error, bool) {
 	// and measuring them from the arrival would fold every earlier step's
 	// time into each later step's latency.
 	opIntended := s.intended
-	if s.opsStarted && s.clock != nil {
+	later := s.opsStarted && s.clock != nil
+	if later {
 		opIntended = s.clock.Mono()
 	}
 	s.opsStarted = true
@@ -439,6 +440,13 @@ func (s *Session) invoke(step *planv1.Step, stream bool) (Result, error, bool) {
 		out, err = s.adapter.Stream(callCtx, step.Opcode, req)
 	} else {
 		out, err = s.adapter.Execute(callCtx, req)
+	}
+	// An op that answers a request an earlier op sent (a ws_receive after
+	// its ws_send) is due when that request went out: the target was at
+	// work from then on, and a journey slow to reach the op must not take
+	// that time off the target's latency.
+	if r := meta.Requested(); later && r > 0 && r < opIntended {
+		opIntended = r
 	}
 	if s.ctx != nil && s.ctx.Err() != nil {
 		switch {

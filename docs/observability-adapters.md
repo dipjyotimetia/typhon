@@ -169,7 +169,15 @@ phases (`waiting` is the wait for `101 Switching Protocols`). The
   (`SO_TIMESTAMPNS`), elsewhere when the connection's reader read it. The
   op completes at its last wanted message's time (or its dispatch, if the
   message was already queued), so neither the reader's lateness nor the
-  hand-off to the op is in its latency. Before, a generator with 3,000
+  hand-off to the op is in its latency. The first `ws_receive` after a
+  `ws_send` on its connection is the reply to that send, so its latency
+  runs from when the send began (it equals `rtt`), not from when the
+  journey reached the receive: a generator that was slow to get from the
+  send to the receive must not take that time off the target's. If the
+  reply was already queued, the op completes at its dispatch, so the
+  latency then also holds how late the journey got to it, as a late
+  start does for any request. A receive with no send since the last one
+  (server push) is measured from when the journey reaches it. Before, a generator with 3,000
   connections on two cores saw replies up to 90 ms after they arrived,
   and reported p99 5-7 times what the wire showed while the run passed.
 - `ws_close`: no phases.

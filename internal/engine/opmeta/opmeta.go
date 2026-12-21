@@ -33,6 +33,11 @@ type Op struct {
 	// response capture (headers and body). Unset means build it as usual.
 	Unbound bool
 
+	// requested is when the request this op answers went out, on the
+	// run's clock, when an earlier op sent it (see SetRequested); 0 when
+	// the op sends its own request.
+	requested atomic.Int64
+
 	// idem is the run's idempotency key for the call (see
 	// WithIdempotencyKey). Set before the call starts and read only by it.
 	idem string
@@ -120,6 +125,29 @@ func (o *Op) Bytes() (sent, recv int64) {
 		return 0, 0
 	}
 	return o.sent.Load(), o.recv.Load()
+}
+
+// SetRequested records that the operation in ctx answers a request an
+// earlier op of the journey sent at at (on the run's clock): a
+// ws_receive waiting for the reply to a ws_send. The interpreter then
+// measures the op from at, if that is before the journey reached it, so
+// the generator's own delay between the two ops cannot hide the target's
+// time. It is a no-op when ctx carries no operation or at is not positive.
+func SetRequested(ctx context.Context, at int64) {
+	op := From(ctx)
+	if op == nil || at <= 0 {
+		return
+	}
+	op.requested.Store(at)
+}
+
+// Requested reports what SetRequested recorded, 0 when nothing was. A nil
+// op reports 0.
+func (o *Op) Requested() int64 {
+	if o == nil {
+		return 0
+	}
+	return o.requested.Load()
 }
 
 // AddMessages adds messages sent and received to the operation in ctx:

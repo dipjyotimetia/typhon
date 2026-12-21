@@ -186,6 +186,9 @@ type session struct {
 	mu       sync.Mutex
 	lastSend int64 // the last ws_send began writing (rtt starts here)
 	sentAt   int64 // and finished (waiting starts here)
+	// unanswered is when the last successful ws_send began writing, until
+	// a ws_receive takes it: the request that receive waits on.
+	unanswered int64
 }
 
 type inbound struct {
@@ -640,6 +643,7 @@ func (a *Adapter) send(ctx context.Context, key string, op *adapterv1.Operation,
 	s.mu.Lock()
 	s.lastSend = start
 	s.sentAt = 0
+	s.unanswered = 0
 	s.mu.Unlock()
 	err := s.c.Write(ctx, typ, data)
 	end := a.now()
@@ -649,6 +653,7 @@ func (a *Adapter) send(ctx context.Context, key string, op *adapterv1.Operation,
 	} else {
 		s.mu.Lock()
 		s.sentAt = end
+		s.unanswered = start
 		s.mu.Unlock()
 		opmeta.AddBytes(ctx, int64(len(data)), 0)
 		opmeta.AddMessages(ctx, 1, 0)
@@ -681,6 +686,20 @@ func (a *Adapter) receive(ctx context.Context, key string, op *adapterv1.Operati
 	want := payload.Count
 	if want <= 0 {
 		want = 1
+	}
+	// The first receive after a send waits on that send's request: it is
+	// measured from when the send began, as an HTTP request is, so a
+	// journey that reached this op late (a busy generator between the two
+	// ops) does not take the target's time off the latency now that the
+	// reply is dated by its arrival. Later receives wait on the server.
+	s.mu.Lock()
+	asked := s.unanswered
+	s.unanswered = 0
+	s.mu.Unlock()
+	if a.clock.Load() != nil {
+		// Only on the run's clock is the send's start comparable with
+		// when the journey reached this op.
+		opmeta.SetRequested(ctx, asked)
 	}
 	var (
 		msgs  []string

@@ -625,7 +625,15 @@ All notable changes to Typhon are listed here. The format follows
   op completes then: measured against packet captures of the same runs,
   `rtt` and the `ws_receive` latency now agree with the wire within a
   few per cent at p50, p95 and p99. Other platforms date a reply when it
-  is read, as before.
+  is read, as before. The first `ws_receive` after a `ws_send` on its
+  connection is measured from when that send began, as an HTTP request
+  is, not from when the journey reached the receive: with the reply dated
+  by its arrival, a generator that stalled between the two ops took the
+  stall off the reply's latency, and under load reported it below the
+  server's own processing time (0.2 ms under at p95 against the mock
+  server; a reply already queued read about 0). A later `ws_receive`
+  with no send in between (server push) is measured from when the
+  journey reaches it, as before.
 - The advice for a large `blocked` phase no longer says to lower the
   in-flight ceiling: the HTTP adapter caps its connections at the run's
   concurrency, so waiting at the cap means the run's journeys held every
