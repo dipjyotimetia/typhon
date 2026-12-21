@@ -18,7 +18,7 @@ docker compose -f deploy/demo/docker-compose.yaml up -d --build
 
 | Service | Role |
 | --- | --- |
-| `mocks` | `typhon mock-server`: the system under test. A shop HTTP API (login, products, cart, checkout), a WebSocket chat, gRPC unary and bidi echo, and the Pub/Sub REST and Temporal HTTP APIs, each with the service time and error rate in [mock-config.yaml](mock-config.yaml) |
+| `mocks` | `typhon mock-server`: the system under test. A shop HTTP API (login, products, cart, checkout), a WebSocket chat, gRPC unary and bidi echo, and the Pub/Sub REST and Temporal HTTP APIs, each with the service time, error rate and capacity (a worker pool with a queue) in [mock-config.yaml](mock-config.yaml) |
 | `kafka` | A one-node Kafka 4 broker (KRaft); `kafka-init` creates the `orders` topic |
 | `loadgen` | `typhon run plans/shop.yaml` for 10 minutes: seven scenarios, one per protocol, closed-loop shoppers and open-loop traffic. Serves /metrics to Prometheus and sends spans to Jaeger |
 | `prometheus` | Scrapes `loadgen:9464`, the mock server's `/metrics`, and runs on the host at `host.docker.internal:9464`-`9468` |
@@ -28,6 +28,19 @@ docker compose -f deploy/demo/docker-compose.yaml up -d --build
 The scenario mostly succeeds, as a healthy service would: checkout fails
 1% of the time with a 503 (`errorRate` in mock-config.yaml), so the error
 panels, journey failures and exemplars have something real to show.
+
+Each mock endpoint has a finite capacity: a few workers and a queue
+(`capacity` in mock-config.yaml), sized from the plan's rates by Little's
+law so that every endpoint is at most 30% busy at the demo's load. Few
+requests wait for a worker and none are turned away, but latency rises
+with load, as a real service's does: checkout, the slow write path, is
+the bottleneck: at the demo's load its requests wait about 1 ms on
+average, at twice the shoppers 10 ms, and its throughput stops near 43
+checkouts a second, about 3.3 times the demo's (the file's comment has the
+arithmetic and the measurements). Raise the users or rates in
+plans/shop.yaml, or ramp them, to watch the queue build up in the
+client-vs-server dashboard and in `/mock/stats` (`queue`, `total`,
+`rejected`).
 
 [docs/demo-walkthrough.md](../../docs/demo-walkthrough.md) follows one
 run of this stack through every report it produces. That run lasted 30
@@ -52,18 +65,23 @@ docker compose -f deploy/demo/docker-compose.yaml run --rm --no-deps loadgen \
 `verify` maps each mock endpoint to the plan steps that called it
 ([truth-map.yaml](truth-map.yaml)) and checks that the run's request and
 error counts equal the server's, and that each p50, p95, p99 and mean is at
-most `--overhead` (5 ms) above the server's service time: the gap is the
-network and both protocol stacks. An endpoint that several steps call (the
+most `--overhead` (5 ms) above the server's time: the gap is the network
+and both protocol stacks. The client times the wait for a worker too, so
+an endpoint whose requests queued is compared with the server's total
+time (queue and service) rather than its service time, and its row says
+so. An endpoint that several steps call (the
 Temporal signal) is compared on the steps' merged latency histograms from
 the evidence directory, since percentiles cannot be averaged. A one-minute
 run on one machine:
 
 ```
 endpoint          server n  client n  errors  server p50/p95/p99 ms      client p50/p95/p99 ms      p95 gap
-http.login             603       603   0/0    25.89 / 55.48 / 71.30      26.41 / 56.03 / 71.70      +0.56 ms   ok
-http.checkout          603       603   9/9    62.06 / 149.95 / 232.26    62.42 / 150.34 / 232.65    +0.39 ms   ok
-ws.message             600       600   0/0    6.63 / 9.41 / 10.54        6.75 / 9.70 / 11.05        +0.29 ms   ok
-grpc.echo             1200      1200   0/0    4.49 / 10.80 / 14.31       5.45 / 12.35 / 16.23       +1.54 ms   ok
+http.login             606       606   0/0    26.20 / 58.88 / 85.20      26.49 / 59.21 / 85.39      +0.33 ms   ok
+    compared on the server's total time, queue and service (queue mean 0.58 ms, max 31.44 ms)
+http.checkout          606       606   6/6    60.13 / 147.59 / 225.05    60.39 / 147.98 / 225.31    +0.39 ms   ok
+    compared on the server's total time, queue and service (queue mean 0.99 ms, max 61.28 ms)
+ws.message             600       600   0/0    6.23 / 9.36 / 9.76         6.40 / 9.50 / 9.93         +0.14 ms   ok
+grpc.echo             1200      1200   0/0    4.38 / 10.74 / 16.07       5.00 / 11.30 / 16.91       +0.56 ms   ok
 ...
 all 14 endpoints match the server's record
 ```
@@ -99,7 +117,9 @@ docker compose -f deploy/demo/docker-compose.yaml restart loadgen
 - Latency and errors: edit [mock-config.yaml](mock-config.yaml) and
   `docker compose -f deploy/demo/docker-compose.yaml restart mocks`. Each
   endpoint takes `fixed`, `uniform` (`min`, `max`) or `lognormal` (`median`,
-  `p99`) service times, `errorRate` and `errorStatus`.
+  `p99`) service times, `errorRate` and `errorStatus`, and `capacity`
+  (`workers`, `queue`, `queueTimeout`, `overflowStatus`). Remove an
+  endpoint's `capacity` to serve every request at once, without queueing.
 - Load: edit [plans/shop.yaml](plans/shop.yaml) (rates, users, duration) and
   `docker compose -f deploy/demo/docker-compose.yaml up -d --build loadgen`.
   The plan is built into the demo image (`--target demo`), next to the

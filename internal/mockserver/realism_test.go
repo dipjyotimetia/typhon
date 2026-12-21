@@ -296,18 +296,36 @@ func TestExampleMockConfigsLoad(t *testing.T) {
 	}
 }
 
-// verify does not compare latency on an endpoint whose capacity rejected
-// requests: the client timed their quick answers, the server's service
-// time leaves them out. Counts are still compared.
-func TestVerifySkipsLatencyWhenRejected(t *testing.T) {
-	snap := Snapshot{Endpoints: map[string]EndpointSnapshot{EPProduct: {Count: 10, Errors: 2, Rejected: 2, P50MS: 100, P95MS: 100, P99MS: 100, MeanMS: 100}}}
-	sum := ClientSummary{Metrics: map[string]clientMetric{"get.latency_nano": {Count: 10, Errors: 2, P50MS: 80, P95MS: 101, P99MS: 101, MeanMS: 81}}}
-	rows := Compare(sum, snap, []Mapping{{Endpoint: EPProduct, Steps: []string{"get"}}}, DefaultTolerance)
-	if len(rows) != 1 || !rows[0].OK() || !strings.Contains(rows[0].Note, "rejected 2") {
-		t.Fatalf("rows %+v", rows)
+// On an endpoint whose capacity made requests wait or turned them away,
+// verify compares the client's latency with the server's total time
+// (queue and service, rejected requests included), which is what the
+// client timed, not with the service time. Counts are still compared.
+func TestVerifyComparesTotalTimeWhenQueued(t *testing.T) {
+	maps := []Mapping{{Endpoint: EPProduct, Steps: []string{"get"}}}
+	queued := EndpointSnapshot{Count: 10, P50MS: 20, P95MS: 40, P99MS: 50, MeanMS: 22,
+		Queue: Timing{P99MS: 30, MaxMS: 35},
+		Total: Timing{P50MS: 25, P95MS: 70, P99MS: 80, MeanMS: 30}}
+	sum := ClientSummary{Metrics: map[string]clientMetric{"get.latency_nano": {Count: 10, P50MS: 25.5, P95MS: 70.5, P99MS: 80.5, MeanMS: 30.5}}}
+	rows := Compare(sum, Snapshot{Endpoints: map[string]EndpointSnapshot{EPProduct: queued}}, maps, DefaultTolerance)
+	if len(rows) != 1 || !rows[0].OK() || !rows[0].Total || rows[0].Server[1] != 70 || !strings.Contains(rows[0].Note, "total time") {
+		t.Fatalf("queued: rows %+v", rows)
+	}
+	// Compared on service time, the queueing would read as a 30 ms gap.
+	noQueue := queued
+	noQueue.Queue = Timing{}
+	if rows := Compare(sum, Snapshot{Endpoints: map[string]EndpointSnapshot{EPProduct: noQueue}}, maps, DefaultTolerance); rows[0].OK() || rows[0].Total {
+		t.Fatalf("no queueing: compared on total time, rows %+v", rows)
+	}
+	// Rejected requests are in both the client's latency and the total.
+	rejected := EndpointSnapshot{Count: 10, Errors: 2, Rejected: 2, P50MS: 100, P95MS: 100, P99MS: 100, MeanMS: 100,
+		Total: Timing{P50MS: 80, P95MS: 100.5, P99MS: 100.5, MeanMS: 80.5}}
+	sum.Metrics["get.latency_nano"] = clientMetric{Count: 10, Errors: 2, P50MS: 80, P95MS: 101, P99MS: 101, MeanMS: 81}
+	rows = Compare(sum, Snapshot{Endpoints: map[string]EndpointSnapshot{EPProduct: rejected}}, maps, DefaultTolerance)
+	if !rows[0].OK() || !strings.Contains(rows[0].Note, "2 rejected") {
+		t.Fatalf("rejected: rows %+v", rows)
 	}
 	sum.Metrics["get.latency_nano"] = clientMetric{Count: 9, Errors: 2}
-	if rows := Compare(sum, snap, []Mapping{{Endpoint: EPProduct, Steps: []string{"get"}}}, DefaultTolerance); rows[0].OK() {
+	if rows := Compare(sum, Snapshot{Endpoints: map[string]EndpointSnapshot{EPProduct: rejected}}, maps, DefaultTolerance); rows[0].OK() {
 		t.Fatal("a count mismatch passed")
 	}
 }

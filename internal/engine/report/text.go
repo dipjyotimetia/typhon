@@ -162,6 +162,20 @@ func WriteText(ev *Evidence, w io.Writer, opts TextOptions) error {
 		errLine[2] = p.red(errLine[2])
 	}
 	kv = append(kv, errLine)
+	if n := c["ops.completed_after_timeout"]; n > 0 {
+		// Timeouts whose work the target finished anyway (a Kafka
+		// record acknowledged late is written): still in errors above.
+		kv = append(kv, []string{"done late", fmtCount(n), "timed out, then completed: the target did the work (counted in errors)"})
+	}
+	if n := c["ops.timeout_unanswered"]; n > 0 {
+		kv = append(kv, []string{"unanswered", fmtCount(n), "timed out, adapter still busy at the end: whether the target did the work is unknown"})
+	}
+	if n := c["kafka.throttle"]; n > 0 {
+		kv = append(kv, []string{"kafka quota", fmtCount(n) + " throttles", fmt.Sprintf("%.1f s imposed by brokers", float64(c["kafka.throttle_nano"])/1e9)})
+	}
+	if n := c["http.retried_unsent"]; n > 0 {
+		kv = append(kv, []string{"resent unsent", fmtCount(n), "HTTP requests sent again: the server closed the connection before reading them"})
+	}
 	if n := c["ops.cut_off"]; n > 0 {
 		// Requests in flight when the run ended (no graceful stop, sent
 		// late in it, or the run stopped early): not counted above.
@@ -180,6 +194,10 @@ func WriteText(ev *Evidence, w io.Writer, opts TextOptions) error {
 			rate = fmtBytes(float64(in)/secs) + "/s in"
 		}
 		kv = append(kv, []string{"data", "received " + fmtBytes(float64(in)), "sent " + fmtBytes(float64(out)), rate})
+	}
+	// Stream frames and WebSocket messages, when an adapter counted them.
+	if in, out := c["messages.received"], c["messages.sent"]; in+out > 0 {
+		kv = append(kv, []string{"messages", "received " + fmtCount(in), "sent " + fmtCount(out)})
 	}
 	// Per scenario, when there is more than one to tell apart.
 	if sb := scenarioBytes(c); len(sb) > 1 {

@@ -22,12 +22,21 @@ type Op struct {
 
 	sent atomic.Int64
 	recv atomic.Int64
+	// msgSent and msgRecv count the messages (stream frames, WebSocket
+	// messages) of an op that exchanges more than one; see AddMessages.
+	msgSent atomic.Int64
+	msgRecv atomic.Int64
 
 	// Unbound is set when nothing in the plan reads this op's response
 	// beyond its status, timing and bytes: it has no capture rules and no
 	// bind step can see its outcome. An adapter may then skip building the
 	// response capture (headers and body). Unset means build it as usual.
 	Unbound bool
+
+	// requested is when the request this op answers went out, on the
+	// run's clock, when an earlier op sent it (see SetRequested); 0 when
+	// the op sends its own request.
+	requested atomic.Int64
 
 	// idem is the run's idempotency key for the call (see
 	// WithIdempotencyKey). Set before the call starts and read only by it.
@@ -116,6 +125,55 @@ func (o *Op) Bytes() (sent, recv int64) {
 		return 0, 0
 	}
 	return o.sent.Load(), o.recv.Load()
+}
+
+// SetRequested records that the operation in ctx answers a request an
+// earlier op of the journey sent at at (on the run's clock): a
+// ws_receive waiting for the reply to a ws_send. The interpreter then
+// measures the op from at, if that is before the journey reached it, so
+// the generator's own delay between the two ops cannot hide the target's
+// time. It is a no-op when ctx carries no operation or at is not positive.
+func SetRequested(ctx context.Context, at int64) {
+	op := From(ctx)
+	if op == nil || at <= 0 {
+		return
+	}
+	op.requested.Store(at)
+}
+
+// Requested reports what SetRequested recorded, 0 when nothing was. A nil
+// op reports 0.
+func (o *Op) Requested() int64 {
+	if o == nil {
+		return 0
+	}
+	return o.requested.Load()
+}
+
+// AddMessages adds messages sent and received to the operation in ctx:
+// the frames of a gRPC stream or the messages of a WebSocket op, which
+// the run counts as messages.sent and messages.received. It is a no-op
+// when ctx carries no operation.
+func AddMessages(ctx context.Context, sent, recv int64) {
+	op := From(ctx)
+	if op == nil {
+		return
+	}
+	if sent > 0 {
+		op.msgSent.Add(sent)
+	}
+	if recv > 0 {
+		op.msgRecv.Add(recv)
+	}
+}
+
+// Messages reports the messages sent and received so far. A nil op
+// reports zero.
+func (o *Op) Messages() (sent, recv int64) {
+	if o == nil {
+		return 0, 0
+	}
+	return o.msgSent.Load(), o.msgRecv.Load()
 }
 
 // Canonical phase names (k6-aligned) an adapter reports in

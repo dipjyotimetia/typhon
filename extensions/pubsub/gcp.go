@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/dipjyotimetia/typhon/internal/adapters/httpobs"
 )
 
 // GCPBackend publishes and pulls with the Google Cloud Pub/Sub REST API, or
@@ -152,7 +154,7 @@ func (b *GCPBackend) call(ctx context.Context, path string, body, out any) error
 	}
 	res, err := hc.Do(req)
 	if err != nil {
-		return err
+		return &transportError{err}
 	}
 	defer res.Body.Close()
 	respBody, rerr := io.ReadAll(io.LimitReader(res.Body, 16<<20))
@@ -168,7 +170,9 @@ func (b *GCPBackend) call(ctx context.Context, path string, body, out any) error
 			msg = strings.TrimSpace(string(respBody))
 		}
 		msg = truncate(msg, maxErrorText)
-		return fmt.Errorf("pubsub: HTTP %d: %s", res.StatusCode, msg)
+		he := &httpError{Status: res.StatusCode, Message: msg}
+		he.RetryAfter, he.HasRetryAfter = httpobs.RetryAfter(res.Header.Get("Retry-After"), time.Now())
+		return he
 	}
 	// A 2xx whose body was cut off or timed out is a failed call.
 	if rerr != nil {
@@ -284,3 +288,23 @@ func truncate(s string, n int) string {
 	}
 	return s[:n] + "..."
 }
+
+// httpError is a non-2xx answer from the Pub/Sub API, with the response's
+// Retry-After hint when it had one.
+type httpError struct {
+	Status        int
+	Message       string
+	RetryAfter    time.Duration
+	HasRetryAfter bool
+}
+
+func (e *httpError) Error() string {
+	return fmt.Sprintf("pubsub: HTTP %d: %s", e.Status, e.Message)
+}
+
+// transportError is a request that got no HTTP answer: refused, reset,
+// or a TLS or DNS failure.
+type transportError struct{ err error }
+
+func (e *transportError) Error() string { return e.err.Error() }
+func (e *transportError) Unwrap() error { return e.err }

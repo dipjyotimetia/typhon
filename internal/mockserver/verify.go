@@ -75,14 +75,12 @@ type ClientSummary struct {
 }
 
 // LoadHistograms reads, from the evidence directory beside summary.json,
-// the latency histogram of every step that shares an endpoint with
-// another. A step without one is left out; Compare then checks only that
-// endpoint's mean, the one figure the summary lets it combine exactly.
+// the latency histogram of every mapped step. A step without one is left
+// out; Compare then checks only the mean of an endpoint several steps
+// share (the one figure the summary lets it combine exactly), and does not
+// compare latency on an endpoint with hung requests.
 func (s *ClientSummary) LoadHistograms(evidenceDir string, maps []Mapping) error {
 	for _, m := range maps {
-		if len(m.Steps) < 2 {
-			continue
-		}
 		for _, step := range m.Steps {
 			key := step + ".latency_nano"
 			raw, err := os.ReadFile(filepath.Join(evidenceDir, "histograms", key+".pb"))
@@ -167,6 +165,10 @@ type Row struct {
 	// checked (MeanOnly).
 	Server, Client [4]float64
 	MeanOnly       bool
+	// Total is true when Server holds the server's total time (queue and
+	// service) instead of its service time: the endpoint has a capacity
+	// that made requests wait or turned them away.
+	Total bool
 	// Note says why latency was not compared, when it was not.
 	Note     string
 	Problems []string
@@ -176,7 +178,10 @@ type Row struct {
 func (r Row) OK() bool { return len(r.Problems) == 0 }
 
 // Compare checks each mapping: request and error counts must match, and
-// each client latency figure must be within tol of the server's.
+// each client latency figure must be within tol of the server's: its
+// service time, or, on an endpoint whose capacity made requests wait for
+// a worker or turned them away, its total time (queue and service), which
+// is what the client timed.
 func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []Row {
 	rows := make([]Row, 0, len(maps))
 	for _, m := range maps {
@@ -188,6 +193,16 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 		}
 		row.ServerCount, row.ServerErrs = srv.Count, srv.Errors
 		row.Server = [4]float64{srv.P50MS, srv.P95MS, srv.P99MS, srv.MeanMS}
+		// An endpoint with a capacity makes requests wait for a worker,
+		// and the client times that wait too: it sees queue and service.
+		// The server's total time (handler entry to response written,
+		// over every request, rejected ones included) is then what the
+		// client's latency is compared with, not the service time alone.
+		total := srv.Queue.MaxMS > 0 || srv.Rejected > 0
+		if total {
+			row.Server = [4]float64{srv.Total.P50MS, srv.Total.P95MS, srv.Total.P99MS, srv.Total.MeanMS}
+			row.Total = true
+		}
 		var weights float64
 		for _, step := range m.Steps {
 			c, ok := sum.Metrics[step+".latency_nano"]
@@ -219,19 +234,54 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 				row.MeanOnly = true
 			}
 		}
+		// Typhon sends a request again only when it never reached the
+		// server, so the server's counts must match the client's: a
+		// request the server counted twice (a client resending after a
+		// reset or hang) is a mismatch.
 		if row.ClientCount != row.ServerCount {
 			row.Problems = append(row.Problems, fmt.Sprintf("requests: client %d, server %d", row.ClientCount, row.ServerCount))
 		}
-		if m.PerOp <= 1 && row.ClientErrs != row.ServerErrs {
+		if m.PerOp <= 1 && row.ServerErrs != row.ClientErrs {
 			row.Problems = append(row.Problems, fmt.Sprintf("errors: client %d, server %d", row.ClientErrs, row.ServerErrs))
 		}
-		if row.Latency && srv.Rejected > 0 {
-			// The client timed the rejected requests' quick answers; the
-			// server's service time leaves them out (never served), so the
-			// two distributions differ by design.
-			row.Note = fmt.Sprintf("latency not compared: the server rejected %d requests, which the client timed and the server's service time leaves out", srv.Rejected)
+		skip := false
+		if row.Latency && total {
+			// Rejected requests are in the total time as in the client's
+			// latency: both timed their quick answers (or their wait up
+			// to the queue timeout).
+			note := fmt.Sprintf("compared on the server's total time, queue and service (queue mean %.2f ms, max %.2f ms)", srv.Queue.MeanMS, srv.Queue.MaxMS)
+			if srv.Rejected > 0 {
+				note += fmt.Sprintf(", %d rejected requests included", srv.Rejected)
+			}
+			row.Note = joinNote(row.Note, note)
 		}
-		if row.Latency && row.Note == "" && weights > 0 && ok {
+		if hung := srv.ErrorsByKind["hang"]; row.Latency && !skip && hung > 0 {
+			// A hang lasts until the client gives up or the server's hold
+			// ends, whichever is first: the two sides time it differently.
+			// The other requests are compared: the server's times without
+			// the hung ones, and the client's without its slowest that
+			// many (a hang outlasts every answered request on the client).
+			h := sum.merged(m.Steps)
+			if m.PerOp <= 1 && srv.ExceptHung != nil && h != nil && h.TotalCount() > hung {
+				h = withoutSlowest(h, hung)
+				ms := func(ns float64) float64 { return ns / 1e6 }
+				row.Client = [4]float64{
+					ms(float64(h.ValueAtQuantile(50))), ms(float64(h.ValueAtQuantile(95))),
+					ms(float64(h.ValueAtQuantile(99))), ms(h.Mean()),
+				}
+				row.MeanOnly = false
+				t := srv.ExceptHung.Service
+				if total {
+					t = srv.ExceptHung.Total
+				}
+				row.Server = [4]float64{t.P50MS, t.P95MS, t.P99MS, t.MeanMS}
+				row.Note = joinNote(row.Note, fmt.Sprintf("compared without the %d requests that hung (the server's times without them, the client's without its %d slowest)", hung, hung))
+			} else {
+				row.Note = joinNote(row.Note, fmt.Sprintf("latency not compared: %d requests hung, which the client timed to its own timeout and the server to its hold, and the client's histogram is not there to leave them out", hung))
+				skip = true
+			}
+		}
+		if row.Latency && !skip && weights > 0 && ok {
 			for i, name := range []string{"p50", "p95", "p99", "mean"} {
 				if row.MeanOnly && name != "mean" {
 					continue
@@ -249,6 +299,31 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 		rows = append(rows, row)
 	}
 	return rows
+}
+
+// withoutSlowest is h without its k largest values.
+func withoutSlowest(h *hdr.Histogram, k int64) *hdr.Histogram {
+	out := hdr.New(h.LowestTrackableValue(), h.HighestTrackableValue(), int(h.SignificantFigures()))
+	keep := h.TotalCount() - k
+	for _, b := range h.Distribution() {
+		if keep <= 0 {
+			break
+		}
+		if b.Count == 0 {
+			continue
+		}
+		n := min(b.Count, keep)
+		_ = out.RecordValues(b.To, n)
+		keep -= n
+	}
+	return out
+}
+
+func joinNote(a, b string) string {
+	if a == "" {
+		return b
+	}
+	return a + "; " + b
 }
 
 // WriteRows prints the comparison as a table and returns the problem count.

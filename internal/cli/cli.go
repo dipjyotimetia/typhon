@@ -329,12 +329,13 @@ warning, and the arrivals cut are counted as arrivals.beyond_end.
 Exit codes: 0 pass, 1 objective failure, 2 invalid run, 3 tool or
 configuration error. A run is invalid when the generator did not deliver
 the plan's load: missed arrivals, scheduler lag or executor queue wait
-(p99_queue_wait, 5 ms) over their gates, requests that failed because this
-machine ran out of open files or local ports (generator_resource_faults),
-or no load offered at all. The generator's wake delay (how late its
-goroutines ran when due, the floor of the latency tail) is reported on
-every run and warned about over 2 ms; --gate p99_wake_delay=lte:2000000
-makes it a gate (Linux only: where it was not measured, the gate fails).
+(p99_queue_wait, 5 ms) over their gates, a generator too short of CPU to
+time responses (p99_wake_delay: how late its goroutines ran when due, the
+floor of the latency tail; 5 ms, warned about over 2 ms), requests that
+failed because this machine ran out of open files or local ports
+(generator_resource_faults), or no load offered at all. Wake delay is
+measured on Linux only: elsewhere the default gate reads not measured and
+passes, while one set with --gate p99_wake_delay=... fails.
 The executor pool grows with the load unless
 --executors fixes its size; when arrivals still queue for an executor, the
 pool reached the scenario's inFlight or the memory-derived limit, or the
@@ -712,7 +713,8 @@ func newAdapters() *cobra.Command {
 
 // parseGates applies --gate flags on top of the default validity gates: a
 // flag replaces the limit of the signal it names and leaves the others in
-// force. "signal=off" drops one gate. Unknown signals are refused, since a
+// force, and marks it explicit (verdict.Gate.Explicit: a signal the run
+// could not measure then fails it). "signal=off" drops one gate. Unknown signals are refused, since a
 // gate on a counter that does not exist always passes.
 func parseGates(raw []string) (map[string]verdict.Gate, error) {
 	if len(raw) == 0 {
@@ -748,7 +750,7 @@ func parseGates(raw []string) (map[string]verdict.Gate, error) {
 		if math.IsNaN(n) || math.IsInf(n, 0) {
 			return nil, fmt.Errorf("gate %q requires a finite limit", item)
 		}
-		out[name] = verdict.Gate{Comparison: cmp, Limit: n}
+		out[name] = verdict.Gate{Comparison: cmp, Limit: n, Explicit: true}
 	}
 	return out, nil
 }

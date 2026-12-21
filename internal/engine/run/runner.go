@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/adapters/driver"
@@ -136,6 +137,10 @@ type runner struct {
 	// closers run in reverse order when Execute returns, with the
 	// teardown context (see close).
 	closers []func(context.Context)
+	// settleLate waits for the adapter host's timed-out ops to be
+	// answered, then counts those still unanswered and stops counting
+	// late outcomes (host.SettleLate); nil before the adapters start.
+	settleLate func(context.Context) int
 }
 
 // timeline is the run's schedule on the monotonic clock.
@@ -392,14 +397,21 @@ func (r *runner) startAdapters() error {
 		Clock:          r.clock,
 		OnCreditResume: func() { r.pressure.change(-1, r.clock.Mono) },
 		OnCreditStarve: func() { r.pressure.change(1, r.clock.Mono); rec.NoteCreditStarvation() },
+		OnLateOutcome:  func(name string, out *adapterv1.Outcome, timedOut bool) { noteLateOutcome(rec, name, out, timedOut) },
 	})
+	r.settleLate = h.SettleLate
 	httpAd := httpadapter.New()
 	setHTTPDebug(httpAd, cfg, r.secrets)
 	httpAd.SetClock(r.clock)
+	httpAd.SetRetriedUnsent(func() { rec.Add(HTTPRetriedUnsentKey, 1) })
 	h.RegisterInline("http", httpAd)
 	h.RegisterInline("grpc", grpcadapter.New())
 	h.RegisterInline("grpcstream", grpcstream.New())
-	h.RegisterInline("websocket", ws.New())
+	// On the run's clock, so a receive completes when its message
+	// arrived rather than being shifted to when the call returned.
+	wsAd := ws.New()
+	wsAd.SetClock(r.clock)
+	h.RegisterInline("websocket", wsAd)
 	kinds := planKinds(cfg.Plan)
 	if err := refuseMovedKinds(kinds); err != nil {
 		return err
@@ -465,7 +477,7 @@ func (r *runner) startAdapters() error {
 	if usesAny(kinds, "produce", "consume") {
 		// Kafka runs in this process behind the adapter contract; without
 		// it produce would fall through to the HTTP adapter.
-		kp, kprep, stop, kerr := startKafka(r.setupBound(), cfg, h, r.allow, cfg.Status)
+		kp, kprep, stop, kerr := startKafka(r.setupBound(), cfg, h, r.allow, cfg.Status, rec)
 		if kerr != nil {
 			return kerr
 		}

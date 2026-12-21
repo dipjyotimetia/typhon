@@ -62,6 +62,11 @@ type OpSample struct {
 	// adapters); zero for adapters that report neither.
 	BytesSent int64
 	BytesRecv int64
+	// MsgsSent and MsgsRecv are the messages (stream frames, WebSocket
+	// messages) the adapter reported through opmeta.AddMessages; zero for
+	// adapters that report none.
+	MsgsSent int64
+	MsgsRecv int64
 	// Phases are the adapter's Outcome.PhasesNano: canonical phases in a
 	// fixed array, valid extra names in a slice (see opmeta.PhasesFrom).
 	Phases opmeta.PhaseSet

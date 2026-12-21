@@ -6,9 +6,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/dipjyotimetia/typhon/contracts"
@@ -63,6 +65,27 @@ func New(b Broker) *Server {
 	return &Server{AdapterServiceServer: adaptersdk.NewServer(h), h: h}
 }
 
+// SetThrottleHook sets fn to hear every throttle (quota) a broker imposes
+// on the clients a later Prepare creates. Call it before Prepare.
+func (s *Server) SetThrottleHook(fn func(time.Duration)) {
+	s.h.mu.Lock()
+	s.h.onThrottle = fn
+	s.h.mu.Unlock()
+}
+
+// SetWrittenAfterDeadlineHook sets fn to hear every produce answered
+// TIMEOUT although its record was written (acknowledged after the op's
+// deadline, before the host gave up on it). The run counts those as
+// completed after their timeout, as it does acknowledgements that arrive
+// after the host's own timeout, so acknowledged records reconcile with the
+// run's counts.
+// fn gets the operation's op id as the host sent it.
+func (s *Server) SetWrittenAfterDeadlineHook(fn func(opID uint64)) {
+	s.h.mu.Lock()
+	s.h.onWrittenLate = fn
+	s.h.mu.Unlock()
+}
+
 // NewHandler returns the Kafka adapter as an adaptersdk handler (it also
 // serves Subscribe), for a sidecar that runs it with adaptersdk.Serve. A
 // nil broker selects memory.
@@ -77,6 +100,14 @@ type handler struct {
 	mode    string
 	secrets map[string]string
 	shut    bool
+	// acks is the producer's acks setting (adapters.kafka.acks); a
+	// produce payload's acks must be empty or the same.
+	acks string
+	// onThrottle hears broker throttles (SetThrottleHook).
+	onThrottle func(time.Duration)
+	// onWrittenLate hears a TIMEOUT answer for a written record
+	// (SetWrittenAfterDeadlineHook).
+	onWrittenLate func(opID uint64)
 }
 
 var (
@@ -122,6 +153,10 @@ func (s *handler) Prepare(_ context.Context, req *adapterv1.PrepareRequest) (*ad
 		mode = "memory"
 	}
 	secrets := copyMap(req.GetSecrets())
+	co, err := parseClientOptions(cfg)
+	if err != nil {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
 
 	switch mode {
 	case "memory":
@@ -131,6 +166,7 @@ func (s *handler) Prepare(_ context.Context, req *adapterv1.PrepareRequest) (*ad
 			return nil, status.Error(codes.FailedPrecondition, "shutdown")
 		}
 		s.secrets = secrets
+		s.acks = co.acks
 		var prev Broker
 		if s.mode == "franz" {
 			prev = s.broker
@@ -158,6 +194,9 @@ func (s *handler) Prepare(_ context.Context, req *adapterv1.PrepareRequest) (*ad
 		if err != nil {
 			return nil, status.Error(codes.FailedPrecondition, err.Error())
 		}
+		s.mu.Lock()
+		fc.OnThrottle = s.onThrottle
+		s.mu.Unlock()
 		next, err := NewFranzConfig(fc)
 		if err != nil {
 			s.mu.Lock()
@@ -177,6 +216,7 @@ func (s *handler) Prepare(_ context.Context, req *adapterv1.PrepareRequest) (*ad
 		s.broker = next
 		s.mode = "franz"
 		s.secrets = secrets
+		s.acks = co.acks
 		s.mu.Unlock()
 		if prev != nil {
 			_ = prev.Close()
@@ -192,6 +232,11 @@ func (s *handler) Prepare(_ context.Context, req *adapterv1.PrepareRequest) (*ad
 // for tests).
 func franzConfig(brokers []string, cfg, secrets map[string]string) (FranzConfig, error) {
 	fc := FranzConfig{Brokers: brokers, ClientID: strings.TrimSpace(cfg["client_id"])}
+	co, err := parseClientOptions(cfg)
+	if err != nil {
+		return fc, err
+	}
+	fc.Producer, fc.Consumer = co.producer, co.consumer
 	set, err := tlsconf.Parse(cfg)
 	if err != nil {
 		return fc, err
@@ -238,9 +283,15 @@ func (s *handler) Execute(ctx context.Context, op *adapterv1.Operation) (*adapte
 	if strings.TrimSpace(payload.Topic) == "" {
 		return s.reject(op, "empty topic"), nil
 	}
-	acks := strings.TrimSpace(payload.Acks)
-	if acks != "" && acks != "all" {
-		return s.reject(op, "acks must be empty or all"), nil
+	s.mu.Lock()
+	want := s.acks
+	s.mu.Unlock()
+	if want == "" {
+		want = acksAll
+	}
+	// acks is the producer's (adapters.kafka.acks), not per record.
+	if acks := strings.ToLower(strings.TrimSpace(payload.Acks)); acks != "" && acks != want {
+		return s.reject(op, "acks must be empty or "+want+" (set it for the run with adapters.kafka.acks)"), nil
 	}
 	val := []byte(payload.Value)
 	if payload.ValueB64 != "" {
@@ -283,14 +334,38 @@ func (s *handler) Execute(ctx context.Context, op *adapterv1.Operation) (*adapte
 		out.ErrorMessage = string(s.scrub([]byte(err.Error())))
 		return out, nil
 	}
+	if want == acksNone {
+		// No acknowledgement: the client's offset is a guess, not where
+		// the broker wrote the record.
+		rec.Offset = -1
+	}
 	// The record as produced: key and value (this adapter sets no
 	// headers). The broker's acknowledgement is not visible.
 	sent := int64(len(payload.Key) + len(val))
 
 	completed := adaptersdk.MonoNano()
-	if adaptersdk.PastDeadline(op.GetDeadlineUnixNano()) {
+	// An acknowledged record was written, whenever the ack came. franz-go
+	// cannot take back a record once it is in a produce request (one the
+	// client may hold back for a broker's throttle), so cancelling the op
+	// does not stop the write.
+	//   - ctx ended: the host gave up on the op (it sent a Cancel, or the
+	//     deadline and its grace passed) and already answered it TIMEOUT
+	//     or CANCELLED. Answer OK: the host reports it as an op completed
+	//     after its timeout (ops.completed_after_timeout), so the records
+	//     written reconcile with ops.ok plus that count.
+	//   - past the deadline, host still waiting: a timeout, which says the
+	//     record was written, and is counted as completed after its
+	//     timeout too (SetWrittenAfterDeadlineHook).
+	if ctx.Err() == nil && adaptersdk.PastDeadline(op.GetDeadlineUnixNano()) {
+		s.mu.Lock()
+		hook := s.onWrittenLate
+		s.mu.Unlock()
+		if hook != nil {
+			hook(op.GetOpId())
+		}
 		return &adapterv1.Outcome{
 			OpId: op.GetOpId(), Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT,
+			ErrorMessage:          fmt.Sprintf("acknowledged after the deadline: the record was written (partition %d, offset %d)", rec.Partition, rec.Offset),
 			FirstByteTimeUnixNano: firstByte, CompleteTimeUnixNano: completed,
 			PhasesNano: phases, BytesSent: sent,
 		}, nil

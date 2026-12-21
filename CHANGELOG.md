@@ -9,6 +9,58 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Upgrade notes
 
+- **HTTP requests are no longer resent after a reset or a hang**: when a
+  reused connection failed before the response, Go's HTTP client sent the
+  request again on a new connection, and because every request carries the
+  run's `Idempotency-Key` that included POSTs. The target counted the
+  request twice and the run reported one success, with no trace of the
+  reset (campaign R1: 23 resets and 5 hangs missing from the report). The
+  op now fails with error class `transport`, so error counts can rise
+  where they were hidden before, and the server's request count matches
+  the run's. Over HTTP/1.1 the `Idempotency-Key` and `X-Idempotency-Key`
+  headers are sent with lower-case names. A request that provably never
+  reached the server (nothing of it written, or the server closed the
+  connection without acknowledging any of it, as when its keep-alive
+  timeout races the reuse) is still sent again, and counted in the new
+  `http.retried_unsent` counter (`resent unsent` in the summary). If the
+  target closes idle connections sooner than the adapter's
+  `idleConnTimeout` (default 10 s), set it lower: a request written just
+  before such a close can still fail with a reset.
+
+- **WebSocket, gRPC stream, Pub/Sub and Temporal failures get the classes
+  and codes HTTP and unary gRPC use** instead of the catch-all `error`: a
+  refused WebSocket upgrade is `http_status` with its status (503 counts
+  under `ops.status.503`); a refused or reset connection is `transport`
+  (so it now counts towards `socket_errors`); a server's close frame is
+  `closed` with the close code as the native code, also when the next
+  `ws_send` finds the connection closed (a close 1012 used to read
+  `error`); a gRPC stream's `UNAVAILABLE` and `RESOURCE_EXHAUSTED` are
+  `unavailable` and `resource_exhausted`; a Pub/Sub or Temporal HTTP
+  error is `http_status` with its status. A gate on `ops.failed.error`
+  for these adapters counts fewer failures; gate on the specific class.
+- **A run whose generator was short of CPU is now INVALID (exit 2)**:
+  `p99_wake_delay` is a default validity gate (5 ms; 10 ms with `--gate
+  ci`; [ADR-037](docs/adr/ADR-037.md)). A run that passed before, with
+  every other gate green, fails it when the generator's goroutines ran
+  more than 5 ms late at p99, which puts up to that much of the
+  generator's own delay into the reported latency tail (a saturated
+  generator reads 37 ms and more). Give the generator spare cores, run
+  fewer processes beside it, or spread the load over more workers;
+  `--gate p99_wake_delay=off` restores the old verdict. Runs on other
+  platforms than Linux, which cannot measure it, are not affected: the
+  gate reads "not measured" and passes. `validity.json` and
+  `summary.json` gain a `p99_wake_delay` record on every run.
+- **`typhon mock-server verify` compares an endpoint whose capacity made
+  requests wait, or rejected them, with the server's total time** (queue
+  and service, `total` in `/mock/stats`) instead of its service time, or
+  instead of skipping latency after rejections: the client times the wait
+  for a worker too. Endpoints without a capacity are compared as before.
+- **The demo's mock server has finite capacity** (`capacity` on every
+  endpoint in deploy/demo/mock-config.yaml, sized to be at most 30% busy
+  at the demo plan's load), so latency rises with load and a ramp finds a
+  knee (about 43 checkouts a second, 3.3 times the demo's); at the demo's
+  own load checkout queues for about 1 ms on average. Drop the
+  `capacity` lines for the old, unlimited behaviour.
 - **`summary.json` phases `dns`, `connect` and `tls` cover only the
   requests that opened a connection.** Their `count`, `avg_ms`, `min_ms`,
   `med_ms` and percentiles were over every request, with each reused
@@ -198,6 +250,57 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Added
 
+- Kafka producer and consumer options: `adapters.kafka.compression`
+  (none, gzip, snappy, lz4, zstd), `linger`, `batchMaxBytes`,
+  `maxBufferedRecords`, `acks` (all, leader, none), `idempotent` and
+  `startOffset` (earliest or latest, for a new consumer group). Unset, they
+  keep franz-go's defaults (snappy, 10 ms, 1,000,012 bytes, 50,000 records,
+  all, idempotent, earliest), now documented. Values are checked when the
+  scenario compiles. A produce payload's `acks` must be empty or match
+  `adapters.kafka.acks` (it had to be empty or `all`).
+
+- `grpcstream` takes `pause` (a duration or a range such as
+  `200ms-1s`) to wait between a stream's messages instead of sending
+  them in one burst. Its fields may also go in `payload` beside a JSON
+  `url` (they override the url's), which used to fail every op as
+  rejected. gRPC streams and WebSocket ops count their messages
+  as `messages.sent` and `messages.received` (run-wide and per step), in
+  `summary.json` counters and the text report, so frame counts can be
+  checked against the server's.
+- A 429 or 503 response's `Retry-After` hint is reported as the extra
+  phase `retry_after` (http, WebSocket upgrades, the Pub/Sub and Temporal
+  sidecars): the wait the server asked for, so a report shows how many
+  refusals carried a hint and how long they asked to wait. Nothing reads
+  it to slow the load.
+- `ws_receive` takes a list in `match` (any entry may match) and
+  `failOn`, a string or a list naming error replies: a message that
+  contains one ends the receive at once as failed, error class
+  `error_frame` (a gate can name `ops.failed.error_frame`), with the
+  message as the `body` capture. An error reply used to wait out the
+  step's timeout and count as a timeout, adding the whole timeout to the
+  mean. `typhon validate` checks both fields' shapes and `count`.
+- `typhon mock-server` can behave like a production service, each part
+  off unless its config section is set: `pauses` (process-wide stalls),
+  `warmup` (a slow start after start and reset), per endpoint `errors` (a
+  mix of error kinds at their own rates: statuses with `retryAfter` or a
+  slow `after`, TCP `reset`, `hang`, `truncate`, gRPC codes, WebSocket
+  close codes) and `burst` (error rates multiplied in recurring windows),
+  `payload` (long-tailed product description sizes), `http`
+  (`idleTimeout`, `maxRequestsPerConn`, `maxConns`), `grpc`
+  (`maxConcurrentStreams`, `maxConnectionAge`, `maxConnectionAgeGrace`,
+  `keepaliveMinTime`) and `ws` (server pings, idle and maximum-session
+  closes, unsolicited pushes, slow-consumer close, a session cap).
+  `GET /api/products` takes `per_page` and `q` and links the `next` page.
+  `/mock/stats` gains `errorsByKind` and `stalled` per endpoint, and
+  `events` (pause and burst windows), `connections`, `ws` and
+  `subscriptions` (Pub/Sub published, delivered, acked, dropped, backlog);
+  the endpoint `ws.push` counts pushed messages, and an endpoint with
+  hung requests gets `except_hung` (its times without them).
+  `mock-server verify` compares latency on an endpoint with hung requests
+  without them (the server's `except_hung` times against the client's
+  histogram without its slowest that many) and requires the server's
+  request and error counts to equal the run's.
+  `examples/mocks/realistic.yaml` turns it all on.
 - Every run on Linux measures the generator's wake delay, how late its
   goroutines run once what they wait for is ready, as a response waits
   for its executor before it is timed (`wake_delay_nano`, ADR-036): a
@@ -216,13 +319,17 @@ All notable changes to Typhon are listed here. The format follows
   read 37-55 ms there and 0.1-0.7 ms on healthy runs. It is a lower bound
   (on 2 cores at 15,000 req/s it read 0.7-1.9 ms with the reported p99
   3.4-9.5 ms above the server's).
-- Opt-in validity gate `p99_wake_delay` (`--gate
-  p99_wake_delay=lte:2000000`), judged per worker in a fleet like
-  scheduler lag. Where nothing was measured (not Linux, or the probe's
-  timer could not be created) the gate fails as not measured rather than
-  passing on no samples. It is not a default: it also crosses 2 ms whenever other
-  processes take the CPU, and in Typhon's own test suite run in parallel it
-  made eight valid runs invalid, the quick start among them.
+- Default validity gate `p99_wake_delay`: p99 wake delay at most 5 ms
+  (`--gate ci`: 10 ms), judged per worker in a fleet like scheduler lag
+  ([ADR-037](docs/adr/ADR-037.md); it was opt-in in ADR-036). A p99
+  between 2 ms and the gate is a warning. Where nothing was measured (not
+  Linux, or the probe's timer could not be created) the record has
+  observed -1 and reads "not measured": the default gate passes on it,
+  one set with `--gate p99_wake_delay=...` fails rather than passing on no
+  samples. 2 ms, the scheduler lag's limit, was too tight a default:
+  other processes on the machine push a healthy generator's wake delay
+  past it, and in Typhon's own test suite run in parallel it made eight
+  valid runs invalid.
 - The REQUEST PHASES table of the text summary has a p99 column.
 - Counters `ops.ok` (requests that succeeded) and `journey.failed`
   (journeys that failed), so every count says what it counts. Both can be
@@ -230,9 +337,9 @@ All notable changes to Typhon are listed here. The format follows
 - `typhon mock-server`: an endpoint can have a finite `capacity`
   (`workers`, `queue`, `overflowStatus`, `queueTimeout`): at most
   `workers` requests are served at once, up to `queue` more wait, and the
-  rest are rejected at once (503 by default). Off unless configured, so the
-  demo and CI configs behave as before. A new latency kind, `mixture`, is
-  a weighted list of fixed, uniform and lognormal parts for a multi-modal
+  rest are rejected at once (503 by default). Off unless configured; the
+  demo's config turns it on (see Upgrade notes). A new latency kind,
+  `mixture`, is a weighted list of fixed, uniform and lognormal parts for a multi-modal
   service. `/mock/stats` adds, per endpoint, `rejected`, `queue` (the wait
   for a worker) and `total` (handler entry to the response written);
   `/metrics` adds `outcome="rejected"` and
@@ -300,6 +407,15 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Changed
 
+- Captures read a response once, with a single-pass JSON scanner, instead
+  of decoding the whole body into a tree three times per capture: a
+  `json_pointer` capture on a 21 KB body takes about a tenth of the time
+  and 12 allocations instead of 5,900 (480 KB to 27 KB). The HTTP journey
+  probe (1,500 journeys/s x 5 steps, 4 captures) uses about 25% less
+  generator CPU (1.21-1.33 to 0.94-1.05 cores) and passes its validity
+  gates where it was INVALID before. Captured values are unchanged,
+  including duplicate keys (the last wins) and large integers.
+
 - While an open-loop scheduler runs, the process holds one P more than its
   `GOMAXPROCS` (the default, a value you set, or a `typhon local`
   worker's share) for the timing thread, and gives it back when the load
@@ -365,9 +481,9 @@ All notable changes to Typhon are listed here. The format follows
   mean and `typhon_mock_service_seconds` cover requests served, while
   `count`, `queue` and `total` still include rejected ones (they were in
   the service figures at about 0 ms, pulling them down).
-  `typhon mock-server verify` compares only counts and errors on an
-  endpoint that rejected requests. refserver truth records and the
-  accuracy harness leave `rejected` records out of service time.
+  `typhon mock-server verify` compares an endpoint that rejected
+  requests with its `total` time, which includes them. refserver truth
+  records and the accuracy harness leave `rejected` records out of service time.
 - `typhon mock-server` and refserver record a request whose client went
   away while it queued for a worker or was served, which they used to
   drop, so their counts agree with the client's: `/mock/stats`
@@ -435,6 +551,89 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Fixed
 
+- A WebSocket message over the read limit, or a frame the protocol
+  forbids, was class `transport` and counted in `socket_errors`; it is now
+  class `protocol`, which does not.
+- Kafka produces acknowledged after their deadline but before the host
+  gave up on them were answered TIMEOUT ("the record was written") and
+  counted in neither `ops.ok` nor `ops.completed_after_timeout`, so records
+  written exceeded the run's counts; they now count in
+  `ops.completed_after_timeout`. The run also waits up to the graceful stop
+  at its end for timed-out ops still unanswered before it counts
+  `ops.timeout_unanswered`, and counts no late outcome after that, so an
+  op is never in both counts. An outcome that arrived just as the host gave
+  up on its op is no longer lost (the op stayed unanswered forever).
+- The report summed the `retry_after` phase (the wait a 429 or 503 asked
+  for) and the WebSocket `rtt` phase (a round trip overlapping `waiting`
+  and `receiving`) into a step's mean, its largest phase and the stacked
+  phase bars, as if the request had spent that time. They are now shown
+  beside the phases, marked "not in mean", and `summary.json` gives them
+  no `per_request_ms`.
+- The reason for a failed `adapter_backpressure_time_fraction` gate said
+  "the generator did not deliver the load it promised", which reads as a
+  generator fault; the usual cause is a target slower than the planned
+  rate, such as a Kafka broker quota. It now says that an adapter had its
+  whole credit window in flight and unanswered, and explains that timed-out
+  work an adapter cannot stop keeps its credit until it finishes.
+- A Kafka produce that timed out but was written anyway was reported only
+  as a timeout: once a record is in a produce request (one the client holds
+  back while a broker throttles it for a quota), cancelling the op cannot
+  take it back, and the late acknowledgement was dropped. A run against a
+  256 KiB/s quota reported 3,780 records produced while the topic gained
+  17,074. The run now counts an adapter's late success for an op it already
+  answered in `ops.completed_after_timeout` (and
+  `ops.completed_after_timeout.<adapter>`; `ops.completed_after_cancel` for
+  cancelled ops), timed-out ops still unanswered when the evidence is
+  written in `ops.timeout_unanswered`, and broker throttles in
+  `kafka.throttle` and `kafka.throttle_nano`. The summary shows `done late`,
+  `unanswered` and `kafka quota` lines and a warning, so `ops.ok` plus
+  `ops.completed_after_timeout` is what the topic gained (17,074 = 3,780 +
+  13,294 in that run). The op itself still counts as a timeout. The Kafka
+  adapter answers such a produce OK (it answered TIMEOUT); any sidecar can
+  do the same ([adapters.md](docs/adapters.md)).
+- A sidecar adapter (built on `pkg/adaptersdk`, Kafka included) no longer
+  walks every operation in flight for each Cancel the host sends when an
+  operation times out: a single-op cancel is a map lookup (45 ns instead of
+  155 µs with 20,000 in flight). Under mass timeouts this was a quarter of
+  the generator's CPU; a 30 s Kafka run against a broker quota (2,000
+  produces/s, 20,000 in flight) went from 1.21 to 0.64 cores, scheduler
+  lag p99 7.9 to 2.3 ms and wake delay p99 7.0 to 1.0 ms.
+
+- A CEL expression that reads a captured body (`contains()`, `sha256`,
+  comparisons) no longer fails at run time once the body passes a few
+  kilobytes (about 6 KB for a bare `contains`, 2.5 KB in a larger
+  expression) while `typhon validate` accepted it. The cost budget is now
+  256 plus 2 per byte of the longest variable, `contains` and `matches`
+  are priced as one pass over both strings instead of their product (Go's
+  regexp runs in time linear in its input; the product rejected any
+  pattern over about 80 characters, such as a UUID check, on a slot, at
+  validate and at run time on a 64 KiB or 1 MiB slot, while a 300 KB slot
+  ran on the budget's rounding), and validate checks
+  each expression against that budget for variables up to 1 MiB, so what
+  validate accepts runs, and what would exceed the budget (deep
+  `hex_encode` nesting, nested loops over the variables) is reported at
+  validate.
+
+- **WebSocket latency no longer includes the generator's own delay in
+  seeing a reply.** `ws_receive` dated a reply when the connection's
+  reader goroutine got to it, which on a busy generator was milliseconds
+  after it arrived: with 3,000 connections on two cores of a shared
+  machine the reader ran 0.7 ms (p50) to 48 ms (p99) after the kernel
+  received the reply. A run that passed reported a `rtt` p99 of 8.8 ms
+  against 1.7 ms on the wire; on a loaded machine, 92 ms against 13 ms. A reply is now
+  dated by the kernel's receive time (Linux, `SO_TIMESTAMPNS`), and the
+  op completes then: measured against packet captures of the same runs,
+  `rtt` and the `ws_receive` latency now agree with the wire within a
+  few per cent at p50, p95 and p99. Other platforms date a reply when it
+  is read, as before. The first `ws_receive` after a `ws_send` on its
+  connection is measured from when that send began, as an HTTP request
+  is, not from when the journey reached the receive: with the reply dated
+  by its arrival, a generator that stalled between the two ops took the
+  stall off the reply's latency, and under load reported it below the
+  server's own processing time (0.2 ms under at p95 against the mock
+  server; a reply already queued read about 0). A later `ws_receive`
+  with no send in between (server push) is measured from when the
+  journey reaches it, as before.
 - The advice for a large `blocked` phase no longer says to lower the
   in-flight ceiling: the HTTP adapter caps its connections at the run's
   concurrency, so waiting at the cap means the run's journeys held every

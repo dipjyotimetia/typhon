@@ -21,6 +21,9 @@ const (
 	ClassEmpty = "empty"
 	// ClassNoConnection is a send or receive with no open connection.
 	ClassNoConnection = "no_connection"
+	// ClassErrorFrame is a WebSocket receive that got a message matching
+	// its failOn patterns: the server answered with an error.
+	ClassErrorFrame = "error_frame"
 	// ClassError is a failure with no more specific class.
 	ClassError = "error"
 	// ClassGeneratorFault is a failure on the load generator's side, such
@@ -33,6 +36,10 @@ const (
 	ClassOther = "other"
 	// ClassPanic is an adapter that panicked during the call.
 	ClassPanic = "panic"
+	// ClassProtocol is a peer that broke the protocol rather than the
+	// connection: a WebSocket frame over the read limit, or a malformed or
+	// out-of-order frame. It does not count towards socket_errors.
+	ClassProtocol = "protocol"
 	// ClassRejected is an operation the adapter refused before sending it:
 	// an invalid payload, an unknown kind, or a host not on the allowlist.
 	ClassRejected = "rejected"
@@ -57,8 +64,8 @@ func FailureClasses() []string { return slices.Clone(failureClasses) }
 
 var failureClasses = []string{
 	ClassAdapterFault, ClassCancelled, ClassClosed, ClassCutOff, ClassEmpty,
-	ClassNoConnection, ClassError, ClassGeneratorFault, ClassHTTPStatus,
-	ClassOther, ClassPanic, ClassRejected, ClassResourceExhausted, ClassSocket,
+	ClassNoConnection, ClassError, ClassErrorFrame, ClassGeneratorFault, ClassHTTPStatus,
+	ClassOther, ClassPanic, ClassProtocol, ClassRejected, ClassResourceExhausted, ClassSocket,
 	ClassSubscribe, ClassTimeout, ClassTransport, ClassUnavailable,
 }
 

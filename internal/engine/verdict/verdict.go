@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,6 +26,12 @@ import (
 type Gate struct {
 	Comparison string
 	Limit      float64
+	// Explicit marks a gate the operator set (--gate signal=...). It
+	// matters only for a signal the run could not measure (the wake-delay
+	// probe on a platform without it): a default gate then passes and is
+	// recorded as not measured, an explicit one fails, since the operator
+	// asked for a judgement that cannot be made.
+	Explicit bool `json:",omitempty"`
 }
 
 // Input is a finished run plus the gates and objective plan to judge.
@@ -73,11 +80,33 @@ func DefaultGates() map[string]Gate {
 		"missed_arrival_rate":                {Comparison: "lte", Limit: 0.001},
 		"p99_scheduler_lag":                  {Comparison: "lte", Limit: 2_000_000},
 		"p99_queue_wait":                     {Comparison: "lte", Limit: QueueWaitLimit},
+		"p99_wake_delay":                     {Comparison: "lte", Limit: WakeDelayGateLimit},
 		"in_flight_ceiling_hit":              {Comparison: "lte", Limit: 0},
 		"adapter_backpressure_time_fraction": {Comparison: "lte", Limit: 0.01},
 		"interrupted_journey_rate":           {Comparison: "lte", Limit: 0.05},
 		GeneratorResourceFaults:              {Comparison: "lte", Limit: 0},
 	}
+}
+
+// GeneratorTimingSignals are the default gates that judge the generator's
+// own timing rather than the target: scheduler lag, queue wait and wake
+// delay. They read how busy the machine running Typhon is, so a run on a
+// machine shared with other CPU-bound work (a test suite under the race
+// detector) can fail them while the target was measured correctly.
+var GeneratorTimingSignals = []string{"p99_scheduler_lag", "p99_queue_wait", "p99_wake_delay"}
+
+// WithoutGeneratorTiming returns a copy of gates without the generator
+// timing gates (GeneratorTimingSignals). It is for tests and embedders
+// whose run is not about generator health; a gate test keeps the defaults.
+func WithoutGeneratorTiming(gates map[string]Gate) map[string]Gate {
+	out := maps.Clone(gates)
+	if out == nil {
+		out = map[string]Gate{}
+	}
+	for _, s := range GeneratorTimingSignals {
+		delete(out, s)
+	}
+	return out
 }
 
 // GeneratorResourceFaults is the validity signal for operations that failed
@@ -88,12 +117,13 @@ const GeneratorResourceFaults = "generator_resource_faults"
 
 // CIGates are DefaultGates loosened for shared CI runners and laptops,
 // where timer jitter of a few milliseconds is normal: scheduler lag p99 up
-// to 10 ms, queue wait p99 up to 20 ms and up to 1% missed arrivals. The
-// other gates are unchanged.
+// to 10 ms, queue wait p99 up to 20 ms, wake delay p99 up to 10 ms and up
+// to 1% missed arrivals. The other gates are unchanged.
 func CIGates() map[string]Gate {
 	g := DefaultGates()
 	g["p99_scheduler_lag"] = Gate{Comparison: "lte", Limit: 10_000_000}
 	g["p99_queue_wait"] = Gate{Comparison: "lte", Limit: CIQueueWaitLimit}
+	g["p99_wake_delay"] = Gate{Comparison: "lte", Limit: CIWakeDelayGateLimit}
 	g["missed_arrival_rate"] = Gate{Comparison: "lte", Limit: 0.01}
 	return g
 }
@@ -115,10 +145,15 @@ func Evaluate(in Input) Report {
 		observed := gateObserved(sig, in)
 		cmp := normalizeComparison(g.Comparison)
 		passed := compare(cmp, observed, g.Limit) || smallSampleAllowance(sig, cmp, g.Limit, in)
-		if !in.Partial && unmeasured(sig, in) {
-			// Asked for and not measured: an empty series reads as 0,
-			// which would pass on nothing.
-			passed = false
+		if unmeasured(sig, in) {
+			// Not measured: an empty series would read as 0, a value it
+			// never had. The record says not measured (NotMeasuredValue).
+			// A default gate passes on it, as other default gates do
+			// where a run has no data (scheduler lag in a closed-loop
+			// run); one the operator set fails, since it would pass on
+			// nothing. While the run is still going no verdict is made.
+			observed = NotMeasuredValue
+			passed = in.Partial || !g.Explicit
 		}
 		if !passed {
 			invalid = true
@@ -417,7 +452,7 @@ func KnownSignal(sig string) bool {
 var gateCounters = []string{
 	"in_flight_ceiling_hit", "credit_starvation", "socket_errors", "missed", "missed_arrival",
 	"dropped", "paused", "interrupted", "started", "arrivals.truncated", "arrivals.beyond_end", "vu_iterations_not_run", "ops.failed", "ops.errors", "ops.ok", "journey.failed",
-	"scheduled", "dispatched", "completed", "ops.cut_off",
+	"scheduled", "dispatched", "completed", "ops.cut_off", "ops.completed_after_timeout",
 }
 
 // failureClasses are the error classes a gate may name as ops.failed.<class>.
@@ -441,22 +476,33 @@ const QueueWaitSeries = "queue_wait_nano"
 const WakeDelaySeries = "wake_delay_nano"
 
 // WakeDelayLimit, in nanoseconds, is where a run's summary warns about
-// the generator's wake delay, and the limit the guide suggests for the
-// opt-in p99_wake_delay gate (--gate p99_wake_delay=lte:2000000).
-//
-// p99_wake_delay is not a default gate. On a machine that runs nothing
-// else it stayed at 0.1-0.7 ms from 1,000 to 15,000 req/s on 1 to 3
-// cores, and reached 37-55 ms with the generator saturated (1,000
-// closed-loop users with no think time on 2 cores), which a default gate
-// would rightly make invalid. But it also crossed 2 ms whenever other
-// processes took the CPU, where the other gates passed: in this
-// repository's own test suite run in parallel, eight runs that had been
-// valid, among them the quick start against the local demo server, went
-// invalid on it alone. A verdict that changes with what else the machine
-// is doing would be turned off rather than read, so the evidence always
-// has the series and the summary warns above this limit, and the gate is
-// opt-in.
+// the generator's wake delay: above it the latency tail carries a
+// noticeable share of the generator's own delay, though the run is still
+// valid until the p99_wake_delay gate's limit.
 const WakeDelayLimit = 2_000_000
+
+// WakeDelayGateLimit is the default p99_wake_delay gate, in nanoseconds,
+// and CIWakeDelayGateLimit the CI profile's (ADR-037).
+//
+// On a machine that runs nothing else the p99 stayed at 0.1-0.7 ms from
+// 1,000 to 15,000 req/s on 1 to 3 cores, and a saturated generator (1,000
+// closed-loop users with no think time on 2 cores) read 37-55 ms. At
+// 2 ms, the scheduler lag's limit, the gate also failed healthy runs while
+// other processes took the CPU: Typhon's own test suite run in parallel
+// made eight valid runs invalid on it alone. The default sits at 5 ms,
+// like the queue wait's, which other processes' load does not reach on a
+// busy machine (see ADR-037 for the measurements) and a starved
+// generator passes by an order of magnitude. A p99 between
+// WakeDelayLimit and the gate is a warning.
+const (
+	WakeDelayGateLimit   = 5_000_000
+	CIWakeDelayGateLimit = 10_000_000
+)
+
+// NotMeasuredValue is the observed value of a validity record whose signal
+// the run could not measure (p99_wake_delay without wake_delay_nano
+// samples): no measurement can be negative, so it cannot be read as one.
+const NotMeasuredValue = -1
 
 // LagSeries is the histogram a p99 timing gate reads: scheduler lag,
 // queue wait or wake delay. ok is false for any other signal.
@@ -594,14 +640,19 @@ func unmeasured(sig string, in Input) bool {
 	return h == nil || h.TotalCount() == 0
 }
 
-// NotMeasured reports whether a failed validity record failed because its
-// signal was not measured rather than over its limit: its observed value
-// meets the limit, yet it did not pass. A fleet's per-worker record
-// (worker:<id>:p99_wake_delay) counts too.
+// NotMeasured reports whether a validity record's signal was not
+// measured: its observed value is NotMeasuredValue. A default gate passes
+// so, an explicit one fails. A fleet's per-worker record
+// (worker:<id>:p99_wake_delay) counts too. Bundles written before the
+// marker existed recorded a failed record whose observed value (0) met
+// its limit; those count as well.
 func NotMeasured(rec *evidencev1.ValidityRecord) bool {
 	sig := rec.GetSignal()
-	return rec != nil && !rec.GetPassed() && (sig == "p99_wake_delay" || strings.HasSuffix(sig, ":p99_wake_delay")) &&
-		compare(normalizeComparison(rec.GetComparison()), rec.GetObserved(), rec.GetLimit())
+	if rec == nil || (sig != "p99_wake_delay" && !strings.HasSuffix(sig, ":p99_wake_delay")) {
+		return false
+	}
+	return rec.GetObserved() < 0 ||
+		(!rec.GetPassed() && compare(normalizeComparison(rec.GetComparison()), rec.GetObserved(), rec.GetLimit()))
 }
 
 func gateObserved(sig string, in Input) float64 {

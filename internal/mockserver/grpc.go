@@ -29,25 +29,41 @@ type echoGRPC struct {
 
 func (e *echoGRPC) Echo(ctx context.Context, req *refserverv1.EchoRequest) (*refserverv1.EchoResponse, error) {
 	entry := time.Now()
-	failed, queued, err := e.s.work(ctx, EPGRPCEcho)
+	o, err := e.s.work(ctx, EPGRPCEcho)
 	in := proto.Size(req)
 	if rejected(err) {
-		e.s.stats.Observe(EPGRPCEcho, Observation{Service: time.Since(entry) - queued, Queue: queued, Total: time.Since(entry), Rejected: true, In: in})
+		e.s.stats.Observe(EPGRPCEcho, Observation{Service: time.Since(entry) - o.queued, Queue: o.queued, Total: time.Since(entry), Rejected: true, Kind: "rejected", In: in})
 		return nil, status.Error(codes.ResourceExhausted, "over capacity")
 	}
 	if err != nil {
-		e.s.cancelled(EPGRPCEcho, entry, entry, queued, in)
+		e.s.cancelled(EPGRPCEcho, entry, entry, o.queued, in)
 		return nil, status.FromContextError(err).Err()
 	}
-	if failed {
-		e.s.stats.Observe(EPGRPCEcho, Observation{Service: time.Since(entry) - queued, Queue: queued, Total: time.Since(entry), Failed: true, In: in})
-		return nil, status.Error(codes.Unavailable, "scripted failure")
+	if o.fail != nil {
+		e.s.stats.Observe(EPGRPCEcho, Observation{Service: time.Since(entry) - o.queued, Queue: o.queued, Total: time.Since(entry), Failed: true, Kind: o.fail.key, Stall: o.stall, In: in})
+		return nil, grpcFailure(ctx, o.fail)
 	}
 	resp := &refserverv1.EchoResponse{Body: req.GetBody()}
 	// gRPC writes the response after the handler returns, so total ends
 	// here too.
-	e.s.stats.Observe(EPGRPCEcho, Observation{Service: time.Since(entry) - queued, Queue: queued, Total: time.Since(entry), In: in, Out: proto.Size(resp)})
+	e.s.stats.Observe(EPGRPCEcho, Observation{Service: time.Since(entry) - o.queued, Queue: o.queued, Total: time.Since(entry), Stall: o.stall, In: in, Out: proto.Size(resp)})
 	return resp, nil
+}
+
+// grpcFailure is the status a scripted error answers with. A hang that
+// outlived the client's deadline ends with the context's status; one that
+// ran its time out, with UNAVAILABLE.
+func grpcFailure(ctx context.Context, f *failure) error {
+	switch f.kind {
+	case "hang":
+		if err := ctx.Err(); err != nil {
+			return status.FromContextError(err).Err()
+		}
+		return status.Error(codes.Unavailable, "scripted hang")
+	case "reset":
+		return status.Error(codes.Unavailable, "stream reset")
+	}
+	return status.Error(f.code, "scripted failure")
 }
 
 // talkDesc mirrors rawstream.EchoServiceDesc with a service time per
@@ -69,24 +85,30 @@ func (s *Server) talkDesc() *grpc.ServiceDesc {
 					return err
 				}
 				start := time.Now()
-				failed, queued, err := s.work(stream.Context(), EPGRPCTalk)
+				o, err := s.work(stream.Context(), EPGRPCTalk)
 				if rejected(err) {
-					s.stats.Observe(EPGRPCTalk, Observation{Service: time.Since(start) - queued, Queue: queued, Total: time.Since(start), Rejected: true, In: len(frame)})
+					s.stats.Observe(EPGRPCTalk, Observation{Service: time.Since(start) - o.queued, Queue: o.queued, Total: time.Since(start), Rejected: true, Kind: "rejected", In: len(frame)})
 					return status.Error(codes.ResourceExhausted, "over capacity")
 				}
 				if err != nil {
-					s.cancelled(EPGRPCTalk, start, start, queued, len(frame))
+					s.cancelled(EPGRPCTalk, start, start, o.queued, len(frame))
 					return status.FromContextError(err).Err()
 				}
-				if failed {
-					s.stats.Observe(EPGRPCTalk, Observation{Service: time.Since(start) - queued, Queue: queued, Total: time.Since(start), Failed: true, In: len(frame)})
-					return status.Error(codes.Unavailable, "scripted failure")
+				if o.fail != nil && o.fail.kind != "reset" {
+					s.stats.Observe(EPGRPCTalk, Observation{Service: time.Since(start) - o.queued, Queue: o.queued, Total: time.Since(start), Failed: true, Kind: o.fail.key, Stall: o.stall, In: len(frame)})
+					return grpcFailure(stream.Context(), o.fail)
 				}
-				service := time.Since(start) - queued
+				service := time.Since(start) - o.queued
 				if err := stream.SendMsg(&frame); err != nil {
 					return err
 				}
-				s.stats.Observe(EPGRPCTalk, Observation{Service: service, Queue: queued, Total: time.Since(start), In: len(frame), Out: len(frame)})
+				if o.fail != nil {
+					// reset: the frame is answered, then the stream fails
+					// mid-conversation.
+					s.stats.Observe(EPGRPCTalk, Observation{Service: service, Queue: o.queued, Total: time.Since(start), Failed: true, Kind: o.fail.key, Stall: o.stall, In: len(frame), Out: len(frame)})
+					return grpcFailure(stream.Context(), o.fail)
+				}
+				s.stats.Observe(EPGRPCTalk, Observation{Service: service, Queue: o.queued, Total: time.Since(start), Stall: o.stall, In: len(frame), Out: len(frame)})
 			}
 		},
 	}}
@@ -94,7 +116,9 @@ func (s *Server) talkDesc() *grpc.ServiceDesc {
 }
 
 func (s *Server) newGRPC() *grpc.Server {
-	g := grpc.NewServer()
+	opts, conns := grpcOptions(s.cfg.GRPC)
+	s.grpcConns = conns
+	g := grpc.NewServer(opts...)
 	refserverv1.RegisterEchoServiceServer(g, &echoGRPC{s: s})
 	// A nil implementation skips the handler type check: talkDesc's handler
 	// needs none.

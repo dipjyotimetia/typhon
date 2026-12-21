@@ -24,6 +24,8 @@ type subscription struct {
 	queue []psMessage
 	// ready is closed and replaced whenever a message is queued.
 	ready chan struct{}
+	// Counts since the last reset (see SubscriptionStats).
+	published, delivered, acked, dropped int64
 }
 
 // pubsubState is a Pub/Sub REST API in memory: topics, subscriptions
@@ -64,8 +66,10 @@ func (p *pubsubState) publish(topic string, msgs []psMessage) []string {
 			continue
 		}
 		s.queue = append(s.queue, msgs...)
+		s.published += int64(len(msgs))
 		if over := len(s.queue) - p.limit; over > 0 {
 			s.queue = append(s.queue[:0:0], s.queue[over:]...)
+			s.dropped += int64(over)
 		}
 		close(s.ready)
 		s.ready = make(chan struct{})
@@ -87,6 +91,7 @@ func (p *pubsubState) take(sub string, n int) (msgs []psMessage, ackIDs []string
 	}
 	msgs = append([]psMessage(nil), s.queue[:n]...)
 	s.queue = s.queue[n:]
+	s.delivered += int64(n)
 	for _, m := range msgs {
 		id := sub + ":" + m.MessageID
 		ackIDs = append(ackIDs, id)
@@ -97,12 +102,58 @@ func (p *pubsubState) take(sub string, n int) (msgs []psMessage, ackIDs []string
 	return msgs, ackIDs, s.ready, true
 }
 
+// ack forgets acknowledged messages, counting each still outstanding
+// against its subscription.
+func (p *pubsubState) ack(ids []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, id := range ids {
+		if _, ok := p.outst[id]; !ok {
+			continue
+		}
+		delete(p.outst, id)
+		name, _, _ := strings.Cut(id, ":")
+		if s := p.subs[name]; s != nil {
+			s.acked++
+		}
+	}
+}
+
+// snapshot is every subscription's counts.
+func (p *pubsubState) snapshot() map[string]SubscriptionStats {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make(map[string]SubscriptionStats, len(p.subs))
+	for name, s := range p.subs {
+		out[name] = SubscriptionStats{Published: s.published, Delivered: s.delivered, Acked: s.acked, Dropped: s.dropped, Backlog: int64(len(s.queue))}
+	}
+	return out
+}
+
+// reset zeroes the counts; the backlog carries over as published, so
+// published = delivered + backlog + dropped still holds.
+func (p *pubsubState) reset() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, s := range p.subs {
+		s.published, s.delivered, s.acked, s.dropped = int64(len(s.queue)), 0, 0, 0
+	}
+}
+
 func (s *Server) pubsubRoutes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("Ok\n")) })
 	mux.HandleFunc("/v1/projects/{project}/topics/{topic}", s.handleTopic)
 	mux.HandleFunc("/v1/projects/{project}/subscriptions/{sub}", s.handleSubscription)
 	return mux
+}
+
+// scriptedPS answers a scripted error (kind status) the Pub/Sub way.
+func scriptedPS(w http.ResponseWriter, f *failure) {
+	if f.retryAfter != "" {
+		w.Header().Set("Retry-After", f.retryAfter)
+	}
+	psError(w, f.status, "scripted failure")
 }
 
 func psError(w http.ResponseWriter, status int, msg string) {
@@ -131,30 +182,30 @@ func (s *Server) handleTopic(w http.ResponseWriter, r *http.Request) {
 		}
 		if json.Unmarshal(raw, &req) != nil || len(req.Messages) == 0 {
 			psError(w, http.StatusBadRequest, "publish needs messages")
-			s.stats.Observe(EPPubSubPublish, Observation{Service: time.Since(start), Total: time.Since(entry), Failed: true, In: len(raw)})
+			s.stats.Observe(EPPubSubPublish, Observation{Service: time.Since(start), Total: time.Since(entry), Failed: true, Kind: statusKey(http.StatusBadRequest), In: len(raw)})
 			return
 		}
-		failed, queued, err := s.work(r.Context(), EPPubSubPublish)
+		o, err := s.work(r.Context(), EPPubSubPublish)
 		if rejected(err) {
 			psError(w, s.beh.overflowStatus(EPPubSubPublish), "over capacity")
-			s.stats.Observe(EPPubSubPublish, Observation{Service: time.Since(start) - queued, Queue: queued, Total: time.Since(entry), Rejected: true, In: len(raw)})
+			s.stats.Observe(EPPubSubPublish, Observation{Service: time.Since(start) - o.queued, Queue: o.queued, Total: time.Since(entry), Rejected: true, Kind: "rejected", In: len(raw)})
 			return
 		}
 		if err != nil {
-			s.cancelled(EPPubSubPublish, entry, start, queued, len(raw))
+			s.cancelled(EPPubSubPublish, entry, start, o.queued, len(raw))
 			return
 		}
-		if failed {
-			psError(w, s.beh.errorStatus(EPPubSubPublish), "scripted failure")
-			s.stats.Observe(EPPubSubPublish, Observation{Service: time.Since(start) - queued, Queue: queued, Total: time.Since(entry), Failed: true, In: len(raw)})
+		if o.fail != nil {
+			scriptedPS(w, o.fail)
+			s.stats.Observe(EPPubSubPublish, Observation{Service: time.Since(start) - o.queued, Queue: o.queued, Total: time.Since(entry), Failed: true, Kind: o.fail.key, Stall: o.stall, In: len(raw)})
 			return
 		}
 		ids := s.pubsub.publish(topic, req.Messages)
 		out, _ := json.Marshal(map[string]any{"messageIds": ids})
-		service := time.Since(start) - queued
+		service := time.Since(start) - o.queued
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(out)
-		s.stats.Observe(EPPubSubPublish, Observation{Service: service, Queue: queued, Total: time.Since(entry), In: len(raw), Out: len(out)})
+		s.stats.Observe(EPPubSubPublish, Observation{Service: service, Queue: o.queued, Total: time.Since(entry), Stall: o.stall, In: len(raw), Out: len(out)})
 	default:
 		psError(w, http.StatusNotFound, "unsupported topic method")
 	}
@@ -190,11 +241,7 @@ func (s *Server) handleSubscription(w http.ResponseWriter, r *http.Request) {
 			AckIDs []string `json:"ackIds"`
 		}
 		_ = json.Unmarshal(raw, &req)
-		s.pubsub.mu.Lock()
-		for _, id := range req.AckIDs {
-			delete(s.pubsub.outst, id)
-		}
-		s.pubsub.mu.Unlock()
+		s.pubsub.ack(req.AckIDs)
 		writeJSON(w, http.StatusOK, map[string]any{})
 	default:
 		psError(w, http.StatusNotFound, "unsupported subscription method")
@@ -211,19 +258,19 @@ func (s *Server) handlePull(w http.ResponseWriter, r *http.Request, entry time.T
 	if req.MaxMessages < 1 {
 		req.MaxMessages = 1
 	}
-	failed, queued, err := s.work(r.Context(), EPPubSubPull)
+	o, err := s.work(r.Context(), EPPubSubPull)
 	if rejected(err) {
 		psError(w, s.beh.overflowStatus(EPPubSubPull), "over capacity")
-		s.stats.Observe(EPPubSubPull, Observation{Service: time.Since(start) - queued, Queue: queued, Total: time.Since(entry), Rejected: true, In: len(raw)})
+		s.stats.Observe(EPPubSubPull, Observation{Service: time.Since(start) - o.queued, Queue: o.queued, Total: time.Since(entry), Rejected: true, Kind: "rejected", In: len(raw)})
 		return
 	}
 	if err != nil {
-		s.cancelled(EPPubSubPull, entry, start, queued, len(raw))
+		s.cancelled(EPPubSubPull, entry, start, o.queued, len(raw))
 		return
 	}
-	if failed {
-		psError(w, s.beh.errorStatus(EPPubSubPull), "scripted failure")
-		s.stats.Observe(EPPubSubPull, Observation{Service: time.Since(start) - queued, Queue: queued, Total: time.Since(entry), Failed: true, In: len(raw)})
+	if o.fail != nil {
+		scriptedPS(w, o.fail)
+		s.stats.Observe(EPPubSubPull, Observation{Service: time.Since(start) - o.queued, Queue: o.queued, Total: time.Since(entry), Failed: true, Kind: o.fail.key, Stall: o.stall, In: len(raw)})
 		return
 	}
 	deadline := time.NewTimer(pullWait)
@@ -237,7 +284,7 @@ func (s *Server) handlePull(w http.ResponseWriter, r *http.Request, entry time.T
 		msgs, ids, ready, ok := s.pubsub.take(sub, req.MaxMessages)
 		if !ok {
 			psError(w, http.StatusNotFound, "Subscription does not exist: "+sub)
-			s.stats.Observe(EPPubSubPull, Observation{Service: time.Since(start) - queued, Queue: queued, Total: time.Since(entry), Failed: true, In: len(raw)})
+			s.stats.Observe(EPPubSubPull, Observation{Service: time.Since(start) - o.queued, Queue: o.queued, Total: time.Since(entry), Failed: true, Kind: statusKey(http.StatusNotFound), Stall: o.stall, In: len(raw)})
 			return
 		}
 		for i, m := range msgs {
@@ -256,10 +303,10 @@ func (s *Server) handlePull(w http.ResponseWriter, r *http.Request, entry time.T
 		break
 	}
 	out, _ := json.Marshal(map[string]any{"receivedMessages": got})
-	service := time.Since(start) - queued
+	service := time.Since(start) - o.queued
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(out)
 	// An empty pull is not a server error: the client decides what nothing
 	// to read means.
-	s.stats.Observe(EPPubSubPull, Observation{Service: service, Queue: queued, Total: time.Since(entry), In: len(raw), Out: len(out)})
+	s.stats.Observe(EPPubSubPull, Observation{Service: service, Queue: o.queued, Total: time.Since(entry), Stall: o.stall, In: len(raw), Out: len(out)})
 }

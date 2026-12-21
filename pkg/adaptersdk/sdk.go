@@ -1,11 +1,13 @@
 package adaptersdk
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -187,6 +189,7 @@ func (a *adapterSvc) Execute(stream grpc.BidiStreamingServer[adapterv1.ExecuteRe
 		h:      a.h,
 		stream: stream,
 		active: make(map[uint64]context.CancelFunc),
+		queued: make(map[uint64]*adapterv1.Operation),
 	}
 
 	frames := make(chan *adapterv1.ExecuteRequest, 64)
@@ -286,8 +289,14 @@ type execLoop struct {
 	queueDepth uint32
 	errors     uint64
 	active     map[uint64]context.CancelFunc
-	pending    []*adapterv1.Operation
-	wg         sync.WaitGroup
+	// pending is the queue of ops waiting for a credit, in arrival order.
+	// queued indexes the ones still waiting by op_id: a cancel removes an
+	// op from queued only, and drain skips queue entries no longer in it,
+	// so cancelling one op costs a map lookup, not a walk of the queue.
+	// Op ids are unique on a stream (Operation.op_id).
+	pending []*adapterv1.Operation
+	queued  map[uint64]*adapterv1.Operation
+	wg      sync.WaitGroup
 }
 
 func (st *execLoop) send(frame *adapterv1.ExecuteResponse) error {
@@ -325,7 +334,8 @@ func (st *execLoop) enqueue(op *adapterv1.Operation) {
 	}
 	st.mu.Lock()
 	st.pending = append(st.pending, op)
-	st.queueDepth = uint32(len(st.pending))
+	st.queued[op.GetOpId()] = op
+	st.queueDepth = uint32(len(st.queued))
 	st.mu.Unlock()
 	st.drain()
 }
@@ -333,15 +343,26 @@ func (st *execLoop) enqueue(op *adapterv1.Operation) {
 func (st *execLoop) drain() {
 	for {
 		st.mu.Lock()
+		// Drop cancelled entries from the head of the queue.
+		for len(st.pending) > 0 && st.queued[st.pending[0].GetOpId()] != st.pending[0] {
+			st.pending[0] = nil
+			st.pending = st.pending[1:]
+		}
+		if len(st.pending) == 0 {
+			// Let the backing array go once the queue is empty.
+			st.pending = nil
+		}
 		if st.credits == 0 || len(st.pending) == 0 {
-			st.queueDepth = uint32(len(st.pending))
+			st.queueDepth = uint32(len(st.queued))
 			st.mu.Unlock()
 			return
 		}
 		op := st.pending[0]
+		st.pending[0] = nil
 		st.pending = st.pending[1:]
+		delete(st.queued, op.GetOpId())
 		st.credits--
-		st.queueDepth = uint32(len(st.pending))
+		st.queueDepth = uint32(len(st.queued))
 		opCtx, opCancel := opContext(st.ctx, op.GetDeadlineUnixNano())
 		st.active[op.GetOpId()] = opCancel
 		st.inFlight++
@@ -376,27 +397,50 @@ func (st *execLoop) run(op *adapterv1.Operation, opCtx context.Context, opCancel
 	_ = st.send(&adapterv1.ExecuteResponse{Frame: &adapterv1.ExecuteResponse_Outcome{Outcome: outcome}})
 }
 
+// applyCancel cancels the ops a Cancel frame targets: a running op's
+// context, and a queued op is answered CANCELLED without running. A single
+// op_id (what the host sends when it gives up on one op) is a map lookup;
+// up_to_op_id walks the running and queued ops.
 func (st *execLoop) applyCancel(c *adapterv1.Cancel) {
 	if c == nil {
 		return
 	}
+	var dropped []*adapterv1.Operation
 	st.mu.Lock()
-	for id, cancel := range st.active {
-		if matchCancel(id, c) {
+	switch t := c.GetTarget().(type) {
+	case *adapterv1.Cancel_OpId:
+		if t.OpId == 0 {
+			break
+		}
+		if cancel, ok := st.active[t.OpId]; ok {
 			cancel()
 		}
-	}
-	kept := make([]*adapterv1.Operation, 0, len(st.pending))
-	var dropped []*adapterv1.Operation
-	for _, op := range st.pending {
-		if matchCancel(op.GetOpId(), c) {
+		if op, ok := st.queued[t.OpId]; ok {
+			delete(st.queued, t.OpId)
 			dropped = append(dropped, op)
-			continue
 		}
-		kept = append(kept, op)
+	default:
+		for id, cancel := range st.active {
+			if matchCancel(id, c) {
+				cancel()
+			}
+		}
+		for id, op := range st.queued {
+			if matchCancel(id, c) {
+				delete(st.queued, id)
+				dropped = append(dropped, op)
+			}
+		}
+		// Answer in queue order, as the queue would have run them.
+		slices.SortFunc(dropped, func(a, b *adapterv1.Operation) int { return cmp.Compare(a.GetOpId(), b.GetOpId()) })
 	}
-	st.pending = kept
-	st.queueDepth = uint32(len(st.pending))
+	if len(st.pending) > 2*len(st.queued)+64 {
+		// Mostly cancelled entries: compact, so a queue stuck behind a
+		// live op does not keep every cancelled op's payload. Amortised
+		// O(1) per cancel.
+		st.compactLocked()
+	}
+	st.queueDepth = uint32(len(st.queued))
 	st.refund += uint32(len(dropped))
 	st.mu.Unlock()
 
@@ -408,6 +452,17 @@ func (st *execLoop) applyCancel(c *adapterv1.Cancel) {
 		st.mu.Unlock()
 		_ = st.send(&adapterv1.ExecuteResponse{Frame: &adapterv1.ExecuteResponse_Outcome{Outcome: outcome}})
 	}
+}
+
+// compactLocked drops cancelled entries from the queue. st.mu is held.
+func (st *execLoop) compactLocked() {
+	kept := make([]*adapterv1.Operation, 0, len(st.queued))
+	for _, op := range st.pending {
+		if st.queued[op.GetOpId()] == op {
+			kept = append(kept, op)
+		}
+	}
+	st.pending = kept
 }
 
 // matchCancel reports whether id is targeted by a cancel frame.

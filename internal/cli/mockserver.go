@@ -25,15 +25,17 @@ for demos and for checking what Typhon reports against the truth:
 
   HTTP (--http, default :8080)
     POST /api/login           {"user":"u1"} -> {"token":"tok_..."}
-    GET  /api/products        a page of 20 products (?page=N)
+    GET  /api/products        a page of products (?page=N&per_page=M&q=category)
     GET  /api/products/{id}   one product (any positive id, else 404)
     POST /api/cart            Bearer token; {"sku":"...","qty":1} -> 201 {"cart_id":...}
     POST /api/checkout        Bearer token; {"cart_id":"..."} -> {"order_id":...} (1% 503 by default)
     GET  /ws/chat             WebSocket: "join" -> {"type":"joined"}, else {"type":"ack","echo":...}
     GET  /mock/stats          server-side count, errors, rejected, cancelled, bytes and
                               p50/p90/p95/p99 per endpoint: service time (requests served),
-                              plus queue and total (entry to reply, every request)
-    POST /mock/reset          clear the stats
+                              plus queue and total (entry to reply, every request),
+                              errorsByKind and stalled; pause and burst events,
+                              connections, ws sessions and Pub/Sub subscriptions
+    POST /mock/reset          clear the stats and restart the pause, burst and warm-up clock
     GET  /mock/config         the effective configuration
     GET  /metrics             the same as Prometheus metrics (typhon_mock_*)
   gRPC (--grpc, default :50051): typhon.refserver.v1.EchoService/Echo (unary,
@@ -50,8 +52,18 @@ weighted mixture of those for a multi-modal service), errorRate and
 errorStatus, an optional capacity (workers, queue, overflowStatus,
 queueTimeout: requests past the workers wait, past the queue get 503), Pub/Sub
 subscriptions, and the seed. Each endpoint draws from its own stream of the
-seed. An empty listen address turns a protocol off. examples/mocks has a
-config that saturates.`,
+seed. An empty listen address turns a protocol off.
+
+To behave like a production service (all off unless set): per endpoint,
+errors (a mix of kinds at their own rates: status with retryAfter or
+after, reset, hang, truncate, gRPC codes, WebSocket close codes) and
+burst (error rates x factor in recurring windows); and the top-level
+sections pauses (process-wide stalls), warmup (slow start), payload
+(long-tailed description sizes), http (idleTimeout, maxRequestsPerConn,
+maxConns), grpc (maxConcurrentStreams, maxConnectionAge,
+maxConnectionAgeGrace, keepaliveMinTime) and ws (pingInterval,
+idleTimeout, maxSession, push, maxConns). examples/mocks has a config
+that saturates and one that turns all of this on (realistic.yaml).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := mockserver.LoadConfig(configPath)
@@ -116,9 +128,17 @@ than --overhead above the server's service time (the network and both HTTP
 or gRPC stacks) and no more than --under below it (histogram rounding).
 An endpoint that several steps call is compared on the steps' merged
 latency histograms, read from the evidence directory beside summary.json;
-without them only its mean is checked. An endpoint whose capacity rejected
-requests is compared on counts and errors only: the client timed the
-rejections, the server's service time leaves them out.
+without them only its mean is checked. An endpoint whose capacity made
+requests wait for a worker, or rejected them, is compared with the server's
+total time (queue and service, rejected requests included), since the
+client timed the wait too. On one with hung requests (errors kind hang),
+which the client times to its own timeout and the server to its hold,
+latency is compared without them: the server's times without the hung
+requests (except_hung in /mock/stats) against the client's histogram
+without its slowest that many; without that histogram only counts and
+errors are compared. Typhon sends a request again only when it never
+reached the server, so the server's request and error counts must equal
+the run's: a client that resent a request after a reset or hang fails.
 
 Reset the server's record before the run (POST /mock/reset) so it holds
 only that run. Exits 1 when anything differs.`,

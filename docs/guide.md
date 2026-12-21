@@ -76,11 +76,108 @@ queued or served; also in `count` and errors, not in service time).
 `typhon_mock_queue_seconds_total`;
 `typhon_mock_service_seconds` counts served requests only.
 With a capacity on, a client's latency follows `total`, so
-`typhon mock-server verify`, which compares service time, reports the
-queueing as a gap; on an endpoint that rejected requests it compares
-counts and errors only, and says latency was not compared. [examples/mocks/saturation.yaml](../examples/mocks/saturation.yaml)
+`typhon mock-server verify` compares an endpoint that made requests wait
+for a worker, or turned them away, with its `total` time instead of its
+service time (the row says so), and every other endpoint with its service
+time. [examples/mocks/saturation.yaml](../examples/mocks/saturation.yaml)
 and [examples/scenarios/saturation.yaml](../examples/scenarios/saturation.yaml)
 ramp past such a service's knee.
+
+### Make the mock realistic
+
+A production service does more than take a drawn time per request: it
+pauses, starts cold, fails in several ways and in bursts, sends payloads
+of very different sizes, and closes connections. The sections below add
+that. Each is off unless the config has it, so a config without them
+behaves as before; [examples/mocks/realistic.yaml](../examples/mocks/realistic.yaml)
+turns them all on.
+
+<!-- fragment -->
+```yaml
+# Process-wide stalls (GC, a noisy neighbour): every 12s, give or take 4s,
+# the server stops for a drawn time. A request that starts or would end
+# inside a pause waits for it to end.
+pauses: {every: 12s, jitter: 4s, duration: {kind: lognormal, median: 40ms, p99: 250ms}}
+# Service time x3 at start, falling linearly to x1 over 30s.
+warmup: {duration: 30s, factor: 3}
+# Product descriptions: lognormal length in bytes, a pure function of the
+# seed and the product id. A page of 20 is then 3-40 KB.
+payload: {descriptionMedian: 180, descriptionP99: 2500}
+# The shop listener (--http): close connections idle 5s, answer every
+# 100th request on a connection with Connection: close, accept at most
+# 2000 connections (more are closed at once).
+http: {idleTimeout: 5s, maxRequestsPerConn: 100, maxConns: 2000}
+# gRPC transport limits: streams per connection, GOAWAY after a
+# connection's age, the shortest keep-alive ping interval allowed.
+grpc: {maxConcurrentStreams: 100, maxConnectionAge: 30s, maxConnectionAgeGrace: 5s, keepaliveMinTime: 10s}
+# WebSocket sessions: server pings (no pong in time closes 1001), close
+# 1001 after 60s without a client message, close 1012 after a drawn
+# lifetime, push other users' messages ({"type":"msg",...}, 200 bytes)
+# every 2-8s, and answer an upgrade past 10000 sessions with 503. A client
+# that does not read fills its session's queue of 16 and is closed 1008.
+ws:
+  pingInterval: 10s
+  idleTimeout: 60s
+  maxSession: {kind: lognormal, median: 120s, p99: 300s}
+  push: {every: {kind: uniform, min: 2s, max: 8s}, size: 200}
+  maxConns: 10000
+endpoints:
+  http.checkout:
+    # Several error kinds, each at its own rate, instead of errorRate.
+    errors:
+      - {rate: 0.006, kind: status, status: 503}
+      - {rate: 0.004, kind: status, status: 429, retryAfter: 1s}
+      - {rate: 0.002, kind: status, status: 504, after: 3s}   # a slow failure
+      - {rate: 0.001, kind: reset}                            # TCP RST, no answer
+      - {rate: 0.0005, kind: hang, for: 10s}                  # hold, then close
+      - {rate: 0.0005, kind: truncate}                        # half the body, then close
+    # Every 90s (give or take 20s), the rates x30 for 4s.
+    burst: {every: 90s, jitter: 20s, duration: 4s, factor: 30}
+```
+
+Error kinds by endpoint: HTTP endpoints take `status`, `reset`, `hang`
+and `truncate`; `ws.connect` takes `status`, `reset` and `hang`;
+`ws.message` takes `status` (an error frame), `close` (with `code` 1011,
+1012 or 1013) and `reset`; `grpc.echo` takes `status` (with `code`
+UNAVAILABLE, RESOURCE_EXHAUSTED, DEADLINE_EXCEEDED or INTERNAL) and
+`hang` (until the client's deadline, or `for`); `grpc.talk` takes those
+and `reset` (the frame is answered, then the stream ends UNAVAILABLE);
+Pub/Sub and Temporal take `status`. Typhon reports a reset or a hang
+that ends in a close as an error and does not resend the request, so the
+server's count matches the run's. Other HTTP clients may resend an
+idempotent request (a GET) that was reset or hung up on, which the server
+then counts twice. Each feature draws from its own stream of the
+seed, so turning one on does not change the latency an endpoint draws.
+Pauses, bursts and warm-up run on a clock that starts with the server and
+restarts at `POST /mock/reset`, with the same schedule each time.
+
+`GET /api/products` takes `page`, `per_page` (1-100, default 20) and `q`
+(part of a category name: books, garden, kitchen, music, outdoor, toys),
+and answers with `next`, the link to the following page (absent on the
+last), when the config has `payload` or the request names `per_page` or
+`q`.
+
+`/mock/stats` reports each effect. Per endpoint: `errorsByKind`, the
+errors by kind (`status_503`, `code_UNAVAILABLE`, `reset`, `hang`,
+`truncate`, `close_1013`, `error_frame`, `refused`, `rejected`,
+`cancelled`; they sum to `errors`), and `stalled` (`count`, `totalMs`,
+`maxMs` of requests a pause held; the stall is in their service time).
+At the top: `events`, the pause and burst windows begun since the reset
+(`kind`, `endpoint`, `startMs`, `endMs`, at most 1000);
+`connections.http` (`accepted`, `active`, `peak`, `closedIdle`,
+`closedMaxRequests`, `refused`) and, with the grpc section,
+`connections.grpc` (`accepted`, `active`, `peak`, `closed`); `ws`
+(`active`, `peak`, `refused`, `closesByCode`: 1001, 1008, 1011-1013,
+`ping_timeout`, `reset`, `client`, `dropped`); and `subscriptions`, per
+Pub/Sub subscription `published`, `delivered`, `acked`, `dropped` and
+`backlog` (published = delivered + backlog + dropped). The endpoint
+`ws.push` counts the pushed messages. An endpoint with hung requests
+also gets `except_hung`: its service and total times without them.
+`typhon mock-server verify` compares latency on such an endpoint without
+the hung requests (the client's histogram without its slowest that many,
+from the evidence beside summary.json), and requires the server's request
+and error counts to equal the run's: Typhon does not resend a request the
+server may have seen, so an extra server request is a mismatch.
 
 `typhon init DIR` writes a starter `scenario.yaml` (a shopper journey
 against `mock-server` on 127.0.0.1:8080), a `.typhon/allow` allowlist and a
@@ -95,8 +192,8 @@ typhon run scenario.yaml --html report.html
 ```
 
 The run takes 30 seconds. On a quiet machine it exits 0; if it exits 2,
-read the validity reasons (a busy laptop can fail `p99_scheduler_lag`;
-`--gate ci` loosens the timing gates). The mock server records every
+read the validity reasons (a busy laptop can fail `p99_scheduler_lag` or
+`p99_wake_delay`; `--gate ci` loosens the timing gates). The mock server records every
 request's service time (`/mock/stats`, `/metrics`), and
 `typhon mock-server verify` checks a run's `summary.json` against that
 record. [deploy/demo](../deploy/demo/README.md) runs it in Docker with a
@@ -219,6 +316,27 @@ says which threshold stopped it.
 `set: {var: ...}` or a name under the scenario's `vars:`. The numbered
 form `{{N}}` (session slot N) still works. Every request also carries an
 `Idempotency-Key` header unique to the run and operation.
+
+Typhon sends each request once. When a reused connection is reset or
+closed by the server before the response starts, the op fails with error
+class `transport` and the request is not sent again, whatever its method
+and headers: a browser-like client resends it (Go's HTTP client does so
+for GET, HEAD, OPTIONS and TRACE, and for any request with an
+`Idempotency-Key`), so the target counts it twice and the client reports
+a success. Only a request that provably never reached the server is
+sent again on another connection: one none of which was written, one the
+server closed the connection on (FIN) without acknowledging any of it
+(Linux), or one an HTTP/2 server refused unprocessed. That is what
+happens when a server closes a keep-alive connection just as Typhon
+reuses it; each such resend is one request to the target and is counted
+in `http.retried_unsent` (shown as `resent unsent` in the summary). A
+request written before such a close can still fail with a reset, which
+looks the same on the wire as a server that read it, so it stays an
+error. Over HTTP/1.1 the idempotency headers go out with lower-case
+names (`idempotency-key`), which servers read the same way (names are
+case-insensitive; HTTP/2 lower-cases every name). Setting
+`idleConnTimeout` below the server's keep-alive timeout avoids the race
+altogether.
 
 Values that come from slots or data are often not safe to paste into a
 URL or a JSON body: a search term with `&` splits a query parameter, and a
@@ -387,6 +505,17 @@ Expressions can use CEL's standard operators and string functions plus
 `seeded_random(a, b, c)`, and the variables `seed`, `shard` and
 `arrival_index`.
 
+Each evaluation has a cost budget: 256 plus 2 per byte of the longest
+variable it can read, which is about 20 passes over it (`contains`,
+`startsWith`, `matches`, `size`, comparisons, `sha256` and the encoders
+each cost one pass over what they read and write, at 0.1 per byte). So a
+check such as `assert: 'page.contains("next")'` on a captured 64 KB body
+runs, and a loop or an expression that builds strings faster than its
+input grows is stopped. `typhon validate` checks every expression against
+that budget for variables up to 1 MiB and reports one that could exceed
+it (PF010, "cost limit"), so an expression it accepts does not fail on
+its budget at run time.
+
 **Captures** copy part of a response into a variable (`as: name`): `json_pointer` (`/token`),
 `header` (`X-Request-Id`), `regex` (first group) or `body`. A capture that
 does not match fails the journey as `capture_missing`.
@@ -463,13 +592,43 @@ are templates like `url`:
       - {op: kafka, kind: produce, payload: {topic: orders, key: "{{0}}", value: '{"sku":"{{1}}"}'}}
       - {op: kafka, kind: consume, payload: {topic: orders, group: checker, count: 1, match: "{{1}}"}, timeout: 5s}
       - {op: grpc, kind: unary, url: '{"target":"api:443","method":"/shop.Cart/Add","json":{"sku":"x"}}'}
+      - {op: grpcstream, kind: bidi, url: '{"target":"api:443","method":"/chat.Chat/Talk"}', payload: {messages: [hi, there, bye], pause: 200ms-1s}}
 ```
+
+A gRPC stream sends its `messages` back to back unless `pause` (a duration
+or a range such as `200ms-1s`, drawn per pause and seeded by the op) waits
+before each message after the first, so it is paced like a chat or a
+telemetry feed instead of one burst; the pauses are part of the stream's
+latency. Streams and WebSocket ops count their messages: the
+`messages.sent` and `messages.received` counters (per step as
+`messages.<scenario>.<step>.sent` and `.received`) are in `summary.json`
+and the report, so frame counts can be checked against the server's.
 
 `consume` captures the first record's `topic`, `partition`, `offset`, `key`
 and `value`, plus `messages` and `count`. Consume ops on one topic and
 group share a single group member for the run, so an op does not wait for a
 group join; each record goes to one op, and only records an op took are
-committed. A gRPC `json` request needs the
+committed.
+
+A produce that times out may still be written: once the Kafka client has
+put a record in a produce request (one it holds back while a broker
+throttles it for a quota), cancelling the op cannot take it back. Such an
+op stays a `timeout` error, and when the broker acknowledges the record
+later (also when the acknowledgement came after the op's deadline but
+before Typhon gave up on it) the run counts it in
+`ops.completed_after_timeout` (and `ops.completed_after_timeout.kafka`);
+the summary shows `done late` and a warning. At the end of the run Typhon
+waits up to the graceful stop for timed-out ops still unanswered, then
+counts the rest in `ops.timeout_unanswered`: whether they were written is
+unknown, and an acknowledgement after that point is not counted, so no op
+is in both counts. `ops.ok` plus `ops.completed_after_timeout` is what the
+topic gained, plus up to `ops.timeout_unanswered` more. Broker
+throttles are counted in `kafka.throttle` (`kafka.throttle_nano` sums the
+intervals) and shown as `kafka quota` in the summary. `--gate
+ops.completed_after_timeout=lte:0` makes a run in which any timed-out
+work was done after all invalid.
+
+A gRPC `json` request needs the
 method's schema: from `adapters.grpc.protoset` (a `FileDescriptorSet` from
 `buf build -o x.binpb` or `protoc --include_imports --descriptor_set_out`)
 or, by default, the server's reflection service. The response is then in
@@ -487,10 +646,49 @@ until `ws_close` or the end of the journey:
 ```
 
 `ws_receive` waits for `count` messages (default 1) that contain `match`
-(any message without it). `ws_connect` reports the upgrade's `blocked`, `dns`, `connect`, `tls`,
+(any message without it); `match` may be a list, and a message that
+contains any of its entries counts. Messages that match nothing are
+dropped. `failOn` (a string or a list) names error replies: a message that
+contains any of them ends the receive at once as failed, with error class
+`error_frame` and the message as its `body` capture, instead of waiting out
+the timeout and reading as a timeout:
+
+<!-- fragment -->
+```yaml
+      - {op: websocket, kind: ws_receive, payload: {match: ['"ack"', '"pong"'], failOn: '"type":"error"'}, timeout: 5s}
+```
+
+`ws_connect` reports the upgrade's `blocked`, `dns`, `connect`, `tls`,
 `sending`, `waiting` and `receiving` phases, like an HTTP request; `ws_receive` reports the time since the last send as
-`rtt`. `ws_send` takes `binary: true` or `message_b64` for binary frames;
+`rtt`, and completes when its message reached the host (on Linux the
+kernel's receive time), not when a busy generator got round to reading it.
+The first `ws_receive` after a `ws_send` is that send's reply, so its
+latency runs from when the send began, as an HTTP request's does; a later
+receive with no send in between (a server push) runs from when the journey
+reaches it. `ws_send` takes `binary: true` or `message_b64` for binary frames;
 binary messages are captured base64-encoded with `body_encoding: base64`.
+
+Failures get the same error classes and status codes whatever the
+protocol, so `ops.failed.<class>` and `ops.status.<code>` gates read them
+alike:
+
+| Failure | Class | Native code (`ops.status.<code>`) |
+| --- | --- | --- |
+| HTTP status the step did not expect; a refused WebSocket upgrade; a Pub/Sub or Temporal HTTP error | `http_status` | the HTTP status |
+| No answer: refused, reset, broken pipe (http, WebSocket, Pub/Sub, Temporal) | `transport` | none |
+| WebSocket closed by the server, while receiving or found at the next send | `closed` | the close code (1011, 1012, ...) |
+| WebSocket message over the read limit, or a frame the protocol forbids | `protocol` | none |
+| WebSocket reply matching `failOn` | `error_frame` | none |
+| gRPC `UNAVAILABLE` / `RESOURCE_EXHAUSTED`, unary or stream | `unavailable` / `resource_exhausted` | the gRPC code |
+| Out of time | `timeout` | |
+
+A 429 or 503 with a `Retry-After` header also reports the server's
+requested wait as the `retry_after` phase (in `summary.json` phases and
+the report): its count is how many refusals carried a hint. It is the
+wait the server asked for, not time the request spent, so like a
+WebSocket receive's `rtt` it is shown beside the other phases but left out
+of the phase total, the largest-phase note and the stacked bars, and has
+no `per_request_ms` in `summary.json`.
 
 ### Your own adapters: databases, cloud SDKs, any protocol
 
@@ -551,6 +749,13 @@ adapters:
   kafka:
     brokers: [kafka-1:9093, kafka-2:9093]
     clientId: loadtest       # the client ID the brokers see
+    compression: zstd        # none, gzip, snappy, lz4, zstd (default: snappy, none if the broker lacks it)
+    linger: 5ms              # wait to fill a batch (default 10ms; 0s sends at once)
+    batchMaxBytes: 262144    # per partition batch (default 1000012)
+    maxBufferedRecords: 10000   # client buffer before produce blocks (default 50000)
+    acks: all                # all (default), leader or none
+    idempotent: true         # default with acks all; leader and none turn it off
+    startOffset: latest      # where a new consumer group starts: earliest (default) or latest
     tls: {caFile: certs/kafka-ca.pem}
     sasl: {mechanism: SCRAM-SHA-512, username: loadtest, password: secret://env/KAFKA_PASSWORD}
 ```
@@ -561,6 +766,17 @@ unique to the run and operation, unless the step sets its own.
 with no key gets a random one. With `reflection: false` a gRPC `json`
 request needs its method in `protoset`. `clientId` defaults to the Kafka
 client library's own ID.
+
+The Kafka options without a value keep the client library's (franz-go)
+defaults, given in the comments above. `compression` names one codec and
+does not fall back: a broker that cannot take it fails the produces. `acks`
+is the producer's for the whole run; a produce payload's `acks` must be
+empty or the same. With `acks: none` the broker does not answer, so a
+produce is done when the record is sent and its captured `offset` is -1.
+`idempotent: true` needs `acks: all`. `startOffset` applies only to a group
+with no committed offsets: Kafka's own consumers start such a group at the
+latest offset, Typhon (franz-go) at the earliest, so a first run reads the
+topic's old records unless you set `latest`.
 
 A response body over `maxBody` is not an error: the op keeps its status,
 the capture holds the first `maxBody` bytes with `truncated: true`, and up
@@ -836,12 +1052,13 @@ The default validity gates are:
 | `missed_arrival_rate` | 0.1% (`--gate ci`: 1%) | arrivals due inside the window that never started |
 | `p99_scheduler_lag` | 2 ms (`--gate ci`: 10 ms) | the scheduler handed arrivals over late |
 | `p99_queue_wait` | 5 ms (`--gate ci`: 20 ms) | handed-over arrivals waited for a free executor |
+| `p99_wake_delay` | 5 ms (`--gate ci`: 10 ms) | the generator was too short of CPU to see responses when they arrived (below) |
 | `in_flight_ceiling_hit` | 0 | an arrival met a scenario's `inFlight` ceiling |
-| `adapter_backpressure_time_fraction` | 1% | the generator waited for sidecar adapter credits |
+| `adapter_backpressure_time_fraction` | 1% | arrivals waited because an adapter (Kafka, a sidecar) had its whole credit window of operations in flight and unanswered, usually because the target answered more slowly than the plan sends (a broker quota, a saturated service) |
 | `interrupted_journey_rate` | 5% | journeys were cut off at the hard end with a request the target left unanswered |
 | `generator_resource_faults` | 0 | a request failed because this machine ran out of open files or local ports (error class `generator_fault`) |
 
-and one opt-in gate, `p99_wake_delay` (below). Beyond the gates there is
+Beyond the gates there is
 `no_load_offered` (the plan meant to send load and
 nothing was scheduled or started; check that setup does not take the whole
 run) and, in a fleet, the worker records below. Those are not gates: a run
@@ -858,6 +1075,18 @@ invalid instead of passing. It is the larger of two rates: interrupted over
 started journeys for the whole run, and, with a graceful stop, journeys cut
 with a hanging request over those started in the last op timeout plus
 graceful stop, so a long run's early journeys do not dilute it.
+
+**Adapter backpressure.** Kafka and sidecar adapters take at most a credit
+window of operations at once. An operation the run timed out is answered
+`timeout` at once, but if the adapter cannot stop its work (a Kafka record
+already in a produce request that a broker holds back for its quota) the
+work keeps its credit until it finishes, because it still occupies the
+adapter's client; releasing it would let the run pile unbounded work onto
+an adapter that cannot shed it. New operations then wait in the adapter's
+queue and may time out without being sent. So a high
+`adapter_backpressure_time_fraction` with many timeouts points at the
+target (see the `done late`, `unanswered` and `kafka quota` lines), not at
+the generator's CPU.
 
 **Generator wake delay.** Latency runs from a request's intended time to
 the moment its executor sees the response, so a response that sits
@@ -877,19 +1106,25 @@ the server's own. On an otherwise idle machine it stayed at 0.1-0.7 ms
 from 1,000 to 15,000 req/s; with the generator saturated it reached
 37-55 ms.
 
-Over 2 ms the summary warns ("Generator wake delay p99 was ..."); in a
-fleet the warning reads each worker's own p99 and names the worst worker,
-since one saturated worker is diluted in the merged series. It is
-not a default gate, because it also crosses 2 ms whenever other processes
-take the CPU, where the other gates pass (in Typhon's own test suite run
-in parallel it made eight valid runs invalid). Add `--gate
-p99_wake_delay=lte:2000000` to make such a run invalid; in a fleet it is
-then judged per worker like scheduler lag. It is Linux only: elsewhere
-(or where the probe's kernel timer cannot be created) the series is
-absent, and a `p99_wake_delay` gate you set fails as not measured, which
-makes the run invalid with a reason that says so, rather than passing on
-no samples. In a fleet, a worker that measured nothing fails it the same
-way.
+A p99 over 5 ms makes the run invalid (`p99_wake_delay`, [ADR-037](adr/ADR-037.md));
+`--gate ci` allows 10 ms. Between 2 and 5 ms the run stays valid and the
+summary warns ("Generator wake delay p99 was ..."): the tail carries a
+little of the generator's own delay. The gate sits above the scheduler
+lag's 2 ms because other processes on the machine move the wake delay
+more: a healthy generator on a busy machine (Typhon's own test suite
+running beside it) read up to about 3 ms, where a 2 ms gate made eight
+valid runs invalid, while a saturated generator reads 37 ms and more. In
+a fleet the gate is judged per worker like scheduler lag, and the warning
+reads each worker's own p99 and names the worst worker, since one
+saturated worker is diluted in the merged series.
+
+It is Linux only: elsewhere (or where the probe's kernel timer cannot be
+created) the series is absent. The default gate then passes and the
+validity table says "not measured"; a gate you set with `--gate
+p99_wake_delay=lte:LIMIT` fails as not measured instead, which makes the
+run invalid with a reason that says so rather than passing on no
+samples. In a fleet a worker that measured nothing is judged the same
+way. `--gate p99_wake_delay=off` drops the gate.
 
 A failed request whose cause is the generator (`EMFILE`, `ENFILE`,
 `EADDRNOTAVAIL` or `EADDRINUSE` from Typhon's own dial, socket or file
@@ -1058,8 +1293,8 @@ and `journey.failed` instead.
 | Flag | Effect |
 | --- | --- |
 | `--duration 2m` | Override the plan's `hardEnd`. |
-| `--gate ci` | Loosen the timing gates for shared CI runners: p99 scheduler lag 10 ms, p99 queue wait 20 ms, missed arrivals 1%. |
-| `--gate signal=lte:LIMIT` / `--gate signal=off` | Change or drop one validity gate (`missed_arrival_rate`, `p99_scheduler_lag` and `p99_queue_wait` in ns, `in_flight_ceiling_hit`, `adapter_backpressure_time_fraction`, `interrupted_journey_rate`, `generator_resource_faults`), add the opt-in `p99_wake_delay` (ns), or add one on a counter such as `arrivals.truncated`, `arrivals.beyond_end`, `vu_iterations_not_run`, `ops.cut_off` or `ops.failed.cut_off`; the others keep their defaults. `no_load_offered` and the fleet records (`missing_worker_evidence`, `worker_failover`, `late_worker_start_seconds` and so on) are not gates and cannot be changed this way. |
+| `--gate ci` | Loosen the timing gates for shared CI runners: p99 scheduler lag 10 ms, p99 queue wait 20 ms, p99 wake delay 10 ms, missed arrivals 1%. |
+| `--gate signal=lte:LIMIT` / `--gate signal=off` | Change or drop one validity gate (`missed_arrival_rate`, `p99_scheduler_lag`, `p99_queue_wait` and `p99_wake_delay` in ns, `in_flight_ceiling_hit`, `adapter_backpressure_time_fraction`, `interrupted_journey_rate`, `generator_resource_faults`), or add one on a counter such as `arrivals.truncated`, `arrivals.beyond_end`, `vu_iterations_not_run`, `ops.cut_off`, `ops.failed.cut_off` or `ops.completed_after_timeout`; the others keep their defaults. `no_load_offered` and the fleet records (`missing_worker_evidence`, `worker_failover`, `late_worker_start_seconds` and so on) are not gates and cannot be changed this way. |
 | `--executors N` | Fix the executor pool at N journeys instead of the elastic default. |
 | `--allow-high-load` | Run past the 100,000,000-arrival typo guard. |
 | `--allow-low-fd-limit` | Run even when the journeys that each hold a connection do not fit under the open-files limit (see [Running at enterprise scale](#running-at-enterprise-scale)). |

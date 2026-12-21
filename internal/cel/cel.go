@@ -12,12 +12,14 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math"
+	"math/bits"
 	"net/url"
 	"strings"
 	"time"
 
 	"cel.dev/cel-go/cel"
 	"cel.dev/cel-go/checker"
+	"cel.dev/cel-go/common/overloads"
 	"cel.dev/cel-go/common/types"
 	"cel.dev/cel-go/common/types/ref"
 	"cel.dev/cel-go/interpreter"
@@ -25,8 +27,36 @@ import (
 	"github.com/dipjyotimetia/typhon/internal/syncmap"
 )
 
-// DefaultStepBudget is the maximum evaluation cost for a single expression.
+// DefaultStepBudget is the evaluation cost an expression may spend besides
+// reading its inputs: the whole budget when every slot is empty.
 const DefaultStepBudget uint64 = 256
+
+// CostPerInputByte is the budget an evaluation gains per byte of its
+// longest slot: 2, which is 20 passes over it at CEL's string traversal
+// rate of 0.1 per byte (contains, size-bounded comparisons, sha256 and the
+// encoders each cost one pass over what they read and write). A check on a
+// captured response body therefore costs what the body's size makes it
+// cost, instead of failing above a few kilobytes, while an expression whose
+// cost grows faster than its input, or that loops, is still stopped.
+const CostPerInputByte uint64 = 2
+
+// MaxCheckedInputBytes is the largest slot size Compile checks an
+// expression against: an expression it accepts stays within its budget
+// for every input up to this size (1 MiB, the builtins' output cap).
+const MaxCheckedInputBytes = MaxBuiltinOutputBytes
+
+// InputBudget is the cost budget for an evaluation whose longest slot is
+// longest bytes: base plus CostPerInputByte per byte.
+func InputBudget(base uint64, longest int) uint64 {
+	return sat(base, mulSat(CostPerInputByte, uint64(max(longest, 0))))
+}
+
+func mulSat(a, b uint64) uint64 {
+	if a != 0 && a*b/a != b {
+		return math.MaxUint64
+	}
+	return a * b
+}
 
 // ErrCostLimit matches, with errors.Is, an error from compiling or
 // evaluating an expression whose cost exceeds its budget, whether the
@@ -299,10 +329,64 @@ func unitFromBits(u uint64) float64 {
 	return f
 }
 
-// Compile type-checks expr in the environment and rejects it when its
-// statically estimated cost already exceeds DefaultStepBudget.
+// Compile is CompileSlots for a plan with up to defaultSlotsHint slots.
 func (e *Env) Compile(expr string) (*cel.Ast, error) {
-	return e.CompileWithBudget(expr, DefaultStepBudget)
+	return e.CompileSlots(expr, defaultSlotsHint)
+}
+
+// defaultSlotsHint is the slot count Compile assumes.
+const defaultSlotsHint = 256
+
+// CompileSlots type-checks expr for a plan with slots slots and rejects it
+// unless its estimated cost fits the budget evaluation will give it
+// (InputBudget with DefaultStepBudget) for every slot size up to
+// MaxCheckedInputBytes, so that an expression validate accepts does not
+// fail its budget at run time. The estimate takes every slot at the size
+// checked, which is the worst case for an input of that longest slot.
+func (e *Env) CompileSlots(expr string, slots uint32) (*cel.Ast, error) {
+	ast, issues := e.inner.Compile(expr)
+	if issues != nil && issues.Err() != nil {
+		return nil, issues.Err()
+	}
+	// The estimate is a sum of terms that grow with the slot size (linearly,
+	// or faster for an operation on two inputs) while the budget grows
+	// linearly, so checking the ends and a few sizes in between finds an
+	// expression that outgrows its budget anywhere in the range.
+	for _, size := range [...]uint64{0, 1 << 10, 64 << 10, MaxCheckedInputBytes} {
+		est, err := e.inner.EstimateCost(ast, slotHints{slots: uint64(slots), size: size})
+		if err != nil {
+			return nil, fmt.Errorf("cost estimate: %w", err)
+		}
+		if budget := InputBudget(DefaultStepBudget, int(size)); est.Max > budget {
+			if size == 0 {
+				return nil, costLimitError{fmt.Errorf("expression cost limit exceeded: estimated cost %d exceeds budget %d", est.Max, budget)}
+			}
+			return nil, costLimitError{fmt.Errorf("expression cost limit exceeded: with %d-byte variables the estimated cost %d exceeds the budget %d (%d plus %d per byte of the longest variable)", size, est.Max, budget, DefaultStepBudget, CostPerInputByte)}
+		}
+	}
+	return ast, nil
+}
+
+// slotHints is sizeCost with every slot taken as size bytes, in a list of
+// at most slots elements.
+type slotHints struct {
+	sizeCost
+	slots, size uint64
+}
+
+// EstimateSize implements checker.CostEstimator.
+func (h slotHints) EstimateSize(node checker.AstNode) *checker.SizeEstimate {
+	p := node.Path()
+	if len(p) == 0 || p[0] != "slots" {
+		return nil
+	}
+	switch {
+	case len(p) == 1:
+		return &checker.SizeEstimate{Min: 0, Max: h.slots, Elem: &checker.SizeEstimate{Min: 0, Max: h.size}}
+	case len(p) == 2 && p[1] == "@items":
+		return &checker.SizeEstimate{Min: 0, Max: h.size}
+	}
+	return nil
 }
 
 // CompileWithBudget type-checks expr and rejects it when the minimum
@@ -331,8 +415,14 @@ func Eval(e *Env, expr string, vars map[string]any) (any, error) {
 	return e.EvalWithBudget(expr, vars, DefaultStepBudget)
 }
 
-// EvalWithBudget type-checks and evaluates expr with a custom step budget.
+// EvalWithBudget type-checks and evaluates expr with budget plus
+// CostPerInputByte per byte of the longest slot in vars (InputBudget).
+// The input part is rounded up to a power of two of bytes so that a few
+// programs per expression serve every input size.
 func (e *Env) EvalWithBudget(expr string, vars map[string]any, budget uint64) (any, error) {
+	if l := longestSlot(vars); l > 0 {
+		budget = InputBudget(budget, 1<<bits.Len(uint(l-1)))
+	}
 	prg, err := e.program(expr, budget)
 	if err != nil {
 		return nil, err
@@ -348,6 +438,24 @@ func (e *Env) EvalWithBudget(expr string, vars map[string]any, budget uint64) (a
 		return nil, out.(*types.Err)
 	}
 	return out.Value(), nil
+}
+
+// longestSlot is the length of the longest string in vars["slots"].
+func longestSlot(vars map[string]any) int {
+	n := 0
+	switch sl := vars["slots"].(type) {
+	case []string:
+		for _, v := range sl {
+			n = max(n, len(v))
+		}
+	case []any:
+		for _, v := range sl {
+			if s, ok := v.(string); ok {
+				n = max(n, len(s))
+			}
+		}
+	}
+	return n
 }
 
 // RandomUUID returns a random UUID v4 string (non-deterministic helper for plans).
@@ -381,6 +489,12 @@ const byteCostFactor = 0.1 // common.StringTraversalCostFactor
 
 func callCost(in, out uint64) uint64 {
 	return 1 + uint64(math.Ceil(float64(sat(in, out))*byteCostFactor))
+}
+
+// matchCost prices a regex match: one pass over the string and the
+// pattern, plus compiling the pattern (CEL's regex length factor).
+func matchCost(str, pat uint64) uint64 {
+	return sat(callCost(sat(str, pat), 0), uint64(math.Ceil(float64(pat)*0.25)))
 }
 
 func sat(a, b uint64) uint64 {
@@ -433,7 +547,31 @@ func outSize(overload string, in uint64) (uint64, bool) {
 func (sizeCost) EstimateSize(checker.AstNode) *checker.SizeEstimate { return nil }
 
 // EstimateCallCost implements checker.CostEstimator.
-func (sizeCost) EstimateCallCost(_, overload string, _ *checker.AstNode, args []checker.AstNode) *checker.CallEstimate {
+func (sizeCost) EstimateCallCost(_, overload string, target *checker.AstNode, args []checker.AstNode) *checker.CallEstimate {
+	if overload == overloads.ContainsString {
+		// One pass over both strings, as strings.Contains runs, rather
+		// than CEL's product of their sizes, which priced a check of a
+		// body for a captured id as quadratic in the body.
+		in := nodeSize(target).Add(nodeSize(&args[0]))
+		return &checker.CallEstimate{Min: callCost(in.Min, 0), Max: callCost(in.Max, 0)}
+	}
+	if overload == overloads.MatchesString || overload == overloads.Matches {
+		// Go's regexp (RE2) runs in time linear in its input: one pass
+		// over the string and the pattern, plus compiling the pattern.
+		// CEL's product of the two sizes outgrew the per-byte budget for
+		// any pattern over about 80 characters, so validate rejected a
+		// UUID check on a slot that runs in a fraction of its budget.
+		str, pat := nodeSize(target), checker.SizeEstimate{}
+		if target == nil || *target == nil {
+			str = nodeSize(&args[0])
+			if len(args) > 1 {
+				pat = nodeSize(&args[1])
+			}
+		} else if len(args) > 0 {
+			pat = nodeSize(&args[0])
+		}
+		return &checker.CallEstimate{Min: matchCost(str.Min, pat.Min), Max: matchCost(str.Max, pat.Max)}
+	}
 	if _, ok := outSize(overload, 0); !ok {
 		return nil
 	}
@@ -470,8 +608,41 @@ func (sizeCost) EstimateCallCost(_, overload string, _ *checker.AstNode, args []
 	return est
 }
 
+// nodeSize is a string node's size estimate, unknown when not computed.
+func nodeSize(n *checker.AstNode) checker.SizeEstimate {
+	if n != nil && *n != nil {
+		if sz := (*n).ComputedSize(); sz != nil {
+			return *sz
+		}
+	}
+	return checker.SizeEstimate{Min: 0, Max: math.MaxUint64}
+}
+
 // CallCost implements interpreter.ActualCostEstimator.
 func (sizeCost) CallCost(_, overload string, args []ref.Val, result ref.Val) *uint64 {
+	if overload == overloads.ContainsString {
+		var in uint64
+		for _, a := range args {
+			if s, ok := a.(types.String); ok {
+				in = sat(in, uint64(len(s)))
+			}
+		}
+		c := callCost(in, 0)
+		return &c
+	}
+	if overload == overloads.MatchesString || overload == overloads.Matches {
+		var str, pat uint64
+		if len(args) == 2 {
+			if v, ok := args[0].(types.String); ok {
+				str = uint64(len(v))
+			}
+			if v, ok := args[1].(types.String); ok {
+				pat = uint64(len(v))
+			}
+		}
+		c := matchCost(str, pat)
+		return &c
+	}
 	if _, ok := outSize(overload, 0); !ok {
 		return nil
 	}

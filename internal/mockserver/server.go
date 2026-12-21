@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
@@ -30,6 +31,17 @@ type Server struct {
 
 	pubsub   *pubsubState
 	temporal *temporalState
+	// conns counts the shop HTTP listener's connections (nil until Start).
+	conns *connTracker
+	// ws counts WebSocket sessions.
+	ws *wsTracker
+	// grpcConns counts gRPC connections when the grpc section is set.
+	grpcConns *grpcConns
+	// catalog draws product descriptions; nil keeps the fixed text.
+	catalog *catalog
+	// clock is the timeline pauses, bursts and warm-up run on; reset
+	// replaces it.
+	clock atomic.Pointer[timeline]
 
 	httpSrvs []*http.Server
 	grpcSrv  *grpc.Server
@@ -53,7 +65,7 @@ func New(cfg Config) (*Server, error) {
 	if cfg.QueueLimit == 0 {
 		cfg.QueueLimit = def.QueueLimit
 	}
-	return &Server{
+	s := &Server{
 		cfg:      cfg,
 		beh:      newBehaviour(cfg),
 		stats:    newStats(),
@@ -61,7 +73,50 @@ func New(cfg Config) (*Server, error) {
 		pubsub:   newPubSub(cfg.Subscriptions, cfg.QueueLimit),
 		temporal: newTemporal(),
 		done:     make(chan struct{}),
-	}, nil
+	}
+	s.ws = newWSTracker(cfg.WS, s.beh.seed)
+	if cfg.Payload != nil {
+		s.catalog = newCatalog(s.beh.seed, *cfg.Payload)
+	}
+	s.clock.Store(newTimeline(cfg, s.beh.seed))
+	return s, nil
+}
+
+// Reset clears the server's record and restarts its clock: warm-up runs
+// again and the pause and burst schedules are redrawn from the seed.
+func (s *Server) Reset() {
+	s.stats.Reset()
+	s.clock.Store(newTimeline(s.cfg, s.beh.seed))
+	if s.conns != nil {
+		s.conns.reset()
+	}
+	if s.grpcConns != nil {
+		s.grpcConns.reset()
+	}
+	s.ws.reset()
+	s.pubsub.reset()
+}
+
+// Snapshot is the server's record: /mock/stats.
+func (s *Server) Snapshot() Snapshot {
+	snap := s.stats.Snapshot()
+	snap.Events = s.clock.Load().events()
+	if s.HTTPAddr != "" {
+		snap.WS = s.ws.snapshot()
+	}
+	if s.PubSubAddr != "" {
+		snap.Subscriptions = s.pubsub.snapshot()
+	}
+	if s.conns != nil || s.grpcConns != nil {
+		snap.Connections = &Connections{}
+	}
+	if s.conns != nil {
+		snap.Connections.HTTP = s.conns.snapshot()
+	}
+	if s.grpcConns != nil {
+		snap.Connections.GRPC = s.grpcConns.snapshot()
+	}
+	return snap
 }
 
 // Stats is the server-side record of every request.
@@ -73,6 +128,7 @@ func (s *Server) Config() Config { return s.cfg }
 // Start listens on every configured address and serves until Close or ctx
 // ends.
 func (s *Server) Start(ctx context.Context) error {
+	s.clock.Store(newTimeline(s.cfg, s.beh.seed))
 	type listener struct {
 		addr *string
 		h    http.Handler
@@ -104,6 +160,20 @@ func (s *Server) Start(ctx context.Context) error {
 		lns = append(lns, ln)
 		*l.addr = ln.Addr().String()
 		hs := &http.Server{Handler: l.h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+		if i == 0 {
+			// The shop listener: its connections are counted, and the
+			// http section shapes them.
+			if c := s.cfg.HTTP; c != nil && c.IdleTimeout > 0 {
+				hs.IdleTimeout = c.IdleTimeout.d()
+			}
+			s.conns = newConnTracker(s.cfg.HTTP, hs.IdleTimeout)
+			ln = &trackedListener{Listener: ln, t: s.conns}
+			hs.ConnState = connState
+			if c := s.cfg.HTTP; c != nil && c.MaxRequestsPerConn > 0 {
+				hs.ConnContext = connContext
+				hs.Handler = limitRequests(hs.Handler, int64(c.MaxRequestsPerConn))
+			}
+		}
 		s.httpSrvs = append(s.httpSrvs, hs)
 		serve = append(serve, func() { _ = hs.Serve(ln) })
 	}
@@ -153,32 +223,95 @@ func (s *Server) Close() error {
 	return nil
 }
 
+// outcome is what work decided for one request.
+type outcome struct {
+	// fail is the scripted error to answer with, nil for none.
+	fail *failure
+	// queued is the wait for a worker, which the caller leaves out of the
+	// service time.
+	queued time.Duration
+	// stall is the part of the service time spent waiting out pauses.
+	stall time.Duration
+}
+
+// kind is the errorsByKind key of the scripted error, if any.
+func (o outcome) kind() string {
+	if o.fail == nil {
+		return ""
+	}
+	return o.fail.key
+}
+
 // work sleeps endpoint ep's drawn service time and reports whether the
 // request is a scripted error. When ep has a capacity it first waits for a
-// worker, and holds it while it sleeps; queued is that wait, which the
-// caller leaves out of the service time. err is admission.ErrRejected
-// when the capacity turned the request away, or ctx's error when ctx ended
-// first.
-func (s *Server) work(ctx context.Context, ep string) (failed bool, queued time.Duration, err error) {
+// worker, and holds it while it sleeps. The service time is scaled by the
+// warm-up, replaced by a slow failure's after, and stretched by pauses: a
+// request that starts or would end inside one waits for it to end. A hang
+// holds the request for its time instead, or until ctx ends, and returns
+// without error: the caller ends it without an answer. err is
+// admission.ErrRejected when the capacity turned the request away, or
+// ctx's error when ctx ended first.
+func (s *Server) work(ctx context.Context, ep string) (o outcome, err error) {
 	lim := s.beh.limits[ep]
 	if lim != nil {
-		queued, err = lim.Acquire(ctx)
+		o.queued, err = lim.Acquire(ctx)
 		if err != nil {
-			return false, queued, err
+			return o, err
 		}
 		defer lim.Release()
 	}
-	d, failed := s.beh.draw(ep)
-	if d > 0 {
-		t := time.NewTimer(d)
-		defer t.Stop()
-		select {
-		case <-ctx.Done():
-			return false, queued, ctx.Err()
-		case <-t.C:
+	tl := s.clock.Load()
+	el := tl.elapsed()
+	factor := 1.0
+	if len(tl.bursts) > 0 {
+		factor = tl.burstFactor(ep, el)
+	}
+	d, fail := s.beh.drawFailure(ep, factor)
+	o.fail = fail
+	if fail != nil && fail.kind == "hang" {
+		_ = sleep(ctx, fail.hold)
+		return o, nil
+	}
+	if fail != nil && fail.after > 0 {
+		d = fail.after
+	} else {
+		d = tl.warm(d, el)
+	}
+	if tl.pauses != nil {
+		if p := tl.pausedUntil(el); p > 0 {
+			if err := sleep(ctx, p); err != nil {
+				return o, err
+			}
+			o.stall += p
 		}
 	}
-	return failed, queued, nil
+	if err := sleep(ctx, d); err != nil {
+		return o, err
+	}
+	if tl.pauses != nil {
+		if p := tl.pausedUntil(tl.elapsed()); p > 0 {
+			if err := sleep(ctx, p); err != nil {
+				return o, err
+			}
+			o.stall += p
+		}
+	}
+	return o, nil
+}
+
+// sleep waits d, or until ctx ends.
+func sleep(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
 }
 
 // cancelled records a request ep could not answer because its client

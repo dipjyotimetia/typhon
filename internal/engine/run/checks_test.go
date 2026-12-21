@@ -34,8 +34,7 @@ func TestSoftChecksCountedAndJudged(t *testing.T) {
 		"      - end: true\n"+
 		"thresholds:\n  - {metric: checks, statistic: rate, comparison: gte, limit: 99%}\n"+
 		"  - {metric: checks.always, statistic: rate, comparison: gte, limit: 100%}\n")
-	gates := verdict.DefaultGates()
-	delete(gates, "p99_scheduler_lag") // judged elsewhere; keeps this test off the machine's load
+	gates := sloTestGates() // generator timing is judged elsewhere; keeps this test off the machine's load
 	sum, err := Execute(context.Background(), Config{Plan: plan, OutDir: filepath.Join(t.TempDir(), "o"), AllowHosts: []string{"127.0.0.1"}, Gates: gates})
 	if err != nil {
 		t.Fatal(err)

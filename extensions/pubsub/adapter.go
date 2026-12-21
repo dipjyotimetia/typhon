@@ -168,7 +168,7 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 		ph, err := timed(ctx, b, func(ctx context.Context) error { return b.Publish(ctx, payload.Topic, payload.Body) })
 		if err != nil {
 			st, class, msg := classify(ctx, err)
-			return withPhases(finish(op, dispatched, st, nil, class, msg), ph), nil
+			return withHTTPStatus(withPhases(finish(op, dispatched, st, nil, class, msg), ph), err), nil
 		}
 		opmeta.AddBytes(ctx, int64(len(payload.Body)), 0)
 		return withPhases(finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, mustJSON(capturedBody(payload.Body)), "", ""), ph), nil
@@ -183,7 +183,7 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 		})
 		if err != nil {
 			st, class, msg := classify(ctx, err)
-			return withPhases(finish(op, dispatched, st, nil, class, msg), ph), nil
+			return withHTTPStatus(withPhases(finish(op, dispatched, st, nil, class, msg), ph), err), nil
 		}
 		if !ok {
 			// Nothing was there to consume. Reporting OK with an empty body
@@ -244,6 +244,10 @@ func (a *Adapter) closed() bool {
 	return a.shut
 }
 
+// classify maps err to an outcome with the http adapter's classes: an
+// HTTP answer that failed the call is http_status (its status is the
+// native code, see withHTTPStatus), a request that got no answer is
+// transport.
 func classify(ctx context.Context, err error) (adapterv1.OutcomeStatus, string, string) {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, opmeta.ClassTimeout, err.Error()
@@ -251,7 +255,31 @@ func classify(ctx context.Context, err error) (adapterv1.OutcomeStatus, string, 
 	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
 		return adapterv1.OutcomeStatus_OUTCOME_STATUS_CANCELLED, opmeta.ClassCancelled, err.Error()
 	}
+	if _, ok := errors.AsType[*httpError](err); ok {
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassHTTPStatus, err.Error()
+	}
+	if _, ok := errors.AsType[*transportError](err); ok {
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassTransport, err.Error()
+	}
 	return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassError, err.Error()
+}
+
+// withHTTPStatus sets a failed call's HTTP status as out's native code,
+// so a 429 or 503 counts under ops.status.<code> as the http adapter's
+// do, and its Retry-After hint as the retry_after phase.
+func withHTTPStatus(out *adapterv1.Outcome, err error) *adapterv1.Outcome {
+	he, ok := errors.AsType[*httpError](err)
+	if !ok || out.Status != adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR {
+		return out
+	}
+	out.NativeCode = int32(he.Status)
+	if he.HasRetryAfter {
+		if out.PhasesNano == nil {
+			out.PhasesNano = map[string]int64{}
+		}
+		out.PhasesNano[httpobs.PhaseRetryAfter] = int64(he.RetryAfter)
+	}
+	return out
 }
 
 func mustJSON(v any) []byte {

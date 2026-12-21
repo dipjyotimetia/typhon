@@ -56,6 +56,20 @@ func ScenarioBytesKeys(scenario string) (sent, received string) {
 	return "bytes." + scenario + ".sent", "bytes." + scenario + ".received"
 }
 
+// MessagesSentKey and MessagesReceivedKey count the messages (gRPC stream
+// frames, WebSocket messages) that ops reported through
+// opmeta.AddMessages, run-wide; per step they are
+// messages.<scenario>.<step>.sent and .received (StepMessagesKeys).
+const (
+	MessagesSentKey     = "messages.sent"
+	MessagesReceivedKey = "messages.received"
+)
+
+// StepMessagesKeys are the per-step message counters of a step.
+func StepMessagesKeys(scenario, step string) (sent, received string) {
+	return "messages." + scenario + "." + step + ".sent", "messages." + scenario + "." + step + ".received"
+}
+
 // opKeys are the prebuilt evidence keys of one (scenario, step): its phase
 // series and its scenario's byte counters, so recording an op builds no
 // strings.
@@ -63,6 +77,8 @@ type opKeys struct {
 	scenario, step string
 	canon          [opmeta.NumPhases]string
 	sent, received string
+	// msgSent and msgRecv are the step's message counters.
+	msgSent, msgRecv string
 
 	mu    sync.Mutex
 	extra map[string][2]string // extra phase name -> run-wide and per-step series
@@ -74,6 +90,7 @@ func newOpKeys(scenario, step string) *opKeys {
 		k.canon[i] = stepSeries(p, scenario, step)
 	}
 	k.sent, k.received = ScenarioBytesKeys(scenario)
+	k.msgSent, k.msgRecv = StepMessagesKeys(scenario, step)
 	return k
 }
 
@@ -191,6 +208,12 @@ func recordPhasesAndBytes(tx record.Tx, k *opKeys, op *interp.OpSample) {
 	}
 	if op.BytesRecv > 0 {
 		tx.Add(k.received, uint64(op.BytesRecv))
+	}
+	if op.MsgsSent > 0 {
+		tx.Add(k.msgSent, uint64(op.MsgsSent))
+	}
+	if op.MsgsRecv > 0 {
+		tx.Add(k.msgRecv, uint64(op.MsgsRecv))
 	}
 	ps := &op.Phases
 	for i := range opmeta.NumPhases {

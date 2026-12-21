@@ -920,6 +920,7 @@ func (b *builder) emitOp(n *yNode, field, name string, slots uint32) {
 		}
 		st.Kind = s
 		b.checkAdapterKind(opName, s, k, field)
+		b.checkAdapterPayload(opName, s, n.get("payload"), field+".payload")
 	}
 	url := ""
 	urlNode := n.get("url")

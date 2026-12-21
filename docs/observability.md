@@ -261,7 +261,10 @@ scenario sets itself is kept. With tracing off, no spans are created and no
 The bundle holds each phase as nanosecond histograms, `phase_nano:<phase>`
 over the whole run and `phase_nano:<phase>:<scenario>.<step>` per step, and
 the byte counters `bytes.sent` / `bytes.received` plus
-`bytes.<scenario>.sent` / `bytes.<scenario>.received`. They merge across a
+`bytes.<scenario>.sent` / `bytes.<scenario>.received`, and, for gRPC
+streams and WebSocket ops, the message counters `messages.sent` /
+`messages.received` plus `messages.<scenario>.<step>.sent` /
+`.received` (built-in adapters only). They merge across a
 fleet like the other series and appear in `summary.json` (`metrics` and
 `counters`). The rules (canonical names, zeros, the 16-name cap, the 1 µs HDR
 floor) are in [contracts/TIMING.md](../contracts/TIMING.md#phases-per-operation-breakdown).

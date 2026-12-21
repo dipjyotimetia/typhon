@@ -3,6 +3,7 @@ package mockserver
 import (
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"sort"
 	"strconv"
@@ -41,6 +42,20 @@ type endpointStats struct {
 	queueNS   int64
 	totalNS   int64
 	buckets   []int64 // counts per bucketBounds slot (not cumulative); the last is +Inf
+	// The same service and total times without the requests that hung
+	// (error kind hang), which the client and server time differently,
+	// so the other requests can still be compared (ExceptHung).
+	nhHist      *hdr.Histogram
+	nhTotalHist *hdr.Histogram
+	nhCount     int64 // requests served, not hung
+	nhAll       int64 // requests, not hung
+	nhSumNS     int64
+	nhTotalNS   int64
+	// byKind counts errors by kind; it is nil until the first error.
+	byKind   map[string]int64
+	stalled  int64
+	stallNS  int64
+	stallMax int64
 }
 
 func newEndpointStats() *endpointStats {
@@ -54,13 +69,19 @@ func (e *endpointStats) reset() {
 		e.hist = hdr.New(1_000, int64(time.Hour), 3)
 		e.queueHist = hdr.New(1_000, int64(time.Hour), 3)
 		e.totalHist = hdr.New(1_000, int64(time.Hour), 3)
+		e.nhHist = hdr.New(1_000, int64(time.Hour), 3)
+		e.nhTotalHist = hdr.New(1_000, int64(time.Hour), 3)
 	} else {
 		e.hist.Reset()
 		e.queueHist.Reset()
 		e.totalHist.Reset()
+		e.nhHist.Reset()
+		e.nhTotalHist.Reset()
 	}
+	e.nhCount, e.nhAll, e.nhSumNS, e.nhTotalNS = 0, 0, 0, 0
 	e.count, e.errors, e.rejected, e.cancelled, e.bytesIn, e.bytesOut = 0, 0, 0, 0, 0, 0
 	e.sumNS, e.queueNS, e.totalNS = 0, 0, 0
+	e.byKind, e.stalled, e.stallNS, e.stallMax = nil, 0, 0, 0
 	e.buckets = make([]int64, len(bucketBounds)+1)
 }
 
@@ -108,6 +129,12 @@ type Observation struct {
 	// answer (an error too).
 	Failed, Rejected, Cancelled bool
 	In, Out                     int
+	// Kind is the error's errorsByKind key (status_503, reset, hang, ...).
+	// Left empty, a rejected request counts as rejected, a cancelled one
+	// as cancelled and any other error as failed.
+	Kind string
+	// Stall is how much of Service the request spent waiting out a pause.
+	Stall time.Duration
 }
 
 // Record adds one handled request that did not queue: its total is its
@@ -152,9 +179,38 @@ func (s *Stats) Observe(ep string, o Observation) {
 	}
 	_ = e.queueHist.RecordValue(qns)
 	_ = e.totalHist.RecordValue(max(tns, 1_000))
+	if o.Kind != "hang" {
+		if !o.Rejected && !o.Cancelled {
+			_ = e.nhHist.RecordValue(max(ns, 1_000))
+			e.nhSumNS += ns
+			e.nhCount++
+		}
+		_ = e.nhTotalHist.RecordValue(max(tns, 1_000))
+		e.nhTotalNS += tns
+		e.nhAll++
+	}
 	e.count++
 	if o.Failed || o.Rejected || o.Cancelled {
 		e.errors++
+		k := o.Kind
+		switch {
+		case k != "":
+		case o.Rejected:
+			k = "rejected"
+		case o.Cancelled:
+			k = "cancelled"
+		default:
+			k = "failed"
+		}
+		if e.byKind == nil {
+			e.byKind = make(map[string]int64, 4)
+		}
+		e.byKind[k]++
+	}
+	if o.Stall > 0 {
+		e.stalled++
+		e.stallNS += o.Stall.Nanoseconds()
+		e.stallMax = max(e.stallMax, o.Stall.Nanoseconds())
 	}
 	if o.Rejected {
 		e.rejected++
@@ -192,6 +248,33 @@ type EndpointSnapshot struct {
 	MaxMS     float64 `json:"max_ms"`
 	Queue     Timing  `json:"queue"`
 	Total     Timing  `json:"total"`
+	// ErrorsByKind splits Errors by kind: status_<code>, code_<gRPC code>,
+	// reset, hang, truncate, close_<code>, error_frame, refused,
+	// rejected, cancelled, failed. Its values sum to Errors.
+	ErrorsByKind map[string]int64 `json:"errorsByKind,omitempty"`
+	// Stalled is the requests that waited out a pause.
+	Stalled *Stalled `json:"stalled,omitempty"`
+	// ExceptHung is the service and total times without the requests
+	// that hung, present when any did: a hang lasts until the client
+	// gives up or the hold ends, which the two sides time differently,
+	// so `typhon mock-server verify` compares the other requests.
+	ExceptHung *ExceptHung `json:"except_hung,omitempty"`
+}
+
+// ExceptHung is an endpoint's times over the requests that did not hang.
+type ExceptHung struct {
+	// Count is the requests served (not hung, rejected or cancelled),
+	// which Service covers; Total covers every request that did not hang.
+	Count   int64  `json:"count"`
+	Service Timing `json:"service"`
+	Total   Timing `json:"total"`
+}
+
+// Stalled is how many requests a pause held, and for how long.
+type Stalled struct {
+	Count   int64   `json:"count"`
+	TotalMS float64 `json:"totalMs"`
+	MaxMS   float64 `json:"maxMs"`
 }
 
 // Timing is one time's mean and percentiles, in milliseconds.
@@ -228,6 +311,14 @@ type Snapshot struct {
 	Since     time.Time                   `json:"since"`
 	ElapsedS  float64                     `json:"elapsed_s"`
 	Endpoints map[string]EndpointSnapshot `json:"endpoints"`
+	// Events are the pause and burst windows begun since the last reset.
+	Events []Event `json:"events,omitempty"`
+	// Connections are the listeners' connection counts since the reset.
+	Connections *Connections `json:"connections,omitempty"`
+	// WS is the WebSocket sessions' counts since the reset.
+	WS *WSStats `json:"ws,omitempty"`
+	// Subscriptions are each Pub/Sub subscription's message counts.
+	Subscriptions map[string]SubscriptionStats `json:"subscriptions,omitempty"`
 }
 
 func ms(ns int64) float64 { return math.Round(float64(ns)/1e3) / 1e3 }
@@ -257,6 +348,25 @@ func (s *Stats) Snapshot() Snapshot {
 				MaxMS:     ms(e.hist.Max()),
 				Queue:     timing(e.queueHist, e.queueNS, e.count),
 				Total:     timing(e.totalHist, e.totalNS, e.count),
+			}
+			if e.byKind != nil {
+				snap := out.Endpoints[name]
+				snap.ErrorsByKind = maps.Clone(e.byKind)
+				out.Endpoints[name] = snap
+			}
+			if e.byKind["hang"] > 0 && e.nhAll > 0 {
+				snap := out.Endpoints[name]
+				snap.ExceptHung = &ExceptHung{
+					Count:   e.nhCount,
+					Service: timing(e.nhHist, e.nhSumNS, max(e.nhCount, 1)),
+					Total:   timing(e.nhTotalHist, e.nhTotalNS, e.nhAll),
+				}
+				out.Endpoints[name] = snap
+			}
+			if e.stalled > 0 {
+				snap := out.Endpoints[name]
+				snap.Stalled = &Stalled{Count: e.stalled, TotalMS: ms(e.stallNS), MaxMS: ms(e.stallMax)}
+				out.Endpoints[name] = snap
 			}
 		}
 		e.mu.Unlock()

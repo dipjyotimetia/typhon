@@ -12,6 +12,7 @@ import (
 	"github.com/coder/websocket"
 	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
+	"github.com/dipjyotimetia/typhon/internal/engine/port"
 )
 
 var handshakePhases = []string{"blocked", "dns", "connect", "tls", "sending", "waiting", "receiving"}
@@ -178,5 +179,67 @@ func TestOneShotPhasesAndBytes(t *testing.T) {
 	}
 	if ph := checkPhases(t, out, handshakePhases, ""); ph["sending"] != 0 || ph["waiting"] != 0 {
 		t.Fatalf("refused: %v", ph)
+	}
+}
+
+// requested runs one op with an opmeta.Op attached and returns the
+// outcome and the request time the op reported (opmeta.SetRequested).
+func requested(t *testing.T, a *Adapter, kind string, payload map[string]any) (*adapterv1.Outcome, int64) {
+	t.Helper()
+	raw, _ := json.Marshal(payload)
+	op := &opmeta.Op{}
+	out, err := a.Execute(opmeta.With(t.Context(), op), "vu", &adapterv1.Operation{OpId: 1, Kind: kind, Payload: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out, op.Requested()
+}
+
+// TestReceiveReportsItsRequest: the first ws_receive after a ws_send
+// reports when that send began, so the run measures the reply from its
+// request. Replies are dated by their arrival, so a journey that reached
+// the receive late (the CI failure: a generator stalled between the two
+// ops) otherwise reported less than the server took, down to 0 for a reply
+// already queued.
+func TestReceiveReportsItsRequest(t *testing.T) {
+	url := slowServer(t)
+	a := New()
+	a.SetClock(port.NewSystem())
+	if err := a.Prepare(t.Context(), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Shutdown(context.Background()) })
+	out, _ := requested(t, a, KindConnect, map[string]any{"url": url})
+	mustOK(t, out)
+
+	send, _ := requested(t, a, KindSend, map[string]any{"message": "early"})
+	mustOK(t, send)
+	time.Sleep(2 * slowEcho) // the journey is late: the reply is queued
+	out, req := requested(t, a, KindReceive, map[string]any{})
+	mustOK(t, out)
+	if req < send.GetDispatchTimeUnixNano() || req > send.GetCompleteTimeUnixNano() {
+		t.Fatalf("receive requested at %d, want the send's start in [%d, %d]", req, send.GetDispatchTimeUnixNano(), send.GetCompleteTimeUnixNano())
+	}
+	if lat := out.GetCompleteTimeUnixNano() - req; lat < int64(slowEcho) {
+		t.Fatalf("reply %v after its request, under the server's %v", time.Duration(lat), slowEcho)
+	}
+
+	// The send is answered: a further receive waits on the server alone.
+	receive := func() int64 {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+		defer cancel()
+		raw, _ := json.Marshal(map[string]any{})
+		op := &opmeta.Op{}
+		if _, err := a.Execute(opmeta.With(ctx, op), "vu", &adapterv1.Operation{OpId: 2, Kind: KindReceive, Payload: raw}); err != nil {
+			t.Fatal(err)
+		}
+		return op.Requested()
+	}
+	mustOK(t, wsExec(t, a, t.Context(), "vu", KindSend, map[string]any{"message": "silent"}))
+	if receive() == 0 {
+		t.Fatal("receive after a send reported no request")
+	}
+	if r := receive(); r != 0 {
+		t.Fatalf("second receive requested at %d, want 0", r)
 	}
 }

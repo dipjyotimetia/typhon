@@ -197,8 +197,9 @@ func TestErrCostLimit(t *testing.T) {
 		}
 	})
 	t.Run("runtime tracker", func(t *testing.T) {
-		big := strings.Repeat("x", 64<<10)
-		_, err := env.EvalWithBudget("sha256(slots[0])", map[string]any{"slots": []string{big}}, DefaultStepBudget)
+		// Output that outgrows the input: 2 bytes become 2 KiB.
+		expr := strings.Repeat("hex_encode(", 10) + "slots[0]" + strings.Repeat(")", 10)
+		_, err := env.EvalWithBudget(expr, map[string]any{"slots": []string{"ab"}}, DefaultStepBudget)
 		if !errors.Is(err, ErrCostLimit) {
 			t.Fatalf("got %v, want ErrCostLimit", err)
 		}

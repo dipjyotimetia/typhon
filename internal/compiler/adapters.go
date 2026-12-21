@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,8 +43,15 @@ var adapterOptionKeys = map[string]map[string]optionSpec{
 		"maxMessage":     {key: "max_message", kind: optInt},
 	},
 	"kafka": {
-		"brokers":  {key: "brokers", kind: optList},
-		"clientId": {key: "client_id", kind: optString},
+		"brokers":            {key: "brokers", kind: optList},
+		"clientId":           {key: "client_id", kind: optString},
+		"compression":        {key: "compression", kind: optString, values: map[string]string{"none": "none", "gzip": "gzip", "snappy": "snappy", "lz4": "lz4", "zstd": "zstd"}},
+		"linger":             {key: "linger", kind: optDurationOrZero},
+		"batchMaxBytes":      {key: "batch_max_bytes", kind: optInt, min: 1, max: math.MaxInt32},
+		"maxBufferedRecords": {key: "max_buffered_records", kind: optInt, min: 1, max: math.MaxInt32},
+		"acks":               {key: "acks", kind: optString, values: map[string]string{"all": "all", "leader": "leader", "none": "none"}},
+		"idempotent":         {key: "idempotent", kind: optBool},
+		"startOffset":        {key: "start_offset", kind: optString, values: map[string]string{"earliest": "earliest", "latest": "latest"}},
 	},
 }
 
@@ -55,6 +63,8 @@ const (
 	optInt
 	optDuration
 	optList
+	// optDurationOrZero is a duration that may be 0 (such as a linger).
+	optDurationOrZero
 )
 
 type optionSpec struct {
@@ -63,6 +73,8 @@ type optionSpec struct {
 	// values, when set, are a string option's allowed YAML values and
 	// the config value each stands for.
 	values map[string]string
+	// min and max, when max is set, bound an integer option.
+	min, max uint64
 }
 
 var tlsOptionKeys = map[string]optionSpec{
@@ -90,6 +102,76 @@ func (b *builder) checkAdapterKind(adapter, kind string, at *yNode, field string
 		return
 	}
 	b.diagf(at, "PF009", field+".kind", "adapter %s has no kind %q (want %s)", adapter, kind, strings.Join(kinds, ", "))
+}
+
+// checkAdapterPayload checks the payload fields of a built-in kind whose
+// shape the adapter would otherwise reject only at run time: ws_receive's
+// count, and match and failOn, each a string or a list of strings.
+func (b *builder) checkAdapterPayload(adapter, kind string, n *yNode, field string) {
+	if n == nil || n.kind != yMap {
+		return
+	}
+	if adapter == "grpcstream" {
+		if v := n.vals["pause"]; v != nil && !validPause(v) {
+			b.diagf(v, "PF009", field+".pause", "pause must be a duration such as 20ms or a range such as 10ms-50ms, up to 1h")
+		}
+		return
+	}
+	if adapter != "websocket" || kind != "ws_receive" {
+		return
+	}
+	for _, key := range []string{"match", "failOn"} {
+		v := n.vals[key]
+		if v == nil {
+			continue
+		}
+		switch v.kind {
+		case yString, yNull:
+			continue
+		case ySeq:
+			ok := true
+			for _, it := range v.items {
+				if it == nil || it.kind != yString {
+					ok = false
+				}
+			}
+			if ok {
+				continue
+			}
+		}
+		b.diagf(v, "PF009", field+"."+key, "%s must be a string or a list of strings", key)
+	}
+	if v := n.vals["count"]; v != nil && (v.kind != yInt || v.neg || v.huge || v.uintV == 0) {
+		b.diagf(v, "PF009", field+".count", "count must be a positive integer")
+	}
+	for _, key := range n.keys {
+		if key == "fail_on" || key == "failon" {
+			b.diagf(n.vals[key], "PF009", field+"."+key, "unknown ws_receive field %q (did you mean failOn?)", key)
+		}
+	}
+}
+
+// validPause reports whether a grpcstream pause is a duration or a range
+// of two, at most an hour, as the adapter reads it. A templated value is
+// checked when it runs.
+func validPause(n *yNode) bool {
+	v, ok := n.str()
+	if !ok {
+		return false
+	}
+	if strings.Contains(v, "{{") {
+		return true
+	}
+	lo, hi, isRange := strings.Cut(strings.TrimSpace(v), "-")
+	a, err := time.ParseDuration(strings.TrimSpace(lo))
+	if err != nil || a < 0 || a > time.Hour {
+		return false
+	}
+	if !isRange {
+		return true
+	}
+	c, err := time.ParseDuration(strings.TrimSpace(hi))
+	return err == nil && c >= a && c <= time.Hour
 }
 
 // buildAdapters lowers the top-level adapters block into capability
@@ -148,6 +230,12 @@ func (b *builder) buildAdapters(doc *yNode) {
 				if !ok {
 					continue
 				}
+				if spec.max > 0 {
+					if n, err := strconv.ParseUint(s, 10, 64); err != nil || n < spec.min || n > spec.max {
+						b.diagf(v, "PF009", field+"."+k, "%s must be from %d to %d", field+"."+k, spec.min, spec.max)
+						continue
+					}
+				}
 				if spec.values != nil {
 					mapped, known := spec.values[s]
 					if !known {
@@ -159,6 +247,9 @@ func (b *builder) buildAdapters(doc *yNode) {
 				}
 				opts[spec.key] = s
 			}
+		}
+		if name == "kafka" && opts["idempotent"] == "true" && opts["acks"] != "" && opts["acks"] != "all" {
+			b.diagf(node.vals["idempotent"], "PF009", field+".idempotent", "the idempotent producer needs acks: all (acks is %s)", opts["acks"])
 		}
 		b.setAdapterOptions(name, opts)
 	}
@@ -308,6 +399,13 @@ func (b *builder) optionValue(n *yNode, kind optKind, field string) (string, boo
 			return "", false
 		}
 		return strconv.FormatUint(v, 10), true
+	case optDurationOrZero:
+		d, ok := durationNanos(n)
+		if !ok || d < 0 {
+			b.diagf(n, "PF009", field, "%s must be a duration of 0 or more", field)
+			return "", false
+		}
+		return time.Duration(d).String(), true
 	case optDuration:
 		d, ok := durationNanos(n)
 		if !ok || d <= 0 {

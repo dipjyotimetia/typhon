@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dipjyotimetia/typhon/internal/envvar"
@@ -19,10 +20,66 @@ import (
 	"github.com/dipjyotimetia/typhon/internal/engine/data"
 	"github.com/dipjyotimetia/typhon/internal/engine/host"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
+	"github.com/dipjyotimetia/typhon/internal/engine/record"
 	"github.com/dipjyotimetia/typhon/internal/extadapter"
 	"github.com/dipjyotimetia/typhon/internal/netguard"
 	"google.golang.org/grpc"
 )
+
+// Counters for work an adapter finished after the host gave up on it.
+const (
+	// CompletedAfterTimeoutKey counts ops the host answered TIMEOUT that
+	// the adapter then finished with OK: the target did the work (a Kafka
+	// record was acknowledged, so written) after the op's deadline. They
+	// stay counted as ops.failed.timeout; this says how many of those
+	// timeouts are not lost work. Per adapter as <key>.<adapter>.
+	CompletedAfterTimeoutKey = "ops.completed_after_timeout"
+	// TimeoutUnansweredKey counts ops that timed out and whose adapter
+	// had still not answered when the run's evidence was written: whether
+	// the target did their work is unknown (a Kafka record held back for
+	// a broker quota may be written after the run).
+	TimeoutUnansweredKey = "ops.timeout_unanswered"
+	// CompletedAfterCancelKey is the same for ops cancelled (not timed
+	// out) before they finished, such as at the run's end.
+	CompletedAfterCancelKey = "ops.completed_after_cancel"
+	// KafkaThrottleKey counts throttles brokers imposed on Typhon's Kafka
+	// clients (quotas), and KafkaThrottleNanoKey sums their intervals.
+	KafkaThrottleKey     = "kafka.throttle"
+	KafkaThrottleNanoKey = "kafka.throttle_nano"
+	// HTTPRetriedUnsentKey counts HTTP requests sent again on another
+	// connection because the first attempt provably never reached the
+	// server (a keep-alive connection the server closed as it was reused).
+	// Each is one request to the target, counted once in the run.
+	HTTPRetriedUnsentKey = "http.retried_unsent"
+)
+
+// lateKeys holds the per-adapter counter names, built once per adapter.
+var lateKeys sync.Map // [2]string{key, adapter} -> key.adapter
+
+func lateKey(key, adapter string) string {
+	k := [2]string{key, adapter}
+	if v, ok := lateKeys.Load(k); ok {
+		return v.(string)
+	}
+	v, _ := lateKeys.LoadOrStore(k, key+"."+adapter)
+	return v.(string)
+}
+
+// noteLateOutcome counts an adapter's outcome for an op the host already
+// answered (host.Options.OnLateOutcome). Only a success says something
+// new: the work was done after all. A late failure or cancellation is
+// what the host already reported.
+func noteLateOutcome(rec *record.Recorder, adapter string, out *adapterv1.Outcome, timedOut bool) {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
+		return
+	}
+	key := CompletedAfterCancelKey
+	if timedOut {
+		key = CompletedAfterTimeoutKey
+	}
+	rec.Add(key, 1)
+	rec.Add(lateKey(key, adapter), 1)
+}
 
 // Environment variables for a Kafka cluster when the plan names none.
 const (
@@ -275,7 +332,7 @@ const kafkaStopGrace = 5 * time.Second
 // watch the adapter's lifecycle.
 var newKafkaServer = func() adapterv1.AdapterServiceServer { return kafka.New(kafka.NewMemory()) }
 
-func startKafka(ctx context.Context, cfg Config, h *host.Host, allow map[string]struct{}, warn io.Writer) (port.AdapterPort, map[string]string, func(), error) {
+func startKafka(ctx context.Context, cfg Config, h *host.Host, allow map[string]struct{}, warn io.Writer, rec *record.Recorder) (port.AdapterPort, map[string]string, func(), error) {
 	opts, _, err := adapterOptions(ctx, cfg, "kafka")
 	if err != nil {
 		return nil, nil, nil, err
@@ -322,7 +379,20 @@ func startKafka(ctx context.Context, cfg Config, h *host.Host, allow map[string]
 		return nil, nil, nil, fmt.Errorf("run: kafka adapter socket: %w", err)
 	}
 	srv := grpc.NewServer()
-	adapterv1.RegisterAdapterServiceServer(srv, newKafkaServer())
+	ks := newKafkaServer()
+	if t, ok := ks.(interface{ SetThrottleHook(func(time.Duration)) }); ok && rec != nil {
+		t.SetThrottleHook(func(d time.Duration) {
+			rec.Add(KafkaThrottleKey, 1)
+			rec.Add(KafkaThrottleNanoKey, uint64(d))
+		})
+	}
+	if t, ok := ks.(interface{ SetWrittenAfterDeadlineHook(func(uint64)) }); ok {
+		// Answered TIMEOUT while the host still waited, but written: the
+		// host counts it as completed after its timeout, as it does an
+		// acknowledgement that arrives after it gave up.
+		t.SetWrittenAfterDeadlineHook(func(wire uint64) { h.CompletedAfterDeadline("kafka", wire) })
+	}
+	adapterv1.RegisterAdapterServiceServer(srv, ks)
 	go func() { _ = srv.Serve(lis) }()
 	stop := func() {
 		// Let in-flight RPCs finish, but never wait on them for long.

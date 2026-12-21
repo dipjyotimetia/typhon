@@ -56,6 +56,15 @@ type adapter struct {
 	// sidecar stream would collide on them.
 	pending map[uint64]chan *adapterv1.Outcome
 	opSeq   atomic.Uint64
+	// abandoned holds the wire ids of ops the host gave up on (true: by
+	// their deadline) and told the sidecar to cancel, until the sidecar's
+	// late outcome for them arrives; onLate hears of it.
+	abandoned map[uint64]bool
+	onLate    func(adapter string, out *adapterv1.Outcome, timedOut bool)
+	// sealed is set once the run has counted the ops still unanswered
+	// (Host.SettleLate): a late outcome after that is not reported, so no
+	// op counts both as unanswered and as completed late.
+	sealed bool
 
 	sem      chan struct{}
 	onResume func()
@@ -107,6 +116,7 @@ func newAdapter(name string, opt Options) *adapter {
 		pending:  make(map[uint64]chan *adapterv1.Outcome),
 		onResume: opt.OnCreditResume,
 		onStarve: opt.OnCreditStarve,
+		onLate:   opt.OnLateOutcome,
 		stderr:   newTailWriter(name, opt.AdapterLog),
 	}
 }
@@ -331,6 +341,7 @@ func (a *adapter) executeBuiltin(ctx context.Context, req port.ExecuteRequest) (
 	// state: 0 running, 1 returned, 2 abandoned by the caller.
 	var state atomic.Int32
 	go func() {
+		var late *adapterv1.Outcome
 		defer func() {
 			// The credit is held until the adapter really returns, so
 			// an adapter that ignores its context cannot run more calls
@@ -338,6 +349,9 @@ func (a *adapter) executeBuiltin(ctx context.Context, req port.ExecuteRequest) (
 			a.release()
 			if !state.CompareAndSwap(0, 1) {
 				a.orphans.Add(-1)
+				if late != nil {
+					a.noteLate(late, errors.Is(ctx.Err(), context.DeadlineExceeded))
+				}
 			}
 		}()
 		defer func() {
@@ -351,6 +365,9 @@ func (a *adapter) executeBuiltin(ctx context.Context, req port.ExecuteRequest) (
 			}
 		}()
 		out, err := a.builtin.Execute(ctx, req.SessionKey, operationFrom(req))
+		if err == nil {
+			late = out
+		}
 		resCh <- execResult{out: out, err: err}
 	}()
 
@@ -450,9 +467,16 @@ func (a *adapter) executeSidecar(ctx context.Context, req port.ExecuteRequest) (
 			return a.fromWire(out, req.OpID, before), nil
 		default:
 		}
-		a.dropPending(wire)
+		if !a.abandon(wire, errors.Is(ctx.Err(), context.DeadlineExceeded)) {
+			// The receive loop (or a failing stream) took the waiter
+			// between the check above and abandon: its outcome is on
+			// the way, and nothing else would read it.
+			return a.fromWire(<-ch, req.OpID, before), nil
+		}
 		// Tell the sidecar, so it stops work nobody waits for and frees
-		// its credit and connections for live operations.
+		// its credit and connections for live operations. Work it can no
+		// longer stop (a Kafka record already in a produce request) still
+		// finishes, and its late outcome goes to onLate.
 		a.sendCancel(sendCh, sctx, wire)
 		return outcomeFromCtxAt(ctx, req, a.clock, before), nil
 	case <-sctx.Done():
@@ -590,12 +614,18 @@ func (a *adapter) recvLoop(sctx context.Context, stream adapterv1.AdapterService
 		a.mu.Lock()
 		ch := a.pending[out.GetOpId()]
 		delete(a.pending, out.GetOpId())
+		timedOut, late := a.abandoned[out.GetOpId()]
+		if late {
+			delete(a.abandoned, out.GetOpId())
+		}
 		a.mu.Unlock()
 		if ch != nil {
 			select {
 			case ch <- out:
 			default:
 			}
+		} else if late {
+			a.noteLate(out, timedOut)
 		}
 		select {
 		case sendCh <- creditFrame(1):
@@ -617,6 +647,7 @@ func (a *adapter) failStream(stream adapterv1.AdapterService_ExecuteClient, err 
 	}
 	pending := a.pending
 	a.pending = make(map[uint64]chan *adapterv1.Outcome)
+	a.abandoned = nil
 	cancel := a.streamCancel
 	a.streamCancel = nil
 	a.stream = nil
@@ -661,6 +692,7 @@ func (a *adapter) closeStream() {
 	a.streamCtx = nil
 	pending := a.pending
 	a.pending = make(map[uint64]chan *adapterv1.Outcome)
+	a.abandoned = nil
 	a.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -1098,6 +1130,42 @@ func (a *adapter) release() {
 	select {
 	case <-a.sem:
 	default:
+	}
+}
+
+// abandon drops the waiter for wire, whose op the host answered itself
+// (timedOut: its deadline passed), and remembers it so a late outcome
+// from the sidecar is reported rather than dropped. It reports false, and
+// changes nothing, when the waiter is already gone: the receive loop took
+// it and is delivering the outcome to the waiter's channel, so marking the
+// op abandoned would leave it unanswered forever and lose the outcome.
+func (a *adapter) abandon(wire uint64, timedOut bool) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, ok := a.pending[wire]; !ok {
+		return false
+	}
+	delete(a.pending, wire)
+	if a.onLate != nil {
+		if a.abandoned == nil {
+			a.abandoned = make(map[uint64]bool)
+		}
+		a.abandoned[wire] = timedOut
+	}
+	return true
+}
+
+// noteLate reports an outcome for an op the host already answered, unless
+// the run has already counted what is unanswered (SettleLate).
+func (a *adapter) noteLate(out *adapterv1.Outcome, timedOut bool) {
+	if a.onLate == nil || out == nil {
+		return
+	}
+	a.mu.Lock()
+	sealed := a.sealed
+	a.mu.Unlock()
+	if !sealed {
+		a.onLate(a.name, out, timedOut)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"github.com/dipjyotimetia/typhon/internal/engine/report/humanize"
 	"github.com/dipjyotimetia/typhon/internal/engine/report/reasons"
 	"github.com/dipjyotimetia/typhon/internal/engine/slo"
+	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 )
 
 // DefaultApdexT is the APDEX satisfied threshold when Options sets none.
@@ -518,7 +519,7 @@ func validityRows(ev *Evidence) []checkRow {
 		r := &ev.Report.Validity[i]
 		u := signalUnitOf(r.GetSignal())
 		obs := fmtUnit(u, r.GetObserved())
-		if r.GetSignal() == "clock_skew_uncertainty_ms" && r.GetObserved() < 0 {
+		if (r.GetSignal() == "clock_skew_uncertainty_ms" && r.GetObserved() < 0) || verdict.NotMeasured(r) {
 			obs = "not measured"
 		}
 		out = append(out, checkRow{

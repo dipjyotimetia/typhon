@@ -219,7 +219,9 @@ func (a *Adapter) dialContext(ctx context.Context, network, addr string) (net.Co
 		}
 		c, err := d.DialContext(ctx, netw, net.JoinHostPort(ip.String(), port))
 		if err == nil {
-			return c, nil
+			// Tracked, so a failed request can be told apart from one
+			// that never reached the server (resend.go).
+			return track(c), nil
 		}
 		last = err
 	}

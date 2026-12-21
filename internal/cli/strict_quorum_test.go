@@ -46,7 +46,7 @@ func TestStrictQuorumCollect(t *testing.T) {
 	ctrl := make(chan int, 1)
 	go func() {
 		ctrl <- execute(context.Background(), []string{"controller", "--auto", "--listen", addr, "--workers", "3", "--min-workers", "2",
-			"--gate", "p99_scheduler_lag=off", "--gate", "p99_queue_wait=off", "--gate", "missed_arrival_rate=off",
+			"--gate", "p99_scheduler_lag=off", "--gate", "p99_queue_wait=off", "--gate", "p99_wake_delay=off", "--gate", "missed_arrival_rate=off",
 			"--evidence-dir", evidence, "--register-timeout", "3s", "--prepare-timeout", "30s", "--finish-grace", "30s", scenario}, &bytes.Buffer{}, &ctrlErr)
 	}()
 	workers := make(chan int, 2)

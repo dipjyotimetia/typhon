@@ -179,8 +179,5 @@ func assertExitAgrees(t *testing.T, sum Summary, want int) {
 // 40-arrival run's lag p99 made them exit 2 about one run in five.
 // The lag gate has tests of its own.
 func sloTestGates() map[string]verdict.Gate {
-	g := verdict.DefaultGates()
-	delete(g, "p99_scheduler_lag")
-	delete(g, "p99_queue_wait")
-	return g
+	return verdict.WithoutGeneratorTiming(verdict.DefaultGates())
 }

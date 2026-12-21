@@ -148,7 +148,7 @@ func TestQuickStartAgainstDemoServer(t *testing.T) {
 	scenario := filepath.Join(dir, "scenario.yaml")
 	raw, _ := os.ReadFile(scenario)
 	dxWrite(t, scenario, strings.Replace(string(raw), "hardEnd: 30s", "hardEnd: 2s", 1))
-	stdout, stderr, code := dxRun(t, nil, "run", scenario, "--out", filepath.Join(dir, "evidence"), "--quiet", "--gate", "p99_scheduler_lag=off", "--gate", "p99_queue_wait=off")
+	stdout, stderr, code := dxRun(t, nil, "run", scenario, "--out", filepath.Join(dir, "evidence"), "--quiet", "--gate", "p99_scheduler_lag=off", "--gate", "p99_queue_wait=off", "--gate", "p99_wake_delay=off")
 	if code != 0 {
 		t.Fatalf("run exit %d\n%s\n%s", code, stdout, stderr)
 	}
@@ -166,19 +166,19 @@ func TestRunOutRefusesNonEmptyDir(t *testing.T) {
 	scenario := filepath.Join(dir, "s.yaml")
 	dxWrite(t, scenario, "name: s\nhardEnd: 1s\nallowHosts: [127.0.0.1]\nscenarios:\n  - name: a\n    workload: constant:2/s\n    steps:\n      - {name: g, op: http, kind: get, url: "+srv.URL+"/}\n      - end: true\n")
 	ev := filepath.Join(dir, "ev")
-	if _, e, code := dxRun(t, nil, "run", scenario, "--out", ev, "--quiet", "--gate", "p99_scheduler_lag=off", "--gate", "p99_queue_wait=off"); code != 0 {
+	if _, e, code := dxRun(t, nil, "run", scenario, "--out", ev, "--quiet", "--gate", "p99_scheduler_lag=off", "--gate", "p99_queue_wait=off", "--gate", "p99_wake_delay=off"); code != 0 {
 		t.Fatalf("first run %d: %s", code, e)
 	}
-	_, e, code := dxRun(t, nil, "run", scenario, "--out", ev, "--quiet", "--gate", "p99_scheduler_lag=off", "--gate", "p99_queue_wait=off")
+	_, e, code := dxRun(t, nil, "run", scenario, "--out", ev, "--quiet", "--gate", "p99_scheduler_lag=off", "--gate", "p99_queue_wait=off", "--gate", "p99_wake_delay=off")
 	if code != 3 || !strings.Contains(e, "not empty") || !strings.Contains(e, "--force") {
 		t.Fatalf("second run into the same dir: %d %s", code, e)
 	}
-	if _, e, code := dxRun(t, nil, "run", scenario, "--out", ev, "--quiet", "--force", "--gate", "p99_scheduler_lag=off", "--gate", "p99_queue_wait=off"); code != 0 {
+	if _, e, code := dxRun(t, nil, "run", scenario, "--out", ev, "--quiet", "--force", "--gate", "p99_scheduler_lag=off", "--gate", "p99_queue_wait=off", "--gate", "p99_wake_delay=off"); code != 0 {
 		t.Fatalf("--force over an earlier bundle: %d %s", code, e)
 	}
 	mine := filepath.Join(dir, "mine")
 	dxWrite(t, filepath.Join(mine, "notes.txt"), "keep me")
-	if _, e, code := dxRun(t, nil, "run", scenario, "--out", mine, "--force", "--quiet", "--gate", "p99_scheduler_lag=off", "--gate", "p99_queue_wait=off"); code != 3 || !strings.Contains(e, "not typhon evidence") {
+	if _, e, code := dxRun(t, nil, "run", scenario, "--out", mine, "--force", "--quiet", "--gate", "p99_scheduler_lag=off", "--gate", "p99_queue_wait=off", "--gate", "p99_wake_delay=off"); code != 3 || !strings.Contains(e, "not typhon evidence") {
 		t.Fatalf("--force over user files: %d %s", code, e)
 	}
 	if raw, _ := os.ReadFile(filepath.Join(mine, "notes.txt")); string(raw) != "keep me" {
@@ -217,7 +217,7 @@ func TestRunAndValidateCompiledPlan(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "valid (compiled plan "+strings.TrimSpace(digest)+")") {
 		t.Fatalf("validate plan.pb: %d %s %s", code, out, e)
 	}
-	if out, e, code := dxRun(t, nil, "run", pb, "--out", filepath.Join(dir, "ev"), "--quiet", "--gate", "p99_scheduler_lag=off", "--gate", "p99_queue_wait=off"); code != 0 {
+	if out, e, code := dxRun(t, nil, "run", pb, "--out", filepath.Join(dir, "ev"), "--quiet", "--gate", "p99_scheduler_lag=off", "--gate", "p99_queue_wait=off", "--gate", "p99_wake_delay=off"); code != 0 {
 		t.Fatalf("run plan.pb: %d %s %s", code, out, e)
 	}
 	plan, _, err := compiler.Load([]string{pb}, compiler.Options{})
@@ -262,7 +262,7 @@ func TestCapacityCommand(t *testing.T) {
 	scenario := filepath.Join(dir, "s.yaml")
 	dxWrite(t, scenario, "name: s\nhardEnd: 1s\nallowHosts: [127.0.0.1]\nscenarios:\n  - name: a\n    workload: constant:1/s\n    inFlight: 64\n    steps:\n      - {name: g, op: http, kind: get, url: "+srv.URL+"/}\n      - end: true\n"+
 		"metrics:\n  - {scenario: a, step: g}\nthresholds:\n  - {metric: 0, statistic: count, comparison: lte, limit: 12}\n")
-	out, e, code := dxRun(t, nil, "capacity", scenario, "--low", "2", "--high", "30", "--rounds", "3", "--window", "500ms", "--out", filepath.Join(dir, "cap"), "--gate", "p99_scheduler_lag=off")
+	out, e, code := dxRun(t, nil, "capacity", scenario, "--low", "2", "--high", "30", "--rounds", "3", "--window", "500ms", "--out", filepath.Join(dir, "cap"), "--gate", "p99_scheduler_lag=off", "--gate", "p99_wake_delay=off")
 	// count <= 12 over 0.5s passes up to ~24/s: probes 16 (pass), 23 (pass), 26.5 (fail).
 	if code != 0 || !strings.Contains(out, "probe 1       16.00/s  PASS") || !strings.Contains(out, "knee") {
 		t.Fatalf("capacity: %d\n%s\n%s", code, out, e)

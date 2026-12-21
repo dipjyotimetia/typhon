@@ -61,4 +61,5 @@ status shown as written in the ADR, including "Proposed" or
 | [033](ADR-033.md) | Queueing and team quotas in `controller serve` | Accepted | 2026-12-20 | Dated amendment 2026-12-20. v0 freeze superseded by ADR-034; contract paths predate it |
 | [034](ADR-034.md) | Contracts v1 | Accepted | 2026-12-20 | Supersedes the v0 wire freeze stated in ADR-025 to ADR-033 |
 | [035](ADR-035.md) | TIMING.md describes the gates and measures Typhon implements | Accepted | 2026-12-20 |  |
-| [036](ADR-036.md) | Generator wake delay is measured on every run, and gated only on request | Accepted | 2026-12-20 |  |
+| [036](ADR-036.md) | Generator wake delay is measured on every run, and gated only on request | Accepted | 2026-12-20 | Opt-in gate superseded by ADR-037 |
+| [037](ADR-037.md) | Generator wake delay is a default validity gate at 5 ms | Accepted | 2026-12-20 | Supersedes ADR-036's opt-in gate |

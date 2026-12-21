@@ -15,6 +15,12 @@ import (
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 )
 
+// defaultGates are the gates a run without Config.Gates is judged by. The
+// package's tests swap it (TestMain) for the defaults without the generator
+// timing gates, so a test about something else does not fail on a busy
+// machine; tests of those gates pass them explicitly.
+var defaultGates = verdict.DefaultGates
+
 // finish judges the run and writes its evidence bundle and summary.json.
 // schedErr is the scheduler's error: it fails the run only when nothing
 // started and nothing else (an abort or the caller) ended it.
@@ -25,6 +31,18 @@ func (r *runner) finish(schedErr error) (Summary, error) {
 	// is weighted by worker runtime, never by the number of scheduled arrivals.
 	rec.Add("credit_window_nano", uint64(max(1, r.clock.Mono()-max(r.start, r.skipBefore))))
 	rec.Add("credit_wait_nano", r.pressure.elapsed)
+	if r.settleLate != nil {
+		// Give timed-out sidecar ops up to the graceful stop to report
+		// their late outcomes (a Kafka record a broker quota held back),
+		// then count the rest as unanswered. After this no late outcome
+		// is counted, so none is in both counts.
+		ctx, cancel := context.WithTimeout(r.parent, r.grace)
+		n := r.settleLate(ctx)
+		cancel()
+		if n > 0 {
+			rec.Add(TimeoutUnansweredKey, uint64(n))
+		}
+	}
 	rec.SampleCPU()
 	metricsDone := r.obs.finish(context.Background(), rec)
 	r.mu.Lock()
@@ -40,7 +58,7 @@ func (r *runner) finish(schedErr error) (Summary, error) {
 
 	gates := cfg.Gates
 	if gates == nil {
-		gates = verdict.DefaultGates()
+		gates = defaultGates()
 	}
 	report := verdict.Evaluate(verdict.Input{
 		Plan:       cfg.Plan,
