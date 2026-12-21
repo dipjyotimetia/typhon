@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -85,6 +86,27 @@ func DefaultGates() map[string]Gate {
 		"interrupted_journey_rate":           {Comparison: "lte", Limit: 0.05},
 		GeneratorResourceFaults:              {Comparison: "lte", Limit: 0},
 	}
+}
+
+// GeneratorTimingSignals are the default gates that judge the generator's
+// own timing rather than the target: scheduler lag, queue wait and wake
+// delay. They read how busy the machine running Typhon is, so a run on a
+// machine shared with other CPU-bound work (a test suite under the race
+// detector) can fail them while the target was measured correctly.
+var GeneratorTimingSignals = []string{"p99_scheduler_lag", "p99_queue_wait", "p99_wake_delay"}
+
+// WithoutGeneratorTiming returns a copy of gates without the generator
+// timing gates (GeneratorTimingSignals). It is for tests and embedders
+// whose run is not about generator health; a gate test keeps the defaults.
+func WithoutGeneratorTiming(gates map[string]Gate) map[string]Gate {
+	out := maps.Clone(gates)
+	if out == nil {
+		out = map[string]Gate{}
+	}
+	for _, s := range GeneratorTimingSignals {
+		delete(out, s)
+	}
+	return out
 }
 
 // GeneratorResourceFaults is the validity signal for operations that failed

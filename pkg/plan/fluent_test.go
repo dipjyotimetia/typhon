@@ -66,9 +66,7 @@ func ExampleNewPlan() {
 	}
 	dir, _ := os.MkdirTemp("", "sdk-example-")
 	defer os.RemoveAll(dir)
-	gates := verdict.DefaultGates()
-	delete(gates, "p99_scheduler_lag")
-	delete(gates, "p99_wake_delay")
+	gates := verdict.WithoutGeneratorTiming(verdict.DefaultGates())
 	sum, err := run.Execute(context.Background(), run.Config{Plan: built, OutDir: filepath.Join(dir, "evidence"), Gates: gates})
 	if err != nil {
 		fmt.Println(err)

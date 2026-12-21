@@ -15,6 +15,12 @@ import (
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 )
 
+// defaultGates are the gates a run without Config.Gates is judged by. The
+// package's tests swap it (TestMain) for the defaults without the generator
+// timing gates, so a test about something else does not fail on a busy
+// machine; tests of those gates pass them explicitly.
+var defaultGates = verdict.DefaultGates
+
 // finish judges the run and writes its evidence bundle and summary.json.
 // schedErr is the scheduler's error: it fails the run only when nothing
 // started and nothing else (an abort or the caller) ended it.
@@ -45,7 +51,7 @@ func (r *runner) finish(schedErr error) (Summary, error) {
 
 	gates := cfg.Gates
 	if gates == nil {
-		gates = verdict.DefaultGates()
+		gates = defaultGates()
 	}
 	report := verdict.Evaluate(verdict.Input{
 		Plan:       cfg.Plan,
