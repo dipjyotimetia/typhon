@@ -9,6 +9,19 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Upgrade notes
 
+- **Go API (`pkg/`, pre-1.0) uses functional options and typed tokens**:
+  `adaptersdk.Serve` and `NewServer` take `...ServeOption`
+  (`WithGRPCServerOptions`, `WithShutdownGrace`); `adapterkit.Run` takes
+  `...Option` (`WithPrepareConfig`, `WithPrepareSecrets`). Both stay
+  source-compatible. In `pkg/plan`, `Threshold`, `WindowThreshold`,
+  `ChecksThreshold`, `DataSource`, `Overload` and `Capture` take typed
+  tokens (`Statistic`, `Comparison`, `DataFormat`, `Selection`,
+  `OverloadPolicy`, `CaptureKind`); untyped literals still compile, but a
+  `string` variable needs a conversion. `plan.New` and `Builder` are
+  deprecated in favour of `NewPlan`. Error strings from `adaptersdk` and
+  `adapterkit` now carry their package prefix. Plan YAML and digests are
+  unchanged.
+
 - **HTTP requests are no longer resent after a reset or a hang**: when a
   reused connection failed before the response, Go's HTTP client sent the
   request again on a new connection, and because every request carries the
@@ -560,6 +573,14 @@ All notable changes to Typhon are listed here. The format follows
   original specs are listed under "Design history".
 
 ### Fixed
+
+- `typhon controller submit`, `runs` and `cancel` sent the admin token over
+  plain HTTP when `--tls-key` or `--tls-server-name` was given without
+  `--tls`, `--tls-ca` or `--tls-cert`. Any TLS flag now turns TLS on, as it
+  already did for `typhon worker`, and `--tls-key` alone reports that it
+  needs `--tls-cert`.
+- `typhon mock-server verify` gives up reading `--stats` after 30 s
+  instead of waiting forever on a server that does not answer.
 
 - A WebSocket message over the read limit, or a frame the protocol
   forbids, was class `transport` and counted in `socket_errors`; it is now

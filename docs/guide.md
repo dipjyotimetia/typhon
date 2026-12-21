@@ -2146,7 +2146,7 @@ s.HTTP("login", "POST", "https://api.example.test/login").
 	CaptureJSON("/token", 0).
 	Check("has_token", `slot0 != ""`)
 s.HTTP("items", "GET", "https://api.example.test/items").Header("Authorization", "Bearer {{0}}")
-p.Threshold("browse", "items", "p99", "lte", "250ms").ChecksThreshold("", "gte", "99%")
+p.Threshold("browse", "items", plan.StatP99, plan.CmpLTE, "250ms").ChecksThreshold("", plan.CmpGTE, "99%")
 built, err := p.Build()
 ```
 
@@ -2157,6 +2157,13 @@ module, so code outside it cannot run the built plan directly: write
 `YAML()` to a file and run it with `typhon run`. `ExampleNewPlan` in
 `pkg/plan` runs a plan in-process, which works only inside this
 repository.
+
+Fixed vocabularies are typed: `Statistic` (`StatP99`, `StatErrorRate`, ...),
+`Comparison` (`CmpLTE`, `CmpGTE`, ...), `OverloadPolicy`, `DataFormat`,
+`Selection` and `CaptureKind`. Their values are the YAML tokens, so an
+untyped literal such as `"p99"` still compiles, and swapping two arguments
+no longer does. The older `plan.New` / `Builder` is deprecated: it emits
+opcode-level plans that cannot run.
 
 ## Coming from other tools
 
