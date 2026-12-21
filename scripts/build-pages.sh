@@ -10,8 +10,16 @@ if [[ -n "$(ls -A "$output")" ]]; then
 fi
 revision=$(git rev-parse HEAD)
 go_version=$(awk '$1 == "go" {print $2; exit}' go.mod)
-sed -e "s/@REVISION@/$revision/" -e "s/@GO_VERSION@/$go_version/" site/index.html > "$output/index.html"
-cp site/site.css "$output/"
+sed -e "s/@REVISION@/$revision/g" -e "s/@GO_VERSION@/$go_version/g" site/index.html > "$output/index.html"
+cp site/*.css "$output/"
+# Screenshots shown on the landing page; the reference pages load theirs
+# from raw.githubusercontent.com.
+mkdir -p "$output/assets/img/demo"
+for image in report-overview report-dark report-over-time report-distribution \
+  report-correctness report-workers grafana-overview demo/jaeger-trace \
+  demo/controller-dashboard; do
+  cp "docs/images/$image.png" "$output/assets/img/$image.png"
+done
 touch "$output/.nojekyll"
 "$python" scripts/test-render-pages-docs.py
 "$python" scripts/render-pages-docs.py "$output"

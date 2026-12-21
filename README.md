@@ -2,15 +2,51 @@
 
 **Load testing for multi-step journeys across HTTP, gRPC, WebSocket and Kafka.**
 
+[![CI](https://github.com/dipjyotimetia/typhon/actions/workflows/ci.yml/badge.svg)](https://github.com/dipjyotimetia/typhon/actions/workflows/ci.yml)
+[![Buf](https://github.com/dipjyotimetia/typhon/actions/workflows/buf.yml/badge.svg)](https://github.com/dipjyotimetia/typhon/actions/workflows/buf.yml)
+[![Demo accuracy](https://github.com/dipjyotimetia/typhon/actions/workflows/demo-accuracy.yml/badge.svg)](https://github.com/dipjyotimetia/typhon/actions/workflows/demo-accuracy.yml)
+[![Docs site](https://github.com/dipjyotimetia/typhon/actions/workflows/pages.yml/badge.svg)](https://github.com/dipjyotimetia/typhon/actions/workflows/pages.yml)
+
+License: [Apache-2.0](LICENSE)
+
 Write a journey in YAML, set a target rate and define what counts as success.
 Typhon checks both sides of the test. Did the service meet its objectives?
 Could the generator deliver the planned load? If the generator misses too many
 scheduled arrivals, Typhon marks the run **invalid** so CI can distinguish
 a test infrastructure problem from a service regression.
 
-[Quickstart](#quickstart) · [Scenario](#anatomy-of-a-journey) · [CI verdicts](#ci-verdicts) · [Distributed runs](#distributed-runs) · [User guide](docs/guide.md) · [Examples](examples/scenarios/README.md)
+[Quickstart](#quickstart) · [Scenario](#anatomy-of-a-journey) · [CI verdicts](#ci-verdicts) · [Distributed runs](#distributed-runs) · [User guide](docs/guide.md) · [Examples](examples/scenarios/README.md) · [Docs site](https://dipjyotimetia.github.io/typhon/) · [How it's built](docs/how-typhon-is-built.md)
 
 ![Typhon HTML report showing the verdict, latency, throughput and generator health](docs/images/report-overview.png)
+
+## Why Typhon
+
+A wrong number is worse than a missing one, so Typhon is built to tell you
+when its own numbers cannot be trusted.
+
+- **Honest latency.** Open-loop arrivals are scheduled on their own clock,
+  and latency is measured from the intended send time, so a slow service
+  cannot slow the test down and hide its own tail.
+- **A verdict on the test itself.** Missed arrivals, scheduler lag, queue
+  wait and generator resource faults make a run invalid (exit 2), apart
+  from a failed objective (exit 1).
+- **Journeys, not just requests.** Steps capture values, branch, loop,
+  wait for events and check results, across protocols in one journey.
+- **Evidence you can replay.** Every run writes histograms, counters, the
+  compiled plan and a SHA-256 manifest; `typhon report` rebuilds the
+  report offline. Distributed runs merge worker histograms before taking
+  fleet percentiles.
+- **Sized from measurements.** On a 4-vCPU VM with the target on the same
+  machine, 2,000 users against a 100 ms endpoint sent about 18,000
+  requests/s with about 1.4 cores busy. A constant 20,000/s on that machine
+  comes back INVALID, not FAIL: the generator ran out, not the target.
+  [Sizing a generator](docs/guide.md#running-at-enterprise-scale)
+
+### Protocols
+
+| Built in | Through sidecar adapters |
+| --- | --- |
+| HTTP/1.1 and HTTP/2, gRPC unary and streams, WebSocket, Kafka ([guide](docs/guide.md#other-protocols)) | Google Cloud Pub/Sub, Temporal, and SQL databases through `database/sql` drivers ([adapters](docs/adapters.md#adapters-in-this-repository)); your own in any language ([guide](docs/guide.md#your-own-adapters-databases-cloud-sdks-any-protocol)) |
 
 ## Quickstart
 
@@ -228,7 +264,22 @@ order and has a glossary.
 | Distributed and Kubernetes | [Distributed runs](docs/guide.md#distributed-runs) · [Strict execution on Kubernetes](docs/strict-execution.md) |
 | Extend | [Your own adapters](docs/adapters.md) · [What each adapter measures](docs/observability-adapters.md) · [Contracts and compatibility rules](contracts/README.md) |
 | Internals and history | [Architecture and layout](docs/architecture.md) · [Architecture decisions](docs/adr/README.md) · [Design history (milestone specs)](docs/specs/INDEX.md) |
-| Project | [Contributing](CONTRIBUTING.md) · [Security reports](SECURITY.md) · [Governance](GOVERNANCE.md) |
+| Project | [Contributing](CONTRIBUTING.md) · [Security reports](SECURITY.md) · [Governance](GOVERNANCE.md) · [How Typhon is built](docs/how-typhon-is-built.md) |
+
+## How it's built
+
+Most of Typhon's code is written by Claude Opus. Claude Fable plans the
+work, reviews it against [REVIEW.md](REVIEW.md) and sends findings back
+until they are fixed. A person sets the direction, decides what is in scope
+and merges. Since PR 49, pull request descriptions say who did what; the
+commit `Co-Authored-By` trailers record Opus, so Fable's planning and
+review is recorded in the pull request bodies, not in trailers.
+
+Fable plans → Opus implements → `scripts/check.sh` and the verify skill → Fable reviews → Opus fixes → a person merges.
+
+[How Typhon is built](docs/how-typhon-is-built.md) has the loop, the
+guardrails and examples from the history. The project rules for Claude are
+in [CLAUDE.md](CLAUDE.md).
 
 ## Development
 

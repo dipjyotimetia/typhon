@@ -48,6 +48,7 @@ Terms in **bold** are defined in the [glossary](#glossary) below.
 | [Decision records](adr/README.md) | Why the design is the way it is (ADRs) |
 | [Governance](../GOVERNANCE.md) | Who decides, and when an ADR is needed |
 | [Design history](specs/INDEX.md) | The specifications Typhon was first built from. A record, not current behaviour |
+| [How Typhon is built](how-typhon-is-built.md) | How Claude Fable plans and reviews, Claude Opus implements and a person merges, with the guardrails and pull requests that show it |
 
 ## Glossary
 

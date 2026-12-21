@@ -250,6 +250,9 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Added
 
+- A redesigned docs site and README, and a new page,
+  [How Typhon is built](docs/how-typhon-is-built.md), on how Claude Fable
+  plans and reviews, Claude Opus implements and a person merges.
 - Kafka producer and consumer options: `adapters.kafka.compression`
   (none, gzip, snappy, lz4, zstd), `linger`, `batchMaxBytes`,
   `maxBufferedRecords`, `acks` (all, leader, none), `idempotent` and
