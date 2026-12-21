@@ -673,6 +673,7 @@ alike:
 | HTTP status the step did not expect; a refused WebSocket upgrade; a Pub/Sub or Temporal HTTP error | `http_status` | the HTTP status |
 | No answer: refused, reset, broken pipe (http, WebSocket, Pub/Sub, Temporal) | `transport` | none |
 | WebSocket closed by the server, while receiving or found at the next send | `closed` | the close code (1011, 1012, ...) |
+| WebSocket message over the read limit, or a frame the protocol forbids | `protocol` | none |
 | WebSocket reply matching `failOn` | `error_frame` | none |
 | gRPC `UNAVAILABLE` / `RESOURCE_EXHAUSTED`, unary or stream | `unavailable` / `resource_exhausted` | the gRPC code |
 | Out of time | `timeout` | |

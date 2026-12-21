@@ -1052,7 +1052,9 @@ func hostOfURL(raw string) (string, error) {
 // adapters use: the peer's close frame is closed (its code is the native
 // code, see closeCode), and a failure to dial, write or read below the
 // WebSocket protocol (refused, reset, broken pipe) is transport, which
-// counts towards socket_errors as an HTTP request's does.
+// counts towards socket_errors as an HTTP request's does. A message over
+// the read limit or a frame the protocol forbids is protocol: the
+// connection worked, the peer broke the protocol.
 func classify(ctx context.Context, err error) (adapterv1.OutcomeStatus, string, string) {
 	if err == nil {
 		return adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, "", ""
@@ -1073,7 +1075,41 @@ func classify(ctx context.Context, err error) (adapterv1.OutcomeStatus, string, 
 	if closed {
 		return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassClosed, err.Error()
 	}
+	if protocolError(err) {
+		return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassProtocol, err.Error()
+	}
 	return adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, opmeta.ClassTransport, err.Error()
+}
+
+// protocolErrors are the texts of the WebSocket library's protocol
+// violations, which it returns as plain errors: the peer sent something
+// the protocol forbids, while the connection itself worked.
+var protocolErrors = []string{
+	"received header with unexpected rsv bits",
+	"received unknown opcode",
+	"received control frame payload with invalid length",
+	"received fragmented control frame",
+	"received invalid close payload",
+	"received continuation frame without text or binary frame",
+	"received new data message without finishing the previous message",
+	"invalid UTF-8",
+	"protocol violation",
+}
+
+// protocolError reports a message over the read limit or a protocol
+// violation by the peer: class protocol, not transport, so it does not
+// count as a socket error.
+func protocolError(err error) bool {
+	if errors.Is(err, websocket.ErrMessageTooBig) {
+		return true
+	}
+	msg := err.Error()
+	for _, p := range protocolErrors {
+		if strings.Contains(msg, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // closeCode is the close code of the peer's close frame in err (1000-4999,

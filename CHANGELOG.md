@@ -551,6 +551,9 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Fixed
 
+- A WebSocket message over the read limit, or a frame the protocol
+  forbids, was class `transport` and counted in `socket_errors`; it is now
+  class `protocol`, which does not.
 - Kafka produces acknowledged after their deadline but before the host
   gave up on them were answered TIMEOUT ("the record was written") and
   counted in neither `ops.ok` nor `ops.completed_after_timeout`, so records
