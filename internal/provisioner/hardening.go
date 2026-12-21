@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"regexp"
@@ -134,7 +135,7 @@ func ParseToleration(s string) (Toleration, error) {
 	s = strings.TrimSpace(s)
 	var t Toleration
 	if s == "" {
-		return t, fmt.Errorf("provisioner: empty toleration")
+		return t, errors.New("provisioner: empty toleration")
 	}
 	body, effect, _ := strings.Cut(s, ":")
 	switch effect {
@@ -449,7 +450,8 @@ func (s scheduling) apply(p podSpec) podSpec {
 // control port and the correlator, the configured scraper to /metrics, and
 // nothing else. Egress is left open: workers must reach the system under
 // test. `kubectl port-forward` is not subject to NetworkPolicy.
-func networkPolicies(in RenderInput, ns, runID string) []any {
+func (r *run) networkPolicies() []any {
+	in, runID := r.in, r.id
 	workers := labelMap(selectorLabels(runID, "worker"))
 	fromWorkers := netpolPeer{PodSelector: &labelSelectorAny{MatchLabels: workers}}
 	scraper := metricsPeer(in.MetricsNamespace, in.MetricsPodLabels)
@@ -460,7 +462,7 @@ func networkPolicies(in RenderInput, ns, runID string) []any {
 		}
 		return object{
 			APIVersion: "networking.k8s.io/v1", Kind: "NetworkPolicy",
-			Metadata: meta(scopedName(runID, component+"-ingress"), ns, runID, component),
+			Metadata: r.meta(scopedName(runID, component+"-ingress"), component),
 			Spec: netpolSpec{
 				PodSelector: labelSelectorAny{MatchLabels: labelMap(selectorLabels(runID, component))},
 				PolicyTypes: []string{"Ingress"},
@@ -487,19 +489,20 @@ func networkPolicies(in RenderInput, ns, runID string) []any {
 
 // metricsObjects are a headless Service over the workers' metrics port and
 // a ServiceMonitor that scrapes it and the controller's /metrics.
-func metricsObjects(in RenderInput, ns, runID, ctrlName, tlsSecret string) []any {
+func (r *run) metricsObjects(tlsSecret string) []any {
+	runID := r.id
 	ctrlEP := monitorEndpoint{Port: "grpc", Path: "/metrics", Scheme: "http", Interval: "15s"}
 	if tlsSecret != "" {
 		ctrlEP.Scheme = "https"
 		ctrlEP.TLSConfig = &monitorTLSConfig{
 			CA:         monitorSecretRef{Secret: keyRef{Name: tlsSecret, Key: "ca.crt"}},
-			ServerName: ctrlName + "." + ns + ".svc",
+			ServerName: r.ctrlName + "." + r.ns + ".svc",
 		}
 	}
 	return []any{
 		object{
 			APIVersion: "v1", Kind: "Service",
-			Metadata: meta(scopedName(runID, "worker-metrics"), ns, runID, "worker"),
+			Metadata: r.meta(scopedName(runID, "worker-metrics"), "worker"),
 			Spec: headlessServiceSpec{
 				ClusterIP: "None",
 				Selector:  selectorLabels(runID, "worker"),
@@ -508,7 +511,7 @@ func metricsObjects(in RenderInput, ns, runID, ctrlName, tlsSecret string) []any
 		},
 		object{
 			APIVersion: "monitoring.coreos.com/v1", Kind: "ServiceMonitor",
-			Metadata: meta(scopedName(runID, "metrics"), ns, runID, "metrics"),
+			Metadata: r.meta(scopedName(runID, "metrics"), "metrics"),
 			Spec: serviceMonitorSpec{
 				Selector: labelSelectorAny{MatchLabels: map[string]string{"app.kubernetes.io/name": "typhon", "typhon/run-id": runID}},
 				Endpoints: []monitorEndpoint{

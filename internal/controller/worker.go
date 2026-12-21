@@ -178,12 +178,9 @@ func defaultWorkerRetries() workerRetries {
 // events with component=worker, run_id and worker_id; the token never
 // appears in them.
 func RunWorker(ctx context.Context, cfg WorkerConfig) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	addr, plan, token, resources, exec := cfg.Addr, cfg.Plan, cfg.Token, cfg.Resources, cfg.Exec
 	if plan == nil {
-		return fmt.Errorf("controller: nil plan")
+		return errors.New("controller: nil plan")
 	}
 	if exec == nil {
 		exec = run.Execute

@@ -400,17 +400,17 @@ func (r *runner) startAdapters() error {
 		OnLateOutcome:  func(name string, out *adapterv1.Outcome, timedOut bool) { noteLateOutcome(rec, name, out, timedOut) },
 	})
 	r.settleLate = h.SettleLate
-	httpAd := httpadapter.New()
+	httpAd := httpadapter.New(
+		httpadapter.WithClock(r.clock),
+		httpadapter.WithRetriedUnsent(func() { rec.Add(HTTPRetriedUnsentKey, 1) }),
+	)
 	setHTTPDebug(httpAd, cfg, r.secrets)
-	httpAd.SetClock(r.clock)
-	httpAd.SetRetriedUnsent(func() { rec.Add(HTTPRetriedUnsentKey, 1) })
 	h.RegisterInline("http", httpAd)
 	h.RegisterInline("grpc", grpcadapter.New())
 	h.RegisterInline("grpcstream", grpcstream.New())
 	// On the run's clock, so a receive completes when its message
 	// arrived rather than being shifted to when the call returned.
-	wsAd := ws.New()
-	wsAd.SetClock(r.clock)
+	wsAd := ws.New(ws.WithClock(r.clock))
 	h.RegisterInline("websocket", wsAd)
 	kinds := planKinds(cfg.Plan)
 	if err := refuseMovedKinds(kinds); err != nil {

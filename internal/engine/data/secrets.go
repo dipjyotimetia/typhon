@@ -39,11 +39,11 @@ func ParseSecretURI(uri string) (provider, name string, err error) {
 		return "", "", fmt.Errorf("secret uri: %w", err)
 	}
 	if u.Scheme != "secret" || u.Opaque != "" || u.User != nil || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
-		return "", "", fmt.Errorf("secret uri: want secret://provider/name")
+		return "", "", errors.New("secret uri: want secret://provider/name")
 	}
 	name = strings.TrimPrefix(u.Path, "/")
 	if name == "" || strings.HasPrefix(name, "/") || strings.Contains(name, "..") || strings.Contains(name, `\`) {
-		return "", "", fmt.Errorf("secret uri: invalid name")
+		return "", "", errors.New("secret uri: invalid name")
 	}
 	return u.Host, name, nil
 }
@@ -113,26 +113,26 @@ func (f FileResolver) Resolve(ctx context.Context, uri string) (string, error) {
 		return "", fmt.Errorf("file resolver: provider %q", provider)
 	}
 	if f.Dir == "" {
-		return "", fmt.Errorf("file resolver: empty dir")
+		return "", errors.New("file resolver: empty dir")
 	}
 	if strings.Contains(name, "..") || strings.Contains(name, `\`) || strings.HasPrefix(name, "/") || filepath.IsAbs(name) {
-		return "", fmt.Errorf("file resolver: rejected path")
+		return "", errors.New("file resolver: rejected path")
 	}
 	clean := filepath.Clean(name)
 	if clean == ".." || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) || filepath.IsAbs(clean) {
-		return "", fmt.Errorf("file resolver: rejected path")
+		return "", errors.New("file resolver: rejected path")
 	}
 	root := filepath.Clean(f.Dir)
 	full := filepath.Join(root, clean)
 	rel, err := filepath.Rel(root, full)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-		return "", fmt.Errorf("file resolver: rejected path")
+		return "", errors.New("file resolver: rejected path")
 	}
 	// os.OpenInRoot also refuses a symlink under Dir that points outside it.
 	fh, err := os.OpenInRoot(root, clean)
 	if err != nil {
 		if symlinkEscapes(root, full) {
-			return "", fmt.Errorf("file resolver: rejected path")
+			return "", errors.New("file resolver: rejected path")
 		}
 		if pe, ok := errors.AsType[*fs.PathError](err); ok {
 			pe.Op, pe.Path = "open", full

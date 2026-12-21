@@ -91,14 +91,19 @@ type Adapter struct {
 	clock atomic.Pointer[port.Clock]
 }
 
-// SetClock makes the adapter stamp outcomes with c (the run's clock)
-// instead of adaptersdk.MonoNano.
-func (a *Adapter) SetClock(c port.Clock) {
-	if c == nil {
-		a.clock.Store(nil)
-		return
+// Option configures an Adapter at construction; see New.
+type Option func(*Adapter)
+
+// WithClock makes the adapter stamp outcomes with c (the run's clock)
+// instead of adaptersdk.MonoNano. A nil clock keeps adaptersdk.MonoNano.
+func WithClock(c port.Clock) Option {
+	return func(a *Adapter) {
+		if c == nil {
+			a.clock.Store(nil)
+			return
+		}
+		a.clock.Store(&c)
 	}
-	a.clock.Store(&c)
 }
 
 func (a *Adapter) now() int64 {
@@ -176,7 +181,7 @@ type session struct {
 	// rx gives the kernel receive time of what the reader read; nil
 	// stamps messages when the reader got them.
 	rx *rxConn
-	// now is the adapter's clock (see Adapter.SetClock).
+	// now is the adapter's clock (see WithClock).
 	now   func() int64
 	inbox *inbox
 	done  chan struct{}
@@ -197,8 +202,8 @@ type inbound struct {
 	at   int64
 }
 
-// New returns a WebSocket adapter.
-func New() *Adapter {
+// New returns a WebSocket adapter configured by opts.
+func New(opts ...Option) *Adapter {
 	a := &Adapter{
 		allow:    netguard.Allowlist{},
 		conns:    map[*websocket.Conn]struct{}{},
@@ -207,6 +212,9 @@ func New() *Adapter {
 		maxMsg:   defaultMaxMessage,
 	}
 	a.dial = a.client(nil)
+	for _, opt := range opts {
+		opt(a)
+	}
 	return a
 }
 
@@ -601,8 +609,8 @@ func (a *Adapter) connect(ctx context.Context, key string, op *adapterv1.Operati
 	if prev != nil {
 		prev.close(websocket.StatusNormalClosure, "replaced")
 	}
-	cap := captured{Subprotocol: conn.Subprotocol()}
-	out := withPhases(a.finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, mustJSON(cap), "", ""), tr, shaken, nil)
+	capt := captured{Subprotocol: conn.Subprotocol()}
+	out := withPhases(a.finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_OK, mustJSON(capt), "", ""), tr, shaken, nil)
 	if f := tr.First(); f > 0 {
 		out.FirstByteTimeUnixNano = min(max(f, dispatched), out.CompleteTimeUnixNano)
 	}
@@ -1163,9 +1171,9 @@ func mustJSON(v any) []byte {
 	return b
 }
 
-func (a *Adapter) finish(op *adapterv1.Operation, dispatched int64, st adapterv1.OutcomeStatus, cap []byte, class, msg string) *adapterv1.Outcome {
-	if cap == nil {
-		cap = []byte(`{}`)
+func (a *Adapter) finish(op *adapterv1.Operation, dispatched int64, st adapterv1.OutcomeStatus, captures []byte, class, msg string) *adapterv1.Outcome {
+	if captures == nil {
+		captures = []byte(`{}`)
 	}
 	done := max(a.now(), dispatched)
 	if st == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
@@ -1175,7 +1183,7 @@ func (a *Adapter) finish(op *adapterv1.Operation, dispatched int64, st adapterv1
 	return &adapterv1.Outcome{
 		OpId:                  op.GetOpId(),
 		Status:                st,
-		CapturesJson:          cap,
+		CapturesJson:          captures,
 		DispatchTimeUnixNano:  dispatched,
 		FirstByteTimeUnixNano: done,
 		CompleteTimeUnixNano:  done,

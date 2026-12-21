@@ -83,7 +83,7 @@ func writePEM(t *testing.T, path, typ string, der []byte) {
 // worker with the given client config.
 func runTLSWorker(t *testing.T, pki testPKI, client *tls.Config) error {
 	t.Helper()
-	srvCfg, err := ServerTLS(pki.serverCert, pki.serverKey, pki.ca)
+	srvCfg, err := ServerTLS(ServerTLSFiles{Cert: pki.serverCert, Key: pki.serverKey, ClientCA: pki.ca})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func runTLSWorker(t *testing.T, pki testPKI, client *tls.Config) error {
 
 func TestMutualTLS(t *testing.T) {
 	pki := newTestPKI(t)
-	good, err := ClientTLS(pki.ca, pki.clientCert, pki.clientKey, "controller.test")
+	good, err := ClientTLS(ClientTLSFiles{CA: pki.ca, Cert: pki.clientCert, Key: pki.clientKey, ServerName: "controller.test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestMutualTLS(t *testing.T) {
 
 func TestMutualTLSRejectsWorkerWithoutCertificate(t *testing.T) {
 	pki := newTestPKI(t)
-	noCert, err := ClientTLS(pki.ca, "", "", "controller.test")
+	noCert, err := ClientTLS(ClientTLSFiles{CA: pki.ca, ServerName: "controller.test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,10 +148,10 @@ func TestMutualTLSRejectsWorkerWithoutCertificate(t *testing.T) {
 }
 
 func TestClientTLSNeedsBothHalves(t *testing.T) {
-	if _, err := ClientTLS("", "cert.pem", "", ""); err == nil {
+	if _, err := ClientTLS(ClientTLSFiles{Cert: "cert.pem"}); err == nil {
 		t.Fatal("certificate without key accepted")
 	}
-	if _, err := ServerTLS("", "", ""); err == nil {
+	if _, err := ServerTLS(ServerTLSFiles{}); err == nil {
 		t.Fatal("server TLS without a certificate accepted")
 	}
 }

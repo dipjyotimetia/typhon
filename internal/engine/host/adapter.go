@@ -166,7 +166,7 @@ func (a *adapter) Prepare(ctx context.Context, secrets, config map[string]string
 		return err
 	}
 	a.mu.Lock()
-	a.prepared = &prepareCall{secrets: copyStrings(secrets), config: copyStrings(config)}
+	a.prepared = &prepareCall{secrets: maps.Clone(secrets), config: maps.Clone(config)}
 	a.mu.Unlock()
 	return nil
 }
@@ -180,15 +180,6 @@ func prepareClient(ctx context.Context, client adapterv1.AdapterServiceClient, s
 		return fmt.Errorf("prepare: %s", st.Message())
 	}
 	return err
-}
-
-func copyStrings(in map[string]string) map[string]string {
-	if in == nil {
-		return nil
-	}
-	out := make(map[string]string, len(in))
-	maps.Copy(out, in)
-	return out
 }
 
 // OpenSession forwards to the built-in or opens a sidecar session. Open
@@ -208,7 +199,7 @@ func (a *adapter) OpenSession(ctx context.Context, key string, attrs map[string]
 	if a.sessions == nil {
 		a.sessions = map[string]map[string]string{}
 	}
-	a.sessions[key] = copyStrings(attrs)
+	a.sessions[key] = maps.Clone(attrs)
 	a.mu.Unlock()
 	return nil
 }

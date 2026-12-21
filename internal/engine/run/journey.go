@@ -87,7 +87,15 @@ func (r *runner) runJourney(ctx context.Context, rec *record.Recorder, scenario 
 		jt.op(&op, r.recordOp(rec, sctx, scenario, index, op))
 	}
 	ok, interrupted := jt.classify(res, err, ctx.Err() != nil, r.cutAt)
-	r.recordJourney(rec, ctx, scenario, res, err, ok, interrupted && jt.hung, interrupted, intended)
+	r.recordJourney(ctx, rec, journeyEnd{
+		scenario:    scenario,
+		res:         res,
+		err:         err,
+		ok:          ok,
+		hung:        interrupted && jt.hung,
+		interrupted: interrupted,
+		intended:    intended,
+	})
 	if cfg.Debug && len(res.Trace) > 0 {
 		r.mu.Lock()
 		r.traces = append(r.traces, res.Trace...)
@@ -240,13 +248,27 @@ func classifyJourney(res interp.Result, err error, cancelled bool, cutAt func() 
 	return t.classify(res, err, cancelled, cutAt)
 }
 
+// journeyEnd is how one journey ended, as recordJourney records it.
+type journeyEnd struct {
+	scenario uint32
+	res      interp.Result
+	err      error
+	// ok and interrupted are the journey's classification (journeyTally.classify).
+	ok, interrupted bool
+	// hung is set when the journey was cut with a request the target left
+	// unanswered through the graceful stop (a counted cut_off op); only
+	// such journeys count against the final window
+	// (verdict.InterruptedFinalWindow).
+	hung bool
+	// intended is when the journey was scheduled to start (run clock).
+	intended int64
+}
+
 // recordJourney counts the journey's outcome, its end-to-end time and its
 // checks into rec, the caller's lane.
-//
-// hung is set when the journey was cut with a request the target left
-// unanswered through the graceful stop (a counted cut_off op); only such
-// journeys count against the final window (verdict.InterruptedFinalWindow).
-func (r *runner) recordJourney(rec *record.Recorder, ctx context.Context, scenario uint32, res interp.Result, err error, ok, hung, interrupted bool, intended int64) {
+func (r *runner) recordJourney(ctx context.Context, rec *record.Recorder, j journeyEnd) {
+	scenario, res, err, intended := j.scenario, j.res, j.err, j.intended
+	ok, hung, interrupted := j.ok, j.hung, j.interrupted
 	switch {
 	case ok:
 		r.done.Add(1)

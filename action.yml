@@ -20,7 +20,7 @@ inputs:
     description: Path to the scenario YAML.
     required: true
   version:
-    description: Typhon version to install (a release tag such as v0.1.0, or latest).
+    description: Typhon version to install (a release tag such as v0.1.0, or latest). A release's binary is downloaded and checked against its checksums.txt; any other version (a branch or commit) is built with go install.
     default: latest
   gate:
     description: Validity gate profile or override (passed as --gate). "ci" loosens the timing gates for shared runners.
@@ -38,7 +38,7 @@ inputs:
     description: HTML report to write.
     default: typhon-report.html
   go-version:
-    description: Go version used to install Typhon.
+    description: Go version used when Typhon is built with go install (a version with no release).
     default: "1.27.5"
 
 outputs:
@@ -49,15 +49,72 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-      with:
-        go-version: ${{ inputs.go-version }}
-        cache: false
-    - name: Install Typhon
+    # A release binary is downloaded and its SHA-256 checked against the
+    # release's checksums.txt. A version with no release (a branch, a
+    # commit, or before the first release) is built with go install.
+    - name: Download a Typhon release
+      id: release
       shell: bash
       env:
         TYPHON_VERSION: ${{ inputs.version }}
-      run: go install "github.com/dipjyotimetia/typhon/cmd/typhon@${TYPHON_VERSION}"
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        case "$RUNNER_OS" in
+          Linux) os=linux ext=tar.gz ;;
+          macOS) os=darwin ext=tar.gz ;;
+          Windows) os=windows ext=zip ;;
+          *) echo "found=false" >> "$GITHUB_OUTPUT"; exit 0 ;;
+        esac
+        case "$RUNNER_ARCH" in
+          X64) arch=amd64 ;;
+          ARM64) arch=arm64 ;;
+          *) echo "found=false" >> "$GITHUB_OUTPUT"; exit 0 ;;
+        esac
+        # One non-empty array: macOS runs bash 3.2, where an empty array
+        # is unbound under set -u.
+        args=(release download --repo dipjyotimetia/typhon)
+        if [ "$TYPHON_VERSION" != "latest" ]; then args+=("$TYPHON_VERSION"); fi
+        dir="$RUNNER_TEMP/typhon-release"
+        rm -rf "$dir" && mkdir -p "$dir"
+        if ! gh "${args[@]}" --dir "$dir" \
+            --pattern "typhon_*_${os}_${arch}.${ext}" --pattern checksums.txt 2>"$dir/err"; then
+          echo "No Typhon release for '$TYPHON_VERSION': $(cat "$dir/err"); building with go install"
+          echo "found=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        archive=$(cd "$dir" && ls typhon_*_"${os}_${arch}.${ext}")
+        want=$(awk -v f="$archive" '$2 == f { print $1 }' "$dir/checksums.txt")
+        if command -v sha256sum >/dev/null; then got=$(sha256sum "$dir/$archive" | cut -d' ' -f1)
+        else got=$(shasum -a 256 "$dir/$archive" | cut -d' ' -f1); fi
+        if [ -z "$want" ] || [ "$got" != "$want" ]; then
+          echo "::error::SHA-256 of $archive is $got, checksums.txt says '${want}'"
+          exit 1
+        fi
+        bin="$RUNNER_TEMP/typhon-bin"
+        mkdir -p "$bin"
+        if [ "$ext" = zip ]; then
+          unzip -o -q "$dir/$archive" typhon.exe -d "$bin"
+          echo "path=$bin/typhon.exe" >> "$GITHUB_OUTPUT"
+        else
+          tar -xzf "$dir/$archive" -C "$bin" typhon
+          echo "path=$bin/typhon" >> "$GITHUB_OUTPUT"
+        fi
+        echo "found=true" >> "$GITHUB_OUTPUT"
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      if: steps.release.outputs.found != 'true'
+      with:
+        go-version: ${{ inputs.go-version }}
+        cache: false
+    - name: Install Typhon with go install
+      id: goinstall
+      if: steps.release.outputs.found != 'true'
+      shell: bash
+      env:
+        TYPHON_VERSION: ${{ inputs.version }}
+      run: |
+        go install "github.com/dipjyotimetia/typhon/cmd/typhon@${TYPHON_VERSION}"
+        echo "path=$(go env GOPATH)/bin/typhon" >> "$GITHUB_OUTPUT"
     - name: Run the scenario
       id: run
       shell: bash
@@ -68,13 +125,14 @@ runs:
         OUT: ${{ inputs.out }}
         JUNIT: ${{ inputs.junit }}
         HTML: ${{ inputs.html }}
+        TYPHON: ${{ steps.release.outputs.path || steps.goinstall.outputs.path }}
       run: |
         set +e
         gate=()
         if [ -n "$GATE" ]; then gate=(--gate "$GATE"); fi
         # ARGS is split on spaces on purpose, like a command line.
         # shellcheck disable=SC2086
-        "$(go env GOPATH)/bin/typhon" run "$SCENARIO" --out "$OUT" --force \
+        "$TYPHON" run "$SCENARIO" --out "$OUT" --force \
           --junit "$JUNIT" --html "$HTML" "${gate[@]}" $ARGS
         code=$?
         echo "exit-code=$code" >> "$GITHUB_OUTPUT"

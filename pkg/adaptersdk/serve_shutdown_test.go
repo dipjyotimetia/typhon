@@ -64,3 +64,35 @@ func TestServeReturnsWithOpenExecuteStream(t *testing.T) {
 		t.Fatalf("Shutdown called %d times, want 1", n)
 	}
 }
+
+// WithGRPCServerOptions reaches the grpc.Server that Serve builds.
+func TestServeAppliesGRPCServerOptions(t *testing.T) {
+	lis := bufconn.Listen(1 << 20)
+	var seen atomic.Int32
+	count := func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+		seen.Add(1)
+		return next(ctx, req)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	served := make(chan error, 1)
+	go func() {
+		served <- sdk.Serve(ctx, lis, echoHandler{},
+			sdk.WithGRPCServerOptions(grpc.UnaryInterceptor(count)),
+			sdk.WithShutdownGrace(time.Second))
+	}()
+	conn, err := grpc.NewClient("passthrough:///bufnet",
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := adapterv1.NewAdapterServiceClient(conn).Describe(t.Context(), &adapterv1.DescribeRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	<-served
+	if n := seen.Load(); n != 1 {
+		t.Fatalf("interceptor saw %d calls, want 1", n)
+	}
+}

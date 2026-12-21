@@ -136,11 +136,11 @@ func JMeter(text string) (string, error) {
 	}
 	top := root.child("jmeterTestPlan", "")
 	if top == nil {
-		return "", fmt.Errorf("jmeter: not a JMeter test plan")
+		return "", errors.New("jmeter: not a JMeter test plan")
 	}
 	outer := top.child("hashTree", "")
 	if outer == nil {
-		return "", fmt.Errorf("jmeter: empty test plan")
+		return "", errors.New("jmeter: empty test plan")
 	}
 	doc := Doc{Name: "jmeter-import"}
 	ctx := &jmxCtx{notes: map[string]bool{}, vars: map[string]string{}, slots: map[string]int{}}
@@ -188,7 +188,7 @@ func JMeter(text string) (string, error) {
 		}
 	}
 	if len(doc.Scenarios) == 0 {
-		return "", fmt.Errorf("jmeter: no thread group with HTTP samplers")
+		return "", errors.New("jmeter: no thread group with HTTP samplers")
 	}
 	doc.HardEnd = hard
 	for n := range ctx.notes {

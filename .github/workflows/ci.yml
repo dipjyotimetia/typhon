@@ -57,9 +57,42 @@ jobs:
           go-version: "1.27.5"
       - name: build for windows and darwin
         run: |
-          for target in windows/amd64 darwin/amd64 darwin/arm64 linux/arm64; do
+          for target in windows/amd64 windows/arm64 darwin/amd64 darwin/arm64 linux/arm64; do
             GOOS=${target%/*} GOARCH=${target#*/} go build ./... || exit 1
           done
+
+  # The release config must build every archive and package before a tag
+  # tries to: check it, build a snapshot (no signing, no publishing), and
+  # run what it built.
+  release-snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: check
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --snapshot --clean --skip=sign,sbom
+      - name: smoke the snapshot
+        run: |
+          ./dist/typhon_linux_amd64_v1/typhon version --json
+          sudo dpkg -i dist/typhon_*_amd64.deb
+          typhon version --short
+          test -f /usr/share/bash-completion/completions/typhon
+          test -f /usr/share/man/man1/typhon-run.1
+          tar -tzf dist/typhon-adapters_*_linux_amd64.tar.gz | grep -qx typhon-pubsub
+      - name: release notes script
+        run: scripts/release-notes.sh v0.1.0 > /dev/null
 
   conformance:
     runs-on: ubuntu-latest

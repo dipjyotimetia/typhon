@@ -254,6 +254,9 @@ expects. Report phases in
 `Outcome.PhasesNano` and the bytes moved, and use the provider's error codes
 as `ErrorClass`. Credentials come from `Prepare` (secrets) or the SDK's own
 default chain (a workload identity, an instance role).
+`Serve` takes options: `adaptersdk.WithGRPCServerOptions` (TLS credentials,
+interceptors, message-size limits) and `adaptersdk.WithShutdownGrace`
+(default 5 s).
 
 When the engine gives up on an operation (its timeout, or a cancel) it
 answers it itself and sends a `Cancel`. If your handler cannot stop the
@@ -280,7 +283,9 @@ or imports `github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1`
 directly.
  [examples/echo-adapter/python](../examples/echo-adapter/python)
 shows one. Check any adapter with [`pkg/adapterkit`](../pkg/adapterkit/kit.go)
-before relying on its numbers.
+before relying on its numbers. An adapter whose `Prepare` needs real
+settings gets them with `adapterkit.WithPrepareConfig` and
+`adapterkit.WithPrepareSecrets`; by default the kit sends `{"ready":"1"}`.
 
 The contract is versioned (`contracts.Version`, 1.0.0). An adapter's
 `Describe` reports its `contract_version`, and the host, `adapterkit` and the

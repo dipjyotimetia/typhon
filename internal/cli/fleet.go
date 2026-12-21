@@ -112,18 +112,18 @@ func fleetSummary(mgr *controller.Manager, runID string) (run.Summary, bool) {
 	if !ok {
 		return run.Summary{}, false
 	}
-	started, completed, failedJ, interrupted, span := mgr.MergedJourneys()
+	j := mgr.MergedJourneys()
 	return run.Summary{
 		ExitCode:    rep.ExitCode,
 		Report:      rep,
-		Dispatched:  started,
-		Completed:   completed,
-		Failed:      failedJ,
-		Interrupted: interrupted,
+		Dispatched:  j.Started,
+		Completed:   j.Completed,
+		Failed:      j.Failed,
+		Interrupted: j.Interrupted,
 		Counters:    mgr.MergedCounters(),
 		Histograms:  mgr.MergedHistograms(),
 		// Rates read the send window, as a standalone run's do.
-		Duration:         cmp.Or(mgr.MergedSendWindow(), span),
+		Duration:         cmp.Or(mgr.MergedSendWindow(), j.Span),
 		CollectionWindow: mgr.MergedSendWindow() <= 0,
 		// The evidence id, unique per run; runID (the plan name) is
 		// shared by every run of the plan.

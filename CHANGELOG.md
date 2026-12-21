@@ -9,6 +9,31 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Upgrade notes
 
+- **`typhon version` drops the leading "v"**, and a release names itself
+  by its version alone in the fleet check: a controller and workers of
+  one release agree whether they came from a release archive, the image
+  (which said `v0.1.0+abc1234`) or `go install` (which said `v0.1.0`).
+  A build that is not a release (a clone, a snapshot, `go install` of a
+  commit) is still named with its commit, now read from the toolchain when
+  no ldflags set it, with `.dirty` for local changes, so it does not join
+  a fleet of another build. A build with no version and no git
+  information (`go run`, a `docker build` without build arguments) is
+  still just `dev`. Scripts that parse the version should use
+  `typhon version --short` or `--json`.
+
+- **Go API (`pkg/`, pre-1.0) uses functional options and typed tokens**:
+  `adaptersdk.Serve` and `NewServer` take `...ServeOption`
+  (`WithGRPCServerOptions`, `WithShutdownGrace`); `adapterkit.Run` takes
+  `...Option` (`WithPrepareConfig`, `WithPrepareSecrets`). Both stay
+  source-compatible. In `pkg/plan`, `Threshold`, `WindowThreshold`,
+  `ChecksThreshold`, `DataSource`, `Overload` and `Capture` take typed
+  tokens (`Statistic`, `Comparison`, `DataFormat`, `Selection`,
+  `OverloadPolicy`, `CaptureKind`); untyped literals still compile, but a
+  `string` variable needs a conversion. `plan.New` and `Builder` are
+  deprecated in favour of `NewPlan`. Error strings from `adaptersdk` and
+  `adapterkit` now carry their package prefix. Plan YAML and digests are
+  unchanged.
+
 - **HTTP requests are no longer resent after a reset or a hang**: when a
   reused connection failed before the response, Go's HTTP client sent the
   request again on a new connection, and because every request carries the
@@ -265,6 +290,22 @@ All notable changes to Typhon are listed here. The format follows
   from `sdk-ts-v*` and `sdk-py-v*` tags through npm and PyPI trusted
   publishing, with provenance, after a maintainer approves
   (`.github/workflows/sdk-release.yml`, [sdk/RELEASING.md](sdk/RELEASING.md)).
+- **Releases for every platform and package manager**: archives for
+  Linux, macOS and Windows on amd64 and arm64 (windows/arm64 is new), each
+  with man pages and bash, zsh, fish and PowerShell completions; deb, rpm
+  and apk packages; a Homebrew cask (`brew install --cask
+  dipjyotimetia/tap/typhon`) and a Scoop manifest; and
+  `typhon-adapters` archives with the `typhon-kafka`, `typhon-pubsub` and
+  `typhon-temporal` sidecars. Builds are reproducible (commit timestamps,
+  `-trimpath`), and the release notes are this file's section for the tag.
+- **`scripts/install.sh`** installs a release after checking its SHA-256
+  against `checksums.txt` and, when cosign is installed, the keyless
+  signature (`--require-signature` makes that mandatory).
+- **`typhon version --json` and `--short`**. A build without release
+  ldflags reports the commit and commit time the Go toolchain recorded.
+- **The GitHub Action downloads the release binary** and checks it against
+  `checksums.txt` instead of building with Go; a version with no release
+  is still built with `go install`.
 - A redesigned docs site and README, and a new page,
   [How Typhon is built](docs/how-typhon-is-built.md), on how Claude Fable
   plans and reviews, Claude Opus implements and a person merges.
@@ -575,6 +616,14 @@ All notable changes to Typhon are listed here. The format follows
   original specs are listed under "Design history".
 
 ### Fixed
+
+- `typhon controller submit`, `runs` and `cancel` sent the admin token over
+  plain HTTP when `--tls-key` or `--tls-server-name` was given without
+  `--tls`, `--tls-ca` or `--tls-cert`. Any TLS flag now turns TLS on, as it
+  already did for `typhon worker`, and `--tls-key` alone reports that it
+  needs `--tls-cert`.
+- `typhon mock-server verify` gives up reading `--stats` after 30 s
+  instead of waiting forever on a server that does not answer.
 
 - A WebSocket message over the read limit, or a frame the protocol
   forbids, was class `transport` and counted in `socket_errors`; it is now

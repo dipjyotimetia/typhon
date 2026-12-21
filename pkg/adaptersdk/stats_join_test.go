@@ -67,12 +67,11 @@ func (s *slowStatsStream) Send(f *adapterv1.ExecuteResponse) error {
 // Regression: Execute waits for the stats goroutine, so no stats frame is
 // sent on a stream whose handler has returned (grpc-go forbids it).
 func TestExecuteJoinsStatsSender(t *testing.T) {
-	prev := statsInterval
-	statsInterval = 5 * time.Millisecond
-	t.Cleanup(func() { statsInterval = prev })
-
 	s := &slowStatsStream{ctx: t.Context(), sending: make(chan struct{})}
-	svc := &adapterSvc{h: nopHandler{}}
+	svc, ok := NewServer(nopHandler{}, withStatsInterval(5*time.Millisecond)).(*adapterSvc)
+	if !ok {
+		t.Fatal("NewServer did not return *adapterSvc")
+	}
 	if err := svc.Execute(s); err != nil {
 		t.Fatal(err)
 	}

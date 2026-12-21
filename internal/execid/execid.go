@@ -10,6 +10,7 @@ package execid
 import (
 	"crypto/rand"
 	"encoding/base32"
+	"errors"
 	"fmt"
 )
 
@@ -38,7 +39,7 @@ func New() (string, error) {
 // digit. Such an id is one safe path element and a valid label value.
 func Check(id string) error {
 	if id == "" {
-		return fmt.Errorf("execution id is empty")
+		return errors.New("execution id is empty")
 	}
 	if len(id) > MaxLen {
 		return fmt.Errorf("execution id %q is longer than %d characters", id, MaxLen)

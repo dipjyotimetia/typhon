@@ -1,6 +1,7 @@
 package correlator
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"hash/fnv"
@@ -85,13 +86,18 @@ func (e *Engine) shard(key string) *engineShard {
 	return &e.shards[h%engineShards]
 }
 
-// SetTTL sets how long a delivery nobody awaits stays queued. Zero or less
-// restores [DefaultTTL].
-func (e *Engine) SetTTL(d time.Duration) {
-	if e == nil {
-		return
-	}
-	e.ttl.Store(int64(d))
+// Option configures an Engine at construction; see New.
+type Option func(*Engine)
+
+// WithTTL sets how long a delivery nobody awaits stays queued. Zero or less
+// keeps [DefaultTTL].
+func WithTTL(d time.Duration) Option {
+	return func(e *Engine) { e.ttl.Store(int64(d)) }
+}
+
+// withClock replaces the engine's wall clock, for tests.
+func withClock(now func() time.Time) Option {
+	return func(e *Engine) { e.now = now }
 }
 
 func (e *Engine) ttlOf() time.Duration {
@@ -155,22 +161,22 @@ func (e *Engine) expireLocked(sh *engineShard, key string, now time.Time) {
 // rough per-entry overhead, so empty payloads for endless keys count too.
 func cost(p []byte) int64 { return int64(len(p)) + 64 }
 
-// SetMaxQueuedBytes caps the payload bytes held for unawaited keys. A
+// WithMaxQueuedBytes caps the payload bytes held for unawaited keys. A
 // delivery that would go past it is refused and counted as Dropped. Zero or
-// less restores [DefaultMaxQueuedBytes].
-func (e *Engine) SetMaxQueuedBytes(n int64) {
-	if e == nil {
-		return
-	}
-	e.limit.Store(n)
+// less keeps [DefaultMaxQueuedBytes].
+func WithMaxQueuedBytes(n int64) Option {
+	return func(e *Engine) { e.limit.Store(n) }
 }
 
-// New returns an empty engine.
-func New() *Engine {
+// New returns an empty engine configured by opts.
+func New(opts ...Option) *Engine {
 	e := &Engine{}
 	for i := range e.shards {
 		e.shards[i].queues = make(map[string][]queuedPayload)
 		e.shards[i].waiters = make(map[string][]chan []byte)
+	}
+	for _, opt := range opts {
+		opt(e)
 	}
 	return e
 }
@@ -201,7 +207,7 @@ func (e *Engine) Deliver(key string, payload []byte) bool {
 		e.rejected.Add(1)
 		return false
 	}
-	cp := clonePayload(payload)
+	cp := bytes.Clone(payload)
 	now := e.clock()
 	e.sweep(now)
 	sh := e.shard(key)
@@ -375,13 +381,4 @@ func removeWaiter(sh *engineShard, key string, ch chan []byte) bool {
 		}
 	}
 	return false
-}
-
-func clonePayload(payload []byte) []byte {
-	if payload == nil {
-		return nil
-	}
-	cp := make([]byte, len(payload))
-	copy(cp, payload)
-	return cp
 }

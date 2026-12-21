@@ -2,7 +2,7 @@ package controller
 
 import (
 	"cmp"
-	"fmt"
+	"errors"
 	"math"
 	"slices"
 	"time"
@@ -26,7 +26,7 @@ type Assignment struct {
 // i is worker i%workers, scenario i, shard 0 of 1, so every scenario is covered.
 func Assign(workers, scenarios int) ([]Assignment, error) {
 	if scenarios < 1 {
-		return nil, fmt.Errorf("controller: workers and scenarios must be positive")
+		return nil, errors.New("controller: workers and scenarios must be positive")
 	}
 	w := make([]float64, scenarios)
 	for i := range w {
@@ -48,7 +48,7 @@ func Assign(workers, scenarios int) ([]Assignment, error) {
 func AssignWeighted(workers int, weights []float64) ([]Assignment, error) {
 	scenarios := len(weights)
 	if workers < 1 || scenarios < 1 {
-		return nil, fmt.Errorf("controller: workers and scenarios must be positive")
+		return nil, errors.New("controller: workers and scenarios must be positive")
 	}
 	w := normalizeWeights(weights)
 	if workers < scenarios {
@@ -190,7 +190,7 @@ type slotBinding struct {
 // closed and weights are indexed by scenario and must be the same length.
 func assignSlots(workers int, closed []bool, weights []float64) ([]slotBinding, error) {
 	if workers < 1 || len(closed) < 1 || len(closed) != len(weights) {
-		return nil, fmt.Errorf("controller: workers and scenarios must be positive")
+		return nil, errors.New("controller: workers and scenarios must be positive")
 	}
 	var open, vus []uint32
 	var openWeights []float64

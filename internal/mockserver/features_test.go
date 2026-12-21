@@ -53,7 +53,7 @@ func start(t *testing.T, cfg Config) *Server {
 func TestScheduleSeededAndOrdered(t *testing.T) {
 	l := Latency{Kind: "lognormal", Median: Duration(40 * time.Millisecond), P99: Duration(250 * time.Millisecond)}
 	mk := func() *schedule {
-		return newSchedule("pause", "", time.Second, 300*time.Millisecond, l, 1, rand.New(rand.NewPCG(streamSeed(5, "#pause"))))
+		return (&schedule{kind: "pause", every: time.Second, jitter: 300 * time.Millisecond, length: l, factor: 1, rng: rand.New(rand.NewPCG(streamSeed(5, "#pause")))}).start()
 	}
 	a, b := mk(), mk()
 	ea, eb := a.events(time.Minute), b.events(time.Minute)

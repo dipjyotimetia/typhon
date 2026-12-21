@@ -1,13 +1,31 @@
-# GoReleaser v2: cross-platform binaries, archives, checksums, SBOMs and a
-# keyless cosign signature for a tag.
+# GoReleaser v2: the release of the typhon CLI for a tag.
+#
+# A tag publishes:
+#   - typhon archives for linux, darwin and windows (amd64, arm64), each
+#     with the man pages and shell completions, LICENSE, README and
+#     CHANGELOG
+#   - typhon-adapters archives with the sidecar adapters that are not in
+#     the core binary (linux and darwin)
+#   - deb, rpm and apk packages of typhon
+#   - checksums.txt over every file, signed keylessly with cosign, and an
+#     SPDX SBOM per archive
+#   - a Homebrew cask and a Scoop manifest, when TAP_GITHUB_TOKEN is set
 # The container image is built by the release workflow's image job.
+#
+# Builds are reproducible: the same commit gives the same bytes, because
+# every timestamp is the commit's and -trimpath drops local paths.
+#
+# Try it without publishing: goreleaser release --snapshot --clean --skip=sign,sbom
 version: 2
 
 project_name: typhon
 
 before:
   hooks:
-    - go mod download
+    - go mod verify
+    # Man pages and completions for the archives and packages; the date in
+    # the man pages is the commit's, so they are reproducible too.
+    - env SOURCE_DATE_EPOCH={{ .CommitTimestamp }} go run ./internal/tools/gendocs -out dist-docs
 
 builds:
   - id: typhon
@@ -21,23 +39,153 @@ builds:
       - -s -w
       - -X github.com/dipjyotimetia/typhon/internal/cli.Version={{ .Version }}
       - -X github.com/dipjyotimetia/typhon/internal/cli.Commit={{ .ShortCommit }}
-      - -X github.com/dipjyotimetia/typhon/internal/cli.Date={{ .Date }}
+      - -X github.com/dipjyotimetia/typhon/internal/cli.Date={{ .CommitDate }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
     goos: [linux, darwin, windows]
     goarch: [amd64, arm64]
-    ignore:
-      - goos: windows
-        goarch: arm64
+
+  # Sidecar adapters: `typhon adapters add --lock` pins them by digest next
+  # to a plan. They talk over a Unix socket, so they ship for linux and
+  # darwin only. The Kafka adapter also runs in process in typhon; this is
+  # its standalone form.
+  - id: typhon-kafka
+    main: ./cmd/kafka-adapter
+    binary: typhon-kafka
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: [-s -w]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+  - id: typhon-pubsub
+    main: ./extensions/pubsub/cmd/typhon-pubsub
+    binary: typhon-pubsub
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: [-s -w]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+  - id: typhon-temporal
+    main: ./extensions/temporal/cmd/typhon-temporal
+    binary: typhon-temporal
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: [-s -w]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
 
 archives:
-  - id: default
+  - id: typhon
+    ids: [typhon]
     formats: [tar.gz]
     format_overrides:
       - goos: windows
         formats: [zip]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    builds_info:
+      mtime: "{{ .CommitDate }}"
     files:
-      - LICENSE
-      - README.md
+      - src: LICENSE
+        info: &fileinfo
+          mtime: "{{ .CommitDate }}"
+      - src: README.md
+        info: *fileinfo
+      - src: CHANGELOG.md
+        info: *fileinfo
+      - src: dist-docs/completions/*
+        dst: completions
+        strip_parent: true
+        info: *fileinfo
+      - src: dist-docs/man/*
+        dst: man
+        strip_parent: true
+        info: *fileinfo
+  - id: adapters
+    ids: [typhon-kafka, typhon-pubsub, typhon-temporal]
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}-adapters_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    builds_info:
+      mtime: "{{ .CommitDate }}"
+    files:
+      - src: LICENSE
+        info: *fileinfo
+
+nfpms:
+  - id: typhon
+    ids: [typhon]
+    package_name: typhon
+    file_name_template: "{{ .ConventionalFileName }}"
+    vendor: Typhon
+    homepage: https://github.com/dipjyotimetia/typhon
+    maintainer: Dipjyoti Metia <https://github.com/dipjyotimetia>
+    description: Load and journey testing with a verdict you can trust in CI.
+    license: Apache-2.0
+    section: utils
+    formats: [deb, rpm, apk]
+    mtime: "{{ .CommitDate }}"
+    contents:
+      - src: dist-docs/completions/typhon.bash
+        dst: /usr/share/bash-completion/completions/typhon
+        file_info: { mode: 0644 }
+      - src: dist-docs/completions/typhon.zsh
+        dst: /usr/share/zsh/site-functions/_typhon
+        file_info: { mode: 0644 }
+      - src: dist-docs/completions/typhon.fish
+        dst: /usr/share/fish/vendor_completions.d/typhon.fish
+        file_info: { mode: 0644 }
+      - src: dist-docs/man/*.1
+        dst: /usr/share/man/man1/
+        file_info: { mode: 0644 }
+      - src: LICENSE
+        dst: /usr/share/doc/typhon/copyright
+        file_info: { mode: 0644 }
+
+# Homebrew and Scoop live in their own repositories, which the default
+# GITHUB_TOKEN cannot push to. Without TAP_GITHUB_TOKEN (a token that can
+# write dipjyotimetia/homebrew-tap and dipjyotimetia/scoop-bucket) the
+# release still publishes and these two steps are skipped.
+homebrew_casks:
+  - name: typhon
+    ids: [typhon]
+    repository:
+      owner: dipjyotimetia
+      name: homebrew-tap
+      token: '{{ envOrDefault "TAP_GITHUB_TOKEN" "" }}'
+    directory: Casks
+    homepage: https://github.com/dipjyotimetia/typhon
+    description: Load and journey testing with a verdict you can trust in CI
+    skip_upload: '{{ if envOrDefault "TAP_GITHUB_TOKEN" "" }}false{{ else }}true{{ end }}'
+    commit_msg_template: "typhon {{ .Tag }}"
+    manpages:
+      - man/typhon.1
+    completions:
+      bash: completions/typhon.bash
+      zsh: completions/typhon.zsh
+      fish: completions/typhon.fish
+    # The binaries are signed with Sigstore, not notarized by Apple, so
+    # macOS would quarantine them; checksums.txt and its signature are the
+    # integrity check.
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/typhon"]
+          end
+
+scoops:
+  - name: typhon
+    ids: [typhon]
+    repository:
+      owner: dipjyotimetia
+      name: scoop-bucket
+      token: '{{ envOrDefault "TAP_GITHUB_TOKEN" "" }}'
+    homepage: https://github.com/dipjyotimetia/typhon
+    description: Load and journey testing with a verdict you can trust in CI
+    license: Apache-2.0
+    skip_upload: '{{ if envOrDefault "TAP_GITHUB_TOKEN" "" }}false{{ else }}true{{ end }}'
+    commit_msg_template: "typhon {{ .Tag }}"
 
 checksum:
   name_template: checksums.txt
@@ -49,8 +197,8 @@ sboms:
     documents:
       - "{{ .ArtifactName }}.spdx.sbom.json"
 
-# Keyless Sigstore signature over checksums.txt, which covers every archive
-# and SBOM. The release workflow grants the OIDC token cosign needs.
+# Keyless Sigstore signature over checksums.txt, which covers every archive,
+# package and SBOM. The release workflow grants the OIDC token cosign needs.
 signs:
   - cmd: cosign
     artifacts: checksum
@@ -62,8 +210,11 @@ signs:
       - "--yes"
     output: true
 
+# Release notes come from CHANGELOG.md (scripts/release-notes.sh, passed
+# with --release-notes by the release workflow), so they carry the upgrade
+# notes. This list of commits is used only for snapshots.
 changelog:
-  use: github
+  use: git
   sort: asc
   filters:
     exclude:
@@ -71,5 +222,31 @@ changelog:
       - "^test:"
 
 release:
+  github:
+    owner: dipjyotimetia
+    name: typhon
   draft: false
   prerelease: auto
+  footer: |
+    ## Install and verify
+
+    ```bash
+    # Homebrew (macOS, Linux)
+    brew install --cask dipjyotimetia/tap/typhon
+    # Script: downloads, checks the SHA-256 and, with cosign installed, the signature
+    curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/typhon/main/scripts/install.sh | sh -s -- --version {{ .Tag }}
+    # Go
+    go install github.com/dipjyotimetia/typhon/cmd/typhon@{{ .Tag }}
+    # Container
+    docker run --rm ghcr.io/dipjyotimetia/typhon:{{ .Tag }} version
+    ```
+
+    Verify a download by hand:
+
+    ```bash
+    cosign verify-blob --bundle checksums.txt.sigstore.json \
+      --certificate-identity 'https://github.com/dipjyotimetia/typhon/.github/workflows/release.yml@refs/tags/{{ .Tag }}' \
+      --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
+    sha256sum --ignore-missing -c checksums.txt
+    gh attestation verify typhon_{{ .Version }}_linux_amd64.tar.gz --repo dipjyotimetia/typhon
+    ```

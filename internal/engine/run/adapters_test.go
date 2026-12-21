@@ -13,6 +13,7 @@ import (
 
 	"github.com/coder/websocket"
 	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	"github.com/dipjyotimetia/typhon/internal/adapters/kafka"
 	"github.com/dipjyotimetia/typhon/internal/tlsconf/tlstest"
 )
 
@@ -181,10 +182,13 @@ func (s shutdownCounter) Shutdown(ctx context.Context, req *adapterv1.ShutdownRe
 // ran, leaking the producer and consumer groups of every run.
 func TestKafkaAdapterShutdownReachesServer(t *testing.T) {
 	t.Setenv(EnvKafkaBrokers, "")
-	var calls atomic.Int32
+	var calls, hooks atomic.Int32
 	orig := newKafkaServer
-	newKafkaServer = func() adapterv1.AdapterServiceServer {
-		return shutdownCounter{AdapterServiceServer: orig(), calls: &calls}
+	newKafkaServer = func(opts ...kafka.Option) adapterv1.AdapterServiceServer {
+		// The hooks arrive as options, so wrapping the server cannot
+		// drop them.
+		hooks.Store(int32(len(opts)))
+		return shutdownCounter{AdapterServiceServer: orig(opts...), calls: &calls}
 	}
 	t.Cleanup(func() { newKafkaServer = orig })
 	var status bytes.Buffer
@@ -196,5 +200,8 @@ func TestKafkaAdapterShutdownReachesServer(t *testing.T) {
 	}
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("kafka adapter Shutdown called %d times, want 1", got)
+	}
+	if got := hooks.Load(); got != 2 {
+		t.Fatalf("kafka server built with %d hook options, want 2 (written-after-deadline and throttle)", got)
 	}
 }

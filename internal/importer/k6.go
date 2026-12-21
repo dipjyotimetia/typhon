@@ -1,7 +1,7 @@
 package importer
 
 import (
-	"fmt"
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -24,7 +24,7 @@ var (
 // become closed-loop users and the hard end.
 func K6(text string) (string, error) {
 	if strings.TrimSpace(text) == "" {
-		return "", fmt.Errorf("k6: empty input")
+		return "", errors.New("k6: empty input")
 	}
 	p := &jsParser{src: text, env: map[string]jsVal{}, unknown: map[string]bool{}}
 	var reqs []Request
@@ -89,10 +89,10 @@ func K6(text string) (string, error) {
 		pos = max(p.pos, end)
 	}
 	if p.unterminated {
-		return "", fmt.Errorf("k6: unterminated string or template literal")
+		return "", errors.New("k6: unterminated string or template literal")
 	}
 	if len(reqs) == 0 {
-		return "", fmt.Errorf("k6: no requests")
+		return "", errors.New("k6: no requests")
 	}
 	workload, hard := k6Options(text)
 	sc := Scenario{Name: "imported", Workload: workload, Requests: reqs}

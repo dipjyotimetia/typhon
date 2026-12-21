@@ -75,15 +75,20 @@ type Adapter struct {
 	retriedUnsent atomic.Pointer[func()]
 }
 
-// SetRetriedUnsent sets a function called for every request sent again on
+// Option configures an Adapter at construction; see New.
+type Option func(*Adapter)
+
+// WithRetriedUnsent sets a function called for every request sent again on
 // another connection because the first attempt provably never reached the
 // server (the run counts them as http.retried_unsent). Nil turns it off.
-func (a *Adapter) SetRetriedUnsent(fn func()) {
-	if fn == nil {
-		a.retriedUnsent.Store(nil)
-		return
+func WithRetriedUnsent(fn func()) Option {
+	return func(a *Adapter) {
+		if fn == nil {
+			a.retriedUnsent.Store(nil)
+			return
+		}
+		a.retriedUnsent.Store(&fn)
 	}
-	a.retriedUnsent.Store(&fn)
 }
 
 func (a *Adapter) noteRetriedUnsent() {
@@ -92,14 +97,16 @@ func (a *Adapter) noteRetriedUnsent() {
 	}
 }
 
-// SetClock selects the monotonic clock used for phase timestamps.
+// WithClock selects the monotonic clock used for phase timestamps.
 // A nil clock keeps wall-clock nanoseconds.
-func (a *Adapter) SetClock(c port.Clock) {
-	if c == nil {
-		a.clock.Store(nil)
-		return
+func WithClock(c port.Clock) Option {
+	return func(a *Adapter) {
+		if c == nil {
+			a.clock.Store(nil)
+			return
+		}
+		a.clock.Store(&c)
 	}
-	a.clock.Store(&c)
 }
 
 func (a *Adapter) now() int64 {
@@ -185,7 +192,7 @@ func (f *multipartField) UnmarshalJSON(b []byte) error {
 		Data        []byte `json:"data"`
 	}
 	if err := json.Unmarshal(b, &part); err != nil {
-		return fmt.Errorf("multipart field: want a string or a file part")
+		return errors.New("multipart field: want a string or a file part")
 	}
 	f.File, f.Filename, f.ContentType, f.Data = true, part.Filename, part.ContentType, part.Data
 	return nil
@@ -365,7 +372,7 @@ func (e *policyError) Error() string { return e.msg }
 func (e *policyError) Unwrap() error { return e.err }
 
 // New returns an HTTP adapter. Prepare must run before Execute.
-func New() *Adapter {
+func New(opts ...Option) *Adapter {
 	a := &Adapter{}
 	a.pol.Store(&policy{
 		allow:         netguard.Allowlist{},
@@ -373,6 +380,9 @@ func New() *Adapter {
 		maxBody:       defaultMaxBody,
 		captureAlways: true,
 	})
+	for _, opt := range opts {
+		opt(a)
+	}
 	return a
 }
 

@@ -49,10 +49,31 @@ func (m *Manager) ServePlaintext(lis net.Listener) error {
 }
 
 func (m *Manager) serve(lis net.Listener, tlsCfg *tls.Config) error {
+	srv := newControlServer(m.Handler(), tlsCfg)
+	m.mu.Lock()
+	if m.stopped {
+		m.unlock()
+		return nil
+	}
+	if m.servers == nil {
+		m.servers = make(map[*http.Server]struct{})
+	}
+	m.servers[srv] = struct{}{}
+	m.unlock()
+	err := serveControl(srv, lis)
+	m.mu.Lock()
+	delete(m.servers, srv)
+	m.unlock()
+	return err
+}
+
+// newControlServer is the HTTP server of a controller listener: HTTP/1.1
+// plus h2c in plaintext, or HTTP/1.1 plus HTTP/2 with tlsCfg (cloned).
+func newControlServer(h http.Handler, tlsCfg *tls.Config) *http.Server {
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	srv := &http.Server{
-		Handler:           m.Handler(),
+		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
 		Protocols:         protocols,
 		// Ping an HTTP/2 connection that has gone quiet, and drop it when
@@ -71,25 +92,18 @@ func (m *Manager) serve(lis net.Listener, tlsCfg *tls.Config) error {
 	} else {
 		protocols.SetUnencryptedHTTP2(true)
 	}
-	m.mu.Lock()
-	if m.stopped {
-		m.unlock()
-		return nil
-	}
-	if m.servers == nil {
-		m.servers = make(map[*http.Server]struct{})
-	}
-	m.servers[srv] = struct{}{}
-	m.unlock()
+	return srv
+}
+
+// serveControl serves srv on lis, over TLS when newControlServer gave it a
+// TLS config, until it is shut down; a shutdown returns nil.
+func serveControl(srv *http.Server, lis net.Listener) error {
 	var err error
-	if tlsCfg != nil {
+	if srv.TLSConfig != nil {
 		err = srv.ServeTLS(lis, "", "")
 	} else {
 		err = srv.Serve(lis)
 	}
-	m.mu.Lock()
-	delete(m.servers, srv)
-	m.unlock()
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}

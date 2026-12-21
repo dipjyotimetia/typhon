@@ -3,6 +3,7 @@ package importer
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -127,7 +128,7 @@ func Postman(text string) (string, error) {
 		return "", fmt.Errorf("postman: %w", err)
 	}
 	if len(c.Item) == 0 {
-		return "", fmt.Errorf("postman: no items (is this a Postman collection?)")
+		return "", errors.New("postman: no items (is this a Postman collection?)")
 	}
 	if c.Info.Schema != "" && !strings.Contains(c.Info.Schema, "v2.") {
 		return "", fmt.Errorf("postman: schema %s is not supported (want v2.0 or v2.1)", c.Info.Schema)
@@ -145,7 +146,7 @@ func Postman(text string) (string, error) {
 	}
 	im.walk(c.Item, c.Auth, "")
 	if len(im.reqs) == 0 {
-		return "", fmt.Errorf("postman: no requests")
+		return "", errors.New("postman: no requests")
 	}
 	name := c.Info.Name
 	if name == "" {

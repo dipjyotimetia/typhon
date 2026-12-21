@@ -53,16 +53,6 @@ var listenTCP = net.Listen
 // without holding the secret that mints operator tokens.
 const tokenEnv = "TYPHON_TOKEN"
 
-// engineVersion names this build for the controller's fleet check, so
-// workers from different releases cannot share one run, and for the
-// merged evidence.
-func engineVersion() string {
-	if Commit != "" {
-		return version() + "+" + Commit
-	}
-	return version()
-}
-
 func resolveSecret(flag string) string {
 	if flag != "" {
 		return flag

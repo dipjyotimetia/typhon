@@ -89,7 +89,7 @@ func (a *Accumulator) Add(encoded []byte) error {
 		return fmt.Errorf("encoded histogram too short: got %d bytes, need at least 8", len(raw))
 	}
 	if cookie := int32(binary.BigEndian.Uint32(raw[0:4])) &^ 0xf0; cookie != v2CompressedCookie&^0xf0 {
-		return fmt.Errorf("encoding not supported, only V2 is supported")
+		return errors.New("encoding not supported, only V2 is supported")
 	}
 	clen := int32(binary.BigEndian.Uint32(raw[4:8]))
 	if clen < 0 || int64(clen) > int64(len(raw)-8) {
@@ -121,7 +121,7 @@ func (a *Accumulator) inflate(compressed []byte) error {
 		return fmt.Errorf("decompressed histogram truncated: got %d bytes, need at least %d", n, v2HeaderSize)
 	}
 	if cookie := int32(binary.BigEndian.Uint32(head[0:4])) &^ 0xf0; cookie != v2Cookie&^0xf0 {
-		return fmt.Errorf("encoding not supported, only V2 is supported")
+		return errors.New("encoding not supported, only V2 is supported")
 	}
 	payLen := int32(binary.BigEndian.Uint32(head[4:8]))
 	sig := int64(int32(binary.BigEndian.Uint32(head[12:16])))

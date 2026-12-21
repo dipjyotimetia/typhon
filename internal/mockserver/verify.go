@@ -371,5 +371,9 @@ func FetchSnapshot(ctx context.Context, url string) (Snapshot, error) {
 	if res.StatusCode != http.StatusOK {
 		return snap, fmt.Errorf("%s: HTTP %d", url, res.StatusCode)
 	}
-	return snap, json.NewDecoder(res.Body).Decode(&snap)
+	// Bound the read: a wrong --stats URL could stream without end.
+	return snap, json.NewDecoder(io.LimitReader(res.Body, maxSnapshotBytes)).Decode(&snap)
 }
+
+// maxSnapshotBytes bounds the /mock/stats body FetchSnapshot reads.
+const maxSnapshotBytes = 64 << 20

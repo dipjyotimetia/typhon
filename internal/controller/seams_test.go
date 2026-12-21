@@ -92,7 +92,7 @@ func TestManagerClockDrivesLeasesAndWindow(t *testing.T) {
 	if err := m.Finish(operator(), "demo"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, _, span := m.MergedJourneys(); span != time.Minute {
+	if span := m.MergedJourneys().Span; span != time.Minute {
 		t.Fatalf("merged span %s, want the 1m hard end", span)
 	}
 }

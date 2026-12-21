@@ -4,6 +4,7 @@ package importer
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -28,7 +29,7 @@ type VegetaOptions struct {
 // VegetaWith is Vegeta with bodies loaded through opts.ReadBody.
 func VegetaWith(text string, opts VegetaOptions) (string, error) {
 	if strings.TrimSpace(text) == "" {
-		return "", fmt.Errorf("vegeta: empty input")
+		return "", errors.New("vegeta: empty input")
 	}
 	var reqs []Request
 	var notes []string
@@ -67,7 +68,7 @@ func VegetaWith(text string, opts VegetaOptions) (string, error) {
 		return "", fmt.Errorf("vegeta line %d: expected METHOD url, a Header: value line or @body", lineNo)
 	}
 	if len(reqs) == 0 {
-		return "", fmt.Errorf("vegeta: no requests")
+		return "", errors.New("vegeta: no requests")
 	}
 	doc := simpleDoc("", 0)
 	doc.Scenarios[0].Requests = reqs

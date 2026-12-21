@@ -18,16 +18,24 @@ func main() {
 	truthPath := flag.String("truth-log", "", "optional JSONL path for ground-truth service times")
 	flag.Parse()
 
-	srv, err := refserver.NewServer(*httpAddr, *grpcAddr, *truthPath)
+	if err := run(refserver.Config{HTTPAddr: *httpAddr, GRPCAddr: *grpcAddr, TruthPath: *truthPath}); err != nil {
+		log.Print(err)
+		os.Exit(1)
+	}
+}
+
+// run serves the reference target until SIGINT or SIGTERM, then closes it.
+func run(cfg refserver.Config) error {
+	srv, err := refserver.NewServer(cfg)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	if err := srv.Start(ctx); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	log.Printf("refserver http=%s grpc=%s", srv.HTTPAddr, srv.GRPCAddr)
 
@@ -35,5 +43,5 @@ func main() {
 	if err := srv.Close(); err != nil {
 		log.Printf("close: %v", err)
 	}
-	os.Exit(0)
+	return nil
 }
