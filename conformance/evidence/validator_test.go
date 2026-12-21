@@ -135,6 +135,9 @@ func TestWakeDelayNotMeasured(t *testing.T) {
 		{`{"signal":"p99_wake_delay","observed":-1,"limit":5000000,"comparison":"lte","passed":true}`, true},
 		{`{"signal":"p99_wake_delay","observed":-1,"limit":5000000,"comparison":"lte","passed":false}`, true},
 		{`{"signal":"p99_wake_delay","observed":0,"limit":5000000,"comparison":"lte","passed":true}`, false},
+		// Bundles written before the -1 value: an explicit gate failed
+		// with observed 0. Read as not measured.
+		{`{"signal":"p99_wake_delay","observed":0,"limit":5000000,"comparison":"lte","passed":false}`, true},
 	} {
 		dst := t.TempDir()
 		copyDir(t, "sample_bundle", dst)

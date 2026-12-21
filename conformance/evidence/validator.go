@@ -214,6 +214,13 @@ func rederviveValidity(dir string, counters map[string]uint64, records []evidenc
 		if err != nil {
 			return err
 		}
+		if observed == notMeasured && !r.Passed && r.Observed >= 0 && compare(r.Comparison, r.Observed, r.Limit) {
+			// The older shape of an unmeasured record: observed 0 (a value
+			// the run never had) and failed although 0 is within the
+			// limit, from a gate set with --gate. Read it as not measured,
+			// as verdict.NotMeasured does.
+			continue
+		}
 		if r.Observed != observed {
 			return fmt.Errorf("validity %s observed %.4f != recomputed %.4f", r.Signal, r.Observed, observed)
 		}
