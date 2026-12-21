@@ -294,9 +294,12 @@ All notable changes to Typhon are listed here. The format follows
   `/mock/stats` gains `errorsByKind` and `stalled` per endpoint, and
   `events` (pause and burst windows), `connections`, `ws` and
   `subscriptions` (Pub/Sub published, delivered, acked, dropped, backlog);
-  the endpoint `ws.push` counts pushed messages. `mock-server verify`
-  skips latency on an endpoint with hung requests and allows the extra
-  requests a client may resend after a reset or hang.
+  the endpoint `ws.push` counts pushed messages, and an endpoint with
+  hung requests gets `except_hung` (its times without them).
+  `mock-server verify` compares latency on an endpoint with hung requests
+  without them (the server's `except_hung` times against the client's
+  histogram without its slowest that many) and requires the server's
+  request and error counts to equal the run's.
   `examples/mocks/realistic.yaml` turns it all on.
 - Every run on Linux measures the generator's wake delay, how late its
   goroutines run once what they wait for is ready, as a response waits

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	hdr "github.com/HdrHistogram/hdrhistogram-go"
 	"io"
 	"math/rand/v2"
 	"net"
@@ -701,25 +702,63 @@ func TestPubSubSubscriptionTruth(t *testing.T) {
 	}
 }
 
-// verify: hung requests skip the latency comparison; extra server
-// requests up to the reset and hang count are a resend, not a mismatch.
+// verify: hung requests are left out of the latency comparison, not the
+// whole endpoint, and a server count above the client's is a mismatch
+// (Typhon does not resend a request the server may have seen).
 func TestVerifyErrorKinds(t *testing.T) {
 	maps := []Mapping{{Endpoint: EPProduct, Steps: []string{"get"}}}
 	snap := Snapshot{Endpoints: map[string]EndpointSnapshot{EPProduct: {
-		Count: 100, Errors: 3, P50MS: 10, P95MS: 10, P99MS: 10, MeanMS: 10,
+		Count: 100, Errors: 3, P50MS: 10, P95MS: 10, P99MS: 990, MeanMS: 20,
 		ErrorsByKind: map[string]int64{"hang": 1, "reset": 1, "status_503": 1},
+		ExceptHung:   &ExceptHung{Count: 99, Service: Timing{P50MS: 10, P95MS: 10, P99MS: 10, MeanMS: 10}},
 	}}}
-	sum := ClientSummary{Metrics: map[string]clientMetric{"get.latency_nano": {Count: 99, Errors: 2, P50MS: 10, P95MS: 900, P99MS: 1000, MeanMS: 20}}}
+	clientHist := func(ms int64) *hdr.Histogram {
+		h := hdr.New(1_000, int64(time.Hour), 3)
+		_ = h.RecordValues(ms*1e6, 99)
+		_ = h.RecordValue(1e9) // the hung request, timed to the client's timeout
+		return h
+	}
+	sum := ClientSummary{
+		Metrics:    map[string]clientMetric{"get.latency_nano": {Count: 100, Errors: 3, P50MS: 10, P95MS: 10, P99MS: 1000, MeanMS: 20}},
+		Histograms: map[string]*hdr.Histogram{"get.latency_nano": clientHist(10)},
+	}
 	rows := Compare(sum, snap, maps, DefaultTolerance)
-	if !rows[0].OK() || !strings.Contains(rows[0].Note, "hung") || !strings.Contains(rows[0].Note, "resend") {
+	if !rows[0].OK() || !strings.Contains(rows[0].Note, "without the 1 requests that hung") || rows[0].Client[2] > 11 {
 		t.Fatalf("row %+v", rows[0])
 	}
-	sum.Metrics["get.latency_nano"] = clientMetric{Count: 97, Errors: 2}
+	// The answered requests are still compared: 30 ms against 10 ms fails.
+	sum.Histograms["get.latency_nano"] = clientHist(30)
 	if rows := Compare(sum, snap, maps, DefaultTolerance); rows[0].OK() {
-		t.Fatal("3 extra server requests passed with only 2 reset or hang answers")
+		t.Fatal("a 20 ms latency gap passed because one request hung")
+	}
+	// Without the client's histogram the hung requests cannot be left out.
+	sum.Histograms = nil
+	if rows := Compare(sum, snap, maps, DefaultTolerance); !rows[0].OK() || !strings.Contains(rows[0].Note, "latency not compared") {
+		t.Fatalf("row %+v", rows[0])
+	}
+	sum.Metrics["get.latency_nano"] = clientMetric{Count: 99, Errors: 2}
+	if rows := Compare(sum, snap, maps, DefaultTolerance); rows[0].OK() {
+		t.Fatal("a request the server counted and the client did not passed as a resend")
 	}
 	sum.Metrics["get.latency_nano"] = clientMetric{Count: 100, Errors: 1}
 	if rows := Compare(sum, snap, maps, DefaultTolerance); rows[0].OK() {
 		t.Fatal("an error mismatch with equal counts passed")
+	}
+}
+
+// /mock/stats gives the times without the hung requests beside the full
+// ones, so verify can compare the rest.
+func TestStatsExceptHung(t *testing.T) {
+	s := newStats()
+	for range 9 {
+		s.Observe(EPProduct, Observation{Service: 10 * time.Millisecond, Total: 10 * time.Millisecond})
+	}
+	if s.Snapshot().Endpoints[EPProduct].ExceptHung != nil {
+		t.Fatal("except_hung without a hung request")
+	}
+	s.Observe(EPProduct, Observation{Service: 2 * time.Second, Total: 2 * time.Second, Failed: true, Kind: "hang"})
+	e := s.Snapshot().Endpoints[EPProduct]
+	if e.ExceptHung == nil || e.ExceptHung.Count != 9 || e.ExceptHung.Service.MaxMS > 11 || e.ExceptHung.Total.MeanMS > 11 || e.MaxMS < 1900 {
+		t.Fatalf("snapshot %+v except hung %+v", e, e.ExceptHung)
 	}
 }

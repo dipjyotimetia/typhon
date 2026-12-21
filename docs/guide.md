@@ -171,9 +171,13 @@ At the top: `events`, the pause and burst windows begun since the reset
 `ping_timeout`, `reset`, `client`, `dropped`); and `subscriptions`, per
 Pub/Sub subscription `published`, `delivered`, `acked`, `dropped` and
 `backlog` (published = delivered + backlog + dropped). The endpoint
-`ws.push` counts the pushed messages. `typhon mock-server verify` does
-not compare latency on an endpoint with hung requests, and allows the
-server up to its reset and hang count of extra requests, which it notes.
+`ws.push` counts the pushed messages. An endpoint with hung requests
+also gets `except_hung`: its service and total times without them.
+`typhon mock-server verify` compares latency on such an endpoint without
+the hung requests (the client's histogram without its slowest that many,
+from the evidence beside summary.json), and requires the server's request
+and error counts to equal the run's: Typhon does not resend a request the
+server may have seen, so an extra server request is a mismatch.
 
 `typhon init DIR` writes a starter `scenario.yaml` (a shopper journey
 against `mock-server` on 127.0.0.1:8080), a `.typhon/allow` allowlist and a

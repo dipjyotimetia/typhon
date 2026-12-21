@@ -42,6 +42,15 @@ type endpointStats struct {
 	queueNS   int64
 	totalNS   int64
 	buckets   []int64 // counts per bucketBounds slot (not cumulative); the last is +Inf
+	// The same service and total times without the requests that hung
+	// (error kind hang), which the client and server time differently,
+	// so the other requests can still be compared (ExceptHung).
+	nhHist      *hdr.Histogram
+	nhTotalHist *hdr.Histogram
+	nhCount     int64 // requests served, not hung
+	nhAll       int64 // requests, not hung
+	nhSumNS     int64
+	nhTotalNS   int64
 	// byKind counts errors by kind; it is nil until the first error.
 	byKind   map[string]int64
 	stalled  int64
@@ -60,11 +69,16 @@ func (e *endpointStats) reset() {
 		e.hist = hdr.New(1_000, int64(time.Hour), 3)
 		e.queueHist = hdr.New(1_000, int64(time.Hour), 3)
 		e.totalHist = hdr.New(1_000, int64(time.Hour), 3)
+		e.nhHist = hdr.New(1_000, int64(time.Hour), 3)
+		e.nhTotalHist = hdr.New(1_000, int64(time.Hour), 3)
 	} else {
 		e.hist.Reset()
 		e.queueHist.Reset()
 		e.totalHist.Reset()
+		e.nhHist.Reset()
+		e.nhTotalHist.Reset()
 	}
+	e.nhCount, e.nhAll, e.nhSumNS, e.nhTotalNS = 0, 0, 0, 0
 	e.count, e.errors, e.rejected, e.cancelled, e.bytesIn, e.bytesOut = 0, 0, 0, 0, 0, 0
 	e.sumNS, e.queueNS, e.totalNS = 0, 0, 0
 	e.byKind, e.stalled, e.stallNS, e.stallMax = nil, 0, 0, 0
@@ -165,6 +179,16 @@ func (s *Stats) Observe(ep string, o Observation) {
 	}
 	_ = e.queueHist.RecordValue(qns)
 	_ = e.totalHist.RecordValue(max(tns, 1_000))
+	if o.Kind != "hang" {
+		if !o.Rejected && !o.Cancelled {
+			_ = e.nhHist.RecordValue(max(ns, 1_000))
+			e.nhSumNS += ns
+			e.nhCount++
+		}
+		_ = e.nhTotalHist.RecordValue(max(tns, 1_000))
+		e.nhTotalNS += tns
+		e.nhAll++
+	}
 	e.count++
 	if o.Failed || o.Rejected || o.Cancelled {
 		e.errors++
@@ -230,6 +254,20 @@ type EndpointSnapshot struct {
 	ErrorsByKind map[string]int64 `json:"errorsByKind,omitempty"`
 	// Stalled is the requests that waited out a pause.
 	Stalled *Stalled `json:"stalled,omitempty"`
+	// ExceptHung is the service and total times without the requests
+	// that hung, present when any did: a hang lasts until the client
+	// gives up or the hold ends, which the two sides time differently,
+	// so `typhon mock-server verify` compares the other requests.
+	ExceptHung *ExceptHung `json:"except_hung,omitempty"`
+}
+
+// ExceptHung is an endpoint's times over the requests that did not hang.
+type ExceptHung struct {
+	// Count is the requests served (not hung, rejected or cancelled),
+	// which Service covers; Total covers every request that did not hang.
+	Count   int64  `json:"count"`
+	Service Timing `json:"service"`
+	Total   Timing `json:"total"`
 }
 
 // Stalled is how many requests a pause held, and for how long.
@@ -314,6 +352,15 @@ func (s *Stats) Snapshot() Snapshot {
 			if e.byKind != nil {
 				snap := out.Endpoints[name]
 				snap.ErrorsByKind = maps.Clone(e.byKind)
+				out.Endpoints[name] = snap
+			}
+			if e.byKind["hang"] > 0 && e.nhAll > 0 {
+				snap := out.Endpoints[name]
+				snap.ExceptHung = &ExceptHung{
+					Count:   e.nhCount,
+					Service: timing(e.nhHist, e.nhSumNS, max(e.nhCount, 1)),
+					Total:   timing(e.nhTotalHist, e.nhTotalNS, e.nhAll),
+				}
 				out.Endpoints[name] = snap
 			}
 			if e.stalled > 0 {

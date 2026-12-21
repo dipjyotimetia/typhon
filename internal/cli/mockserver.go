@@ -131,12 +131,14 @@ latency histograms, read from the evidence directory beside summary.json;
 without them only its mean is checked. An endpoint whose capacity made
 requests wait for a worker, or rejected them, is compared with the server's
 total time (queue and service, rejected requests included), since the
-client timed the wait too. One with hung requests (errors kind hang),
-which the client times to its own timeout, is compared on counts and
-errors only. A reset or hang closes the connection unanswered; Typhon
-reports it as an error and does not resend, but another client may, so the
-server may count up to that many more requests (and errors) than the
-client; the row says so when it does.
+client timed the wait too. On one with hung requests (errors kind hang),
+which the client times to its own timeout and the server to its hold,
+latency is compared without them: the server's times without the hung
+requests (except_hung in /mock/stats) against the client's histogram
+without its slowest that many; without that histogram only counts and
+errors are compared. Typhon sends a request again only when it never
+reached the server, so the server's request and error counts must equal
+the run's: a client that resent a request after a reset or hang fails.
 
 Reset the server's record before the run (POST /mock/reset) so it holds
 only that run. Exits 1 when anything differs.`,
