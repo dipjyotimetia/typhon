@@ -18,9 +18,14 @@ All notable changes to Typhon are listed here. The format follows
   op now fails with error class `transport`, so error counts can rise
   where they were hidden before, and the server's request count matches
   the run's. Over HTTP/1.1 the `Idempotency-Key` and `X-Idempotency-Key`
-  headers are sent with lower-case names. If the target closes idle
-  connections sooner than the adapter's `idleConnTimeout` (default 10 s),
-  set it lower.
+  headers are sent with lower-case names. A request that provably never
+  reached the server (nothing of it written, or the server closed the
+  connection without acknowledging any of it, as when its keep-alive
+  timeout races the reuse) is still sent again, and counted in the new
+  `http.retried_unsent` counter (`resent unsent` in the summary). If the
+  target closes idle connections sooner than the adapter's
+  `idleConnTimeout` (default 10 s), set it lower: a request written just
+  before such a close can still fail with a reset.
 
 - **WebSocket, gRPC stream, Pub/Sub and Temporal failures get the classes
   and codes HTTP and unary gRPC use** instead of the catch-all `error`: a

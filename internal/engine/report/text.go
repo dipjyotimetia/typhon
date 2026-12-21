@@ -173,6 +173,9 @@ func WriteText(ev *Evidence, w io.Writer, opts TextOptions) error {
 	if n := c["kafka.throttle"]; n > 0 {
 		kv = append(kv, []string{"kafka quota", fmtCount(n) + " throttles", fmt.Sprintf("%.1f s imposed by brokers", float64(c["kafka.throttle_nano"])/1e9)})
 	}
+	if n := c["http.retried_unsent"]; n > 0 {
+		kv = append(kv, []string{"resent unsent", fmtCount(n), "HTTP requests sent again: the server closed the connection before reading them"})
+	}
 	if n := c["ops.cut_off"]; n > 0 {
 		// Requests in flight when the run ended (no graceful stop, sent
 		// late in it, or the run stopped early): not counted above.

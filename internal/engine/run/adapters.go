@@ -46,6 +46,11 @@ const (
 	// clients (quotas), and KafkaThrottleNanoKey sums their intervals.
 	KafkaThrottleKey     = "kafka.throttle"
 	KafkaThrottleNanoKey = "kafka.throttle_nano"
+	// HTTPRetriedUnsentKey counts HTTP requests sent again on another
+	// connection because the first attempt provably never reached the
+	// server (a keep-alive connection the server closed as it was reused).
+	// Each is one request to the target, counted once in the run.
+	HTTPRetriedUnsentKey = "http.retried_unsent"
 )
 
 // lateKeys holds the per-adapter counter names, built once per adapter.

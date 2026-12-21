@@ -403,6 +403,7 @@ func (r *runner) startAdapters() error {
 	httpAd := httpadapter.New()
 	setHTTPDebug(httpAd, cfg, r.secrets)
 	httpAd.SetClock(r.clock)
+	httpAd.SetRetriedUnsent(func() { rec.Add(HTTPRetriedUnsentKey, 1) })
 	h.RegisterInline("http", httpAd)
 	h.RegisterInline("grpc", grpcadapter.New())
 	h.RegisterInline("grpcstream", grpcstream.New())

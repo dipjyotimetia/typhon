@@ -4,10 +4,13 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -214,28 +217,136 @@ func TestNoResendKeepsRequestsAndRedirects(t *testing.T) {
 	}
 }
 
-// Over HTTP/2 the guard leaves GET-family requests alone once the host is
-// known to answer HTTP/2, so net/http still retries the requests the
-// server refused unprocessed.
-func TestNoResendLearnsHTTP2(t *testing.T) {
+// A GET over HTTP/2 goes out without a body (no empty DATA frame), on the
+// host's first request too, and a TRACE over HTTP/1.1 is not chunked.
+func TestGuardSendsNoBodyForGetFamily(t *testing.T) {
 	srv, pki := tlsServer(t, false, func(w http.ResponseWriter, r *http.Request) {
-		if r.ContentLength > 0 || len(r.TransferEncoding) > 0 {
-			t.Errorf("GET with a body: cl %d te %v", r.ContentLength, r.TransferEncoding)
+		if r.ContentLength > 0 || len(r.TransferEncoding) > 0 || r.ProtoMajor != 2 {
+			t.Errorf("%s: proto %d cl %d te %v", r.Method, r.ProtoMajor, r.ContentLength, r.TransferEncoding)
 		}
 		_, _ = w.Write([]byte("ok"))
 	})
 	a := New()
 	prep(t, a, map[string]string{"allow_hosts": "127.0.0.1", "tls.ca_file": pki.CAFile})
-	host := strings.TrimPrefix(srv.URL, "https://")
-	if a.protos.h2(host) {
-		t.Fatal("unknown host taken as HTTP/2")
-	}
 	for range 2 {
 		if out := mustExec(t, a, "", "get", map[string]any{"url": srv.URL}); out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
 			t.Fatalf("%s %s", out.GetStatus(), out.GetErrorMessage())
 		}
 	}
-	if !a.protos.h2(host) {
-		t.Fatal("host that answered HTTP/2 not remembered")
+
+	var te atomic.Value
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		te.Store(fmt.Sprint(r.Method, r.ContentLength, r.TransferEncoding))
+	}))
+	defer plain.Close()
+	b := New()
+	prep(t, b, map[string]string{"allow_hosts": "127.0.0.1"})
+	if out := mustExec(t, b, "", "request", map[string]any{"url": plain.URL, "method": "TRACE"}); out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
+		t.Fatalf("%s %s", out.GetStatus(), out.GetErrorMessage())
+	}
+	if got := te.Load(); got != "TRACE0 []" {
+		t.Fatalf("TRACE arrived as %v, want no body and no Transfer-Encoding", got)
+	}
+}
+
+// Regression (review of the no-resend change): a server whose keep-alive
+// timeout matches the request interval closes connections as the client
+// reuses them. Those requests never reached the server, so they are sent
+// again and counted in http.retried_unsent, not reported as errors; every
+// request the run reports as a success reached the server exactly once.
+func TestIdleCloseRaceIsResentAndCounted(t *testing.T) {
+	if testing.Short() {
+		t.Skip("timing test")
+	}
+	var served atomic.Int64
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { served.Add(1) }))
+	srv.Config.IdleTimeout = 20 * time.Millisecond
+	srv.Start()
+	defer srv.Close()
+	a := New()
+	var resent atomic.Int64
+	a.SetRetriedUnsent(func() { resent.Add(1) })
+	prep(t, a, map[string]string{"allow_hosts": "127.0.0.1"})
+	ctx := opmeta.WithIdempotencyKey(context.Background(), "run-key")
+	var ok, failed int64
+	for range 300 {
+		out := execCtx(t, a, ctx, "get", map[string]any{"url": srv.URL + "/x"})
+		if out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
+			ok++
+		} else {
+			failed++
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if served.Load() != ok {
+		t.Fatalf("server served %d requests, run reported %d successes: a request was sent twice or lost", served.Load(), ok)
+	}
+	if resent.Load() == 0 {
+		t.Skipf("no request raced the idle close on this machine (failed %d)", failed)
+	}
+	// Some races stay errors: a request written just before the close
+	// reaches a socket the server already closed, which resets the
+	// connection like a server that read it. Most are provably unsent.
+	if failed > resent.Load() {
+		t.Fatalf("%d requests failed and %d were resent: most idle-close races should be resent", failed, resent.Load())
+	}
+	t.Logf("300 requests: %d resent unsent, %d failed", resent.Load(), failed)
+}
+
+// The guard's decision, attempt by attempt.
+func TestResendGuardPermitsOnlyUnsent(t *testing.T) {
+	conn := func(written, finAcked int64) *trackedConn {
+		c := track(nil)
+		c.written.Store(written)
+		c.finAcked.Store(finAcked)
+		return c
+	}
+	for _, tc := range []struct {
+		name            string
+		before, written int64 // bytes on the connection before the attempt, and after it
+		finAcked        int64
+		h2              bool
+		resend          bool
+	}{
+		{"nothing written", 100, 100, -1, false, true},
+		{"written, closed acknowledging none of it", 100, 160, 100, false, true},
+		{"written, closed acknowledging part of it", 100, 160, 101, false, false},
+		{"written, reset", 100, 160, -1, false, false},
+		{"http2", 100, 160, -1, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var counted int
+			var cause error
+			g := &resendGuard{onSent: func() { counted++ }, cancel: func(err error) { cause = err }}
+			g.getConn("h")
+			c := conn(tc.before, -1)
+			g.gotConn(httptrace.GotConnInfo{Conn: c, Reused: true})
+			g.h2 = tc.h2
+			c.written.Store(tc.written)
+			c.finAcked.Store(tc.finAcked)
+			g.getConn("h") // net/http resends
+			if tc.resend != (cause == nil) || tc.resend != (counted == 1) || g.refused() == tc.resend {
+				t.Fatalf("resend %v: cancel %v, counted %d", tc.resend, cause, counted)
+			}
+			if !tc.resend {
+				// The refused resend got a connection anyway: nothing
+				// may be written to it.
+				next := conn(0, -1)
+				g.gotConn(httptrace.GotConnInfo{Conn: next})
+				if n, err := next.Write([]byte("GET")); n != 0 || !errors.Is(err, errNotResent) {
+					t.Fatalf("write on the refused resend's connection: %d %v", n, err)
+				}
+			}
+		})
+	}
+	// A redirect hop follows a response: not a resend.
+	var cause error
+	g := &resendGuard{cancel: func(err error) { cause = err }}
+	g.getConn("h")
+	g.gotConn(httptrace.GotConnInfo{Conn: conn(0, -1)})
+	g.firstByte()
+	g.getConn("h")
+	if cause != nil || g.refused() {
+		t.Fatalf("redirect hop refused: %v", cause)
 	}
 }

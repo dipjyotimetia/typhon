@@ -319,14 +319,20 @@ class `transport` and the request is not sent again, whatever its method
 and headers: a browser-like client resends it (Go's HTTP client does so
 for GET, HEAD, OPTIONS and TRACE, and for any request with an
 `Idempotency-Key`), so the target counts it twice and the client reports
-a success. Only a request none of which was written, or one an HTTP/2
-server refused unprocessed, is sent again on another connection. Over
-HTTP/1.1 the idempotency headers go out with lower-case names
-(`idempotency-key`), which servers read the same way (names are
-case-insensitive; HTTP/2 lower-cases every name). A server that closes
-idle connections sooner than `idleConnTimeout` can fail a request that
-raced the close; set `idleConnTimeout` below the server's keep-alive
-timeout.
+a success. Only a request that provably never reached the server is
+sent again on another connection: one none of which was written, one the
+server closed the connection on (FIN) without acknowledging any of it
+(Linux), or one an HTTP/2 server refused unprocessed. That is what
+happens when a server closes a keep-alive connection just as Typhon
+reuses it; each such resend is one request to the target and is counted
+in `http.retried_unsent` (shown as `resent unsent` in the summary). A
+request written before such a close can still fail with a reset, which
+looks the same on the wire as a server that read it, so it stays an
+error. Over HTTP/1.1 the idempotency headers go out with lower-case
+names (`idempotency-key`), which servers read the same way (names are
+case-insensitive; HTTP/2 lower-cases every name). Setting
+`idleConnTimeout` below the server's keep-alive timeout avoids the race
+altogether.
 
 Values that come from slots or data are often not safe to paste into a
 URL or a JSON body: a search term with `&` splits a query parameter, and a
