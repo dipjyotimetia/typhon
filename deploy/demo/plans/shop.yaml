@@ -205,3 +205,14 @@ thresholds:
   - {metric: 0, statistic: p95, comparison: lte, limit: 500ms}
   - {metric: 1, statistic: p99, comparison: lte, limit: 200ms}
   - {metric: checks, statistic: rate, comparison: gte, limit: 99%}
+slos:
+  # The mock fails 1% of checkouts on purpose (mock-config.yaml), so about
+  # 1% of shopper journeys fail. Without an SLO any failed journey fails
+  # the run; this one gives the shopper an error budget of 2% of its
+  # journeys instead, so a healthy mock passes and a mock failing twice as
+  # often as configured fails. Every other scenario has no SLO: one failed
+  # journey there still fails the run.
+  - name: shopper-journeys
+    scenario: shopper
+    sli: availability
+    objective: 98%

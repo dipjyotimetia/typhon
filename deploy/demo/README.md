@@ -28,6 +28,11 @@ docker compose -f deploy/demo/docker-compose.yaml up -d --build
 The scenario mostly succeeds, as a healthy service would: checkout fails
 1% of the time with a 503 (`errorRate` in mock-config.yaml), so the error
 panels, journey failures and exemplars have something real to show.
+The plan gives the shopper scenario an availability SLO of 98%
+(`slos:` in [plans/shop.yaml](plans/shop.yaml)), so those failures spend
+about half of its error budget and the run passes (exit 0). Without the
+SLO, any failed journey would fail the run; with it, a checkout failing
+twice as often as configured still does.
 
 Each mock endpoint has a finite capacity: a few workers and a queue
 (`capacity` in mock-config.yaml), sized from the plan's rates by Little's
@@ -92,7 +97,8 @@ all 14 endpoints match the server's record
 runs this stack on every pull request that touches the engine, adapters,
 CLI or demo, with [ci.yaml](ci.yaml) shortening the run to 2 minutes (set
 the `duration` input to run it longer by hand). [ci-check.sh](ci-check.sh)
-then fails the job unless the run was valid with every threshold met,
+then fails the job unless the run passed (exit 0: valid, with every
+threshold and SLO met),
 `mock-server verify` matches every endpoint, and Prometheus (what Grafana
 reads) holds exactly the summary's request and journey totals. The verify
 table lands in the job summary. To run the same check locally:

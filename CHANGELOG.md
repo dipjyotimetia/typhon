@@ -410,6 +410,13 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Changed
 
+- The demo plan (`deploy/demo/plans/shop.yaml`) gives its shopper
+  scenario an availability SLO of 98%. The mock fails 1% of checkouts on
+  purpose, and with no SLO every demo run ended FAIL (exit 1) on those
+  journeys; they now fit the error budget and a healthy run passes. The
+  demo CI check (`ci-check.sh`) requires exit 0 instead of accepting exit
+  1 for checkout failures, and the demo walkthrough is re-recorded from new
+  runs.
 - Captures read a response once, with a single-pass JSON scanner, instead
   of decoding the whole body into a tree three times per capture: a
   `json_pointer` capture on a 21 KB body takes about a tenth of the time
