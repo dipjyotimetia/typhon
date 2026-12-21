@@ -6,8 +6,8 @@
 # through it with `typhon run`, and checks the run passed with every
 # operation answered OK.
 #
-# Needs Go, Node.js with sdk/typescript built (npm ci && npm run build) and
-# uv with sdk/python synced (uv sync). Run from anywhere:
+# Needs Go, Node.js with sdk/typescript installed (npm ci) and uv with
+# sdk/python synced (uv sync); the script builds the TypeScript SDK itself. Run from anywhere:
 #   bash sdk/scripts/e2e.sh [typescript|python]...
 set -euo pipefail
 
@@ -26,7 +26,7 @@ sdks=("$@")
 echo "==> build typhon"
 (cd "$root" && go build -o "$work/typhon" ./cmd/typhon)
 
-(cd "$root/sdk/typescript" && npx tsc -p tsconfig.examples.json)
+(cd "$root/sdk/typescript" && npm run build && npx tsc -p tsconfig.examples.json)
 
 for sdk in "${sdks[@]}"; do
   socket="$work/$sdk.sock"

@@ -4,23 +4,11 @@
     "noEmit": true,
     "rootDir": ".",
     "paths": {
-      "typhon-sdk": [
-        "./src/index.ts"
-      ],
-      "typhon-sdk/adapter": [
-        "./src/adapter/index.ts"
-      ],
-      "typhon-sdk/client": [
-        "./src/client/index.ts"
-      ],
-      "typhon-sdk/proto": [
-        "./src/proto.ts"
-      ]
+      "typhon-sdk": ["./src/index.ts"],
+      "typhon-sdk/adapter": ["./src/adapter/index.ts"],
+      "typhon-sdk/client": ["./src/client/index.ts"],
+      "typhon-sdk/proto": ["./src/proto.ts"]
     }
   },
-  "include": [
-    "src",
-    "test",
-    "examples"
-  ]
+  "include": ["src", "test", "examples"]
 }
