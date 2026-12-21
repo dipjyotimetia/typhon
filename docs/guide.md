@@ -671,7 +671,11 @@ alike:
 
 A 429 or 503 with a `Retry-After` header also reports the server's
 requested wait as the `retry_after` phase (in `summary.json` phases and
-the report): its count is how many refusals carried a hint.
+the report): its count is how many refusals carried a hint. It is the
+wait the server asked for, not time the request spent, so like a
+WebSocket receive's `rtt` it is shown beside the other phases but left out
+of the phase total, the largest-phase note and the stacked bars, and has
+no `per_request_ms` in `summary.json`.
 
 ### Your own adapters: databases, cloud SDKs, any protocol
 

@@ -53,10 +53,28 @@ type Stat struct {
 	Min, Med, P90, P95, P99, Max int64
 }
 
+// Additive reports whether a phase is part of the request's own time, so
+// that phases add up to about the mean latency. Two extras are not:
+// retry_after is the wait a server asked for in Retry-After (time the
+// request did not spend), and rtt is a WebSocket round trip that can start
+// before the op and overlaps its waiting and receiving. They are reported
+// beside the other phases, never summed with them.
+func Additive(phase string) bool {
+	switch phase {
+	case "retry_after", "rtt":
+		return false
+	}
+	return true
+}
+
 // PerRequest is the phase's mean spread over every request of its step,
 // counting 0 for those it did not happen in: its part of the mean request
-// time.
+// time. It is 0 for a phase that is not part of the request time
+// (Additive).
 func (s Stat) PerRequest() float64 {
+	if !Additive(s.Phase) {
+		return 0
+	}
 	if s.Requests > s.Count && s.Requests > 0 {
 		return s.Avg * float64(s.Count) / float64(s.Requests)
 	}
@@ -108,7 +126,7 @@ type Breakdown struct {
 func (b Breakdown) Empty() bool { return len(b.Run) == 0 && len(b.Steps) == 0 }
 
 // Total is the sum of the phases' per-request means: about the mean
-// request time.
+// request time. Phases that are not part of it (Additive) are left out.
 func Total(stats []Stat) float64 {
 	var t float64
 	for _, s := range stats {

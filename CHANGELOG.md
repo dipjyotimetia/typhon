@@ -548,6 +548,12 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Fixed
 
+- The report summed the `retry_after` phase (the wait a 429 or 503 asked
+  for) and the WebSocket `rtt` phase (a round trip overlapping `waiting`
+  and `receiving`) into a step's mean, its largest phase and the stacked
+  phase bars, as if the request had spent that time. They are now shown
+  beside the phases, marked "not in mean", and `summary.json` gives them
+  no `per_request_ms`.
 - The reason for a failed `adapter_backpressure_time_fraction` gate said
   "the generator did not deliver the load it promised", which reads as a
   generator fault; the usual cause is a target slower than the planned

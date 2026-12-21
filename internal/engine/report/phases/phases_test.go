@@ -157,3 +157,27 @@ func TestPartialPhase(t *testing.T) {
 		}
 	}
 }
+
+// Regression: retry_after (the wait a 429 asked for) and rtt (a round trip
+// overlapping the op) were added to the step's total as if the request had
+// spent that time. They keep their statistics and add nothing.
+func TestNonAdditivePhasesStayOutOfTotal(t *testing.T) {
+	b := Collect(map[string]*hdr.Histogram{
+		"phase_nano:waiting:s.get":     hist(4e6, 4e6),
+		"phase_nano:retry_after:s.get": hist(30e9, 30e9),
+		"phase_nano:rtt:s.get":         hist(9e6, 9e6),
+	}, Names{Scenarios: []string{"s"}})
+	st := b.Steps[0]
+	if tot := st.Total(); tot < 3.9e6 || tot > 4.1e6 {
+		t.Fatalf("total %v, want the waiting phase's 4 ms alone", tot)
+	}
+	for _, n := range []string{"retry_after", "rtt"} {
+		s, ok := st.Get(n)
+		if !ok || s.Avg < 1e6 || s.PerRequest() != 0 || Additive(n) {
+			t.Fatalf("%s: %+v (additive %v)", n, s, Additive(n))
+		}
+	}
+	if !Additive("waiting") || !Additive("receiving") {
+		t.Fatal("canonical phases are additive")
+	}
+}

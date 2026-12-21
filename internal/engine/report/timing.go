@@ -111,6 +111,11 @@ func timingSection(b phases.Breakdown) *timingView {
 		if d, share := dominant(s.Phases); d != "" {
 			sum += " · largest " + d + " (" + fmtPct(share) + ")"
 		}
+		for _, st := range s.Phases {
+			if !phases.Additive(st.Phase) {
+				sum += " · " + st.Phase + " avg " + fmtMs(st.Avg) + " in " + phaseCount(st) + " requests, not part of the mean"
+			}
+		}
 		t.Steps = append(t.Steps, timingStep{Scenario: s.Scenario, Step: s.Step, Summary: sum, Table: phaseTable("phases-step-"+strconv.Itoa(i), s.Phases, slots)})
 	}
 	t.Hints = phaseHints(b)
@@ -142,6 +147,9 @@ func phaseTable(id string, stats []phases.Stat, slots map[string]int) table {
 	ms := func(ns int64) cell { return numCell(fmtMs(float64(ns)), float64(ns), "") }
 	for _, s := range stats {
 		name := `<span class="key sq ` + slotClass(slots[s.Phase]) + `"></span> <span class="mono">` + html.EscapeString(s.Phase) + `</span>`
+		if !phases.Additive(s.Phase) {
+			name += ` <span class="muted" title="not time the request spent: shown beside the phases, not added to the mean or the bars">(not in mean)</span>`
+		}
 		r := row{Cells: []cell{
 			{HTML: template.HTML(name), Sort: s.Phase, Left: true},
 			numCell(fmtMs(s.Avg), s.Avg, "em"),

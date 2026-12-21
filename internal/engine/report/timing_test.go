@@ -354,3 +354,26 @@ func TestBlockedAdviceFitsConnectionCap(t *testing.T) {
 		}
 	}
 }
+
+// Regression: a 429's Retry-After wait (30 s here) was summed into the
+// step's mean, made the largest phase and drawn as a 30 s bar segment.
+func TestRetryAfterNotSummedIntoTiming(t *testing.T) {
+	ev := phaseEvidence()
+	ev.Histograms["phase_nano:retry_after:shop.pay"] = hist(30e9, 30e9)
+	ev.Histograms["phase_nano:retry_after"] = hist(30e9, 30e9)
+	sec := timingHTML(t, renderEv(t, ev))
+	for _, want := range []string{
+		`mean 32 ms · largest waiting (56.2%)`,
+		`retry_after avg 30,0`, `ms in 2 of 10 requests, not part of the mean`,
+		`(not in mean)`,
+		">32 ms<",
+	} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("timing section lacks %q", want)
+		}
+	}
+	bars := sec[strings.Index(sec, `id="phase-bars"`):]
+	if strings.Contains(bars, "retry_after:") {
+		t.Error("retry_after drawn as a bar segment")
+	}
+}
