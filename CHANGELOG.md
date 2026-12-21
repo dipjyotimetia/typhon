@@ -9,6 +9,16 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Upgrade notes
 
+- **`typhon version` drops the leading "v"**, and a release names itself
+  by its version alone in the fleet check: a controller and workers of
+  one release agree whether they came from a release archive, the image
+  (which said `v0.1.0+abc1234`) or `go install` (which said `v0.1.0`).
+  A build that is not a release (a clone, a snapshot, `go install` of a
+  commit) is still named with its commit, now read from the toolchain when
+  no ldflags set it, with `.dirty` for local changes, so it cannot join a
+  fleet of another build. Scripts that parse the version should use
+  `typhon version --short` or `--json`.
+
 - **HTTP requests are no longer resent after a reset or a hang**: when a
   reused connection failed before the response, Go's HTTP client sent the
   request again on a new connection, and because every request carries the
@@ -249,6 +259,23 @@ All notable changes to Typhon are listed here. The format follows
   `worker --spare` takes as the end of its wait (exit 0).
 
 ### Added
+
+- **Releases for every platform and package manager**: archives for
+  Linux, macOS and Windows on amd64 and arm64 (windows/arm64 is new), each
+  with man pages and bash, zsh, fish and PowerShell completions; deb, rpm
+  and apk packages; a Homebrew cask (`brew install --cask
+  dipjyotimetia/tap/typhon`) and a Scoop manifest; and
+  `typhon-adapters` archives with the `typhon-kafka`, `typhon-pubsub` and
+  `typhon-temporal` sidecars. Builds are reproducible (commit timestamps,
+  `-trimpath`), and the release notes are this file's section for the tag.
+- **`scripts/install.sh`** installs a release after checking its SHA-256
+  against `checksums.txt` and, when cosign is installed, the keyless
+  signature (`--require-signature` makes that mandatory).
+- **`typhon version --json` and `--short`**. A build without release
+  ldflags reports the commit and commit time the Go toolchain recorded.
+- **The GitHub Action downloads the release binary** and checks it against
+  `checksums.txt` instead of building with Go; a version with no release
+  is still built with `go install`.
 
 - A redesigned docs site and README, and a new page,
   [How Typhon is built](docs/how-typhon-is-built.md), on how Claude Fable

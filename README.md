@@ -87,10 +87,18 @@ Ctrl+C in the first terminal.
 
 ### Install
 
-To put the CLI on your PATH, run `go install github.com/dipjyotimetia/typhon/cmd/typhon@latest`.
-For a reproducible build, check out a specific revision and use the build
-command above. See [Releases](https://github.com/dipjyotimetia/typhon/releases)
-for published versions and [action.yml](action.yml) for GitHub Actions inputs.
+```bash
+brew install --cask dipjyotimetia/tap/typhon                       # macOS, Linux
+curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/typhon/main/scripts/install.sh | sh   # checks SHA-256 and signature
+go install github.com/dipjyotimetia/typhon/cmd/typhon@latest      # from source
+```
+
+Each [release](https://github.com/dipjyotimetia/typhon/releases) has
+archives for Linux, macOS and Windows (amd64, arm64) with man pages and
+shell completions, deb, rpm and apk packages, a Scoop manifest, a signed
+image at `ghcr.io/dipjyotimetia/typhon`, SBOMs and a keyless signature
+over `checksums.txt`. See [Install](docs/guide.md#install) for verifying a
+download, and [action.yml](action.yml) for GitHub Actions inputs.
 
 ## Anatomy of a journey
 
