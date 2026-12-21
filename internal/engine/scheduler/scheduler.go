@@ -11,7 +11,6 @@ package scheduler
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -173,10 +172,10 @@ func Run(ctx context.Context, plan *planv1.Plan, cfg Config, clock port.Clock, o
 // run is Run with an optional stall hook so tests can wedge a slot.
 func run(ctx context.Context, plan *planv1.Plan, cfg Config, stall func(executor int, index uint64) bool, clock port.Clock, onDispatch func(Dispatch)) ([]Miss, error) {
 	if ctx == nil {
-		return nil, fmt.Errorf("scheduler: nil context")
+		return nil, errors.New("scheduler: nil context")
 	}
 	if clock == nil {
-		return nil, fmt.Errorf("scheduler: nil clock")
+		return nil, errors.New("scheduler: nil clock")
 	}
 	d, err := newDriver(plan, cfg, stall, true, false)
 	if err != nil {

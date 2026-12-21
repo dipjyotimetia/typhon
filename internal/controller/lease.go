@@ -1,7 +1,7 @@
 package controller
 
 import (
-	"fmt"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -37,7 +37,7 @@ type lease struct {
 // for that shard.
 func (m *Manager) Grant(runID, workerID string, scenario, shard, count uint32, ttl time.Duration, now time.Time) (uint64, time.Time, error) {
 	if runID == "" || workerID == "" {
-		return 0, time.Time{}, fmt.Errorf("controller: run and worker are required")
+		return 0, time.Time{}, errors.New("controller: run and worker are required")
 	}
 	m.mu.Lock()
 	defer m.unlock()
@@ -132,14 +132,14 @@ func (m *Manager) grantLocked(runID, workerID string, scenario, shard, count uin
 func (m *Manager) renewLocked(workerID string, token uint64, now time.Time) (time.Time, error) {
 	l := m.leases[workerID]
 	if l == nil {
-		return time.Time{}, fmt.Errorf("controller: unknown worker")
+		return time.Time{}, errors.New("controller: unknown worker")
 	}
 	m.reopenLocked(workerID, token, now)
 	if l.token != token || l.state != leaseActive || !now.Before(l.expiry) {
 		if l.state == leaseActive && !now.Before(l.expiry) {
 			m.expireLocked(l)
 		}
-		return l.expiry, fmt.Errorf("controller: stale or expired lease")
+		return l.expiry, errors.New("controller: stale or expired lease")
 	}
 	l.expiry = now.Add(l.ttl)
 	if w := m.workers[workerID]; w != nil {

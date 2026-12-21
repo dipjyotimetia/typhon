@@ -2,13 +2,14 @@ package controller
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -312,14 +313,16 @@ func (h *Host) dispatchLocked(now time.Time) []*hostedRun {
 		if len(cands) == 0 {
 			break
 		}
-		sort.SliceStable(cands, func(i, j int) bool {
-			a, b := cands[i], cands[j]
+		slices.SortStableFunc(cands, func(a, b *hostedRun) int {
 			sa := float64(usage[a.team].runs) / h.quotas.forTeam(a.team).weight()
 			sb := float64(usage[b.team].runs) / h.quotas.forTeam(b.team).weight()
 			if sa != sb {
-				return sa < sb
+				if sa < sb {
+					return -1
+				}
+				return 1
 			}
-			return a.seq < b.seq
+			return cmp.Compare(a.seq, b.seq)
 		})
 		c := cands[0]
 		if reason, msg := h.globalBlockLocked(c.memRes, c.evRes); reason != "" {

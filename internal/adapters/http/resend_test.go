@@ -263,9 +263,8 @@ func TestIdleCloseRaceIsResentAndCounted(t *testing.T) {
 	srv.Config.IdleTimeout = 20 * time.Millisecond
 	srv.Start()
 	defer srv.Close()
-	a := New()
 	var resent atomic.Int64
-	a.SetRetriedUnsent(func() { resent.Add(1) })
+	a := New(WithRetriedUnsent(func() { resent.Add(1) }))
 	prep(t, a, map[string]string{"allow_hosts": "127.0.0.1"})
 	ctx := opmeta.WithIdempotencyKey(context.Background(), "run-key")
 	var ok, failed int64

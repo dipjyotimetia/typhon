@@ -22,7 +22,7 @@ func freeAddr(t *testing.T) string {
 func TestHealthAndEcho(t *testing.T) {
 	httpAddr := freeAddr(t)
 	grpcAddr := freeAddr(t)
-	srv, err := NewServer(httpAddr, grpcAddr, "")
+	srv, err := NewServer(Config{HTTPAddr: httpAddr, GRPCAddr: grpcAddr})
 	if err != nil {
 		t.Fatal(err)
 	}

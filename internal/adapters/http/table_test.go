@@ -242,11 +242,11 @@ func TestSessionsAndClock(t *testing.T) {
 	if _, ok := a.sessions.Load("s"); ok {
 		t.Fatal("session kept after CloseSession")
 	}
-	a.SetClock(port.NewVirtual(42))
+	WithClock(port.NewVirtual(42))(a)
 	if got := a.now(); got != 42 {
 		t.Fatalf("now = %d, want the virtual clock's 42", got)
 	}
-	a.SetClock(nil)
+	WithClock(nil)(a)
 	if a.now() <= 42 {
 		t.Fatal("nil clock did not fall back to wall time")
 	}

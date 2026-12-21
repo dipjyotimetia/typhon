@@ -1,11 +1,14 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/dipjyotimetia/typhon/internal/mockserver"
 	"github.com/spf13/cobra"
@@ -115,6 +118,10 @@ that saturates and one that turns all of this on (realistic.yaml).`,
 	return cmd
 }
 
+// statsFetchTimeout bounds `mock-server verify`'s read of /mock/stats, so a
+// URL that never answers does not hang the check.
+const statsFetchTimeout = 30 * time.Second
+
 func newMockVerify() *cobra.Command {
 	var summaryPath, statsURL, mapPath string
 	tol := mockserver.DefaultTolerance
@@ -160,7 +167,9 @@ only that run. Exits 1 when anything differs.`,
 			if err := sum.LoadHistograms(filepath.Dir(summaryPath), maps); err != nil {
 				return &ExitError{Code: 3, Err: err}
 			}
-			snap, err := mockserver.FetchSnapshot(cmd.Context(), statsURL)
+			fetchCtx, cancel := context.WithTimeout(cmd.Context(), statsFetchTimeout)
+			snap, err := mockserver.FetchSnapshot(fetchCtx, statsURL)
+			cancel()
 			if err != nil {
 				return &ExitError{Code: 3, Err: err}
 			}
@@ -168,7 +177,7 @@ only that run. Exits 1 when anything differs.`,
 			out := cmd.OutOrStdout()
 			if bad := mockserver.WriteRows(out, rows); bad > 0 {
 				fmt.Fprintf(out, "\n%d mismatches\n", bad)
-				return &ExitError{Code: 1, Err: fmt.Errorf("the run's report differs from the server's record")}
+				return &ExitError{Code: 1, Err: errors.New("the run's report differs from the server's record")}
 			}
 			fmt.Fprintf(out, "\nall %d endpoints match the server's record\n", len(rows))
 			return nil

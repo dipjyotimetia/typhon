@@ -17,14 +17,66 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// statsInterval is how often an Execute stream reports AdapterStats; a
-// variable only so tests can shorten it.
-var statsInterval = time.Second
+// defaultStatsInterval is how often an Execute stream reports AdapterStats.
+const defaultStatsInterval = time.Second
 
-// shutdownGrace bounds how long Serve waits for RPCs in flight once its
-// context ends. Execute streams end as soon as the context does; this is
-// the backstop for handlers that ignore their context.
-const shutdownGrace = 5 * time.Second
+// defaultShutdownGrace bounds how long Serve waits for RPCs in flight once
+// its context ends. Execute streams end as soon as the context does; this
+// is the backstop for handlers that ignore their context.
+const defaultShutdownGrace = 5 * time.Second
+
+// serveConfig holds what ServeOptions set.
+type serveConfig struct {
+	grpcOpts      []grpc.ServerOption
+	shutdownGrace time.Duration
+	statsInterval time.Duration
+}
+
+func newServeConfig(opts []ServeOption) serveConfig {
+	c := serveConfig{
+		shutdownGrace: defaultShutdownGrace,
+		statsInterval: defaultStatsInterval,
+	}
+	for _, o := range opts {
+		if o != nil {
+			o(&c)
+		}
+	}
+	return c
+}
+
+// ServeOption configures Serve and NewServer.
+type ServeOption func(*serveConfig)
+
+// WithGRPCServerOptions adds options to the grpc.Server that Serve creates,
+// such as TLS credentials, interceptors or message size limits. NewServer
+// ignores it: its host owns the grpc.Server.
+func WithGRPCServerOptions(o ...grpc.ServerOption) ServeOption {
+	return func(c *serveConfig) {
+		c.grpcOpts = append(c.grpcOpts, o...)
+	}
+}
+
+// WithShutdownGrace sets how long Serve waits, once its context ends, for
+// RPCs still running before it cuts them off. The default is 5 seconds; a
+// value of zero or less keeps the default. NewServer ignores it.
+func WithShutdownGrace(d time.Duration) ServeOption {
+	return func(c *serveConfig) {
+		if d > 0 {
+			c.shutdownGrace = d
+		}
+	}
+}
+
+// withStatsInterval sets how often an Execute stream reports AdapterStats.
+// Unexported: only tests shorten it.
+func withStatsInterval(d time.Duration) ServeOption {
+	return func(c *serveConfig) {
+		if d > 0 {
+			c.statsInterval = d
+		}
+	}
+}
 
 // Handler implements one adapter operation at a time.
 // Stream framing, credits, and cancellation stay inside Serve.
@@ -54,27 +106,32 @@ type Subscriber interface {
 // on a grpc.Server of its own instead of calling Serve. It runs the same
 // Execute loop as Serve, but its streams end only when their client or the
 // grpc.Server ends them, and Handler.Shutdown runs only on the Shutdown RPC.
-func NewServer(h Handler) adapterv1.AdapterServiceServer {
-	return &adapterSvc{h: h}
+//
+// Options that configure the grpc.Server or its shutdown (WithGRPCServerOptions,
+// WithShutdownGrace) have no effect here.
+func NewServer(h Handler, opts ...ServeOption) adapterv1.AdapterServiceServer {
+	c := newServeConfig(opts)
+	return &adapterSvc{h: h, statsInterval: c.statsInterval}
 }
 
 // Serve registers a typhon.adapter.v1 AdapterService server on lis and blocks until ctx is
 // cancelled or lis is closed. Cancelling ctx ends open Execute streams and
 // cancels their operations; RPCs still running after a short grace are cut
 // off. Handler.Shutdown is called once before Serve returns.
-func Serve(ctx context.Context, lis net.Listener, h Handler) error {
+func Serve(ctx context.Context, lis net.Listener, h Handler, opts ...ServeOption) error {
 	if ctx == nil {
-		return errors.New("nil context")
+		return errors.New("adaptersdk: nil context")
 	}
 	if lis == nil {
-		return errors.New("nil listener")
+		return errors.New("adaptersdk: nil listener")
 	}
 	if h == nil {
-		return errors.New("nil handler")
+		return errors.New("adaptersdk: nil handler")
 	}
+	c := newServeConfig(opts)
 
-	gs := grpc.NewServer()
-	adapterv1.RegisterAdapterServiceServer(gs, &adapterSvc{h: h, life: ctx.Done()})
+	gs := grpc.NewServer(c.grpcOpts...)
+	adapterv1.RegisterAdapterServiceServer(gs, &adapterSvc{h: h, life: ctx.Done(), statsInterval: c.statsInterval})
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -84,7 +141,7 @@ func Serve(ctx context.Context, lis net.Listener, h Handler) error {
 	var serveErr error
 	select {
 	case <-ctx.Done():
-		force := time.AfterFunc(shutdownGrace, gs.Stop)
+		force := time.AfterFunc(c.shutdownGrace, gs.Stop)
 		gs.GracefulStop()
 		force.Stop()
 		<-errCh
@@ -109,6 +166,9 @@ type adapterSvc struct {
 	h Handler
 	// life closes when Serve's context ends; nil (never) for NewServer.
 	life <-chan struct{}
+	// statsInterval is how often an Execute stream reports AdapterStats;
+	// zero means defaultStatsInterval.
+	statsInterval time.Duration
 }
 
 func (a *adapterSvc) Describe(ctx context.Context, _ *adapterv1.DescribeRequest) (*adapterv1.DescribeResponse, error) {
@@ -219,7 +279,11 @@ func (a *adapterSvc) Execute(stream grpc.BidiStreamingServer[adapterv1.ExecuteRe
 	statsCtx, statsStop := context.WithCancel(ctx)
 	defer statsStop()
 	statsWG.Go(func() {
-		t := time.NewTicker(statsInterval)
+		interval := a.statsInterval
+		if interval <= 0 {
+			interval = defaultStatsInterval
+		}
+		t := time.NewTicker(interval)
 		defer t.Stop()
 		for {
 			select {
@@ -368,11 +432,11 @@ func (st *execLoop) drain() {
 		st.inFlight++
 		st.mu.Unlock()
 
-		st.wg.Go(func() { st.run(op, opCtx, opCancel) })
+		st.wg.Go(func() { st.run(opCtx, opCancel, op) })
 	}
 }
 
-func (st *execLoop) run(op *adapterv1.Operation, opCtx context.Context, opCancel context.CancelFunc) {
+func (st *execLoop) run(opCtx context.Context, opCancel context.CancelFunc, op *adapterv1.Operation) {
 	dispatched := MonoNano()
 	var outcome *adapterv1.Outcome
 	if PastDeadline(op.GetDeadlineUnixNano()) {

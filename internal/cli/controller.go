@@ -3,7 +3,6 @@ package cli
 import (
 	"bufio"
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -170,7 +169,7 @@ run. ` + "`typhon local`" + ` and
 				finishGrace = controller.DefaultFinishGrace(2*time.Minute, workers)
 			}
 			if maxUploads < 0 || maxUploadMiB < 1 || maxUploadMiB > 2047 || maxBundleMiB < 1 || maxBundleSeries < 1 {
-				return &ExitError{Code: 3, Err: fmt.Errorf("controller: --max-concurrent-uploads must be 0 or more, --max-upload-mib 1 to 2047, --max-bundle-mib and --max-bundle-series at least 1")}
+				return &ExitError{Code: 3, Err: errors.New("controller: --max-concurrent-uploads must be 0 or more, --max-upload-mib 1 to 2047, --max-bundle-mib and --max-bundle-series at least 1")}
 			}
 			if err := checkLeaseTTL(leaseTTL); err != nil {
 				return &ExitError{Code: 3, Err: err}
@@ -184,7 +183,7 @@ run. ` + "`typhon local`" + ` and
 				joinNonce = envvar.Get(joinNonceEnv)
 			}
 			if joinNonce != "" && !validNonce(joinNonce) {
-				return &ExitError{Code: 3, Err: fmt.Errorf("controller: --join-nonce must be 16-128 characters of [A-Za-z0-9._-]")}
+				return &ExitError{Code: 3, Err: errors.New("controller: --join-nonce must be 16-128 characters of [A-Za-z0-9._-]")}
 			}
 			parsedGates, err := parseGates(gates)
 			if err != nil {
@@ -218,19 +217,19 @@ run. ` + "`typhon local`" + ` and
 				return &ExitError{Code: 3, Err: err}
 			}
 			if evidenceID != "" && executionID != "" {
-				return &ExitError{Code: 3, Err: fmt.Errorf("controller: --evidence-id is for a standard (non-strict) run; a strict execution's directory is its --execution-id")}
+				return &ExitError{Code: 3, Err: errors.New("controller: --evidence-id is for a standard (non-strict) run; a strict execution's directory is its --execution-id")}
 			}
 			if resume && executionID == "" && evidenceID == "" {
-				return &ExitError{Code: 3, Err: fmt.Errorf("controller: --resume without --execution-id needs --evidence-id, so a restarted controller finds the run's journal (see docs/adr/ADR-032.md)")}
+				return &ExitError{Code: 3, Err: errors.New("controller: --resume without --execution-id needs --evidence-id, so a restarted controller finds the run's journal (see docs/adr/ADR-032.md)")}
 			}
 			if resume && evidenceDir == "" {
-				return &ExitError{Code: 3, Err: fmt.Errorf("controller: --resume needs --evidence-dir")}
+				return &ExitError{Code: 3, Err: errors.New("controller: --resume needs --evidence-dir")}
 			}
 			runID := controller.PlanRunID(plan)
 			var dataDigest []byte
 			if executionID != "" {
 				if evidenceDir == "" {
-					return &ExitError{Code: 3, Err: fmt.Errorf("controller: --execution-id needs --evidence-dir")}
+					return &ExitError{Code: 3, Err: errors.New("controller: --execution-id needs --evidence-dir")}
 				}
 				runID = executionID
 				// The submitted data, read as the workers read it (next to
@@ -242,12 +241,9 @@ run. ` + "`typhon local`" + ` and
 				}
 			}
 			logIDs(cmd, runID, "")
-			var tlsCfg *tls.Config
-			if tlsCert != "" || tlsKey != "" || tlsClientCA != "" {
-				tlsCfg, err = controller.ServerTLS(tlsCert, tlsKey, tlsClientCA)
-				if err != nil {
-					return &ExitError{Code: 3, Err: err}
-				}
+			tlsCfg, err := serverTLS(controller.ServerTLSFiles{Cert: tlsCert, Key: tlsKey, ClientCA: tlsClientCA})
+			if err != nil {
+				return &ExitError{Code: 3, Err: err}
 			}
 			lis, err := listenTCP("tcp", listen)
 			if err != nil {
@@ -646,7 +642,7 @@ func runAuto(ctx, sig context.Context, cmd *cobra.Command, mgr *controller.Manag
 			if _, ok := mgr.Report(); ok {
 				return nil
 			}
-			return &ExitError{Code: 2, Err: fmt.Errorf("controller: interrupted before the run produced a verdict")}
+			return &ExitError{Code: 2, Err: errors.New("controller: interrupted before the run produced a verdict")}
 		}
 		_ = mgr.Abort(op, runID)
 		if ee, ok := errors.AsType[*ExitError](err); ok {

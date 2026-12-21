@@ -58,9 +58,6 @@ type toolResult struct {
 // Serve reads one JSON-RPC object per line until EOF or ctx is done.
 // notifications/initialized produces no output. Unknown methods are JSON-RPC errors.
 func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	r := bufio.NewReader(in)
 	for {
 		if err := ctx.Err(); err != nil {

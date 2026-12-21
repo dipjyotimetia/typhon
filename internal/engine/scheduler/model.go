@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/bits"
@@ -86,10 +87,10 @@ type generator struct {
 
 func compile(plan *planv1.Plan, cfg Config) ([]*generator, error) {
 	if plan == nil {
-		return nil, fmt.Errorf("scheduler: nil plan")
+		return nil, errors.New("scheduler: nil plan")
 	}
 	if cfg.Think < 0 {
-		return nil, fmt.Errorf("scheduler: negative think")
+		return nil, errors.New("scheduler: negative think")
 	}
 	gens := make([]*generator, 0, len(plan.Scenarios))
 	for i, sc := range plan.Scenarios {
@@ -375,7 +376,7 @@ func satAdd(a, b int64) int64 {
 // integer division so 100/s, 10_000/s, and 50_000/s land on exact gaps.
 func gapFromRate(rate float64) (int64, error) {
 	if !(rate > 0) || math.IsNaN(rate) || math.IsInf(rate, 0) {
-		return 0, fmt.Errorf("scheduler: non-positive rate")
+		return 0, errors.New("scheduler: non-positive rate")
 	}
 	if rate == math.Trunc(rate) && rate <= float64(math.MaxInt64) {
 		g := max(int64(1_000_000_000)/int64(rate), 1)

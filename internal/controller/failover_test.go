@@ -471,11 +471,11 @@ func TestRunWorkerStopsOnLeaseLoss(t *testing.T) {
 
 func TestFleetVerdictFlagsLateWorkerStart(t *testing.T) {
 	plan := testPlan("demo", int64(time.Minute), 1)
-	r := fleetVerdict(plan, map[string]uint64{"late_join_skipped_nano": uint64(5 * time.Second)}, nil, nil, nil, 0, 0)
+	r := fleetVerdictGates(fleetVerdictInput{plan: plan, counters: map[string]uint64{"late_join_skipped_nano": uint64(5 * time.Second)}})
 	if !r.Invalid || r.ExitCode != 2 || !hasFailed(r.Validity, "late_worker_start_seconds") {
 		t.Fatalf("late start not invalid: %+v", r)
 	}
-	if r := fleetVerdict(plan, map[string]uint64{}, nil, nil, nil, 0, 0); hasFailed(r.Validity, "late_worker_start_seconds") {
+	if r := fleetVerdictGates(fleetVerdictInput{plan: plan, counters: map[string]uint64{}}); hasFailed(r.Validity, "late_worker_start_seconds") {
 		t.Fatal("on-time fleet flagged late")
 	}
 }

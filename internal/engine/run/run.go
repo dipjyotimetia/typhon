@@ -8,6 +8,7 @@ package run
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -254,7 +255,7 @@ type StartWindow struct {
 // arrival scheduler, and finally judge the run and write its evidence.
 func Execute(ctx context.Context, cfg Config) (sum Summary, err error) {
 	if cfg.Plan == nil {
-		return Summary{ExitCode: 3}, fmt.Errorf("run: nil plan")
+		return Summary{ExitCode: 3}, errors.New("run: nil plan")
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -332,7 +333,7 @@ func Execute(ctx context.Context, cfg Config) (sum Summary, err error) {
 			return Summary{ExitCode: 3}, fmt.Errorf("run: cancelled before prepared start: %w", err)
 		}
 		if window.StartUnixNano <= 0 || window.HardEndUnixNano <= window.StartUnixNano || window.HardEndUnixNano <= time.Now().UnixNano() {
-			return Summary{ExitCode: 3}, fmt.Errorf("run: invalid prepared start window")
+			return Summary{ExitCode: 3}, errors.New("run: invalid prepared start window")
 		}
 		r.cfg.StartUnixNano, r.cfg.HardEndUnix = window.StartUnixNano, window.HardEndUnixNano
 		r.startClock()

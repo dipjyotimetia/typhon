@@ -59,7 +59,7 @@ spare exits 0.`,
 			}
 			joining := strings.HasPrefix(token, controller.RoleJoin+":")
 			if joining && subject == "" {
-				return &ExitError{Code: 3, Err: fmt.Errorf("worker: a join token needs --subject (or TYPHON_SUBJECT) to name this worker")}
+				return &ExitError{Code: 3, Err: errors.New("worker: a join token needs --subject (or TYPHON_SUBJECT) to name this worker")}
 			}
 			if token == "" {
 				secret = resolveSecret(secret)
@@ -98,13 +98,11 @@ spare exits 0.`,
 			if joining {
 				wcfg.InstanceID = subject
 			}
-			if tlsOn || tlsCA != "" || tlsCert != "" || tlsKey != "" || tlsServerName != "" {
-				cfg, terr := controller.ClientTLS(tlsCA, tlsCert, tlsKey, tlsServerName)
-				if terr != nil {
-					return &ExitError{Code: 3, Err: terr}
-				}
-				wcfg.TLS = cfg
+			tlsCfg, terr := clientTLS(tlsOn, controller.ClientTLSFiles{CA: tlsCA, Cert: tlsCert, Key: tlsKey, ServerName: tlsServerName})
+			if terr != nil {
+				return &ExitError{Code: 3, Err: terr}
 			}
+			wcfg.TLS = tlsCfg
 			// Data files resolve next to the first scenario, as in `run`.
 			base := filepath.Dir(args[0])
 			fileAllows := readAllowFile(allowFilePath(base))

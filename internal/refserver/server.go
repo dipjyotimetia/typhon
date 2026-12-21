@@ -4,6 +4,7 @@
 package refserver
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,12 +21,26 @@ import (
 	"github.com/dipjyotimetia/typhon/internal/admission"
 )
 
+// Config configures a Server.
+type Config struct {
+	// HTTPAddr is the HTTP listen address.
+	HTTPAddr string
+	// GRPCAddr is the gRPC listen address; empty serves no gRPC.
+	GRPCAddr string
+	// TruthPath, when set, is a JSONL file the ground-truth service times
+	// are appended to.
+	TruthPath string
+	// RingCap is how many truth records /control/truth keeps in memory;
+	// 0 means 10,000.
+	RingCap int
+}
+
 // Server hosts HTTP echo, control API, and coordinates gRPC.
 type Server struct {
-	HTTPAddr  string
-	GRPCAddr  string
-	TruthPath string
-	RingCap   int
+	// HTTPAddr and GRPCAddr are the listen addresses; Start replaces
+	// them with the bound addresses.
+	HTTPAddr string
+	GRPCAddr string
 
 	script *scriptState
 	truth  *truthLog
@@ -39,19 +54,17 @@ type Server struct {
 }
 
 // NewServer builds a server with default script seed.
-func NewServer(httpAddr, grpcAddr, truthPath string) (*Server, error) {
-	t, err := newTruthLog(truthPath, 10_000)
+func NewServer(cfg Config) (*Server, error) {
+	t, err := newTruthLog(cfg.TruthPath, cmp.Or(cfg.RingCap, 10_000))
 	if err != nil {
 		return nil, err
 	}
 	return &Server{
-		HTTPAddr:  httpAddr,
-		GRPCAddr:  grpcAddr,
-		TruthPath: truthPath,
-		RingCap:   10_000,
-		script:    newScriptState(0),
-		truth:     t,
-		done:      make(chan struct{}),
+		HTTPAddr: cfg.HTTPAddr,
+		GRPCAddr: cfg.GRPCAddr,
+		script:   newScriptState(0),
+		truth:    t,
+		done:     make(chan struct{}),
 	}, nil
 }
 

@@ -1,6 +1,7 @@
 package rawstream
 
 import (
+	"errors"
 	"io"
 
 	"google.golang.org/grpc"
@@ -33,7 +34,7 @@ func echoTalk(_ any, stream grpc.ServerStream) error {
 	for {
 		var req []byte
 		err := stream.RecvMsg(&req)
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			return nil
 		}
 		if err != nil {

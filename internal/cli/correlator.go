@@ -29,8 +29,7 @@ await step, and that step times out.`,
 			if n < 1 {
 				n = 1
 			}
-			eng := correlator.New()
-			eng.SetMaxQueuedBytes(maxQueued)
+			eng := correlator.New(correlator.WithMaxQueuedBytes(maxQueued))
 			if corrToken == "" {
 				corrToken = envvar.Get("TYPHON_CORRELATOR_TOKEN")
 			}

@@ -33,7 +33,7 @@ documentation samples, until interrupted. To try Typhon, use
 bound address is printed.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			srv, err := refserver.NewServer(listen, grpcListen, truth)
+			srv, err := refserver.NewServer(refserver.Config{HTTPAddr: listen, GRPCAddr: grpcListen, TruthPath: truth})
 			if err != nil {
 				return &ExitError{Code: 3, Err: err}
 			}

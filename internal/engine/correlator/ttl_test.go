@@ -11,10 +11,8 @@ import (
 // Deliveries nobody awaits are evicted after the TTL instead of being held
 // for the life of the process.
 func TestUnmatchedDeliveriesExpire(t *testing.T) {
-	e := New()
 	now := time.Unix(1000, 0)
-	e.now = func() time.Time { return now }
-	e.SetTTL(time.Minute)
+	e := New(withClock(func() time.Time { return now }), WithTTL(time.Minute))
 	for i := range 100 {
 		if !e.Deliver(fmt.Sprintf("k%d", i), []byte("payload")) {
 			t.Fatal("deliver refused")

@@ -59,38 +59,37 @@ type Server struct {
 	h *handler
 }
 
-// New returns a sidecar server that uses b. A nil broker selects memory.
-func New(b Broker) *Server {
-	h := newHandler(b)
-	return &Server{AdapterServiceServer: adaptersdk.NewServer(h), h: h}
+// Option configures a Server or handler made by New or NewHandler.
+type Option func(*handler)
+
+// WithThrottleHook sets fn to hear every throttle (quota) a broker imposes
+// on the clients Prepare creates.
+func WithThrottleHook(fn func(time.Duration)) Option {
+	return func(h *handler) { h.onThrottle = fn }
 }
 
-// SetThrottleHook sets fn to hear every throttle (quota) a broker imposes
-// on the clients a later Prepare creates. Call it before Prepare.
-func (s *Server) SetThrottleHook(fn func(time.Duration)) {
-	s.h.mu.Lock()
-	s.h.onThrottle = fn
-	s.h.mu.Unlock()
-}
-
-// SetWrittenAfterDeadlineHook sets fn to hear every produce answered
+// WithWrittenAfterDeadlineHook sets fn to hear every produce answered
 // TIMEOUT although its record was written (acknowledged after the op's
 // deadline, before the host gave up on it). The run counts those as
 // completed after their timeout, as it does acknowledgements that arrive
 // after the host's own timeout, so acknowledged records reconcile with the
 // run's counts.
 // fn gets the operation's op id as the host sent it.
-func (s *Server) SetWrittenAfterDeadlineHook(fn func(opID uint64)) {
-	s.h.mu.Lock()
-	s.h.onWrittenLate = fn
-	s.h.mu.Unlock()
+func WithWrittenAfterDeadlineHook(fn func(opID uint64)) Option {
+	return func(h *handler) { h.onWrittenLate = fn }
+}
+
+// New returns a sidecar server that uses b. A nil broker selects memory.
+func New(b Broker, opts ...Option) *Server {
+	h := newHandler(b, opts...)
+	return &Server{AdapterServiceServer: adaptersdk.NewServer(h), h: h}
 }
 
 // NewHandler returns the Kafka adapter as an adaptersdk handler (it also
 // serves Subscribe), for a sidecar that runs it with adaptersdk.Serve. A
 // nil broker selects memory.
-func NewHandler(b Broker) adaptersdk.Handler {
-	return newHandler(b)
+func NewHandler(b Broker, opts ...Option) adaptersdk.Handler {
+	return newHandler(b, opts...)
 }
 
 // handler implements adaptersdk.Handler and adaptersdk.Subscriber.
@@ -103,10 +102,12 @@ type handler struct {
 	// acks is the producer's acks setting (adapters.kafka.acks); a
 	// produce payload's acks must be empty or the same.
 	acks string
-	// onThrottle hears broker throttles (SetThrottleHook).
+	// onThrottle hears broker throttles (WithThrottleHook). Set before
+	// the handler is shared; read under mu.
 	onThrottle func(time.Duration)
 	// onWrittenLate hears a TIMEOUT answer for a written record
-	// (SetWrittenAfterDeadlineHook).
+	// (WithWrittenAfterDeadlineHook). Set before the handler is shared;
+	// read under mu.
 	onWrittenLate func(opID uint64)
 }
 
@@ -115,15 +116,21 @@ var (
 	_ adaptersdk.Subscriber = (*handler)(nil)
 )
 
-func newHandler(b Broker) *handler {
+func newHandler(b Broker, opts ...Option) *handler {
 	if b == nil {
 		b = NewMemory()
 	}
-	return &handler{
+	h := &handler{
 		broker:  b,
 		mode:    "memory",
 		secrets: map[string]string{},
 	}
+	for _, o := range opts {
+		if o != nil {
+			o(h)
+		}
+	}
+	return h
 }
 
 func (s *handler) Describe(context.Context) (*adapterv1.AdapterDescriptor, error) {
@@ -197,7 +204,7 @@ func (s *handler) Prepare(_ context.Context, req *adapterv1.PrepareRequest) (*ad
 		s.mu.Lock()
 		fc.OnThrottle = s.onThrottle
 		s.mu.Unlock()
-		next, err := NewFranzConfig(fc)
+		next, err := NewFranz(fc)
 		if err != nil {
 			s.mu.Lock()
 			if !s.shut {
@@ -355,7 +362,7 @@ func (s *handler) Execute(ctx context.Context, op *adapterv1.Operation) (*adapte
 	//     written reconcile with ops.ok plus that count.
 	//   - past the deadline, host still waiting: a timeout, which says the
 	//     record was written, and is counted as completed after its
-	//     timeout too (SetWrittenAfterDeadlineHook).
+	//     timeout too (WithWrittenAfterDeadlineHook).
 	if ctx.Err() == nil && adaptersdk.PastDeadline(op.GetDeadlineUnixNano()) {
 		s.mu.Lock()
 		hook := s.onWrittenLate

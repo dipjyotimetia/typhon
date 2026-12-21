@@ -649,7 +649,7 @@ func (m *Manager) Open(id Identity, plan *planv1.Plan) error {
 		return transitionError(m.phase, PhaseValidated)
 	}
 	if plan == nil {
-		return fmt.Errorf("controller: nil plan")
+		return errors.New("controller: nil plan")
 	}
 	if scheduler.PlanHasAbsoluteHardEnd(plan) {
 		// Distributed sharding and the sealed admission record bind a
@@ -665,7 +665,7 @@ func (m *Manager) Open(id Identity, plan *planv1.Plan) error {
 	}
 	got := plan.GetHeader().GetContentDigest()
 	if len(got) > 0 && !bytes.Equal(got, sum[:]) {
-		return fmt.Errorf("controller: content digest mismatch")
+		return errors.New("controller: content digest mismatch")
 	}
 	var vu uint64
 	for _, sc := range plan.GetScenarios() {
@@ -786,7 +786,7 @@ func (m *Manager) Open(id Identity, plan *planv1.Plan) error {
 	}
 	cloned, ok := proto.Clone(plan).(*planv1.Plan)
 	if !ok || cloned == nil {
-		return fmt.Errorf("controller: clone plan")
+		return errors.New("controller: clone plan")
 	}
 	m.plan = cloned
 	m.digest = append([]byte(nil), sum[:]...)
@@ -1318,13 +1318,27 @@ func (m *Manager) MergedHistograms() map[string]*hdr.Histogram {
 	return out
 }
 
+// JourneyTotals are the fleet's journey outcomes and the length of the
+// run's collection window.
+type JourneyTotals struct {
+	Started, Completed, Failed, Interrupted uint64
+	// Span is the length of the run's collection window.
+	Span time.Duration
+}
+
 // MergedJourneys returns the fleet's journey outcomes and the length of
 // the run's collection window from the last successful Finish.
-func (m *Manager) MergedJourneys() (started, completed, failed, interrupted uint64, span time.Duration) {
+func (m *Manager) MergedJourneys() JourneyTotals {
 	m.mu.Lock()
 	defer m.unlock()
 	j := m.mergedJourneys
-	return j.GetJourneysStarted(), j.GetJourneysCompleted(), j.GetJourneysFailed(), j.GetJourneysInterrupted(), m.mergedSpan
+	return JourneyTotals{
+		Started:     j.GetJourneysStarted(),
+		Completed:   j.GetJourneysCompleted(),
+		Failed:      j.GetJourneysFailed(),
+		Interrupted: j.GetJourneysInterrupted(),
+		Span:        m.mergedSpan,
+	}
 }
 
 // MergedSendWindow is the fleet's send window from the last Finish: the

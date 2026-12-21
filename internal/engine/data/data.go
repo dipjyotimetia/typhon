@@ -145,7 +145,7 @@ func (src *source) appendRow(dst []string, k int64) []string {
 // shardCount 0 is treated as 1. seed makes random selection deterministic.
 func Load(plan *planv1.Plan, baseDir string, shardID, shardCount uint32, seed uint64) (*Set, error) {
 	if plan == nil {
-		return nil, fmt.Errorf("data: nil plan")
+		return nil, errors.New("data: nil plan")
 	}
 	if shardCount == 0 {
 		shardCount = 1
@@ -276,7 +276,7 @@ func (s *Set) Next(sourceIndex int) (map[string]string, error) {
 // without building a map, for filling a journey's slots.
 func (s *Set) AppendNext(dst []string, sourceIndex int) ([]string, error) {
 	if s == nil {
-		return nil, fmt.Errorf("data: nil set")
+		return nil, errors.New("data: nil set")
 	}
 	if s.closed.Load() {
 		return nil, ErrClosed
@@ -307,7 +307,7 @@ func (s *Set) AppendNext(dst []string, sourceIndex int) ([]string, error) {
 // row is returned by the next Next call once earlier rows have been consumed.
 func (s *Set) Reload() error {
 	if s == nil {
-		return fmt.Errorf("data: nil set")
+		return errors.New("data: nil set")
 	}
 	// Take each source's file settings under the lock, read the files
 	// without it so Next is not held up by disk I/O, then swap the rows in
@@ -551,7 +551,7 @@ func scanCSV(r io.Reader, fn func(vals []string, first string)) ([]string, error
 	cr.ReuseRecord = true
 	rec, err := cr.Read()
 	if errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("data: csv: missing header")
+		return nil, errors.New("data: csv: missing header")
 	}
 	if err != nil {
 		return nil, fmt.Errorf("data: csv: %w", err)
@@ -696,7 +696,7 @@ func scanJSONObject(line string, fn func(key, val string)) error {
 	}
 	d, ok := tok.(json.Delim)
 	if !ok || d != '{' {
-		return fmt.Errorf("expected object")
+		return errors.New("expected object")
 	}
 	for dec.More() {
 		kt, err := dec.Token()
@@ -705,7 +705,7 @@ func scanJSONObject(line string, fn func(key, val string)) error {
 		}
 		key, ok := kt.(string)
 		if !ok {
-			return fmt.Errorf("bad key")
+			return errors.New("bad key")
 		}
 		var raw any
 		if err := dec.Decode(&raw); err != nil {

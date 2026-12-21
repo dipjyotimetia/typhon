@@ -46,9 +46,6 @@ func Discover(ctx context.Context, low, high float64, rounds int, probe Probe) (
 	if rounds < 1 {
 		rounds = 8
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	orig := low
 	steps := make([]Step, 0, rounds)
 	for i := 0; i < rounds; i++ {

@@ -5,7 +5,7 @@ package canonical
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
+	"errors"
 
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"google.golang.org/protobuf/proto"
@@ -17,7 +17,7 @@ var marshalOpts = proto.MarshalOptions{Deterministic: true}
 // header.content_digest cleared.
 func CanonicalBytes(plan *planv1.Plan) ([]byte, error) {
 	if plan == nil {
-		return nil, fmt.Errorf("canonical: nil plan")
+		return nil, errors.New("canonical: nil plan")
 	}
 	cloned := proto.Clone(plan).(*planv1.Plan)
 	if cloned.Header == nil {

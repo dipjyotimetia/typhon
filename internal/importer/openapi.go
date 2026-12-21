@@ -2,6 +2,7 @@ package importer
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -127,7 +128,7 @@ func OpenAPI(text string) (string, error) {
 	}
 	if v := oaStr(oaGet(root, "openapi")); !strings.HasPrefix(v, "3.") {
 		if oaGet(root, "swagger") != nil {
-			return "", fmt.Errorf("openapi: Swagger 2.0 is not supported; convert it to OpenAPI 3 first")
+			return "", errors.New("openapi: Swagger 2.0 is not supported; convert it to OpenAPI 3 first")
 		}
 		return "", fmt.Errorf("openapi: not an OpenAPI 3 document (openapi: %q)", v)
 	}
@@ -148,7 +149,7 @@ func OpenAPI(text string) (string, error) {
 		}
 	}
 	if len(reqs) == 0 {
-		return "", fmt.Errorf("openapi: no operations under paths")
+		return "", errors.New("openapi: no operations under paths")
 	}
 	title := oaStr(oaGet(oaGet(root, "info"), "title"))
 	doc := Doc{Name: sanitizeName(title, "openapi-import"), Scenarios: []Scenario{{Name: "api", Requests: reqs}}}

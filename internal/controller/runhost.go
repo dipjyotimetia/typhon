@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -634,7 +635,7 @@ func (h *Host) stagePlan(req *workerv1.CreateRunRequest) (string, []string, erro
 	}
 	scenarios := req.GetScenarioPaths()
 	if len(scenarios) == 0 {
-		sort.Strings(yamls)
+		slices.Sort(yamls)
 		scenarios = yamls
 	}
 	if len(scenarios) == 0 {
@@ -1005,15 +1006,18 @@ func (h *Host) list() []*hostedRun {
 		}
 	}
 	h.mu.Unlock()
-	sort.Slice(entries, func(i, j int) bool {
-		a, b := entries[i], entries[j]
+	slices.SortFunc(entries, func(a, b entry) int {
 		if a.active != b.active {
-			return a.active
+			if a.active {
+				return -1
+			}
+			return 1
 		}
-		if !a.r.created.Equal(b.r.created) {
-			return a.r.created.After(b.r.created)
+		// Newest first.
+		if c := b.r.created.Compare(a.r.created); c != 0 {
+			return c
 		}
-		return a.r.id < b.r.id
+		return cmp.Compare(a.r.id, b.r.id)
 	})
 	out := make([]*hostedRun, len(entries))
 	for i, e := range entries {
@@ -1334,7 +1338,7 @@ func (h *Host) listRunsPage(req *workerv1.ListRunsRequest) (*workerv1.ListRunsRe
 		}
 	}
 	h.mu.Unlock()
-	sort.Slice(runs, func(i, j int) bool { return keyOf(runs[i]).before(keyOf(runs[j])) })
+	slices.SortFunc(runs, func(a, b *hostedRun) int { return keyOf(a).compare(keyOf(b)) })
 	out := &workerv1.ListRunsResponse{}
 	end := min(size, len(runs))
 	for _, r := range runs[:end] {
@@ -1362,6 +1366,17 @@ func (k runKey) before(o runKey) bool {
 		return k.createdUnixNano > o.createdUnixNano
 	}
 	return k.id < o.id
+}
+
+// compare is -1 when k sorts before o, 1 when after and 0 when equal.
+func (k runKey) compare(o runKey) int {
+	switch {
+	case k.before(o):
+		return -1
+	case o.before(k):
+		return 1
+	}
+	return 0
 }
 
 // runKeyTokenPrefix marks a ListRuns page token of this format.
@@ -1466,23 +1481,7 @@ func callToken(ctx context.Context) string {
 
 // Serve answers on lis until Shutdown, with TLS when HostOptions.TLS is set.
 func (h *Host) Serve(lis net.Listener) error {
-	protocols := new(http.Protocols)
-	protocols.SetHTTP1(true)
-	srv := &http.Server{
-		Handler:           h.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
-		Protocols:         protocols,
-		HTTP2: &http.HTTP2Config{
-			SendPingTimeout: 10 * time.Second,
-			PingTimeout:     5 * time.Second,
-		},
-	}
-	if h.opts.TLS != nil {
-		protocols.SetHTTP2(true)
-		srv.TLSConfig = h.opts.TLS.Clone()
-	} else {
-		protocols.SetUnencryptedHTTP2(true)
-	}
+	srv := newControlServer(h.Handler(), h.opts.TLS)
 	h.mu.Lock()
 	if h.stopped {
 		h.mu.Unlock()
@@ -1490,18 +1489,10 @@ func (h *Host) Serve(lis net.Listener) error {
 	}
 	h.servers[srv] = struct{}{}
 	h.mu.Unlock()
-	var err error
-	if h.opts.TLS != nil {
-		err = srv.ServeTLS(lis, "", "")
-	} else {
-		err = srv.Serve(lis)
-	}
+	err := serveControl(srv, lis)
 	h.mu.Lock()
 	delete(h.servers, srv)
 	h.mu.Unlock()
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
-	}
 	return err
 }
 

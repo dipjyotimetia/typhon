@@ -35,9 +35,9 @@ func slowProduceCluster(t *testing.T) (*kfake.Cluster, chan struct{}, chan struc
 	return cluster, arrived, release
 }
 
-func franzHandler(t *testing.T, cluster *kfake.Cluster) *handler {
+func franzHandler(t *testing.T, cluster *kfake.Cluster, opts ...Option) *handler {
 	t.Helper()
-	h := newHandler(nil)
+	h := newHandler(nil, opts...)
 	_, err := h.Prepare(context.Background(), &adapterv1.PrepareRequest{Config: map[string]string{
 		"broker": "franz", "brokers": strings.Join(cluster.ListenAddrs(), ","),
 	}})
@@ -96,11 +96,10 @@ func TestProduceAckedAfterCancelIsOK(t *testing.T) {
 // a timeout that says the record was written.
 func TestProduceAckedAfterDeadlineIsTimeoutWritten(t *testing.T) {
 	cluster, arrived, release := slowProduceCluster(t)
-	h := franzHandler(t, cluster)
 	// The run counts it as completed after its timeout, through the hook,
 	// so ops.ok plus that count reconcile with the records written.
 	var heard []uint64
-	(&Server{h: h}).SetWrittenAfterDeadlineHook(func(id uint64) { heard = append(heard, id) })
+	h := franzHandler(t, cluster, WithWrittenAfterDeadlineHook(func(id uint64) { heard = append(heard, id) }))
 	done := make(chan *adapterv1.Outcome, 1)
 	go func() {
 		out, _ := h.Execute(context.Background(), produceOp(time.Now().Add(50*time.Millisecond)))
@@ -141,9 +140,8 @@ func TestThrottleHookHearsBrokerThrottle(t *testing.T) {
 		}
 		return resp, nil, true
 	})
-	s := New(nil)
 	var total atomic.Int64
-	s.SetThrottleHook(func(d time.Duration) { total.Add(int64(d)) })
+	s := New(nil, WithThrottleHook(func(d time.Duration) { total.Add(int64(d)) }))
 	_, err = s.Prepare(context.Background(), &adapterv1.PrepareRequest{Config: map[string]string{
 		"broker": "franz", "brokers": strings.Join(cluster.ListenAddrs(), ","),
 	}})

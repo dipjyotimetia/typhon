@@ -277,8 +277,7 @@ func TestDeliverRefusesPastQueueCap(t *testing.T) {
 }
 
 func testDeliverRefusesPastQueueCap(t *testing.T) {
-	e := New()
-	e.SetMaxQueuedBytes(3 * (64 + 4))
+	e := New(WithMaxQueuedBytes(3 * (64 + 4)))
 	for i := range 3 {
 		if !e.Deliver(fmt.Sprintf("k%d", i), []byte("abcd")) {
 			t.Fatalf("delivery %d refused under the cap", i)
@@ -316,8 +315,7 @@ func testDeliverRefusesPastQueueCap(t *testing.T) {
 // crowd out a small one that fits: adding first and rolling back let the
 // total pass the cap for a moment and dropped the small payload too.
 func TestDeliverOversizeDoesNotCrowdOutSmall(t *testing.T) {
-	e := New()
-	e.SetMaxQueuedBytes(1000)
+	e := New(WithMaxQueuedBytes(1000))
 	big := make([]byte, 5000)
 	stop := make(chan struct{})
 	done := make(chan struct{})

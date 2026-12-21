@@ -203,8 +203,7 @@ func requested(t *testing.T, a *Adapter, kind string, payload map[string]any) (*
 // already queued.
 func TestReceiveReportsItsRequest(t *testing.T) {
 	url := slowServer(t)
-	a := New()
-	a.SetClock(port.NewSystem())
+	a := New(WithClock(port.NewSystem()))
 	if err := a.Prepare(t.Context(), nil, nil); err != nil {
 		t.Fatal(err)
 	}
