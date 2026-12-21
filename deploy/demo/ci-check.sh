@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # ci-check.sh checks a finished demo run (see ci.yaml) for accuracy:
 #
-#  1. the run was valid and every threshold passed (exit 0, or exit 1 only
-#     because of the checkout errors the mock injects on purpose);
+#  1. the run passed (exit 0): valid, every threshold and SLO met. The
+#     checkout errors the mock injects on purpose fit the shopper SLO's
+#     error budget (plans/shop.yaml);
 #  2. `mock-server verify`: per endpoint, the client's request and error
 #     counts equal the mock server's, and its latency sits within the
 #     tolerance of what the server measured;
@@ -37,13 +38,13 @@ note ""
 # 1. Verdict.
 bad_thresholds=$(jq '[.thresholds[]? | select(.passed | not)] | length' "$out/summary.json")
 bad_validity=$(jq '[.validity[]? | select(.passed | not)] | length' "$out/summary.json")
-other_reasons=$(jq '[.reasons[]? | select(.severity == "fail" and (.kind != "journeys" or (.subject | startswith("checkout") | not)))] | length' "$out/summary.json")
-if [[ "$exit_code" != 0 && "$exit_code" != 1 ]] || ((bad_thresholds + bad_validity + other_reasons > 0)); then
-  note "- verdict: **FAIL** (exit $exit_code, $bad_thresholds thresholds and $bad_validity validity signals failed, $other_reasons unexpected failure reasons)"
-  jq '{exit_code, thresholds, validity, reasons}' "$out/summary.json"
+bad_slos=$(jq '[.slos[]? | select(.enforced and (.met | not))] | length' "$out/summary.json")
+if [[ "$exit_code" != 0 ]] || ((bad_thresholds + bad_validity + bad_slos > 0)); then
+  note "- verdict: **FAIL** (exit $exit_code, $bad_thresholds thresholds, $bad_validity validity signals and $bad_slos SLOs failed)"
+  jq '{exit_code, thresholds, validity, slos, reasons}' "$out/summary.json"
   fail=1
 else
-  note "- verdict: ok (exit $exit_code; failed journeys only from the checkout errors the mock injects)"
+  note "- verdict: ok (exit 0; the injected checkout errors stayed within the shopper SLO's error budget)"
 fi
 
 # 2. Client against server truth.
