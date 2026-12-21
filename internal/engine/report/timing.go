@@ -107,16 +107,17 @@ func timingSection(b phases.Breakdown) *timingView {
 
 	t.Run = phaseTable("phases-run", b.Run, slots)
 	for i, s := range b.Steps {
-		sum := "mean " + fmtMs(s.Total())
+		var sum strings.Builder
+		sum.WriteString("mean " + fmtMs(s.Total()))
 		if d, share := dominant(s.Phases); d != "" {
-			sum += " · largest " + d + " (" + fmtPct(share) + ")"
+			sum.WriteString(" · largest " + d + " (" + fmtPct(share) + ")")
 		}
 		for _, st := range s.Phases {
 			if !phases.Additive(st.Phase) {
-				sum += " · " + st.Phase + " avg " + fmtMs(st.Avg) + " in " + phaseCount(st) + " requests, not part of the mean"
+				sum.WriteString(" · " + st.Phase + " avg " + fmtMs(st.Avg) + " in " + phaseCount(st) + " requests, not part of the mean")
 			}
 		}
-		t.Steps = append(t.Steps, timingStep{Scenario: s.Scenario, Step: s.Step, Summary: sum, Table: phaseTable("phases-step-"+strconv.Itoa(i), s.Phases, slots)})
+		t.Steps = append(t.Steps, timingStep{Scenario: s.Scenario, Step: s.Step, Summary: sum.String(), Table: phaseTable("phases-step-"+strconv.Itoa(i), s.Phases, slots)})
 	}
 	t.Hints = phaseHints(b)
 	return t

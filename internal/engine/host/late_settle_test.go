@@ -36,7 +36,7 @@ func lateHost(t *testing.T) (*host.Host, port.AdapterPort, *wireHandler, chan la
 	if err != nil {
 		t.Fatal(err)
 	}
-	hd := &wireHandler{stuckHandler: stuckHandler{started: make(chan struct{}, 4), release: make(chan struct{})}}
+	hd := &wireHandler{started: make(chan struct{}, 4), release: make(chan struct{})}
 	sctx, stop := context.WithCancel(context.Background())
 	served := make(chan struct{})
 	go func() {
