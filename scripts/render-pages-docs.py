@@ -38,6 +38,36 @@ SECTION_NAMES = {
 # CI templates, throwaway prototypes and the site's own build notes.
 EXCLUDE_FILES = {"CLAUDE.md", "REVIEW.md", "site/README.md"}
 EXCLUDE_PREFIXES = (".claude/", ".github/", "prototypes/")
+# IDs used by the page shell on rendered documents. A Markdown heading with
+# the same slug gets a numbered anchor instead (see Doc.__post_init__).
+WRAPPER_IDS = frozenset({"main", "doc-outline"})
+# Shown as "Start here" cards on the library index when they are published.
+FEATURED = (
+    ("docs/guide.md", "Guide", "Commands, scenario fields, verdicts, distributed runs and reports."),
+    ("docs/how-typhon-is-built.md", "How it’s built", "How Claude Fable plans and reviews and Claude Opus implements, and the checks around them."),
+    ("docs/demo-walkthrough.md", "Demo walkthrough", "Run the demo stack and read the reports it produces."),
+    ("docs/reporting.md", "Reporting", "The console, end-of-run summary, HTML report, machine-readable output and Grafana."),
+    ("docs/architecture.md", "Architecture", "How the controller, workers, adapters and reports fit together."),
+    ("CHANGELOG.md", "Changelog", "What changed, with upgrade notes."),
+)
+BUILT_DOC = "docs/how-typhon-is-built.md"
+# A small storm mark for the wordmark and favicon. Decorative: the text
+# "Typhon" beside it is the accessible name.
+MARK_PATHS = (
+    '<path d="M16 3.5a12.5 12.5 0 1 0 12.5 12.5" />'
+    '<path d="M16 8.5a7.5 7.5 0 1 0 7.5 7.5" />'
+    '<path d="M28.5 16A12.5 12.5 0 0 0 16 3.5M23.5 16A7.5 7.5 0 0 0 16 8.5" opacity=".45" />'
+    '<circle cx="16" cy="16" r="2.6" fill="currentColor" stroke="none" />'
+)
+MARK = (
+    '<svg class="wordmark__mark" viewBox="0 0 32 32" width="28" height="28" aria-hidden="true" focusable="false" '
+    'fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round">' + MARK_PATHS + '</svg>'
+)
+FAVICON = "data:image/svg+xml," + quote(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="#065f55" '
+    'stroke-width="3" stroke-linecap="round">'
+    + MARK_PATHS.replace('fill="currentColor"', 'fill="#065f55"') + '</svg>', safe=""
+)
 
 
 def published(name: str) -> bool:
@@ -48,6 +78,10 @@ def section(source: str) -> str:
     if source.startswith("docs/specs/"):
         return "docs/specs"
     return source.split("/")[0] if "/" in source else ""
+
+
+def section_id(key: str) -> str:
+    return "lib-" + (slug(key.replace("/", " ")) if key else "overview")
 
 
 def git(root: Path, *args: str) -> bytes:
@@ -87,7 +121,7 @@ class Doc:
         self.title = PurePosixPath(self.source).stem.replace("-", " ")
         # Reserve wrapper IDs so a matching Markdown heading keeps the
         # published page accessible and cannot create a duplicate target.
-        used = {"main", "doc-outline"}
+        used = set(WRAPPER_IDS)
         first_title = True
         for i, token in enumerate(self.tokens):
             if token.type != "heading_open":
@@ -125,6 +159,8 @@ class Library:
         self.root, self.revision, self.files = root, revision, files
         self.directories = {str(parent) for name in files for parent in PurePosixPath(name).parents}
         self.markdown = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
+        self.markdown.add_render_rule("fence", code_block(self.markdown.renderer.rules["fence"]))
+        self.markdown.add_render_rule("code_block", code_block(self.markdown.renderer.rules["code_block"]))
         self.docs: dict[str, Doc] = {}
         for name in sorted(files):
             if not name.lower().endswith(".md") or not published(name):
@@ -192,39 +228,147 @@ class Library:
             if token.type == "table_close":
                 transformed.append(Token("html_block", "", 0, content="</div>"))
         body = self.markdown.renderer.render(transformed, self.markdown.options, {})
-        toc = "".join(f'<li><a href="#{quote(anchor, safe="-_")}">{escape(label)}</a></li>' for _, anchor, label in doc.outline)
+        toc = "".join(
+            f'<li class="toc-{level}"><a href="#{quote(anchor, safe="-_")}">{escape(label)}</a></li>'
+            for level, anchor, label in doc.outline
+        )
+        # Wide screens show the sticky sidebar, narrow ones the collapsible
+        # outline; docs.css shows exactly one of them.
+        sidebar = f'<nav class="doc-sidebar" aria-label="On this page"><p class="doc-sidebar__title">On this page</p><ol>{toc}</ol></nav>' if toc else ""
         nav = f'<details class="doc-toc" id="doc-outline"><summary>On this page</summary><ol>{toc}</ol></details>' if toc else ""
-        return shell(doc.output, doc.title, f'''
+        key = section(doc.source)
+        label = SECTION_NAMES.get(key, key)
+        index = relative(doc.output, "reference/index.html")
+        crumbs = (f'<li><a href="{index}">Docs</a></li>'
+                  f'<li><a href="{index}#{section_id(key)}">{escape(label)}</a></li>'
+                  f'<li aria-current="page">{escape(doc.title)}</li>')
+        return self.shell(doc.output, doc.title, f'''
+<nav class="breadcrumb" aria-label="Breadcrumb"><ol>{crumbs}</ol></nav>
+<div class="doc-layout{"" if toc else " doc-layout--single"}">
+{sidebar}
+<div class="doc-content">
 <header class="doc-head">
-  <p class="kicker">Reference library</p>
+  <p class="kicker">{escape(label)}</p>
   <h1>{escape(doc.title)}</h1>
-  <p class="doc-meta"><code>{escape(doc.source)}</code> · <a href="{escape(self.github(doc.source))}">View source on GitHub</a></p>
+  <p class="doc-meta"><code>{escape(doc.source)}</code> <span aria-hidden="true">·</span> <a href="{escape(self.github(doc.source))}">View source on GitHub</a></p>
 </header>
 {nav}
 <article class="doc-body">
 {body}
-</article>''')
+</article>
+</div>
+</div>''', current="built" if doc.source == BUILT_DOC else "")
 
     def render_index(self) -> str:
         output = "reference/index.html"
         sections = defaultdict(list)
         for doc in self.docs.values():
             sections[section(doc.source)].append(
-                f'<li><a href="{relative(output, doc.output)}">{escape(doc.title)}</a><small>{escape(doc.source)}</small></li>'
+                f'<li class="library-card"><a href="{relative(output, doc.output)}">{escape(doc.title)}</a><small>{escape(doc.source)}</small></li>'
             )
-        contents = []
+        contents, jumps = [], []
         # Overview and guides first, design history last.
         for key in sorted(sections, key=lambda name: (name not in ("", "docs"), name == "docs/specs", name)):
-            label = SECTION_NAMES.get(key, key)
-            contents.append(f'<section class="library-group"><h2>{escape(label)}</h2><ul>{"".join(sections[key])}</ul></section>')
+            label, count = SECTION_NAMES.get(key, key), len(sections[key])
+            jumps.append(f'<li><a href="#{section_id(key)}">{escape(label)} <span class="count">{count}</span></a></li>')
+            contents.append(
+                f'<section class="library-group" aria-labelledby="{section_id(key)}">'
+                f'<h2 id="{section_id(key)}">{escape(label)} <span class="count">{count} {"file" if count == 1 else "files"}</span></h2>'
+                f'<ul class="library-cards">{"".join(sections[key])}</ul></section>'
+            )
+        featured = "".join(
+            f'<li class="feature-card"><a href="{relative(output, self.docs[source].output)}">{escape(name)}</a><p>{escape(blurb)}</p></li>'
+            for source, name, blurb in FEATURED if source in self.docs
+        )
+        start = (f'<section class="library-start" aria-labelledby="start-here"><h2 id="start-here">Start here</h2>'
+                 f'<ul class="feature-cards">{featured}</ul></section>') if featured else ""
         count = len(self.docs)
-        return shell(output, "Markdown library", f'''
-<header class="doc-head">
+        return self.shell(output, "Markdown library", f'''
+<nav class="breadcrumb" aria-label="Breadcrumb"><ol><li aria-current="page">Docs</li></ol></nav>
+<header class="doc-head library-head">
   <p class="kicker">Documentation</p>
   <h1>Markdown library</h1>
-  <p>{count} Markdown files: guides, deployment notes, contracts and ADRs, with the original design specs under Design history. New to Typhon? <a href="../index.html#quickstart">Run the localhost lab first</a>.</p>
+  <p class="lede">{count} Markdown files: guides, deployment notes, contracts and ADRs, with the original design specs under Design history. New to Typhon? <a href="../index.html#quickstart">Run the localhost lab first</a>.</p>
 </header>
-{"".join(contents)}''')
+{start}
+<nav class="library-jump" aria-label="Library sections"><ol>{"".join(jumps)}</ol></nav>
+{"".join(contents)}''', current="docs")
+
+    def doc_link(self, page: str, source: str) -> str | None:
+        return relative(page, self.docs[source].output) if source in self.docs else None
+
+    def shell(self, page: str, title: str, content: str, *, current: str = "") -> str:
+        home = relative(page, "index.html")
+        library = relative(page, "reference/index.html")
+        built = self.doc_link(page, BUILT_DOC)
+        mark = f'<a class="wordmark" href="{home}">{MARK}<span>Typhon</span></a>'
+
+        def item(href: str | None, label: str, name: str = "") -> str:
+            if href is None:
+                return ""
+            here = ' aria-current="page"' if name and name == current else ""
+            return f'<a href="{escape(href)}"{here}>{escape(label)}</a>'
+
+        nav = "".join([
+            item(home, "Home"),
+            item(f"{home}#quickstart", "Quickstart"),
+            item(library, "Docs", "docs"),
+            item(built, "How it’s built", "built"),
+            item(REPO, "GitHub"),
+        ])
+        footer_docs = "".join(f"<li>{link}</li>" for link in [
+            item(library, "Markdown library"),
+            item(self.doc_link(page, "docs/guide.md"), "Guide"),
+            item(built, "How it’s built"),
+            item(self.doc_link(page, "CHANGELOG.md"), "Changelog"),
+        ] if link)
+        stability = self.doc_link(page, "STABILITY.md")
+        footer_project = "".join(f"<li>{link}</li>" for link in [
+            item(REPO, "GitHub repository"),
+            item(f"{REPO}/issues", "Issues"),
+            item(self.github("LICENSE") if "LICENSE" in self.files else None, "Apache-2.0 licence"),
+        ] if link)
+        pre_release = (f'Typhon is pre-1.0; see the <a href="{stability}">stability policy</a>.'
+                       if stability else "Typhon is pre-1.0.")
+        commit = f"{REPO}/commit/{quote(self.revision, safe='')}"
+        return f'''<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{escape(title)} | Typhon</title>
+  <link rel="icon" href="{escape(FAVICON)}">
+  <link rel="stylesheet" href="{relative(page, "site.css")}">
+  <link rel="stylesheet" href="{relative(page, "docs.css")}">
+</head>
+<body class="reference-page">
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav">
+  <div class="container nav__inner">
+    {mark}
+    <nav class="site-nav" aria-label="Main">
+      {nav}
+    </nav>
+  </div>
+</header>
+<main id="main" class="container reference" tabindex="-1">
+{content}
+</main>
+<footer class="site-footer">
+  <div class="container site-footer__grid">
+    <div class="site-footer__about">
+      {mark}
+      <p>Open-source load and journey testing. Apache-2.0 licensed. {pre_release}</p>
+      <p class="site-footer__revision">Built from revision <a href="{escape(commit)}"><code>{escape(self.revision[:12])}</code></a></p>
+    </div>
+    <nav aria-label="Documentation"><p class="site-footer__title">Documentation</p><ul>{footer_docs}</ul></nav>
+    <nav aria-label="Project"><p class="site-footer__title">Project</p><ul>{footer_project}</ul></nav>
+  </div>
+</footer>
+</body>
+</html>
+'''
 
     def write(self, destination: Path) -> None:
         outputs = {doc.output for doc in self.docs.values()}
@@ -237,32 +381,14 @@ class Library:
         (destination / "reference/index.html").write_text(self.render_index(), encoding="utf-8")
 
 
-def shell(page: str, title: str, content: str) -> str:
-    return f'''<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{escape(title)} | Typhon</title>
-  <link rel="stylesheet" href="{relative(page, "site.css")}">
-</head>
-<body>
-<a class="skip" href="#main">Skip to content</a>
-<header class="nav">
-  <div class="container nav__inner">
-    <a class="wordmark" href="{relative(page, "index.html")}">Typhon</a>
-    <nav class="site-nav" aria-label="Main">
-      <a href="{relative(page, "index.html")}#quickstart">Quickstart</a>
-      <a href="{relative(page, "reference/index.html")}">Markdown library</a>
-    </nav>
-  </div>
-</header>
-<main id="main" class="container reference" tabindex="-1">
-{content}
-</main>
-</body>
-</html>
-'''
+def code_block(default):
+    """Wrap a rendered code block so it can scroll by keyboard and show its language."""
+    def render(self, tokens, idx, options, env):
+        html = default(tokens, idx, options, env).replace("<pre>", '<pre tabindex="0">', 1)
+        info = tokens[idx].info.strip().split(maxsplit=1)
+        lang = f'<span class="code-lang">{escape(info[0])}</span>' if info else ""
+        return f'<div class="code-block">{lang}{html}</div>\n'
+    return render
 
 
 def main() -> None:

@@ -3,66 +3,428 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Run a local Typhon performance test and learn when to trust a load-test verdict.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Typhon is an open-source load and journey testing tool. It tells you whether the service met its objectives, and whether the generator actually delivered the load you planned.">
   <title>Typhon · Load and journey testing</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%20fill%3D%22none%22%20stroke%3D%22%23065f55%22%20stroke-width%3D%223%22%20stroke-linecap%3D%22round%22%3E%3Cpath%20d%3D%22M16%203.5a12.5%2012.5%200%201%200%2012.5%2012.5%22%20%2F%3E%3Cpath%20d%3D%22M16%208.5a7.5%207.5%200%201%200%207.5%207.5%22%20%2F%3E%3Cpath%20d%3D%22M28.5%2016A12.5%2012.5%200%200%200%2016%203.5M23.5%2016A7.5%207.5%200%200%200%2016%208.5%22%20opacity%3D%22.45%22%20%2F%3E%3Ccircle%20cx%3D%2216%22%20cy%3D%2216%22%20r%3D%222.6%22%20fill%3D%22%23065f55%22%20stroke%3D%22none%22%20%2F%3E%3C%2Fsvg%3E">
   <link rel="stylesheet" href="site.css">
 </head>
-<body>
+<body class="landing">
 <a class="skip" href="#main">Skip to content</a>
 <header class="nav"><div class="container nav__inner">
-  <a class="wordmark" href="index.html">Typhon</a>
-  <nav aria-label="Main">
+  <a class="wordmark" href="index.html"><svg class="wordmark__mark" viewBox="0 0 32 32" width="28" height="28" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M16 3.5a12.5 12.5 0 1 0 12.5 12.5" /><path d="M16 8.5a7.5 7.5 0 1 0 7.5 7.5" /><path d="M28.5 16A12.5 12.5 0 0 0 16 3.5M23.5 16A7.5 7.5 0 0 0 16 8.5" opacity=".45" /><circle cx="16" cy="16" r="2.6" fill="currentColor" stroke="none" /></svg><span>Typhon</span></a>
+  <nav class="site-nav" aria-label="Main">
+    <a href="#why">Why</a>
     <a href="#quickstart">Quickstart</a>
     <a href="#verdicts">Verdicts</a>
-    <a href="#distributed">Distributed</a>
+    <a href="#reports">Reports</a>
+    <a href="#scale">Scale</a>
+    <a href="#built">How it’s built</a>
     <a href="reference/index.html">Docs</a>
-    <a href="https://github.com/dipjyotimetia/typhon">GitHub</a>
+    <a class="site-nav__gh" href="https://github.com/dipjyotimetia/typhon">GitHub</a>
   </nav>
 </div></header>
-<main class="container" id="main" tabindex="-1">
-  <header class="hero">
-    <p class="kicker">Open-source load and journey testing</p>
-    <h1>Know whether your load test was valid.</h1>
-    <p class="lede">Typhon runs YAML scenarios against HTTP, gRPC and other protocols. Its verdict separates a missed service objective from a run that did not deliver the planned load.</p>
-    <p class="actions"><a class="button" href="#quickstart">Run the localhost lab</a><a href="#verdicts">Compare two real reports</a></p>
-  </header>
-  <section id="quickstart">
-    <p class="kicker">01 / First run</p>
-    <h2>Run a test without cloud infrastructure</h2>
-    <p>Use Git, <strong>Go @GO_VERSION@</strong> (see the checked-out <code>go.mod</code>), and a shell. Build from the same source revision as this site. No container registry, credentials, or remote target are needed.</p>
-    <pre tabindex="0" aria-label="Build commands"><code>git clone https://github.com/dipjyotimetia/typhon.git
+<main id="main" tabindex="-1">
+
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="container hero__grid">
+      <div class="hero__copy">
+        <p class="kicker kicker--pill">Open-source load and journey testing</p>
+        <h1 id="hero-title">Know whether your load test was <em>valid</em>.</h1>
+        <p class="lede">Write a journey in YAML, set a rate, and say what counts as success. Typhon tells you whether the service met its objectives, and whether the generator actually delivered the load you planned.</p>
+        <p class="actions"><a class="button" href="#quickstart">Run it in five minutes</a><a class="button button--ghost" href="#verdicts">See two real reports</a></p>
+        <ul class="chips" aria-label="Protocols">
+          <li>HTTP</li>
+          <li>gRPC</li>
+          <li>WebSocket</li>
+          <li>Kafka</li>
+          <li class="chip--adapter">Pub/Sub <span>via adapter</span></li>
+          <li class="chip--adapter">Temporal <span>via adapter</span></li>
+          <li class="chip--adapter">SQL <span>via adapter</span></li>
+        </ul>
+        <p class="chips__note">Built in: HTTP, gRPC, WebSocket and Kafka. Others run as <a href="reference/docs/adapters.html">sidecar adapters</a>, measured the same way.</p>
+      </div>
+      <div class="hero__panes">
+        <figure class="pane pane--yaml">
+          <figcaption class="pane__bar"><span class="pane__dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="pane__name">examples/scenarios/rest-journey.yaml</span><span class="pane__tag">excerpt</span></figcaption>
+          <pre tabindex="0" aria-label="Excerpt of the rest-journey scenario"><code><span class="k">name:</span> rest-journey
+<span class="k">hardEnd:</span> 1m
+<span class="c">…</span>
+<span class="k">scenarios:</span>
+  - <span class="k">name:</span> shop
+    <span class="k">workload:</span> <span class="s">constant:10/s</span>
+    <span class="c">…</span>
+    <span class="k">steps:</span>
+      - <span class="k">name:</span> login
+        <span class="c">…</span>
+        <span class="k">url:</span> <span class="s">http://127.0.0.1:8080/api/login</span>
+      <span class="c">…</span>
+<span class="k">thresholds:</span>
+  - {step: shop/login, p99: <span class="s">"&lt;500ms"</span>}
+  - {step: shop/product, p95: <span class="s">"&lt;300ms"</span>}
+  - {step: shop/checkout, error_rate: <span class="s">"&lt;5%"</span>}</code></pre>
+        </figure>
+        <figure class="pane pane--term">
+          <figcaption class="pane__bar"><span class="pane__dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="pane__name">End-of-run summary</span><span class="pane__tag pane__tag--pass">exit 0</span></figcaption>
+          <pre tabindex="0" aria-label="Excerpt of the end-of-run summary from a real run against typhon mock-server"><code><span class="p">$</span> ./typhon run examples/scenarios/rest-journey.yaml --out out
+<span class="c">…</span>
+  Typhon · rest-journey · run-1797818500730604199 · 1m + 0.6s drain · 1 process
+
+  <span class="ok">✓ PASS</span>  The run was valid and every objective passed. (exit 0)
+
+  <b>THRESHOLDS</b>
+    <span class="ok">✓</span>  shop / login     p99         85.1 ms  &lt; 500 ms
+    <span class="ok">✓</span>  shop / product   p95         17.3 ms  &lt; 300 ms
+    <span class="ok">✓</span>  shop / checkout  error rate       1%  &lt; 5%
+
+  <b>VALIDITY</b>  8 of 8 passed
+<span class="c">    …</span>
+    <span class="ok">✓</span>  Missed arrivals (share of scheduled)                                 0%  ≤ 0.1%
+    <span class="ok">✓</span>  Executor queue wait p99                                         0.19 ms  ≤ 5 ms
+    <span class="ok">✓</span>  Scheduler lag p99                                               0.52 ms  ≤ 2 ms
+<span class="c">    …</span>
+  <b>GENERATOR</b>  latency counts from each request's intended send time
+    arrivals ........ 600 scheduled   600 dispatched   0 missed      0 dropped
+    scheduler lag ... p99 0.52 ms     max 2.82 ms      gate 2 ms <span class="ok">✓</span>
+<span class="c">    …</span></code></pre>
+        </figure>
+        <p class="pane__note">Pasted from a real run of this scenario against <code>typhon mock-server</code>. Lines marked … are trimmed, and the <code>--out</code> path is shortened.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="band band--exit" aria-labelledby="exit-title">
+    <div class="container">
+      <h2 id="exit-title" class="visually-hidden">Exit codes</h2>
+      <ol class="exit-strip">
+        <li class="exit exit--pass"><span class="exit__code" aria-hidden="true">0</span><span class="exit__body"><strong><span class="visually-hidden">Exit 0: </span>Pass</strong> The run was valid and met its objectives.</span></li>
+        <li class="exit exit--fail"><span class="exit__code" aria-hidden="true">1</span><span class="exit__body"><strong><span class="visually-hidden">Exit 1: </span>Fail</strong> A valid run failed a threshold, an enforced SLO or its journeys.</span></li>
+        <li class="exit exit--invalid"><span class="exit__code" aria-hidden="true">2</span><span class="exit__body"><strong><span class="visually-hidden">Exit 2: </span>Invalid</strong> The generator did not deliver the planned load: missed arrivals, lag, lost workers.</span></li>
+        <li class="exit exit--tool"><span class="exit__code" aria-hidden="true">3</span><span class="exit__body"><strong><span class="visually-hidden">Exit 3: </span>Tool error</strong> Configuration, diagnostics, or setup and teardown hooks.</span></li>
+      </ol>
+      <p class="exit-caption">CI can tell a service regression from a broken test. <a href="reference/docs/guide.html#verdicts-and-exit-codes">Verdicts and exit codes</a></p>
+    </div>
+  </section>
+
+  <section id="why" class="band" aria-labelledby="why-title">
+    <div class="container">
+      <header class="section-head">
+        <p class="kicker">Why Typhon</p>
+        <h2 id="why-title">A wrong number is worse than a missing one</h2>
+        <p class="section-lede">Typhon is built to tell you when its own numbers cannot be trusted, and to keep everything you need to check them.</p>
+      </header>
+      <ul class="feature-grid">
+        <li class="feature">
+          <svg class="feature__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg>
+          <h3>Open loop, honest latency</h3>
+          <p>Arrivals are scheduled on their own clock and latency is measured from the intended send time, so a slow service cannot slow the test down and hide its own tail.</p>
+        </li>
+        <li class="feature">
+          <svg class="feature__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>
+          <h3>A verdict on the test itself</h3>
+          <p>Missed arrivals, scheduler lag, queue wait and generator resource faults make a run invalid (exit 2), apart from a failed objective (exit 1).</p>
+        </li>
+        <li class="feature">
+          <svg class="feature__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="M7 6h10M17.8 7.6l-4.6 8.8M6.2 7.6l4.6 8.8"/></svg>
+          <h3>Journeys, not just requests</h3>
+          <p>Steps capture values, branch, loop, wait for events and check results with CEL, across protocols in one journey.</p>
+        </li>
+        <li class="feature">
+          <svg class="feature__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h5"/></svg>
+          <h3>Evidence you can replay</h3>
+          <p>Every run writes histograms, counters, the compiled plan and a SHA-256 manifest. <code>typhon report</code> rebuilds the report offline without sending another request.</p>
+        </li>
+        <li class="feature">
+          <svg class="feature__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 20V10M9 20V4M14 20v-7M19 20V8"/><path d="M2 20h20"/></svg>
+          <h3>Fleet percentiles from merged histograms</h3>
+          <p>The controller merges worker histograms before it takes fleet percentiles, rather than averaging percentiles. A worker lost mid-run makes the run invalid.</p>
+        </li>
+        <li class="feature">
+          <svg class="feature__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 12h12M12 7l5 5-5 5"/><path d="M20 4v16"/></svg>
+          <h3>Bring your tests</h3>
+          <p><code>typhon import</code> turns HAR, Postman and OpenAPI files into scenarios. Experimental importers cover JMeter, k6 and Vegeta.</p>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="quickstart" class="band band--surface" aria-labelledby="quickstart-title">
+    <div class="container">
+      <header class="section-head">
+        <p class="kicker">Quickstart</p>
+        <h2 id="quickstart-title">Run a test without cloud infrastructure</h2>
+        <p>Use Git, <strong>Go @GO_VERSION@</strong> (see the checked-out <code>go.mod</code>), and a shell. Build from the same source revision as this site. No container registry, credentials, or remote target are needed.</p>
+      </header>
+      <ol class="steps">
+        <li class="step">
+          <h3 class="step__title">Build</h3>
+          <pre tabindex="0" aria-label="Build commands"><code>git clone https://github.com/dipjyotimetia/typhon.git
 cd typhon
 git checkout --detach @REVISION@
 go build -o ./typhon ./cmd/typhon
 ./typhon version</code></pre>
-    <p>In terminal 1, leave the mock shop API running. It listens on port 8080 (and 50051, 8085 and 7243 for its other protocols):</p>
-    <pre tabindex="0" aria-label="Mock server command"><code>./typhon mock-server</code></pre>
-    <p>In terminal 2, from the same repository:</p>
-    <pre tabindex="0" aria-label="Run commands"><code>./typhon init demo
+        </li>
+        <li class="step">
+          <h3 class="step__title">Start the target</h3>
+          <p>In terminal 1, leave the mock shop API running. It listens on port 8080 (and 50051, 8085 and 7243 for its other protocols):</p>
+          <pre tabindex="0" aria-label="Mock server command"><code>./typhon mock-server</code></pre>
+        </li>
+        <li class="step">
+          <h3 class="step__title">Run</h3>
+          <p>In terminal 2, from the same repository:</p>
+          <pre tabindex="0" aria-label="Run commands"><code>./typhon init demo
 cd demo
 ../typhon run scenario.yaml --html report.html</code></pre>
-    <p>Open <code>demo/report.html</code>. On a healthy machine, expect a pass (exit 0); if Typhon reports invalid, read the validity reasons before using its latency numbers. Stop the mock server with Ctrl+C when done. For multiple local processes, see the <a href="reference/docs/guide.html#distributed-runs">distributed guide</a>.</p>
-  </section>
-  <section id="verdicts">
-    <p class="kicker">02 / Read the evidence</p>
-    <h2>Same target. Two different decisions.</h2>
-    <p>Both reports are generated with this revision’s Typhon binary against a synthetic loopback target. They demonstrate verdict semantics, not production performance or distributed recovery.</p>
-    <div class="cards">
-      <article><p class="kicker">Exit 1 · valid test</p><h3>Objective failed</h3><p>The target used scripted latency. The generator met its validity checks, but fewer than 99% of requests finished within the 20 ms objective.</p><a href="reports/objective-failed.html">Open objective failure report</a></article>
-      <article><p class="kicker">Exit 2 · invalid test</p><h3>Load was incomplete</h3><p>An open-loop test of the same endpoint deliberately used one in-flight slot at 20 arrivals per second. Typhon recorded that the generator hit its ceiling. The report is not a decision about whether the target met its objective.</p><a href="reports/invalid.html">Open invalid-run report</a></article>
+        </li>
+        <li class="step">
+          <h3 class="step__title">Read the verdict</h3>
+          <p>Open <code>demo/report.html</code>. On a healthy machine, expect a pass (exit 0); if Typhon reports invalid, read the validity reasons before using its latency numbers. Stop the mock server with Ctrl+C when done. For multiple local processes, see the <a href="reference/docs/guide.html#distributed-runs">distributed guide</a>.</p>
+        </li>
+      </ol>
     </div>
-    <p><a href="reference/docs/guide.html#verdicts-and-exit-codes">All verdicts and exit codes</a> · <a href="reference/docs/reporting.html#html-report">How to read the HTML report</a></p>
   </section>
-  <section id="distributed">
-    <p class="kicker">03 / Scale out deliberately</p>
-    <h2>Where the evidence stops</h2>
-    <dl>
-      <dt>Local</dt><dd>Start with one process; use the <a href="reference/docs/guide.html#distributed-runs">controller and worker guide</a> for local processes or machines.</dd>
-      <dt>Strict Kubernetes execution</dt><dd>The implementation includes prepared workers, fixed slots and verified receipts on a retained PVC. <a href="reference/docs/strict-execution.html#prepared-start-and-time-limits">Read the start contract</a>. The real kind and GKE drills remain qualification gates.</dd>
-      <dt>Serverless jobs</dt><dd>AWS, Azure and Google Cloud are planned targets, not verified deployment paths. Follow the <a href="https://github.com/dipjyotimetia/typhon/issues/31">provider qualification work</a>.</dd>
-    </dl>
-    <p><a href="reference/docs/architecture.html">Architecture</a> · <a href="reference/deploy/demo/README.html">Cross-protocol Docker demo</a> · <a href="reference/index.html">Documentation library</a></p>
+
+  <section id="verdicts" class="band" aria-labelledby="verdicts-title">
+    <div class="container">
+      <header class="section-head">
+        <p class="kicker">Verdicts</p>
+        <h2 id="verdicts-title">Same target. Two different decisions.</h2>
+        <p>Both reports are generated with this revision’s Typhon binary against a synthetic loopback target. They demonstrate verdict semantics, not production performance or distributed recovery.</p>
+      </header>
+      <div class="cards verdict-cards">
+        <article class="verdict verdict--fail"><p class="kicker">Exit 1 · valid test</p><h3>Objective failed</h3><p>The target used scripted latency. The generator met its validity checks, but fewer than 99% of requests finished within the 20 ms objective.</p><a class="arrow-link" href="reports/objective-failed.html">Open objective failure report</a></article>
+        <article class="verdict verdict--invalid"><p class="kicker">Exit 2 · invalid test</p><h3>Load was incomplete</h3><p>An open-loop test of the same endpoint deliberately used one in-flight slot at 20 arrivals per second. Typhon recorded that the generator hit its ceiling. The report is not a decision about whether the target met its objective.</p><a class="arrow-link" href="reports/invalid.html">Open invalid-run report</a></article>
+      </div>
+      <p class="link-row"><a href="reference/docs/guide.html#verdicts-and-exit-codes">All verdicts and exit codes</a> · <a href="reference/docs/reporting.html#html-report">How to read the HTML report</a></p>
+    </div>
   </section>
+
+  <section id="reports" class="band band--surface" aria-labelledby="reports-title">
+    <div class="container">
+      <header class="section-head">
+        <p class="kicker">Reports and dashboards</p>
+        <h2 id="reports-title">Read the evidence</h2>
+        <p class="section-lede">One self-contained HTML file per run, in light and dark, plus Grafana dashboards, traces and a live controller view. These screenshots come from the demo stack run described in the <a href="reference/docs/demo-walkthrough.html">demo walkthrough</a>.</p>
+      </header>
+      <div class="shot-lead">
+        <figure class="shot shot--main">
+          <a href="assets/img/report-overview.png"><img src="assets/img/report-overview.png" width="2880" height="2207" alt="HTML report overview: a FAIL verdict with exit 1 for the mock-shop plan, headline tiles for requests, throughput, error rate and latency percentiles, and tables of objectives and validity signals that all pass." loading="lazy" decoding="async"></a>
+          <figcaption>The overview: verdict and reason first, then objectives beside validity signals.</figcaption>
+        </figure>
+        <div class="shot-side">
+        <figure class="shot shot--side">
+          <a href="assets/img/report-dark.png"><img src="assets/img/report-dark.png" width="2880" height="2207" alt="The same HTML report overview in its dark theme." loading="lazy" decoding="async"></a>
+          <figcaption>The same report in its dark theme.</figcaption>
+        </figure>
+        <figure class="shot shot--side">
+          <a href="assets/img/report-distribution.png"><img src="assets/img/report-distribution.png" width="2880" height="1246" alt="HdrHistogram percentile spectrum and latency histogram per step." loading="lazy" decoding="async"></a>
+          <figcaption><strong>Distribution.</strong> Full percentile spectrum per step.</figcaption>
+        </figure>
+        </div>
+      </div>
+      <ul class="gallery">
+        <li><figure class="shot"><a href="assets/img/report-over-time.png"><img src="assets/img/report-over-time.png" width="2880" height="6239" alt="Report charts over time: throughput, latency percentiles, errors by class and status, journeys and data." loading="lazy" decoding="async"></a><figcaption><strong>Over time.</strong> Throughput, percentiles, errors by class and status.</figcaption></figure></li>
+        <li><figure class="shot"><a href="assets/img/report-correctness.png"><img src="assets/img/report-correctness.png" width="2880" height="2083" alt="Correctness view: latency from the intended send time, arrivals, scheduler lag, queue wait and wake delay." loading="lazy" decoding="async"></a><figcaption><strong>Correctness.</strong> Arrivals, scheduler lag, queue wait, wake delay.</figcaption></figure></li>
+        <li><figure class="shot"><a href="assets/img/report-workers.png"><img src="assets/img/report-workers.png" width="2880" height="1823" alt="Per-worker load balance table and throughput over time for a distributed run." loading="lazy" decoding="async"></a><figcaption><strong>Workers.</strong> Load balance across a distributed run.</figcaption></figure></li>
+        <li><figure class="shot"><a href="assets/img/demo/controller-dashboard.png"><img src="assets/img/demo/controller-dashboard.png" width="2880" height="2000" alt="The controller dashboard showing a distributed run in progress." loading="lazy" decoding="async"></a><figcaption><strong>Controller.</strong> The live dashboard for distributed runs.</figcaption></figure></li>
+        <li class="gallery__wide"><figure class="shot"><a href="assets/img/grafana-overview.png"><img src="assets/img/grafana-overview.png" width="1888" height="340" alt="Grafana run overview row: plan, SLO pass tiles, throughput, error rate, latency, dropped arrivals, scheduler lag and workers." loading="lazy" decoding="async"></a><figcaption><strong>Grafana.</strong> The run dashboard’s overview row.</figcaption></figure></li>
+        <li class="gallery__wide"><figure class="shot"><a href="assets/img/demo/jaeger-trace.png"><img src="assets/img/demo/jaeger-trace.png" width="1600" height="430" alt="A Jaeger trace of one journey, with a span per step." loading="lazy" decoding="async"></a><figcaption><strong>Traces.</strong> One journey in Jaeger.</figcaption></figure></li>
+      </ul>
+      <p class="link-row"><a href="reference/docs/reporting.html">Reporting guide</a> · <a href="reference/docs/demo-walkthrough.html">Demo walkthrough</a> · <a href="reference/docs/reporting.html#prometheus-and-grafana">Prometheus and Grafana</a></p>
+    </div>
+  </section>
+
+  <section id="scale" class="band" aria-labelledby="scale-title">
+    <div class="container scale">
+      <header class="section-head">
+        <p class="kicker">Scale out deliberately</p>
+        <h2 id="scale-title">Where the evidence stops</h2>
+      </header>
+      <div class="scale__grid">
+        <div class="scale__main">
+        <dl class="scale__list">
+          <dt>Local</dt><dd>Start with one process; use the <a href="reference/docs/guide.html#distributed-runs">controller and worker guide</a> for local processes or machines.</dd>
+          <dt>Strict Kubernetes execution</dt><dd>The implementation includes prepared workers, fixed slots and verified receipts on a retained PVC. <a href="reference/docs/strict-execution.html#prepared-start-and-time-limits">Read the start contract</a>. The real kind and GKE drills remain qualification gates.</dd>
+          <dt>Serverless jobs</dt><dd>AWS, Azure and Google Cloud are planned targets, not verified deployment paths. Follow the <a href="https://github.com/dipjyotimetia/typhon/issues/31">provider qualification work</a>.</dd>
+        </dl>
+        <p class="link-row"><a href="reference/docs/architecture.html">Architecture</a> · <a href="reference/deploy/demo/README.html">Cross-protocol Docker demo</a> · <a href="reference/index.html">Documentation library</a></p>
+        </div>
+        <aside class="callout" aria-labelledby="sizing-title">
+          <p class="kicker" id="sizing-title">Measured, with conditions</p>
+          <p class="callout__stat"><span>≈18,000</span> requests/s</p>
+          <p>2,000 users against a 100 ms endpoint, with about 1.4 cores busy, on a 4-vCPU VM with the target on the same machine. Rule of thumb for plain HTTP: cores = 1 + rate / 12,000.</p>
+          <p>A constant 20,000/s against the same endpoint on that machine is <strong>INVALID</strong>, not FAIL. The result says the generator, not the target, ran out.</p>
+          <p><a class="arrow-link" href="reference/docs/guide.html#running-at-enterprise-scale">Sizing a generator</a></p>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <section id="compare" class="band band--surface" aria-labelledby="compare-title">
+    <div class="container">
+      <header class="section-head">
+        <p class="kicker">Migrating</p>
+        <h2 id="compare-title">Coming from k6, Locust or JMeter</h2>
+        <p class="section-lede">Most concepts map one to one: scenarios, users, arrival rates, checks, thresholds, extractors and data files all have a Typhon name.</p>
+      </header>
+      <div class="compare">
+        <div class="compare__col">
+          <h3>What carries over</h3>
+          <ul class="ticks">
+            <li><code>typhon import</code> writes a scenario from HAR, Postman or OpenAPI files.</li>
+            <li>Experimental importers read JMeter <code>.jmx</code>, k6 scripts and Vegeta targets.</li>
+            <li>A concept table maps workloads, pauses, checks, thresholds and data sources.</li>
+          </ul>
+        </div>
+        <div class="compare__col">
+          <h3>What Typhon does differently</h3>
+          <ul class="ticks">
+            <li>A verdict on the test itself, separate from the service’s objectives.</li>
+            <li>Latency from the intended send time.</li>
+            <li>An evidence bundle you can re-report offline.</li>
+            <li>Fleet percentiles from merged histograms.</li>
+            <li>YAML with CEL expressions, or a Go plan builder.</li>
+          </ul>
+        </div>
+        <div class="compare__col compare__col--not">
+          <h3>What it does not do</h3>
+          <ul class="crosses">
+            <li>No browser testing.</li>
+            <li>No step logic in JavaScript or Python: use CEL, <code>if</code>, <code>loop</code> and <code>jumpIf</code>.</li>
+          </ul>
+        </div>
+      </div>
+      <p class="link-row link-row--cta"><a class="arrow-link" href="reference/docs/guide.html#coming-from-other-tools">Read the migration guide</a></p>
+    </div>
+  </section>
+
+  <section id="extend" class="band" aria-labelledby="extend-title">
+    <div class="container">
+      <header class="section-head">
+        <p class="kicker">Extend</p>
+        <h2 id="extend-title">Any protocol, measured the same way</h2>
+      </header>
+      <ul class="feature-grid feature-grid--3">
+        <li class="feature">
+          <svg class="feature__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="4" width="8" height="16" rx="2"/><rect x="13" y="4" width="8" height="16" rx="2"/><path d="M11 9h2M11 15h2"/></svg>
+          <h3>Sidecar adapters in any language</h3>
+          <p>An adapter is a process that speaks the <code>typhon.adapter.v1</code> contract. The engine measures its ops like HTTP: intended-start latency, phases, errors, SLOs and thresholds. Pub/Sub and Temporal ship in the repository.</p>
+          <a class="arrow-link" href="reference/docs/adapters.html">Write an adapter</a>
+        </li>
+        <li class="feature">
+          <svg class="feature__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><ellipse cx="12" cy="5.5" rx="7" ry="2.5"/><path d="M5 5.5v13c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-13M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/></svg>
+          <h3>SQL adapter</h3>
+          <p>Query, exec and transaction ops against Spanner, PostgreSQL (pgx) or MySQL, as its own Go module.</p>
+          <a class="arrow-link" href="reference/docs/adapters.html#databases-pkgsqladapter">Databases</a>
+        </li>
+        <li class="feature">
+          <svg class="feature__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></svg>
+          <h3>Plans in Go</h3>
+          <p><code>pkg/plan.NewPlan</code> builds the same plan as the YAML, with the same digest, and can write the equivalent scenario file.</p>
+          <a class="arrow-link" href="reference/docs/guide.html#building-plans-in-go">Building plans in Go</a>
+        </li>
+      </ul>
+      <p class="extend-note"><span class="badge">Experimental</span> <code>typhon mcp</code> serves <code>validate_scenario</code>, <code>compile_scenario</code> and <code>digest_plan</code> as MCP tools over stdio, for AI assistants. <a href="reference/docs/guide.html#other-commands">Other commands</a></p>
+    </div>
+  </section>
+
+  <section id="built" class="band band--deep" aria-labelledby="built-title">
+    <div class="container">
+      <header class="section-head">
+        <p class="kicker">How it’s built</p>
+        <h2 id="built-title">Built in the open, with Claude</h2>
+        <p class="section-lede">Most of Typhon’s code is written by Claude Opus. Claude Fable plans the work, reviews it against REVIEW.md and sends findings back until they are fixed. A person sets the direction, decides what is in scope and merges. Since PR 49, pull request descriptions say who did what; commit co-author trailers record Opus, so Fable’s planning and review is recorded in the pull requests, not in trailers.</p>
+      </header>
+      <figure class="loop">
+        <svg class="loop__svg" viewBox="0 0 960 256" role="img" aria-labelledby="loop-title loop-desc" focusable="false">
+          <title id="loop-title">How a change moves through Typhon</title>
+          <desc id="loop-desc">A person sets direction. Claude Fable plans. Claude Opus implements. scripts/check.sh and the verify skill check the change. Claude Fable reviews, and sends findings back to Claude Opus until they are fixed. A person merges.</desc>
+          <defs>
+            <marker id="loop-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="loop__head"/></marker>
+          </defs>
+          <g class="loop__edges" marker-end="url(#loop-arrow)">
+            <path d="M150 140H178"/>
+            <path d="M308 140H336"/>
+            <path d="M466 140H494"/>
+            <path d="M624 140H652"/>
+            <path d="M782 140H810"/>
+          </g>
+          <path class="loop__return" d="M717 106C717 40 401 40 401 104" marker-end="url(#loop-arrow)"/>
+          <text class="loop__label loop__label--return" x="559" y="44" text-anchor="middle">findings, until fixed</text>
+          <g class="loop__node loop__node--human"><rect x="20" y="106" width="130" height="68" rx="14"/><text x="85" y="134" text-anchor="middle" class="loop__who">Person</text><text x="85" y="156" text-anchor="middle" class="loop__what">sets direction</text></g>
+          <g class="loop__node loop__node--fable"><rect x="178" y="106" width="130" height="68" rx="14"/><text x="243" y="134" text-anchor="middle" class="loop__who">Fable</text><text x="243" y="156" text-anchor="middle" class="loop__what">plans</text></g>
+          <g class="loop__node loop__node--opus"><rect x="336" y="106" width="130" height="68" rx="14"/><text x="401" y="134" text-anchor="middle" class="loop__who">Opus</text><text x="401" y="156" text-anchor="middle" class="loop__what">implements</text></g>
+          <g class="loop__node loop__node--check"><rect x="494" y="106" width="130" height="68" rx="14"/><text x="559" y="134" text-anchor="middle" class="loop__who">check.sh</text><text x="559" y="156" text-anchor="middle" class="loop__what">+ verify skill</text></g>
+          <g class="loop__node loop__node--fable"><rect x="652" y="106" width="130" height="68" rx="14"/><text x="717" y="134" text-anchor="middle" class="loop__who">Fable</text><text x="717" y="156" text-anchor="middle" class="loop__what">reviews</text></g>
+          <g class="loop__node loop__node--human"><rect x="810" y="106" width="130" height="68" rx="14"/><text x="875" y="134" text-anchor="middle" class="loop__who">Person</text><text x="875" y="156" text-anchor="middle" class="loop__what">merges</text></g>
+          <text class="loop__legend" x="480" y="236" text-anchor="middle">Opus may run as several implementers in parallel, on disjoint files. Fable often reviews as several reviewers with different angles.</text>
+        </svg>
+        <figcaption>
+          <ol class="loop__steps">
+            <li><strong>Person</strong> sets the direction and decides what is in scope.</li>
+            <li><strong>Claude Fable</strong> plans the work.</li>
+            <li><strong>Claude Opus</strong> implements it, sometimes as several implementers on disjoint files.</li>
+            <li><strong><code>scripts/check.sh</code> and the verify skill</strong> check the change.</li>
+            <li><strong>Claude Fable</strong> reviews against REVIEW.md and sends findings back to Opus until they are fixed.</li>
+            <li><strong>Person</strong> merges.</li>
+          </ol>
+        </figcaption>
+      </figure>
+      <ul class="pr-grid">
+        <li class="pr">
+          <span class="pr__num"><a href="https://github.com/dipjyotimetia/typhon/pull/51">PR 51</a></span>
+          <p class="pr__stat"><span>≈80</span> findings</p>
+          <p>Three Fable reviewers found about 80 issues and Opus fixed them. A second Fable pass raised 17 more, also fixed.</p>
+        </li>
+        <li class="pr">
+          <span class="pr__num"><a href="https://github.com/dipjyotimetia/typhon/pull/25">PR 25</a> and <a href="https://github.com/dipjyotimetia/typhon/pull/30">PR 30</a></span>
+          <p class="pr__stat"><span>29 + 28</span> bugs</p>
+          <p>Six, then seven, parallel reviewers split by component and by angle. Each bug was reproduced by a failing test first.</p>
+        </li>
+        <li class="pr">
+          <span class="pr__num"><a href="https://github.com/dipjyotimetia/typhon/pull/52">PR 52</a> and <a href="https://github.com/dipjyotimetia/typhon/pull/53">PR 53</a></span>
+          <p class="pr__stat"><span>2</span> load campaigns</p>
+          <p>Two load campaigns of about an hour each, designed and analysed by Fable, with fixes by Opus, reviewed by Fable.</p>
+        </li>
+      </ul>
+      <div class="guardrails">
+        <h3>Guardrails</h3>
+        <ul>
+          <li><a href="https://github.com/dipjyotimetia/typhon/blob/main/CLAUDE.md"><code>CLAUDE.md</code></a> project rules</li>
+          <li><a href="https://github.com/dipjyotimetia/typhon/blob/main/REVIEW.md"><code>REVIEW.md</code></a> review standard</li>
+          <li><a href="https://github.com/dipjyotimetia/typhon/blob/main/scripts/check.sh"><code>scripts/check.sh</code></a> before done</li>
+          <li><a href="https://github.com/dipjyotimetia/typhon/blob/main/.claude/skills/verify/SKILL.md">verify skill</a> runs Typhon as a user does</li>
+          <li><a href="https://github.com/dipjyotimetia/typhon/blob/main/.claude/hooks/on-stop.sh">stop hook</a> re-runs the checks</li>
+          <li><a href="https://github.com/dipjyotimetia/typhon/blob/main/.claude/settings.json">deny list</a> for destructive commands</li>
+          <li><a href="https://github.com/dipjyotimetia/typhon/tree/main/internal/archtest"><code>internal/archtest</code></a> import rules</li>
+          <li><a href="https://github.com/dipjyotimetia/typhon/tree/main/.github/workflows">CI</a>: race detector, accuracy harness</li>
+        </ul>
+        <p>Review by a model does not make the numbers right: the accuracy harness, the race detector and the mock server’s own counts do that.</p>
+        <p><a class="button button--ghost" href="reference/docs/how-typhon-is-built.html">How Typhon is built</a></p>
+      </div>
+    </div>
+  </section>
+
 </main>
+<footer class="site-footer">
+  <div class="container site-footer__grid">
+    <div class="site-footer__about">
+      <a class="wordmark" href="index.html"><svg class="wordmark__mark" viewBox="0 0 32 32" width="28" height="28" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M16 3.5a12.5 12.5 0 1 0 12.5 12.5" /><path d="M16 8.5a7.5 7.5 0 1 0 7.5 7.5" /><path d="M28.5 16A12.5 12.5 0 0 0 16 3.5M23.5 16A7.5 7.5 0 0 0 16 8.5" opacity=".45" /><circle cx="16" cy="16" r="2.6" fill="currentColor" stroke="none" /></svg><span>Typhon</span></a>
+      <p>Open-source load and journey testing. Apache-2.0 licensed. Typhon is pre-1.0; see the <a href="reference/STABILITY.html">stability policy</a>.</p>
+      <p class="site-footer__revision">Built from revision <a href="https://github.com/dipjyotimetia/typhon/commit/@REVISION@"><code>@REVISION@</code></a></p>
+    </div>
+    <nav aria-label="Documentation"><p class="site-footer__title">Documentation</p><ul>
+      <li><a href="reference/index.html">Markdown library</a></li>
+      <li><a href="reference/docs/guide.html">Guide</a></li>
+      <li><a href="reference/docs/how-typhon-is-built.html">How it’s built</a></li>
+      <li><a href="reference/CHANGELOG.html">Changelog</a></li>
+    </ul></nav>
+    <nav aria-label="Project"><p class="site-footer__title">Project</p><ul>
+      <li><a href="https://github.com/dipjyotimetia/typhon">GitHub repository</a></li>
+      <li><a href="https://github.com/dipjyotimetia/typhon/issues">Issues</a></li>
+      <li><a href="https://github.com/dipjyotimetia/typhon/blob/main/LICENSE">Apache-2.0 licence</a></li>
+    </ul></nav>
+  </div>
+</footer>
 </body>
 </html>

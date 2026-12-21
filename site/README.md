@@ -29,3 +29,21 @@ does: it starts `typhon mock-server` on 127.0.0.1:8080, runs the unmodified
 `typhon init` starter against it and expects exit 0 (or exit 2 when
 `p99_scheduler_lag` is the only failed validity signal, as on a busy shared
 runner), so port 8080 must be free. Stop the preview server and remove the temporary directory when done.
+
+## What the landing page is made of
+
+`site/index.html` is hand-written HTML with no JavaScript, web fonts or
+third-party assets. `site/site.css` holds the shared tokens, header, footer,
+buttons, code and tables, and the landing page sections; `site/docs.css`
+adds the reference pages' layout. Both follow `prefers-color-scheme`.
+`build-pages.sh` replaces every `@REVISION@` and `@GO_VERSION@`, copies
+`site/*.css`, and copies the screenshots the landing page shows from
+`docs/images/` into `assets/img/` (the list is in the script; give new
+images real `width` and `height` attributes). The reference pages load
+their images from raw.githubusercontent.com instead.
+
+The hero's end-of-run summary is pasted from a real run, never typed by
+hand. To refresh it, build Typhon, start `./typhon mock-server`, run
+`./typhon run examples/scenarios/rest-journey.yaml --out "$(mktemp -d)"`,
+and paste the lines you keep unchanged, marking each cut with `…`. Keep the
+YAML excerpt in step with `examples/scenarios/rest-journey.yaml`.
