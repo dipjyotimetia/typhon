@@ -227,7 +227,11 @@ When finished, run `docker compose -f deploy/demo/docker-compose.yaml down`.
 - **Your own protocol:** write a sidecar adapter in any language against
   the [adapter contract](proto/typhon/adapter/v1/adapter.proto). In Go,
   [`pkg/adaptersdk`](pkg/adaptersdk/doc.go) handles the stream, credits and
-  sessions, and [`pkg/adapterkit`](pkg/adapterkit/kit.go) checks conformance.
+  sessions, and [`pkg/adapterkit`](pkg/adapterkit/kit.go) checks conformance;
+  in TypeScript and Python the [SDKs](sdk/README.md) (`typhon-sdk` on npm
+  and PyPI) do the same.
+- **Drive runs from code:** the [TypeScript and Python SDKs](sdk/README.md)
+  submit, watch and cancel runs on `typhon controller serve`.
   Reference adapters are in [examples/](examples/README.md). Declare one in
   the scenario under `adapters.<name>.sidecar` and pin its binary in
   `adapters.lock` ([docs/adapters.md](docs/adapters.md)).

@@ -1,0 +1,23 @@
+# Python code for the typhon-sdk PyPI package. Run `make sdk-proto` from
+# the repository root. Uses pinned Buf Schema Registry remote plugins, so it
+# needs network access. sdk/python/scripts/fix_imports.py then moves the
+# generated modules under typhon_sdk._proto, so they do not claim the
+# top-level `typhon` and `buf` packages of the installing environment.
+version: v2
+clean: true
+inputs:
+  - directory: proto
+    paths:
+      - proto/typhon/adapter/v1
+      - proto/typhon/worker/v1
+      - proto/typhon/plan/v1
+      - proto/typhon/evidence/v1
+plugins:
+  - remote: buf.build/protocolbuffers/python:v36.2
+    out: sdk/python/src/typhon_sdk/_proto
+    include_imports: true
+  - remote: buf.build/protocolbuffers/pyi:v36.2
+    out: sdk/python/src/typhon_sdk/_proto
+    include_imports: true
+  - remote: buf.build/grpc/python:v1.86.0
+    out: sdk/python/src/typhon_sdk/_proto

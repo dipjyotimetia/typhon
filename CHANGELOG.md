@@ -250,6 +250,21 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Added
 
+- **TypeScript SDK** ([sdk/typescript](sdk/typescript), npm `typhon-sdk`):
+  write sidecar adapters in TypeScript (`typhon-sdk/adapter`), drive runs
+  on `typhon controller serve` (`typhon-sdk/client`), and use the
+  generated code of every v1 contract (`typhon-sdk/proto`).
+- **Python SDK** ([sdk/python](sdk/python), PyPI `typhon-sdk`): the same in
+  Python 3.10+ (`typhon_sdk.adapter`, `typhon_sdk.client` with blocking and
+  asyncio clients, `typhon_sdk.proto`).
+- Both SDKs follow `pkg/adaptersdk` for credits, cancellation, deadlines
+  and outcome statuses; their echo adapters pass the conformance host and
+  `pkg/adapterkit` (new `TestExternalEchoAdapter`, run against a socket
+  named by `TYPHON_CONFORMANCE_SOCKET`) and a `typhon run` in CI
+  (`.github/workflows/sdk.yml`, `make sdk-test sdk-e2e`). They release
+  from `sdk-ts-v*` and `sdk-py-v*` tags through npm and PyPI trusted
+  publishing, with provenance, after a maintainer approves
+  (`.github/workflows/sdk-release.yml`, [sdk/RELEASING.md](sdk/RELEASING.md)).
 - A redesigned docs site and README, and a new page,
   [How Typhon is built](docs/how-typhon-is-built.md), on how Claude Fable
   plans and reviews, Claude Opus implements and a person merges.

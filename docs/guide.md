@@ -15,7 +15,7 @@ Contents:
 - [Distributed runs](#distributed-runs): [one command](#on-one-machine-or-a-few-in-one-command), [controller and workers](#controller-and-workers), [lost workers](#lost-workers-quorum-and-spares), [`controller serve`](#many-runs-on-one-controller-controller-serve)
 - [Running at enterprise scale](#running-at-enterprise-scale)
 - [Capacity search](#capacity-search), [other commands](#other-commands), [environment variables](#environment-variables), [GitHub Actions](#github-actions)
-- [Building plans in Go](#building-plans-in-go)
+- [Building plans in Go](#building-plans-in-go), [SDKs for TypeScript and Python](#sdks-for-typescript-and-python)
 - [Coming from other tools](#coming-from-other-tools)
 
 ## Install
@@ -2157,6 +2157,69 @@ module, so code outside it cannot run the built plan directly: write
 `YAML()` to a file and run it with `typhon run`. `ExampleNewPlan` in
 `pkg/plan` runs a plan in-process, which works only inside this
 repository.
+
+## SDKs for TypeScript and Python
+
+The [TypeScript](../sdk/typescript) (`npm install typhon-sdk`) and
+[Python](../sdk/python) (`pip install typhon-sdk`) SDKs let you write an
+adapter in those languages and drive runs on a multi-run controller from
+code. They do not run load: the `typhon` binary does.
+
+An adapter for a protocol the engine does not run itself, in TypeScript:
+
+```ts
+import { AdapterBuilder, encodeJson, serve } from "typhon-sdk/adapter";
+
+await serve(
+  new AdapterBuilder("kv")
+    .kind("get", async (op, ctx) => {
+      const res = await fetch(`http://kv.internal/kv/${ctx.json<{ key: string }>().key}`, { signal: ctx.signal });
+      return { capturesJson: encodeJson({ value: await res.text() }), nativeCode: res.status };
+    })
+    .build(),
+);
+```
+
+and in Python:
+
+```python
+from typhon_sdk.adapter import AdapterBuilder, Outcome, encode_json, run
+
+kv = AdapterBuilder("kv")
+
+
+@kv.kind("get")
+async def get(op, ctx):
+    value = await store.get(ctx.json()["key"])
+    return Outcome(captures_json=encode_json({"value": value}))
+
+
+run(kv.build())
+```
+
+Declare it under `adapters:` as in [your own adapters](#your-own-adapters-databases-cloud-sdks-any-protocol).
+The SDK serves on the `-socket` path the engine passes and handles credits,
+cancellation, deadlines and outcome statuses as the Go SDK does, so the
+run's numbers mean the same whatever language the adapter is in. The pin in
+`adapters.lock` covers the program the engine starts, not a script it
+loads, so build the adapter into a single executable (or start it yourself
+and declare it with `socket:`).
+
+Submitting a run to `typhon controller serve` and waiting for its verdict,
+in Python (the TypeScript client has the same calls in camelCase):
+
+```python
+from typhon_sdk.client import RunRequest, TyphonClient
+
+with TyphonClient("127.0.0.1:9090", token=admin_token) as typhon:
+    run = typhon.create_run(RunRequest.from_files(["checkout.yaml", "users.csv"]).workers(2))
+    # start two workers: typhon worker checkout.yaml --token <run.join_token> ...
+    done = typhon.with_token(run.operator_token).wait_for_run(run.run_id)
+    print(done.exit_code)  # 0 pass, 1 an objective failed, 2 invalid, 3 error
+```
+
+See [sdk/README.md](../sdk/README.md) for what each SDK offers and how
+they are versioned.
 
 ## Coming from other tools
 

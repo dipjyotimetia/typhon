@@ -1,0 +1,86 @@
+{
+  "name": "typhon-sdk",
+  "version": "0.1.0",
+  "description": "TypeScript SDK for Typhon, the load and journey testing tool: write sidecar adapters for any protocol and drive runs on a Typhon controller.",
+  "license": "Apache-2.0",
+  "author": "Typhon contributors",
+  "homepage": "https://github.com/dipjyotimetia/typhon/tree/main/sdk/typescript#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dipjyotimetia/typhon.git",
+    "directory": "sdk/typescript"
+  },
+  "bugs": {
+    "url": "https://github.com/dipjyotimetia/typhon/issues"
+  },
+  "keywords": [
+    "typhon",
+    "load-testing",
+    "performance-testing",
+    "grpc",
+    "connectrpc",
+    "adapter",
+    "sdk"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20.19"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./adapter": {
+      "types": "./dist/adapter/index.d.ts",
+      "default": "./dist/adapter/index.js"
+    },
+    "./client": {
+      "types": "./dist/client/index.d.ts",
+      "default": "./dist/client/index.js"
+    },
+    "./proto": {
+      "types": "./dist/proto.d.ts",
+      "default": "./dist/proto.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.ts",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test": "vitest run",
+    "publint": "publint --strict",
+    "prepack": "npm run build",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run build && npm run publint"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "^2.17.0",
+    "@connectrpc/connect": "^2.4.2",
+    "@connectrpc/connect-node": "^2.4.2"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@bufbuild/protoc-gen-es": "2.17.0",
+    "@types/node": "^22.20.8",
+    "publint": "^0.3.25",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

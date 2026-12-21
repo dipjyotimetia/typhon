@@ -1,0 +1,89 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "typhon-sdk"
+dynamic = ["version"]
+description = "Python SDK for Typhon, the load and journey testing tool: write sidecar adapters for any protocol and drive runs on a Typhon controller."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "Typhon contributors" }]
+keywords = ["typhon", "load-testing", "performance-testing", "grpc", "adapter", "sdk"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Framework :: AsyncIO",
+  "Intended Audience :: Developers",
+  "Operating System :: POSIX",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Software Development :: Testing :: Traffic Generation",
+  "Typing :: Typed",
+]
+# The generated code checks these at import: protobuf gencode 7.36.2 needs a
+# runtime at least that new, and the gRPC stubs need grpcio 1.86.
+dependencies = [
+  "grpcio>=1.86.0",
+  "protobuf>=7.36.2",
+]
+
+[project.urls]
+Homepage = "https://github.com/dipjyotimetia/typhon"
+Documentation = "https://github.com/dipjyotimetia/typhon/tree/main/sdk/python#readme"
+Source = "https://github.com/dipjyotimetia/typhon/tree/main/sdk/python"
+Issues = "https://github.com/dipjyotimetia/typhon/issues"
+Changelog = "https://github.com/dipjyotimetia/typhon/blob/main/sdk/python/CHANGELOG.md"
+
+[dependency-groups]
+dev = [
+  "mypy>=1.19",
+  "pytest>=9",
+  "pytest-asyncio>=1.3",
+  "ruff>=0.14",
+  "types-protobuf",
+  "grpc-stubs",
+]
+
+[tool.hatch.version]
+path = "src/typhon_sdk/_version.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/typhon_sdk"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/typhon_sdk", "tests", "examples", "README.md", "CHANGELOG.md", "LICENSE"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+extend-exclude = ["src/typhon_sdk/_proto"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "ASYNC", "PT", "N"]
+
+[tool.ruff.lint.per-file-ignores]
+# gRPC servicer methods are named after the RPCs.
+"tests/*" = ["N802", "PT011", "PT012", "PT018"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+files = ["src/typhon_sdk", "tests", "examples"]
+exclude = ["src/typhon_sdk/_proto/"]
+
+[[tool.mypy.overrides]]
+module = ["typhon_sdk._proto.*"]
+follow_imports = "silent"
+ignore_errors = true
