@@ -271,6 +271,77 @@ func (h *Host) TimedOutUnanswered() int {
 	return n
 }
 
+// SettleLate waits, until ctx ends, for the sidecars to answer the ops the
+// host timed out, then returns how many are still unanswered and stops
+// reporting late outcomes (OnLateOutcome): the count and the late
+// outcomes reported before it then add up, with no op in both. Work a
+// sidecar finishes after it (a Kafka record a broker quota held back) is
+// in neither ops.ok nor the late count, but in the unanswered one.
+func (h *Host) SettleLate(ctx context.Context) int {
+	const poll = 10 * time.Millisecond
+	for h.TimedOutUnanswered() > 0 {
+		t := time.NewTimer(poll)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return h.seal()
+		case <-t.C:
+		}
+	}
+	return h.seal()
+}
+
+// CompletedAfterDeadline records that the sidecar name did op wire's work
+// although it answers the op TIMEOUT: a Kafka record acknowledged after
+// the op's deadline is written. OnLateOutcome hears it as a late success,
+// once, whether the host still waits for the op or already gave up on it
+// (then the op is no longer unanswered, and the TIMEOUT that follows is
+// not reported again). After SettleLate it is not reported.
+func (h *Host) CompletedAfterDeadline(name string, wire uint64) {
+	h.mu.Lock()
+	a := h.adapters[name]
+	h.mu.Unlock()
+	if a == nil || a.onLate == nil {
+		return
+	}
+	a.mu.Lock()
+	if a.sealed {
+		a.mu.Unlock()
+		return
+	}
+	timedOut, abandoned := a.abandoned[wire]
+	if abandoned {
+		delete(a.abandoned, wire)
+	} else {
+		timedOut = true // the host still waits, past the op's deadline
+	}
+	a.mu.Unlock()
+	a.onLate(name, &adapterv1.Outcome{OpId: wire, Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_OK}, timedOut)
+}
+
+// seal counts the unanswered timed-out ops and stops late reports, in one
+// step per adapter.
+func (h *Host) seal() int {
+	h.mu.Lock()
+	ads := make([]*adapter, 0, len(h.adapters))
+	for _, a := range h.adapters {
+		ads = append(ads, a)
+	}
+	h.mu.Unlock()
+	n := 0
+	for _, a := range ads {
+		a.mu.Lock()
+		a.sealed = true
+		for _, timedOut := range a.abandoned {
+			if timedOut {
+				n++
+			}
+		}
+		a.mu.Unlock()
+	}
+	return n
+}
+
 // Healthy reports whether name is registered and currently usable.
 func (h *Host) Healthy(name string) bool {
 	h.mu.Lock()

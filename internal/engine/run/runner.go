@@ -137,10 +137,10 @@ type runner struct {
 	// closers run in reverse order when Execute returns, with the
 	// teardown context (see close).
 	closers []func(context.Context)
-	// timedOutUnanswered counts the adapter host's timed-out ops whose
-	// adapter has not answered yet (host.TimedOutUnanswered); nil before
-	// the adapters start.
-	timedOutUnanswered func() int
+	// settleLate waits for the adapter host's timed-out ops to be
+	// answered, then counts those still unanswered and stops counting
+	// late outcomes (host.SettleLate); nil before the adapters start.
+	settleLate func(context.Context) int
 }
 
 // timeline is the run's schedule on the monotonic clock.
@@ -399,7 +399,7 @@ func (r *runner) startAdapters() error {
 		OnCreditStarve: func() { r.pressure.change(1, r.clock.Mono); rec.NoteCreditStarvation() },
 		OnLateOutcome:  func(name string, out *adapterv1.Outcome, timedOut bool) { noteLateOutcome(rec, name, out, timedOut) },
 	})
-	r.timedOutUnanswered = h.TimedOutUnanswered
+	r.settleLate = h.SettleLate
 	httpAd := httpadapter.New()
 	setHTTPDebug(httpAd, cfg, r.secrets)
 	httpAd.SetClock(r.clock)

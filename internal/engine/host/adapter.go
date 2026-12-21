@@ -61,6 +61,10 @@ type adapter struct {
 	// late outcome for them arrives; onLate hears of it.
 	abandoned map[uint64]bool
 	onLate    func(adapter string, out *adapterv1.Outcome, timedOut bool)
+	// sealed is set once the run has counted the ops still unanswered
+	// (Host.SettleLate): a late outcome after that is not reported, so no
+	// op counts both as unanswered and as completed late.
+	sealed bool
 
 	sem      chan struct{}
 	onResume func()
@@ -463,7 +467,12 @@ func (a *adapter) executeSidecar(ctx context.Context, req port.ExecuteRequest) (
 			return a.fromWire(out, req.OpID, before), nil
 		default:
 		}
-		a.abandon(wire, errors.Is(ctx.Err(), context.DeadlineExceeded))
+		if !a.abandon(wire, errors.Is(ctx.Err(), context.DeadlineExceeded)) {
+			// The receive loop (or a failing stream) took the waiter
+			// between the check above and abandon: its outcome is on
+			// the way, and nothing else would read it.
+			return a.fromWire(<-ch, req.OpID, before), nil
+		}
 		// Tell the sidecar, so it stops work nobody waits for and frees
 		// its credit and connections for live operations. Work it can no
 		// longer stop (a Kafka record already in a produce request) still
@@ -1126,9 +1135,16 @@ func (a *adapter) release() {
 
 // abandon drops the waiter for wire, whose op the host answered itself
 // (timedOut: its deadline passed), and remembers it so a late outcome
-// from the sidecar is reported rather than dropped.
-func (a *adapter) abandon(wire uint64, timedOut bool) {
+// from the sidecar is reported rather than dropped. It reports false, and
+// changes nothing, when the waiter is already gone: the receive loop took
+// it and is delivering the outcome to the waiter's channel, so marking the
+// op abandoned would leave it unanswered forever and lose the outcome.
+func (a *adapter) abandon(wire uint64, timedOut bool) bool {
 	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, ok := a.pending[wire]; !ok {
+		return false
+	}
 	delete(a.pending, wire)
 	if a.onLate != nil {
 		if a.abandoned == nil {
@@ -1136,12 +1152,19 @@ func (a *adapter) abandon(wire uint64, timedOut bool) {
 		}
 		a.abandoned[wire] = timedOut
 	}
-	a.mu.Unlock()
+	return true
 }
 
-// noteLate reports an outcome for an op the host already answered.
+// noteLate reports an outcome for an op the host already answered, unless
+// the run has already counted what is unanswered (SettleLate).
 func (a *adapter) noteLate(out *adapterv1.Outcome, timedOut bool) {
-	if a.onLate != nil && out != nil {
+	if a.onLate == nil || out == nil {
+		return
+	}
+	a.mu.Lock()
+	sealed := a.sealed
+	a.mu.Unlock()
+	if !sealed {
 		a.onLate(a.name, out, timedOut)
 	}
 }

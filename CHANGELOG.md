@@ -548,6 +548,15 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Fixed
 
+- Kafka produces acknowledged after their deadline but before the host
+  gave up on them were answered TIMEOUT ("the record was written") and
+  counted in neither `ops.ok` nor `ops.completed_after_timeout`, so records
+  written exceeded the run's counts; they now count in
+  `ops.completed_after_timeout`. The run also waits up to the graceful stop
+  at its end for timed-out ops still unanswered before it counts
+  `ops.timeout_unanswered`, and counts no late outcome after that, so an
+  op is never in both counts. An outcome that arrived just as the host gave
+  up on its op is no longer lost (the op stayed unanswered forever).
 - The report summed the `retry_after` phase (the wait a 429 or 503 asked
   for) and the WebSocket `rtt` phase (a round trip overlapping `waiting`
   and `receiving`) into a step's mean, its largest phase and the stacked

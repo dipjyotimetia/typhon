@@ -610,11 +610,15 @@ A produce that times out may still be written: once the Kafka client has
 put a record in a produce request (one it holds back while a broker
 throttles it for a quota), cancelling the op cannot take it back. Such an
 op stays a `timeout` error, and when the broker acknowledges the record
-later the run counts it in `ops.completed_after_timeout` (and
-`ops.completed_after_timeout.kafka`); the summary shows `done late` and a
-warning, and `ops.ok` plus that count is what the topic gained. Timed-out
-ops still unanswered when the evidence is written are counted in
-`ops.timeout_unanswered`: whether they were written is unknown. Broker
+later (also when the acknowledgement came after the op's deadline but
+before Typhon gave up on it) the run counts it in
+`ops.completed_after_timeout` (and `ops.completed_after_timeout.kafka`);
+the summary shows `done late` and a warning. At the end of the run Typhon
+waits up to the graceful stop for timed-out ops still unanswered, then
+counts the rest in `ops.timeout_unanswered`: whether they were written is
+unknown, and an acknowledgement after that point is not counted, so no op
+is in both counts. `ops.ok` plus `ops.completed_after_timeout` is what the
+topic gained, plus up to `ops.timeout_unanswered` more. Broker
 throttles are counted in `kafka.throttle` (`kafka.throttle_nano` sums the
 intervals) and shown as `kafka quota` in the summary. `--gate
 ops.completed_after_timeout=lte:0` makes a run in which any timed-out

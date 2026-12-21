@@ -97,6 +97,10 @@ func TestProduceAckedAfterCancelIsOK(t *testing.T) {
 func TestProduceAckedAfterDeadlineIsTimeoutWritten(t *testing.T) {
 	cluster, arrived, release := slowProduceCluster(t)
 	h := franzHandler(t, cluster)
+	// The run counts it as completed after its timeout, through the hook,
+	// so ops.ok plus that count reconcile with the records written.
+	var heard []uint64
+	(&Server{h: h}).SetWrittenAfterDeadlineHook(func(id uint64) { heard = append(heard, id) })
 	done := make(chan *adapterv1.Outcome, 1)
 	go func() {
 		out, _ := h.Execute(context.Background(), produceOp(time.Now().Add(50*time.Millisecond)))
@@ -108,6 +112,9 @@ func TestProduceAckedAfterDeadlineIsTimeoutWritten(t *testing.T) {
 	out := <-done
 	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT || !strings.Contains(out.GetErrorMessage(), "written") {
 		t.Fatalf("status %v %q, want TIMEOUT saying the record was written", out.GetStatus(), out.GetErrorMessage())
+	}
+	if len(heard) != 1 || heard[0] != 1 {
+		t.Fatalf("written-after-deadline hook heard %v, want op 1 once", heard)
 	}
 }
 

@@ -31,8 +31,15 @@ func (r *runner) finish(schedErr error) (Summary, error) {
 	// is weighted by worker runtime, never by the number of scheduled arrivals.
 	rec.Add("credit_window_nano", uint64(max(1, r.clock.Mono()-max(r.start, r.skipBefore))))
 	rec.Add("credit_wait_nano", r.pressure.elapsed)
-	if r.timedOutUnanswered != nil {
-		if n := r.timedOutUnanswered(); n > 0 {
+	if r.settleLate != nil {
+		// Give timed-out sidecar ops up to the graceful stop to report
+		// their late outcomes (a Kafka record a broker quota held back),
+		// then count the rest as unanswered. After this no late outcome
+		// is counted, so none is in both counts.
+		ctx, cancel := context.WithTimeout(r.parent, r.grace)
+		n := r.settleLate(ctx)
+		cancel()
+		if n > 0 {
 			rec.Add(TimeoutUnansweredKey, uint64(n))
 		}
 	}

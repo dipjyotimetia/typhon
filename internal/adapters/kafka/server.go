@@ -73,6 +73,19 @@ func (s *Server) SetThrottleHook(fn func(time.Duration)) {
 	s.h.mu.Unlock()
 }
 
+// SetWrittenAfterDeadlineHook sets fn to hear every produce answered
+// TIMEOUT although its record was written (acknowledged after the op's
+// deadline, before the host gave up on it). The run counts those as
+// completed after their timeout, as it does acknowledgements that arrive
+// after the host's own timeout, so acknowledged records reconcile with the
+// run's counts.
+// fn gets the operation's op id as the host sent it.
+func (s *Server) SetWrittenAfterDeadlineHook(fn func(opID uint64)) {
+	s.h.mu.Lock()
+	s.h.onWrittenLate = fn
+	s.h.mu.Unlock()
+}
+
 // NewHandler returns the Kafka adapter as an adaptersdk handler (it also
 // serves Subscribe), for a sidecar that runs it with adaptersdk.Serve. A
 // nil broker selects memory.
@@ -92,6 +105,9 @@ type handler struct {
 	acks string
 	// onThrottle hears broker throttles (SetThrottleHook).
 	onThrottle func(time.Duration)
+	// onWrittenLate hears a TIMEOUT answer for a written record
+	// (SetWrittenAfterDeadlineHook).
+	onWrittenLate func(opID uint64)
 }
 
 var (
@@ -338,8 +354,15 @@ func (s *handler) Execute(ctx context.Context, op *adapterv1.Operation) (*adapte
 	//     after its timeout (ops.completed_after_timeout), so the records
 	//     written reconcile with ops.ok plus that count.
 	//   - past the deadline, host still waiting: a timeout, which says the
-	//     record was written.
+	//     record was written, and is counted as completed after its
+	//     timeout too (SetWrittenAfterDeadlineHook).
 	if ctx.Err() == nil && adaptersdk.PastDeadline(op.GetDeadlineUnixNano()) {
+		s.mu.Lock()
+		hook := s.onWrittenLate
+		s.mu.Unlock()
+		if hook != nil {
+			hook(op.GetOpId())
+		}
 		return &adapterv1.Outcome{
 			OpId: op.GetOpId(), Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT,
 			ErrorMessage:          fmt.Sprintf("acknowledged after the deadline: the record was written (partition %d, offset %d)", rec.Partition, rec.Offset),

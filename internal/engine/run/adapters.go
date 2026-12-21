@@ -386,6 +386,12 @@ func startKafka(ctx context.Context, cfg Config, h *host.Host, allow map[string]
 			rec.Add(KafkaThrottleNanoKey, uint64(d))
 		})
 	}
+	if t, ok := ks.(interface{ SetWrittenAfterDeadlineHook(func(uint64)) }); ok {
+		// Answered TIMEOUT while the host still waited, but written: the
+		// host counts it as completed after its timeout, as it does an
+		// acknowledgement that arrives after it gave up.
+		t.SetWrittenAfterDeadlineHook(func(wire uint64) { h.CompletedAfterDeadline("kafka", wire) })
+	}
 	adapterv1.RegisterAdapterServiceServer(srv, ks)
 	go func() { _ = srv.Serve(lis) }()
 	stop := func() {
