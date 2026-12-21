@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -43,13 +44,13 @@ name cannot join this one.`,
 				return &ExitError{Code: 3, Err: fmt.Errorf("token: unknown role %q", role)}
 			}
 			if subject == "" {
-				return &ExitError{Code: 3, Err: fmt.Errorf("token: --subject is required")}
+				return &ExitError{Code: 3, Err: errors.New("token: --subject is required")}
 			}
 			if strings.ContainsAny(subject, "|:") {
-				return &ExitError{Code: 3, Err: fmt.Errorf("token: --subject may not contain '|' or ':'")}
+				return &ExitError{Code: 3, Err: errors.New("token: --subject may not contain '|' or ':'")}
 			}
 			if ttl < 0 {
-				return &ExitError{Code: 3, Err: fmt.Errorf("token: --ttl must not be negative")}
+				return &ExitError{Code: 3, Err: errors.New("token: --ttl must not be negative")}
 			}
 			if role == controller.RoleJoin {
 				if ttl == 0 {
@@ -64,13 +65,13 @@ name cannot join this one.`,
 					fmt.Fprintf(cmd.ErrOrStderr(), "join nonce %s (start the controller with --join-nonce %s or %s=%s)\n", nonce, nonce, joinNonceEnv, nonce)
 				}
 				if !validNonce(nonce) {
-					return &ExitError{Code: 3, Err: fmt.Errorf("token: --nonce must be 16-128 characters of [A-Za-z0-9._-]")}
+					return &ExitError{Code: 3, Err: errors.New("token: --nonce must be 16-128 characters of [A-Za-z0-9._-]")}
 				}
 				fmt.Fprintln(cmd.OutOrStdout(), controller.IssueJoinToken(secret, subject, nonce, time.Now().Add(ttl)))
 				return nil
 			}
 			if nonce != "" {
-				return &ExitError{Code: 3, Err: fmt.Errorf("token: --nonce is only for join tokens")}
+				return &ExitError{Code: 3, Err: errors.New("token: --nonce is only for join tokens")}
 			}
 			if ttl > 0 {
 				fmt.Fprintln(cmd.OutOrStdout(), controller.IssueScopedToken(secret, role, subject, "", time.Now().Add(ttl)))

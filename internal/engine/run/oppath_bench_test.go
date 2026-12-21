@@ -22,8 +22,7 @@ func BenchmarkOpPath(b *testing.B) {
 	defer srv.Close()
 	clock := port.NewSystem()
 	h := host.New(host.Options{Clock: clock})
-	ad := httpadapter.New()
-	ad.SetClock(clock)
+	ad := httpadapter.New(httpadapter.WithClock(clock))
 	registerBenchHTTP(h, ad)
 	p, err := h.Port("http")
 	if err != nil {

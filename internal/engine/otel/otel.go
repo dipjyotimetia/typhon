@@ -16,6 +16,7 @@ package otel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"sync"
@@ -399,7 +400,7 @@ func (p *Pipeline) StartRequest(ctx context.Context, name string, attrs ...attri
 // Collect reads metrics from the in-process reader.
 func (p *Pipeline) Collect(ctx context.Context) (metricdata.ResourceMetrics, error) {
 	if p == nil || p.reader == nil {
-		return metricdata.ResourceMetrics{}, fmt.Errorf("otel: no reader")
+		return metricdata.ResourceMetrics{}, errors.New("otel: no reader")
 	}
 	if ctx == nil {
 		ctx = context.Background()

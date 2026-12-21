@@ -2,6 +2,7 @@ package mockserver
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"maps"
@@ -82,16 +83,16 @@ func (c *Capacity) validate() error {
 		return nil
 	}
 	if c.Workers < 1 {
-		return fmt.Errorf("workers must be at least 1")
+		return errors.New("workers must be at least 1")
 	}
 	if c.Queue < 0 {
-		return fmt.Errorf("queue must not be negative")
+		return errors.New("queue must not be negative")
 	}
 	if c.OverflowStatus != 0 && (c.OverflowStatus < 400 || c.OverflowStatus > 599) {
-		return fmt.Errorf("overflowStatus must be 4xx or 5xx")
+		return errors.New("overflowStatus must be 4xx or 5xx")
 	}
 	if c.QueueTimeout < 0 {
-		return fmt.Errorf("queueTimeout must not be negative")
+		return errors.New("queueTimeout must not be negative")
 	}
 	return nil
 }
@@ -101,27 +102,27 @@ const z99 = 2.3263478740408408
 
 func (l Latency) validate() error {
 	if l.Kind != "mixture" && len(l.Components) > 0 {
-		return fmt.Errorf("components need kind mixture")
+		return errors.New("components need kind mixture")
 	}
 	switch l.Kind {
 	case "", "fixed":
 		if l.Fixed < 0 {
-			return fmt.Errorf("fixed must not be negative")
+			return errors.New("fixed must not be negative")
 		}
 	case "uniform":
 		if l.Min < 0 || l.Max < l.Min {
-			return fmt.Errorf("uniform needs 0 <= min <= max")
+			return errors.New("uniform needs 0 <= min <= max")
 		}
 	case "lognormal":
 		if l.Median <= 0 || l.P99 < l.Median {
-			return fmt.Errorf("lognormal needs 0 < median <= p99")
+			return errors.New("lognormal needs 0 < median <= p99")
 		}
 		if l.Max != 0 && l.Max < l.P99 {
-			return fmt.Errorf("lognormal max must be at least p99")
+			return errors.New("lognormal max must be at least p99")
 		}
 	case "mixture":
 		if len(l.Components) == 0 {
-			return fmt.Errorf("mixture needs components")
+			return errors.New("mixture needs components")
 		}
 		for i, c := range l.Components {
 			if !(c.Weight > 0) || math.IsInf(c.Weight, 0) {
@@ -532,7 +533,7 @@ func (c Config) Validate() error {
 		}
 	}
 	if c.QueueLimit < 0 {
-		return fmt.Errorf("queueLimit must not be negative")
+		return errors.New("queueLimit must not be negative")
 	}
 	for name, err := range map[string]error{
 		"pauses": c.Pauses.validate(), "warmup": c.Warmup.validate(), "payload": c.Payload.validate(),

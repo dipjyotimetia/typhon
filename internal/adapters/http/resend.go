@@ -48,7 +48,7 @@ import (
 // A reset after the request was written, or a close that acknowledged it,
 // is not resent: the request's context is cancelled with errNotResent at
 // the resend's GetConn, and the op's error is errNotResent (class
-// transport). Each permitted resend is counted (Adapter.SetRetriedUnsent;
+// transport). Each permitted resend is counted (WithRetriedUnsent;
 // the run's http.retried_unsent), so nothing is hidden.
 //
 // The idempotency headers are stored under lower-case keys: net/http looks

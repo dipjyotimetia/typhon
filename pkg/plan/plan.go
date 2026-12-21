@@ -1,11 +1,21 @@
-// Package plan builds typhon.plan.v1 Plan values and stamps the canonical
-// content digest.
+// Package plan builds typhon.plan.v1 Plan values in Go.
+//
+// NewPlan starts the fluent builder: a Plan holds scenarios, HTTP steps,
+// captures, checks, data sources, metrics and thresholds, the same plans a
+// scenario YAML file describes. Plan.Build lowers it through the scenario
+// compiler, so the result, its diagnostics and its content digest are
+// exactly those of the equivalent YAML (Plan.YAML renders it). The typed
+// tokens (Statistic, Comparison, OverloadPolicy, DataFormat, Selection,
+// CaptureKind) name the values the YAML accepts.
+//
+// New and Builder are deprecated: they emit opcode-level plans that cannot
+// run.
 package plan
 
 import (
 	"errors"
-
 	"fmt"
+
 	"github.com/dipjyotimetia/typhon/contracts"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/canonical"
@@ -15,6 +25,8 @@ import (
 // Builder accumulates one scenario, steps, and expressions at the plan
 // level (opcodes and CEL). To build runnable plans with URLs, headers,
 // bodies, captures, metrics, thresholds and several scenarios, use NewPlan.
+//
+// Deprecated: use NewPlan; Builder emits opcode-level plans that cannot run.
 type Builder struct {
 	name        string
 	hasScenario bool
@@ -37,6 +49,8 @@ type exprCall struct {
 }
 
 // New starts a builder with the plan name. An empty name fails at Build.
+//
+// Deprecated: use NewPlan; Builder emits opcode-level plans that cannot run.
 func New(name string) *Builder {
 	return &Builder{name: name}
 }

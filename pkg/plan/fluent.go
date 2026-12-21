@@ -26,7 +26,7 @@ import (
 //		Header("Content-Type", "application/json").Body(`{"user":"u"}`).
 //		CaptureJSON("/token", 0)
 //	s.HTTP("items", "GET", "https://api.shop.test/items").Header("Authorization", "Bearer {{0}}")
-//	p.Threshold("browse", "items", "p99", "lte", "250ms")
+//	p.Threshold("browse", "items", plan.StatP99, plan.CmpLTE, "250ms")
 //	built, err := p.Build()
 //
 // Methods record the first error; Build returns it.
@@ -43,13 +43,100 @@ type Plan struct {
 	err         error
 }
 
-type dataSource struct{ location, format, selection string }
+// Statistic is a threshold statistic, as scenario YAML spells it. An
+// untyped string constant converts to it, so any token the compiler
+// accepts (such as an SLO statistic) can be given as a literal.
+type Statistic string
+
+// Statistics a threshold can judge.
+const (
+	StatCount     Statistic = "count"
+	StatErrors    Statistic = "errors"
+	StatErrorRate Statistic = "error_rate"
+	StatRate      Statistic = "rate"
+	StatMin       Statistic = "min"
+	StatMax       Statistic = "max"
+	StatMean      Statistic = "mean"
+	StatP50       Statistic = "p50"
+	StatP75       Statistic = "p75"
+	StatP90       Statistic = "p90"
+	StatP95       Statistic = "p95"
+	StatP99       Statistic = "p99"
+	StatP999      Statistic = "p999"
+)
+
+// Comparison is how a threshold compares its statistic with its limit, as
+// scenario YAML spells it.
+type Comparison string
+
+// Comparisons a threshold can make.
+const (
+	CmpLTE Comparison = "lte"
+	CmpLT  Comparison = "lt"
+	CmpGTE Comparison = "gte"
+	CmpGT  Comparison = "gt"
+)
+
+// OverloadPolicy is what a scenario does with an arrival when it is at
+// its in-flight ceiling.
+type OverloadPolicy string
+
+// Overload policies.
+const (
+	OverloadDrop  OverloadPolicy = "Drop"
+	OverloadQueue OverloadPolicy = "Queue"
+	OverloadAbort OverloadPolicy = "Abort"
+)
+
+// DataFormat is a data source's format.
+type DataFormat string
+
+// Data source formats.
+const (
+	FormatCSV       DataFormat = "csv"
+	FormatJSONL     DataFormat = "jsonl"
+	FormatGenerator DataFormat = "generator"
+)
+
+// Selection is how journeys take rows from a data source. The empty
+// Selection leaves the choice to the compiler's default.
+type Selection string
+
+// Data source selection modes.
+const (
+	SelectCycle      Selection = "cycle"
+	SelectSequential Selection = "sequential"
+	SelectUnique     Selection = "unique"
+	SelectRandom     Selection = "random"
+)
+
+// CaptureKind is where a capture reads the response.
+type CaptureKind string
+
+// Capture kinds.
+const (
+	CaptureKindJSONPointer CaptureKind = "json_pointer"
+	CaptureKindHeader      CaptureKind = "header"
+	CaptureKindBody        CaptureKind = "body"
+	CaptureKindRegex       CaptureKind = "regex"
+)
+
+type dataSource struct {
+	location  string
+	format    DataFormat
+	selection Selection
+}
 
 type metric struct{ scenario, step, measure string }
 
 type threshold struct {
-	metric                 string // index as text, or checks / checks.<name>
-	stat, cmp, limit, wind string
+	// checks is "checks" or "checks.<name>" for a checks threshold; empty
+	// for one on metricIndex.
+	checks      string
+	metricIndex int
+	stat        Statistic
+	cmp         Comparison
+	limit, wind string
 }
 
 // NewPlan starts a fluent plan named name, with seed 1 and a 60s hard end.
@@ -85,9 +172,10 @@ func (p *Plan) AllowHosts(hosts ...string) *Plan {
 func (p *Plan) Secret(uri string) *Plan { p.secrets = append(p.secrets, uri); return p }
 
 // DataSource adds a data source (format csv, jsonl or generator; selection
-// cycle, sequential, unique or random). Its columns fill slots from 0.
-func (p *Plan) DataSource(location, format, selection string) *Plan {
-	p.dataSources = append(p.dataSources, dataSource{location, format, selection})
+// cycle, sequential, unique or random, or empty for the default). Its
+// columns fill slots from 0.
+func (p *Plan) DataSource(location string, format DataFormat, selection Selection) *Plan {
+	p.dataSources = append(p.dataSources, dataSource{location: location, format: format, selection: selection})
 	return p
 }
 
@@ -109,27 +197,27 @@ func (p *Plan) Metric(scenario, step, measure string) int {
 // Threshold adds an objective on a step's latency: statistic (p50..p999,
 // mean, max, count, errors, error_rate), comparison (lte, lt, gte, gt) and
 // a limit such as "250ms", "1%" or "100".
-func (p *Plan) Threshold(scenario, step, statistic, comparison, limit string) *Plan {
+func (p *Plan) Threshold(scenario, step string, statistic Statistic, comparison Comparison, limit string) *Plan {
 	i := p.Metric(scenario, step, "latency_nano")
-	p.thresholds = append(p.thresholds, threshold{metric: strconv.Itoa(i), stat: statistic, cmp: comparison, limit: limit})
+	p.thresholds = append(p.thresholds, threshold{metricIndex: i, stat: statistic, cmp: comparison, limit: limit})
 	return p
 }
 
 // WindowThreshold is Threshold judged only over a time window ("10s..").
-func (p *Plan) WindowThreshold(scenario, step, statistic, comparison, limit, window string) *Plan {
+func (p *Plan) WindowThreshold(scenario, step string, statistic Statistic, comparison Comparison, limit, window string) *Plan {
 	i := p.Metric(scenario, step, "latency_nano")
-	p.thresholds = append(p.thresholds, threshold{metric: strconv.Itoa(i), stat: statistic, cmp: comparison, limit: limit, wind: window})
+	p.thresholds = append(p.thresholds, threshold{metricIndex: i, stat: statistic, cmp: comparison, limit: limit, wind: window})
 	return p
 }
 
 // ChecksThreshold adds an objective on the soft checks' pass rate: every
 // check when name is empty, else the check of that name.
-func (p *Plan) ChecksThreshold(name, comparison, limit string) *Plan {
+func (p *Plan) ChecksThreshold(name string, comparison Comparison, limit string) *Plan {
 	m := "checks"
 	if name != "" {
 		m += "." + name
 	}
-	p.thresholds = append(p.thresholds, threshold{metric: m, stat: "rate", cmp: comparison, limit: limit})
+	p.thresholds = append(p.thresholds, threshold{checks: m, stat: StatRate, cmp: comparison, limit: limit})
 	return p
 }
 
@@ -146,7 +234,7 @@ type Scenario struct {
 	plan     *Plan
 	name     string
 	workload string
-	overload string
+	overload OverloadPolicy
 	slots    uint32
 	inFlight uint32
 	steps    []*step
@@ -157,7 +245,7 @@ type Scenario struct {
 func (s *Scenario) Workload(token string) *Scenario { s.workload = token; return s }
 
 // Overload sets the overload policy: Drop, Queue or Abort.
-func (s *Scenario) Overload(policy string) *Scenario { s.overload = policy; return s }
+func (s *Scenario) Overload(policy OverloadPolicy) *Scenario { s.overload = policy; return s }
 
 // Slots sets the number of session slots.
 func (s *Scenario) Slots(n uint32) *Scenario { s.slots = n; return s }
@@ -166,25 +254,42 @@ func (s *Scenario) Slots(n uint32) *Scenario { s.slots = n; return s }
 func (s *Scenario) InFlight(n uint32) *Scenario { s.inFlight = n; return s }
 
 type step struct {
-	name  string
-	verb  string // http, assert, check, pause, set
+	name string
+	verb string // http, assert, check, pause, set
+	// value is the assert or check expression, or the pause.
 	value string
-	req   *Request
+	// slot and expr are a set step's.
+	slot uint32
+	expr string
+	req  *Request
+}
+
+// kv is a header, query parameter or form field.
+type kv struct{ name, value string }
+
+// check is a request's soft check.
+type check struct{ name, expr string }
+
+// capture is a request's capture.
+type capture struct {
+	kind CaptureKind
+	rule string
+	slot uint32
 }
 
 // Request is an HTTP step of a scenario.
 type Request struct {
 	s            *Scenario
 	method, url  string
-	headers      [][2]string
-	query, form  [][2]string
+	headers      []kv
+	query, form  []kv
 	json         string
 	body         string
 	hasBody      bool
 	timeout      time.Duration
 	expectStatus []string
-	captures     [][3]string
-	checks       [][2]string
+	captures     []capture
+	checks       []check
 	onError      string
 }
 
@@ -224,13 +329,13 @@ func (s *Scenario) PauseRange(lo, hi time.Duration) *Scenario {
 
 // Set stores a CEL expression's value in a slot.
 func (s *Scenario) Set(name string, slot uint32, expr string) *Scenario {
-	s.steps = append(s.steps, &step{name: name, verb: "set", value: strconv.FormatUint(uint64(slot), 10) + "\x00" + expr})
+	s.steps = append(s.steps, &step{name: name, verb: "set", slot: slot, expr: expr})
 	return s
 }
 
 // Header sets a request header.
 func (r *Request) Header(name, value string) *Request {
-	r.headers = append(r.headers, [2]string{name, value})
+	r.headers = append(r.headers, kv{name: name, value: value})
 	return r
 }
 
@@ -238,14 +343,14 @@ func (r *Request) Header(name, value string) *Request {
 // URL-encoded after substitution, so a value with "&" or a space stays one
 // parameter. Adding a name twice sends it twice.
 func (r *Request) Query(name, value string) *Request {
-	r.query = append(r.query, [2]string{name, value})
+	r.query = append(r.query, kv{name: name, value: value})
 	return r
 }
 
 // Form adds a field to an application/x-www-form-urlencoded body, encoded
 // like Query. A request has a form or a Body, not both.
 func (r *Request) Form(name, value string) *Request {
-	r.form = append(r.form, [2]string{name, value})
+	r.form = append(r.form, kv{name: name, value: value})
 	return r
 }
 
@@ -288,24 +393,24 @@ func (r *Request) ContinueOnError() *Request { r.onError = "continue"; return r 
 // CaptureJSON stores the value at a JSON pointer of the response body in
 // slot.
 func (r *Request) CaptureJSON(pointer string, slot uint32) *Request {
-	return r.Capture("json_pointer", pointer, slot)
+	return r.Capture(CaptureKindJSONPointer, pointer, slot)
 }
 
 // CaptureHeader stores a response header in slot.
 func (r *Request) CaptureHeader(name string, slot uint32) *Request {
-	return r.Capture("header", name, slot)
+	return r.Capture(CaptureKindHeader, name, slot)
 }
 
 // Capture stores part of the response in slot: kind is json_pointer,
 // header, body or regex.
-func (r *Request) Capture(kind, rule string, slot uint32) *Request {
-	r.captures = append(r.captures, [3]string{kind, rule, strconv.FormatUint(uint64(slot), 10)})
+func (r *Request) Capture(kind CaptureKind, rule string, slot uint32) *Request {
+	r.captures = append(r.captures, capture{kind: kind, rule: rule, slot: slot})
 	return r
 }
 
 // Check adds a soft check that runs after the request.
 func (r *Request) Check(name, expr string) *Request {
-	r.checks = append(r.checks, [2]string{name, expr})
+	r.checks = append(r.checks, check{name: name, expr: expr})
 	return r
 }
 
@@ -352,9 +457,9 @@ func (p *Plan) writeHeader(b *strings.Builder) {
 	if len(p.dataSources) > 0 {
 		b.WriteString("dataSources:\n")
 		for _, d := range p.dataSources {
-			fmt.Fprintf(b, "  - {location: %s, format: %s", q(d.location), q(d.format))
+			fmt.Fprintf(b, "  - {location: %s, format: %s", q(d.location), q(string(d.format)))
 			if d.selection != "" {
-				fmt.Fprintf(b, ", selection: %s", q(d.selection))
+				fmt.Fprintf(b, ", selection: %s", q(string(d.selection)))
 			}
 			b.WriteString("}\n")
 		}
@@ -365,7 +470,7 @@ func (p *Plan) writeHeader(b *strings.Builder) {
 func writeScenario(b *strings.Builder, s *Scenario) {
 	fmt.Fprintf(b, "  - name: %s\n    workload: %s\n", q(s.name), q(s.workload))
 	if s.overload != "" {
-		fmt.Fprintf(b, "    overload: %s\n", q(s.overload))
+		fmt.Fprintf(b, "    overload: %s\n", q(string(s.overload)))
 	}
 	if s.slots > 0 {
 		fmt.Fprintf(b, "    slots: %d\n", s.slots)
@@ -383,8 +488,7 @@ func writeScenario(b *strings.Builder, s *Scenario) {
 		case "http":
 			writeRequest(b, st.req)
 		case "set":
-			slot, expr, _ := strings.Cut(st.value, "\x00")
-			fmt.Fprintf(b, "set: {slot: %s, expr: %s}\n", slot, q(expr))
+			fmt.Fprintf(b, "set: {slot: %d, expr: %s}\n", st.slot, q(st.expr))
 		default:
 			fmt.Fprintf(b, "%s: %s\n", st.verb, q(st.value))
 		}
@@ -403,11 +507,11 @@ func (p *Plan) writeObjectives(b *strings.Builder) {
 	if len(p.thresholds) > 0 {
 		b.WriteString("thresholds:\n")
 		for _, t := range p.thresholds {
-			m := t.metric
-			if _, err := strconv.Atoi(m); err != nil {
-				m = q(m)
+			m := strconv.Itoa(t.metricIndex)
+			if t.checks != "" {
+				m = q(t.checks)
 			}
-			fmt.Fprintf(b, "  - {metric: %s, statistic: %s, comparison: %s, limit: %s", m, q(t.stat), q(t.cmp), q(t.limit))
+			fmt.Fprintf(b, "  - {metric: %s, statistic: %s, comparison: %s, limit: %s", m, q(string(t.stat)), q(string(t.cmp)), q(t.limit))
 			if t.wind != "" {
 				fmt.Fprintf(b, ", window: %s", q(t.wind))
 			}
@@ -420,17 +524,17 @@ var simpleMethods = map[string]bool{"GET": true, "POST": true, "PUT": true, "PAT
 
 // writeParams writes a query or form mapping; a name added more than once
 // becomes a list, in the order added.
-func writeParams(b *strings.Builder, key string, params [][2]string) {
+func writeParams(b *strings.Builder, key string, params []kv) {
 	if len(params) == 0 {
 		return
 	}
 	byName := map[string][]string{}
 	var names []string
 	for _, p := range params {
-		if _, seen := byName[p[0]]; !seen {
-			names = append(names, p[0])
+		if _, seen := byName[p.name]; !seen {
+			names = append(names, p.name)
 		}
-		byName[p[0]] = append(byName[p[0]], p[1])
+		byName[p.name] = append(byName[p.name], p.value)
 	}
 	slices.Sort(names)
 	fmt.Fprintf(b, "        %s:\n", key)
@@ -458,10 +562,10 @@ func writeRequest(b *strings.Builder, r *Request) {
 	fmt.Fprintf(b, "        url: %s\n", q(r.url))
 	if len(r.headers) > 0 {
 		b.WriteString("        headers:\n")
-		hs := append([][2]string(nil), r.headers...)
-		slices.SortStableFunc(hs, func(a, b [2]string) int { return strings.Compare(a[0], b[0]) })
+		hs := slices.Clone(r.headers)
+		slices.SortStableFunc(hs, func(a, b kv) int { return strings.Compare(a.name, b.name) })
 		for _, h := range hs {
-			fmt.Fprintf(b, "          %s: %s\n", q(h[0]), q(h[1]))
+			fmt.Fprintf(b, "          %s: %s\n", q(h.name), q(h.value))
 		}
 	}
 	writeParams(b, "query", r.query)
@@ -489,13 +593,13 @@ func writeRequest(b *strings.Builder, r *Request) {
 	if len(r.captures) > 0 {
 		b.WriteString("        captures:\n")
 		for _, c := range r.captures {
-			fmt.Fprintf(b, "          - {type: %s, rule: %s, slot: %s}\n", q(c[0]), q(c[1]), c[2])
+			fmt.Fprintf(b, "          - {type: %s, rule: %s, slot: %d}\n", q(string(c.kind)), q(c.rule), c.slot)
 		}
 	}
 	if len(r.checks) > 0 {
 		b.WriteString("        checks:\n")
 		for _, c := range r.checks {
-			fmt.Fprintf(b, "          - {name: %s, expr: %s}\n", q(c[0]), q(c[1]))
+			fmt.Fprintf(b, "          - {name: %s, expr: %s}\n", q(c.name), q(c.expr))
 		}
 	}
 }

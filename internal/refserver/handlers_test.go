@@ -15,7 +15,7 @@ import (
 
 func newTestServer(t *testing.T, script string) (*Server, *httptest.Server) {
 	t.Helper()
-	s, err := NewServer("127.0.0.1:0", "", "")
+	s, err := NewServer(Config{HTTPAddr: "127.0.0.1:0"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestGRPCEcho(t *testing.T) {
 }
 
 func TestCloseWithoutCancel(t *testing.T) {
-	s, err := NewServer("127.0.0.1:0", "127.0.0.1:0", "")
+	s, err := NewServer(Config{HTTPAddr: "127.0.0.1:0", GRPCAddr: "127.0.0.1:0"})
 	if err != nil {
 		t.Fatal(err)
 	}

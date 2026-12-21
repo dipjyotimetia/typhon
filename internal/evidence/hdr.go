@@ -5,6 +5,7 @@ import (
 	"compress/zlib"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 
@@ -36,7 +37,7 @@ func NewLatencyHistogram() *hdr.Histogram {
 // Compress serializes histogram data as HDR V2 compressed bytes.
 func Compress(h *hdr.Histogram) ([]byte, error) {
 	if h == nil {
-		return nil, fmt.Errorf("nil histogram")
+		return nil, errors.New("nil histogram")
 	}
 	return h.Encode(hdr.V2CompressedEncodingCookieBase)
 }

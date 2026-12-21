@@ -1,0 +1,21 @@
+# TypeScript code for the typhon-sdk npm package. Run `make sdk-proto` from
+# the repository root. protoc-gen-es is pinned in sdk/typescript/package.json
+# (run `npm ci` there first), so generation is reproducible and offline after
+# the first fetch of the protovalidate module.
+version: v2
+clean: true
+inputs:
+  - directory: proto
+    paths:
+      - proto/typhon/adapter/v1
+      - proto/typhon/worker/v1
+      - proto/typhon/plan/v1
+      - proto/typhon/evidence/v1
+plugins:
+  - local: ["node", "sdk/typescript/node_modules/@bufbuild/protoc-gen-es/bin/protoc-gen-es"]
+    out: sdk/typescript/src/gen
+    include_imports: true
+    opt:
+      - target=ts
+      - import_extension=js
+      - json_types=true

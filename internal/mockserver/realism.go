@@ -1,6 +1,7 @@
 package mockserver
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -30,10 +31,10 @@ func (p *Pauses) validate() error {
 		return nil
 	}
 	if p.Every <= 0 {
-		return fmt.Errorf("every must be positive")
+		return errors.New("every must be positive")
 	}
 	if p.Jitter < 0 || p.Jitter >= p.Every {
-		return fmt.Errorf("jitter must be within 0..every")
+		return errors.New("jitter must be within 0..every")
 	}
 	if err := p.Duration.validate(); err != nil {
 		return fmt.Errorf("duration: %w", err)
@@ -54,10 +55,10 @@ func (w *Warmup) validate() error {
 		return nil
 	}
 	if w.Duration <= 0 {
-		return fmt.Errorf("duration must be positive")
+		return errors.New("duration must be positive")
 	}
 	if !(w.Factor >= 1) || math.IsInf(w.Factor, 0) {
-		return fmt.Errorf("factor must be at least 1")
+		return errors.New("factor must be at least 1")
 	}
 	return nil
 }
@@ -76,10 +77,10 @@ func (p *Payload) validate() error {
 		return nil
 	}
 	if p.DescriptionMedian < 1 || p.DescriptionP99 < p.DescriptionMedian {
-		return fmt.Errorf("needs 1 <= descriptionMedian <= descriptionP99")
+		return errors.New("needs 1 <= descriptionMedian <= descriptionP99")
 	}
 	if p.DescriptionP99 > 1<<20 {
-		return fmt.Errorf("descriptionP99 must be at most 1 MiB")
+		return errors.New("descriptionP99 must be at most 1 MiB")
 	}
 	return nil
 }
@@ -102,7 +103,7 @@ func (h *HTTPConn) validate() error {
 		return nil
 	}
 	if h.IdleTimeout < 0 || h.MaxRequestsPerConn < 0 || h.MaxConns < 0 {
-		return fmt.Errorf("idleTimeout, maxRequestsPerConn and maxConns must not be negative")
+		return errors.New("idleTimeout, maxRequestsPerConn and maxConns must not be negative")
 	}
 	return nil
 }
@@ -123,7 +124,7 @@ func (g *GRPCConn) validate() error {
 		return nil
 	}
 	if g.MaxConnectionAge < 0 || g.MaxConnectionAgeGrace < 0 || g.KeepaliveMinTime < 0 {
-		return fmt.Errorf("durations must not be negative")
+		return errors.New("durations must not be negative")
 	}
 	return nil
 }
@@ -157,7 +158,7 @@ func (w *WSConn) validate() error {
 		return nil
 	}
 	if w.PingInterval < 0 || w.IdleTimeout < 0 || w.MaxConns < 0 {
-		return fmt.Errorf("pingInterval, idleTimeout and maxConns must not be negative")
+		return errors.New("pingInterval, idleTimeout and maxConns must not be negative")
 	}
 	if w.MaxSession != nil {
 		if err := w.MaxSession.validate(); err != nil {
@@ -169,10 +170,10 @@ func (w *WSConn) validate() error {
 			return fmt.Errorf("push.every: %w", err)
 		}
 		if w.Push.Every.Quantile(0.5) < time.Millisecond {
-			return fmt.Errorf("push.every: median must be at least 1ms")
+			return errors.New("push.every: median must be at least 1ms")
 		}
 		if w.Push.Size < 32 || w.Push.Size > 1<<20 {
-			return fmt.Errorf("push.size must be within 32..1048576")
+			return errors.New("push.size must be within 32..1048576")
 		}
 	}
 	return nil
@@ -215,13 +216,13 @@ func (b *Burst) validate() error {
 		return nil
 	}
 	if b.Every <= 0 || b.Duration <= 0 {
-		return fmt.Errorf("every and duration must be positive")
+		return errors.New("every and duration must be positive")
 	}
 	if b.Jitter < 0 || b.Jitter >= b.Every {
-		return fmt.Errorf("jitter must be within 0..every")
+		return errors.New("jitter must be within 0..every")
 	}
 	if !(b.Factor >= 1) || math.IsInf(b.Factor, 0) {
-		return fmt.Errorf("factor must be at least 1")
+		return errors.New("factor must be at least 1")
 	}
 	return nil
 }
@@ -409,8 +410,9 @@ type schedule struct {
 // maxEvents caps the windows /mock/stats lists.
 const maxEvents = 1000
 
-func newSchedule(kind, ep string, every, jitter time.Duration, length Latency, factor float64, rng *rand.Rand) *schedule {
-	s := &schedule{kind: kind, ep: ep, every: every, jitter: jitter, length: length, factor: factor, rng: rng}
+// start draws the first window and returns s. Call it once, after setting
+// the fields above cur and before any other method.
+func (s *schedule) start() *schedule {
 	w := s.next(0)
 	s.cur.Store(&w)
 	return s
@@ -493,12 +495,26 @@ type timeline struct {
 func newTimeline(c Config, seed uint64) *timeline {
 	t := &timeline{start: time.Now(), warmup: c.Warmup, bursts: map[string]*schedule{}}
 	if p := c.Pauses; p != nil {
-		t.pauses = newSchedule("pause", "", p.Every.d(), p.Jitter.d(), p.Duration, 1, rand.New(rand.NewPCG(streamSeed(seed, "#pause"))))
+		t.pauses = (&schedule{
+			kind:   "pause",
+			every:  p.Every.d(),
+			jitter: p.Jitter.d(),
+			length: p.Duration,
+			factor: 1,
+			rng:    rand.New(rand.NewPCG(streamSeed(seed, "#pause"))),
+		}).start()
 	}
 	for name, e := range c.Endpoints {
 		if b := e.Burst; b != nil {
-			fixed := Latency{Kind: "fixed", Fixed: b.Duration}
-			t.bursts[name] = newSchedule("burst", name, b.Every.d(), b.Jitter.d(), fixed, b.Factor, rand.New(rand.NewPCG(streamSeed(seed, name+"#burst"))))
+			t.bursts[name] = (&schedule{
+				kind:   "burst",
+				ep:     name,
+				every:  b.Every.d(),
+				jitter: b.Jitter.d(),
+				length: Latency{Kind: "fixed", Fixed: b.Duration},
+				factor: b.Factor,
+				rng:    rand.New(rand.NewPCG(streamSeed(seed, name+"#burst"))),
+			}).start()
 		}
 	}
 	return t

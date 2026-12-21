@@ -15,10 +15,76 @@ Contents:
 - [Distributed runs](#distributed-runs): [one command](#on-one-machine-or-a-few-in-one-command), [controller and workers](#controller-and-workers), [lost workers](#lost-workers-quorum-and-spares), [`controller serve`](#many-runs-on-one-controller-controller-serve)
 - [Running at enterprise scale](#running-at-enterprise-scale)
 - [Capacity search](#capacity-search), [other commands](#other-commands), [environment variables](#environment-variables), [GitHub Actions](#github-actions)
-- [Building plans in Go](#building-plans-in-go)
+- [Building plans in Go](#building-plans-in-go), [SDKs for TypeScript and Python](#sdks-for-typescript-and-python)
 - [Coming from other tools](#coming-from-other-tools)
 
 ## Install
+
+Every release ships the same `typhon` for Linux, macOS and Windows on
+amd64 and arm64. Pick one way:
+
+| Way | Command | Gets you |
+| --- | --- | --- |
+| Homebrew (macOS, Linux) | `brew install --cask dipjyotimetia/tap/typhon` | The binary, man pages and bash, zsh and fish completions. |
+| Install script (Linux, macOS) | `curl -fsSL https://raw.githubusercontent.com/dipjyotimetia/typhon/main/scripts/install.sh \| sh` | The binary in `/usr/local/bin` (`--dir` for another), after checking its SHA-256 and, with cosign installed, the signature. |
+| Debian, Ubuntu | `sudo apt install ./typhon_<version>_amd64.deb` | The binary, man pages and completions. `.rpm` and `.apk` packages are on the release too. |
+| Scoop (Windows) | `scoop bucket add typhon https://github.com/dipjyotimetia/scoop-bucket` then `scoop install typhon` | The binary. |
+| Archive | Download `typhon_<version>_<os>_<arch>.tar.gz` (`.zip` on Windows) from [Releases](https://github.com/dipjyotimetia/typhon/releases) | The binary, `man/` and `completions/`. |
+| Container | `docker run --rm ghcr.io/dipjyotimetia/typhon:<tag> version` | A distroless image running as nonroot. |
+| Go | `go install github.com/dipjyotimetia/typhon/cmd/typhon@latest` | A build from source with Go 1.27.5 or newer. No man pages or completions. |
+
+The install script takes `--version v0.2.0` for a given release and
+`--require-signature` to refuse to install unless cosign verified the
+signature. The sidecar adapters that are not in the core binary
+(`typhon-kafka`, `typhon-pubsub`, `typhon-temporal`) are in the
+`typhon-adapters_<version>_<os>_<arch>.tar.gz` archives, for Linux and
+macOS; pin them with `typhon adapters add --lock`.
+
+Check what you have with `typhon version`. A release binary, the image and
+`go install` of the same tag all report the same version, so a controller
+and workers installed different ways can share a run:
+
+```console
+$ typhon version
+typhon 0.2.0 (abc1234, 2026-12-21T10:00:00Z) linux/amd64 go1.27.5
+$ typhon version --short
+0.2.0
+$ typhon version --json
+```
+
+### Verify a download
+
+`checksums.txt` lists the SHA-256 of every archive, package and SBOM of a
+release, and `checksums.txt.sigstore.json` is a keyless
+[Sigstore](https://www.sigstore.dev/) signature over it, made by the
+release workflow. Check both, then the archive:
+
+```bash
+tag=v0.2.0
+cosign verify-blob --bundle checksums.txt.sigstore.json \
+  --certificate-identity "https://github.com/dipjyotimetia/typhon/.github/workflows/release.yml@refs/tags/$tag" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
+sha256sum --ignore-missing -c checksums.txt
+gh attestation verify typhon_${tag#v}_linux_amd64.tar.gz --repo dipjyotimetia/typhon
+```
+
+Each archive also has an SPDX SBOM (`<archive>.spdx.sbom.json`). The image
+is signed on its digest: `cosign verify ghcr.io/dipjyotimetia/typhon@sha256:...`
+with the same identity and issuer.
+
+### Shell completion
+
+The archives and packages carry completion scripts; Homebrew and the
+packages install them. Otherwise generate one from the binary:
+
+```bash
+typhon completion bash > /etc/bash_completion.d/typhon   # or ~/.local/share/bash-completion/completions/typhon
+typhon completion zsh > "${fpath[1]}/_typhon"
+typhon completion fish > ~/.config/fish/completions/typhon.fish
+typhon completion powershell >> $PROFILE
+```
+
+### Build from source
 
 Build from a checked-out revision with the version declared in [go.mod](../go.mod):
 
@@ -29,7 +95,10 @@ go build -o ./typhon ./cmd/typhon
 ./typhon version
 ```
 
-The local lab needs no registry image or release archive. Put the compiled
+A build in a clone reports the pseudo-version Go stamps from git, which
+names the commit (with `+dirty` for local changes); `go run` and a
+`docker build` without build arguments report `dev`. The
+local lab needs no registry image or release archive. Put the compiled
 binary on your PATH (or use its full path) for the `typhon` commands below.
 
 ## Try it locally
@@ -2105,7 +2174,9 @@ A flag wins over its variable.
 ## GitHub Actions
 
 The repository is also a GitHub Action ([action.yml](../action.yml)). It
-installs Typhon with `go install`, runs one scenario with
+downloads the release binary for the runner and checks its SHA-256 against
+the release's `checksums.txt` (a version with no release, such as a branch,
+is built with `go install`), runs one scenario with
 `--out DIR --force --junit FILE --html FILE`, and fails the step with
 Typhon's exit code.
 
@@ -2120,13 +2191,13 @@ Typhon's exit code.
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `scenario` | (required) | Path to the scenario file. |
-| `version` | `latest` | Typhon version to install: a release tag or `latest`. |
+| `version` | `latest` | Typhon version to install: a release tag or `latest`. Anything else is built with `go install`. |
 | `gate` | `ci` | Passed as `--gate`; `ci` loosens the timing gates for shared runners. Empty passes none. |
 | `args` | | More `typhon run` arguments, split on spaces. |
 | `out` | `typhon-evidence` | Evidence directory. |
 | `junit` | `typhon-junit.xml` | JUnit XML file. |
 | `html` | `typhon-report.html` | HTML report. |
-| `go-version` | `1.27.5` | Go version used to install Typhon. |
+| `go-version` | `1.27.5` | Go version used when Typhon is built with `go install`. |
 
 The output `exit-code` is Typhon's exit code. Upload the evidence, JUnit
 and HTML files with `actions/upload-artifact` (with `if: always()`) to keep
@@ -2146,7 +2217,7 @@ s.HTTP("login", "POST", "https://api.example.test/login").
 	CaptureJSON("/token", 0).
 	Check("has_token", `slot0 != ""`)
 s.HTTP("items", "GET", "https://api.example.test/items").Header("Authorization", "Bearer {{0}}")
-p.Threshold("browse", "items", "p99", "lte", "250ms").ChecksThreshold("", "gte", "99%")
+p.Threshold("browse", "items", plan.StatP99, plan.CmpLTE, "250ms").ChecksThreshold("", plan.CmpGTE, "99%")
 built, err := p.Build()
 ```
 
@@ -2157,6 +2228,76 @@ module, so code outside it cannot run the built plan directly: write
 `YAML()` to a file and run it with `typhon run`. `ExampleNewPlan` in
 `pkg/plan` runs a plan in-process, which works only inside this
 repository.
+
+Fixed vocabularies are typed: `Statistic` (`StatP99`, `StatErrorRate`, ...),
+`Comparison` (`CmpLTE`, `CmpGTE`, ...), `OverloadPolicy`, `DataFormat`,
+`Selection` and `CaptureKind`. Their values are the YAML tokens, so an
+untyped literal such as `"p99"` still compiles, and swapping two arguments
+no longer does. The older `plan.New` / `Builder` is deprecated: it emits
+opcode-level plans that cannot run.
+
+## SDKs for TypeScript and Python
+
+The [TypeScript](../sdk/typescript) (`npm install typhon-sdk`) and
+[Python](../sdk/python) (`pip install typhon-sdk`) SDKs let you write an
+adapter in those languages and drive runs on a multi-run controller from
+code. They do not run load: the `typhon` binary does.
+
+An adapter for a protocol the engine does not run itself, in TypeScript:
+
+```ts
+import { AdapterBuilder, encodeJson, serve } from "typhon-sdk/adapter";
+
+await serve(
+  new AdapterBuilder("kv")
+    .kind("get", async (op, ctx) => {
+      const res = await fetch(`http://kv.internal/kv/${ctx.json<{ key: string }>().key}`, { signal: ctx.signal });
+      return { capturesJson: encodeJson({ value: await res.text() }), nativeCode: res.status };
+    })
+    .build(),
+);
+```
+
+and in Python:
+
+```python
+from typhon_sdk.adapter import AdapterBuilder, Outcome, encode_json, run
+
+kv = AdapterBuilder("kv")
+
+
+@kv.kind("get")
+async def get(op, ctx):
+    value = await store.get(ctx.json()["key"])
+    return Outcome(captures_json=encode_json({"value": value}))
+
+
+run(kv.build())
+```
+
+Declare it under `adapters:` as in [your own adapters](#your-own-adapters-databases-cloud-sdks-any-protocol).
+The SDK serves on the `-socket` path the engine passes and handles credits,
+cancellation, deadlines and outcome statuses as the Go SDK does, so the
+run's numbers mean the same whatever language the adapter is in. The pin in
+`adapters.lock` covers the program the engine starts, not a script it
+loads, so build the adapter into a single executable (or start it yourself
+and declare it with `socket:`).
+
+Submitting a run to `typhon controller serve` and waiting for its verdict,
+in Python (the TypeScript client has the same calls in camelCase):
+
+```python
+from typhon_sdk.client import RunRequest, TyphonClient
+
+with TyphonClient("127.0.0.1:9090", token=admin_token) as typhon:
+    run = typhon.create_run(RunRequest.from_files(["checkout.yaml", "users.csv"]).workers(2))
+    # start two workers: typhon worker checkout.yaml --token <run.join_token> ...
+    done = typhon.with_token(run.operator_token).wait_for_run(run.run_id)
+    print(done.exit_code)  # 0 pass, 1 an objective failed, 2 invalid, 3 error
+```
+
+See [sdk/README.md](../sdk/README.md) for what each SDK offers and how
+they are versioned.
 
 ## Coming from other tools
 

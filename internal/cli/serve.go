@@ -1,8 +1,8 @@
 package cli
 
 import (
+	"cmp"
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -10,7 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -143,16 +143,16 @@ started run stops its load and is finished partially, invalid) and exits.`,
 				metricsToken = os.Getenv(metricsTokenEnv)
 			}
 			if maxUploads < 0 || maxUploadMiB < 1 || maxUploadMiB > 2047 || maxBundleMiB < 1 || maxBundleSeries < 1 {
-				return &ExitError{Code: 3, Err: fmt.Errorf("controller serve: --max-concurrent-uploads must be 0 or more, --max-upload-mib 1 to 2047, --max-bundle-mib and --max-bundle-series at least 1")}
+				return &ExitError{Code: 3, Err: errors.New("controller serve: --max-concurrent-uploads must be 0 or more, --max-upload-mib 1 to 2047, --max-bundle-mib and --max-bundle-series at least 1")}
 			}
 			if maxRuns < 1 || maxWorkers < 1 || retain < 1 || memMiB < 1 || maxPlanMiB < 1 {
-				return &ExitError{Code: 3, Err: fmt.Errorf("controller serve: --max-runs, --max-workers-per-run, --retain-finished, --memory-budget-mib and --max-plan-mib must be at least 1")}
+				return &ExitError{Code: 3, Err: errors.New("controller serve: --max-runs, --max-workers-per-run, --retain-finished, --memory-budget-mib and --max-plan-mib must be at least 1")}
 			}
 			if err := checkLeaseTTL(leaseTTL); err != nil {
 				return &ExitError{Code: 3, Err: err}
 			}
 			if maxQueued < 0 || queueTimeout <= 0 {
-				return &ExitError{Code: 3, Err: fmt.Errorf("controller serve: --max-queued must be 0 or more and --queue-timeout above 0")}
+				return &ExitError{Code: 3, Err: errors.New("controller serve: --max-queued must be 0 or more and --queue-timeout above 0")}
 			}
 			var quotas *controller.Quotas
 			if quotaFile != "" {
@@ -165,13 +165,9 @@ started run stops its load and is finished partially, invalid) and exits.`,
 			if err := controller.CheckSharedUploadDir(sharedUploads); err != nil {
 				return &ExitError{Code: 3, Err: err}
 			}
-			var tlsCfg *tls.Config
-			var err error
-			if tlsCert != "" || tlsKey != "" || tlsClientCA != "" {
-				tlsCfg, err = controller.ServerTLS(tlsCert, tlsKey, tlsClientCA)
-				if err != nil {
-					return &ExitError{Code: 3, Err: err}
-				}
+			tlsCfg, err := serverTLS(controller.ServerTLSFiles{Cert: tlsCert, Key: tlsKey, ClientCA: tlsClientCA})
+			if err != nil {
+				return &ExitError{Code: 3, Err: err}
 			}
 			host, err := controller.NewHost(controller.HostOptions{
 				Secret:               secret,
@@ -329,12 +325,15 @@ func (f *adminClientFlags) register(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.name, "tls-server-name", "", "expected controller certificate name")
 }
 
-func (f *adminClientFlags) client(ctx context.Context) (context.Context, interface {
+// runAdminClient is the RunAdminService calls submit, runs and cancel make.
+type runAdminClient interface {
 	CreateRun(context.Context, *workerv1.CreateRunRequest) (*workerv1.CreateRunResponse, error)
 	ListRuns(context.Context, *workerv1.ListRunsRequest) (*workerv1.ListRunsResponse, error)
 	GetRun(context.Context, *workerv1.GetRunRequest) (*workerv1.GetRunResponse, error)
 	CancelRun(context.Context, *workerv1.CancelRunRequest) (*workerv1.CancelRunResponse, error)
-}, func(), error) {
+}
+
+func (f *adminClientFlags) client(ctx context.Context) (context.Context, runAdminClient, func(), error) {
 	tok := f.token
 	if tok == "" {
 		tok = envvar.Get(adminTokenEnv)
@@ -342,13 +341,9 @@ func (f *adminClientFlags) client(ctx context.Context) (context.Context, interfa
 	if tok == "" {
 		return nil, nil, nil, fmt.Errorf("--token or %s is required", adminTokenEnv)
 	}
-	var tlsCfg *tls.Config
-	if f.tlsOn || f.tlsCA != "" || f.tlsCert != "" {
-		c, err := controller.ClientTLS(f.tlsCA, f.tlsCert, f.tlsKey, f.name)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		tlsCfg = c
+	tlsCfg, err := clientTLS(f.tlsOn, controller.ClientTLSFiles{CA: f.tlsCA, Cert: f.tlsCert, Key: f.tlsKey, ServerName: f.name})
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	c, closeIdle, err := controller.NewRunAdminClient(f.addr, tlsCfg)
 	if err != nil {
@@ -403,13 +398,13 @@ timeout passes with at least K, and the sealed workers then prepare within
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if workers < 1 || minWorkers < 0 || minWorkers > workers {
-				return &ExitError{Code: 3, Err: fmt.Errorf("controller submit: --workers must be at least 1 and --min-workers between 0 and --workers")}
+				return &ExitError{Code: 3, Err: errors.New("controller submit: --workers must be at least 1 and --min-workers between 0 and --workers")}
 			}
 			if queueTimeout < 0 {
-				return &ExitError{Code: 3, Err: fmt.Errorf("controller submit: --queue-timeout must not be negative")}
+				return &ExitError{Code: 3, Err: errors.New("controller submit: --queue-timeout must not be negative")}
 			}
 			if noQueue && waitAdmitted {
-				return &ExitError{Code: 3, Err: fmt.Errorf("controller submit: --wait-admitted waits for a queued run, and --no-queue never queues one")}
+				return &ExitError{Code: 3, Err: errors.New("controller submit: --wait-admitted waits for a queued run, and --no-queue never queues one")}
 			}
 			if err := checkMaxLostShare(maxLost); err != nil {
 				return &ExitError{Code: 3, Err: fmt.Errorf("controller submit: %w", err)}
@@ -635,15 +630,18 @@ func printHostedRun(w io.Writer, s *workerv1.RunSummary) {
 // progress (no finish_time) first, then newest create_time first, then by
 // run id.
 func sortRunSummaries(runs []*workerv1.RunSummary) {
-	sort.SliceStable(runs, func(i, j int) bool {
-		a, b := runs[i], runs[j]
+	slices.SortStableFunc(runs, func(a, b *workerv1.RunSummary) int {
 		if aActive, bActive := a.GetFinishTime() == nil, b.GetFinishTime() == nil; aActive != bActive {
-			return aActive
+			if aActive {
+				return -1
+			}
+			return 1
 		}
-		if ac, bc := a.GetCreateTime().AsTime(), b.GetCreateTime().AsTime(); !ac.Equal(bc) {
-			return ac.After(bc)
+		// Newest first.
+		if c := b.GetCreateTime().AsTime().Compare(a.GetCreateTime().AsTime()); c != 0 {
+			return c
 		}
-		return a.GetRunId() < b.GetRunId()
+		return cmp.Compare(a.GetRunId(), b.GetRunId())
 	})
 }
 

@@ -40,3 +40,9 @@ instrumented packages compete for the CPU.
   text, and CHANGELOG.md under Unreleased, because the docs site is built
   from docs/ and users read `--help` first.
 - A change to the plan or adapter contract needs an ADR in docs/adr/.
+- `sdk/typescript` (npm) and `sdk/python` (PyPI, uv) are outside the Go
+  build and check.sh. After touching them, or any .proto, run
+  `make sdk-proto-check sdk-test sdk-e2e`; their adapter loops mirror
+  `pkg/adaptersdk`, so a change to its credit, cancel or status rules
+  belongs in all three. Publishing is tag-driven and approval-gated
+  (sdk/RELEASING.md): never publish by hand.

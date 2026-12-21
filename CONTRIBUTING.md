@@ -39,6 +39,28 @@ alone first, because that test has a 2 ms budget.
   under *Unreleased*.
 - Write commit messages as plain sentences that say what changed and why.
 
+## Releasing
+
+Maintainers cut a release from `main`:
+
+1. In CHANGELOG.md, rename `## Unreleased` to `## [X.Y.Z] - YYYY-MM-DD`
+   and add a new empty `## Unreleased` above it. Merge that.
+2. Tag the merge commit and push the tag: `git tag -s vX.Y.Z && git push
+   origin vX.Y.Z`. A tag with a hyphen (`v0.3.0-rc.1`) is a pre-release
+   and does not move the image's `latest`.
+3. The Release workflow tests the tag, checks the CHANGELOG section and
+   the GoReleaser config, pushes and signs the image, then publishes the
+   archives, packages, SBOMs and signed checksums with the CHANGELOG
+   section as the notes, and finally installs the release with
+   `scripts/install.sh` and `go install` on Linux and macOS.
+
+The Homebrew cask and Scoop manifest are pushed to
+`dipjyotimetia/homebrew-tap` and `dipjyotimetia/scoop-bucket` when the
+repository secret `TAP_GITHUB_TOKEN` (a token that can write to both) is
+set; without it those two steps are skipped. Try the release config
+locally with `goreleaser release --snapshot --clean --skip=sign,sbom`;
+CI runs the same on every pull request.
+
 ## Where things are
 
 | You want to change | Look in |

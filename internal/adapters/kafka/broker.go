@@ -228,15 +228,10 @@ type FranzConfig struct {
 }
 
 // NewFranz returns a broker that produces with kgo.ProduceSync and consumes
-// with PollFetches. brokers must be non-empty; tests should not call this.
-func NewFranz(brokers []string, clientID string) (Broker, error) {
-	return NewFranzConfig(FranzConfig{Brokers: brokers, ClientID: clientID})
-}
-
-// NewFranzConfig is NewFranz with TLS and SASL. Brokers are dialed through
+// with PollFetches. c.Brokers must be non-empty. Brokers are dialed through
 // netguard, so a broker (or an address one advertises) cannot lead to a
 // metadata or link-local address.
-func NewFranzConfig(c FranzConfig) (Broker, error) {
+func NewFranz(c FranzConfig) (Broker, error) {
 	seeds := compactBrokers(c.Brokers)
 	if len(seeds) == 0 {
 		return nil, errors.New("kafka: brokers required")

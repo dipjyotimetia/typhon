@@ -4,8 +4,8 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
-	"crypto/tls"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -127,12 +127,9 @@ printed at the start.`,
 			if err != nil {
 				return &ExitError{Code: 3, Err: err}
 			}
-			var tlsCfg *tls.Config
-			if tlsCert != "" || tlsKey != "" || tlsClientCA != "" {
-				tlsCfg, err = controller.ServerTLS(tlsCert, tlsKey, tlsClientCA)
-				if err != nil {
-					return &ExitError{Code: 3, Err: err}
-				}
+			tlsCfg, err := serverTLS(controller.ServerTLSFiles{Cert: tlsCert, Key: tlsKey, ClientCA: tlsClientCA})
+			if err != nil {
+				return &ExitError{Code: 3, Err: err}
 			}
 			plan, diags, err := compiler.Compile(args, compiler.Options{})
 			for _, d := range diags {
@@ -179,7 +176,7 @@ printed at the start.`,
 				}
 			} else if tlsCfg != nil {
 				_ = loopLis.Close()
-				return &ExitError{Code: 3, Err: fmt.Errorf("local: --tls-cert applies to the --listen address (or --remote); without either the controller is loopback only")}
+				return &ExitError{Code: 3, Err: errors.New("local: --tls-cert applies to the --listen address (or --remote); without either the controller is loopback only")}
 			}
 			mgr := controller.New(controller.Options{
 				EngineVersion:   engineVersion(),
@@ -452,7 +449,7 @@ printed at the start.`,
 			}
 			sum, ok := fleetSummary(mgr, runID)
 			if !ok {
-				return &ExitError{Code: 3, Err: fmt.Errorf("local: the run ended without a verdict")}
+				return &ExitError{Code: 3, Err: errors.New("local: the run ended without a verdict")}
 			}
 			if !quiet {
 				printRunSummary(cmd.OutOrStdout(), mgr.MergedDir(), sum, 0)
@@ -514,7 +511,7 @@ printed at the start.`,
 // before anything is compiled, listened on or started.
 func checkLocalFlags(processes, remote int, maxArrivals uint64, allowHigh bool, leaseTTL, joinTTL, duration time.Duration) error {
 	if processes < 0 || remote < 0 || processes+remote < 1 {
-		return fmt.Errorf("local: need at least one worker (--processes or --remote)")
+		return errors.New("local: need at least one worker (--processes or --remote)")
 	}
 	if maxArrivals > run.SafetyCap && !allowHigh {
 		return fmt.Errorf("local: --max-arrivals %d exceeds %d; pass --allow-high-load", maxArrivals, run.SafetyCap)
@@ -523,10 +520,10 @@ func checkLocalFlags(processes, remote int, maxArrivals uint64, allowHigh bool, 
 		return fmt.Errorf("local: %w", err)
 	}
 	if joinTTL <= 0 {
-		return fmt.Errorf("local: --join-ttl must be positive")
+		return errors.New("local: --join-ttl must be positive")
 	}
 	if duration < 0 {
-		return fmt.Errorf("local: --duration must not be negative")
+		return errors.New("local: --duration must not be negative")
 	}
 	return nil
 }

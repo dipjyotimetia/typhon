@@ -3,7 +3,7 @@ package refserver
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"math"
 	"math/rand"
 	"sync"
@@ -120,13 +120,13 @@ func (s *scriptState) apply(raw json.RawMessage) error {
 	}
 	cfg := envelope.Script
 	if cfg.Concurrency < 0 || cfg.QueueLimit < 0 {
-		return fmt.Errorf("concurrency and queue_limit must not be negative")
+		return errors.New("concurrency and queue_limit must not be negative")
 	}
 	if cfg.QueueLimit > 0 && cfg.Concurrency == 0 {
-		return fmt.Errorf("queue_limit needs concurrency")
+		return errors.New("queue_limit needs concurrency")
 	}
 	if cfg.OverflowStatus != 0 && (cfg.OverflowStatus < 400 || cfg.OverflowStatus > 599) {
-		return fmt.Errorf("overflow_status must be 4xx or 5xx")
+		return errors.New("overflow_status must be 4xx or 5xx")
 	}
 	if envelope.StallFor != "" {
 		d, err := time.ParseDuration(envelope.StallFor)

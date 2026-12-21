@@ -125,6 +125,10 @@ func experimental(c *cobra.Command) *cobra.Command {
 	return c
 }
 
+// NewRootCommand returns the typhon command tree, for tools that generate
+// its man pages and shell completions at release time.
+func NewRootCommand() *cobra.Command { return newRoot() }
+
 func newRoot() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "typhon",

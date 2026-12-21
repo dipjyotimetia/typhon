@@ -17,12 +17,22 @@ name: Release
 #   cosign verify ghcr.io/<owner>/typhon@sha256:... \
 #     --certificate-identity-regexp 'https://github.com/<owner>/typhon/.github/workflows/release.yml@refs/tags/v.*' \
 #     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+#
+# Order: verify (tests, conformance, CHANGELOG section, goreleaser check),
+# then the image, then the binaries and the GitHub release, so a release is
+# never published without its image. The smoke job then installs the
+# release the ways the docs describe.
 on:
   push:
     tags: ["v*"]
 
 permissions:
   contents: read
+
+# One release per tag at a time; never cancel one half-way.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   # Nothing is published from a tag whose tests or conformance fail.
@@ -37,9 +47,20 @@ jobs:
         run: make test-race
       - name: make conformance
         run: make conformance
+      # The release notes are the tag's CHANGELOG.md section: fail here,
+      # before anything is published, when it is missing.
+      - name: CHANGELOG section for the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: scripts/release-notes.sh "$TAG" > /dev/null
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: check
 
   binaries:
-    needs: verify
+    needs: [verify, image]
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the release
@@ -55,13 +76,21 @@ jobs:
       # syft for goreleaser's sboms: and cosign for its signs: section.
       - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Release notes from CHANGELOG.md
+        env:
+          TAG: ${{ github.ref_name }}
+        run: scripts/release-notes.sh "$TAG" > "$RUNNER_TEMP/notes.md"
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
           version: "~> v2"
-          args: release --clean
+          args: release --clean --release-notes ${{ runner.temp }}/notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Optional: a token that can push to dipjyotimetia/homebrew-tap
+          # and dipjyotimetia/scoop-bucket. Without it the Homebrew cask and
+          # Scoop manifest are skipped and the release still publishes.
+          TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
       - name: Build provenance for the release archives
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -92,6 +121,11 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           image="ghcr.io/${REPO,,}"
+          # The binary reports the version without the "v", like the
+          # release archives, and the commit's date, so the image and the
+          # archives of one tag name the same build.
+          version="${TAG#v}"
+          date="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)"
           tags=(-t "$image:$TAG")
           case "$TAG" in
             *-*) ;;                      # pre-release: no :latest
@@ -102,9 +136,9 @@ jobs:
             --platform linux/amd64,linux/arm64 \
             --sbom=true --provenance=mode=max \
             --metadata-file "$RUNNER_TEMP/build.json" \
-            --build-arg VERSION="$TAG" \
+            --build-arg VERSION="$version" \
             --build-arg COMMIT="${GITHUB_SHA::7}" \
-            --build-arg DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --build-arg DATE="$date" \
             "${tags[@]}" .
           digest=$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/build.json")
           case "$digest" in sha256:*) ;; *) echo "no image digest in build metadata" >&2; exit 1 ;; esac
@@ -122,3 +156,33 @@ jobs:
           subject-name: ${{ steps.build.outputs.image }}
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
+
+  # Install the published release the ways the docs describe, and check
+  # each one reports the tag's version.
+  smoke:
+    needs: binaries
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: scripts/install.sh (checksum and signature)
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          sh scripts/install.sh --version "$TAG" --dir "$RUNNER_TEMP/bin" --require-signature
+          test "$("$RUNNER_TEMP/bin/typhon" version --short)" = "${TAG#v}"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+      - name: go install
+        env:
+          TAG: ${{ github.ref_name }}
+          # The module proxy may not have the new tag yet.
+          GOPROXY: direct
+        run: |
+          go install "github.com/dipjyotimetia/typhon/cmd/typhon@$TAG"
+          test "$("$(go env GOPATH)/bin/typhon" version --short)" = "${TAG#v}"

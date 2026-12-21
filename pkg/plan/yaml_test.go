@@ -151,3 +151,35 @@ func TestBuilder(t *testing.T) {
 		t.Fatal("nil builder built")
 	}
 }
+
+// The typed token constants render exactly as the literals they name.
+func TestYAMLTypedTokens(t *testing.T) {
+	p := plan.NewPlan("full").Seed(3).HardEnd(30*time.Second).
+		AllowHosts("api.test").
+		Secret("secret://env/TOKEN").
+		DataSource("users.csv", plan.FormatCSV, plan.SelectUnique).
+		DataSource("range:1-9", plan.FormatGenerator, "")
+	s := p.Scenario("s").Workload("vus:2,think=1s").Overload(plan.OverloadQueue).Slots(2).InFlight(8)
+	s.Set("seed", 1, `"x"`)
+	s.HTTP("get", "GET", "https://api.test/a/{{1}}").
+		Header("X-B", "2").Header("X-A", "{{secret.TOKEN}}").
+		Timeout(time.Second).ExpectStatus(200, "3xx").ContinueOnError().
+		CaptureHeader("X-Id", 0).Capture(plan.CaptureKindRegex, `id=(\d+)`, 1).
+		Check("ok", `slot0 != ""`)
+	s.HTTP("opts", "options", "https://api.test/b").Body("")
+	s.Check("soft", "true")
+	s.Pause(time.Second)
+	s.PauseRange(time.Second, 2*time.Second)
+	s.Assert("", `slot1 != ""`)
+	p.Metric("s", "get", "")
+	p.Metric("s", "get", "ttfb_nano")
+	p.WindowThreshold("s", "get", plan.StatP95, plan.CmpLTE, "500ms", "10s..")
+	p.ChecksThreshold("ok", plan.CmpGTE, "99%")
+	got, err := p.YAML()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != fullYAML {
+		t.Fatalf("typed tokens changed the YAML:\n%s", got)
+	}
+}

@@ -490,7 +490,7 @@ func intervalSumsMatch(totals map[string]uint64, files []string, intervals []*ev
 	sum := map[string]uint64{}
 	add := func(snap *evidencev1.IntervalSnapshot) error {
 		if snap == nil {
-			return fmt.Errorf("bundle: nil interval snapshot")
+			return errors.New("bundle: nil interval snapshot")
 		}
 		for k, v := range snap.GetCounters().GetValues() {
 			if !iev.IntervalOnly(k) {

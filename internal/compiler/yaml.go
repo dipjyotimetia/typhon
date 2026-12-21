@@ -590,7 +590,7 @@ func convertDepth(n ast.Node, file string, depth int) (*yNode, error) {
 	case *ast.TagNode:
 		return convert(t.Value, file)
 	case *ast.AliasNode:
-		return nil, fmt.Errorf("YAML aliases are not supported")
+		return nil, errors.New("YAML aliases are not supported")
 	case *ast.MappingNode:
 		yn := &yNode{kind: yMap, file: file, line: line, col: col, vals: map[string]*yNode{}}
 		for _, mv := range t.Values {

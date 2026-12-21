@@ -74,7 +74,7 @@ func TestSubscribeStopsAtCountFranz(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cluster.Close()
-	b, err := NewFranz(cluster.ListenAddrs(), "test")
+	b, err := NewFranz(FranzConfig{Brokers: cluster.ListenAddrs(), ClientID: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}

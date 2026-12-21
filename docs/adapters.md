@@ -18,7 +18,7 @@ by its name in the plan and the kinds its `Describe` offers.
 | [Pub/Sub](../extensions/pubsub) | publish, pull | `go build ./extensions/pubsub/cmd/typhon-pubsub` | `project`; `emulator` (host:port) or `endpoint`; `token` (a `secret://` reference), else the GCE/GKE metadata server |
 | [Temporal](../extensions/temporal) | start_workflow, signal, query | `go build ./extensions/temporal/cmd/typhon-temporal` | `http` (the frontend HTTP API), `namespace`, `task_queue`, `api_key` (a `secret://` reference) |
 | [SQL](../extensions/sql-adapter) | query, exec, tx | its own Go module: `cd extensions/sql-adapter && go build` | `driver` (spanner, pgx, mysql), `dsn` |
-| [Echo](../examples/echo-adapter) | echo | Go and Python examples | none |
+| [Echo](../examples/echo-adapter) | echo | Go and Python examples; [TypeScript](../sdk/typescript/examples/echo-adapter.ts) and [Python](../sdk/python/examples/echo_adapter.py) SDK examples | none |
 | [Kafka](../cmd/kafka-adapter) | produce, consume | `go build -o bin/typhon-kafka ./cmd/kafka-adapter` | `broker` (`memory`, the default, or `franz`), `brokers`, `client_id`, `sasl.mechanism`, `sasl.username`, `sasl.password`, `compression`, `linger`, `batch_max_bytes`, `max_buffered_records`, `acks`, `idempotent`, `start_offset` (as `adapters.kafka` in [the guide](guide.md#adapter-options-and-tls)) |
 
 `make adapters` builds Pub/Sub, Temporal and the Kafka sidecar into `bin/`. Without its
@@ -254,6 +254,9 @@ expects. Report phases in
 `Outcome.PhasesNano` and the bytes moved, and use the provider's error codes
 as `ErrorClass`. Credentials come from `Prepare` (secrets) or the SDK's own
 default chain (a workload identity, an instance role).
+`Serve` takes options: `adaptersdk.WithGRPCServerOptions` (TLS credentials,
+interceptors, message-size limits) and `adaptersdk.WithShutdownGrace`
+(default 5 s).
 
 When the engine gives up on an operation (its timeout, or a cancel) it
 answers it itself and sends a `Cancel`. If your handler cannot stop the
@@ -264,7 +267,12 @@ timed out, and counts the late success in `ops.completed_after_timeout`
 did is not lost from the report. A late failure or cancellation adds
 nothing.
 
-In another language, generate the server stubs from
+In TypeScript or Python, use the SDKs ([sdk/typescript](../sdk/typescript),
+[sdk/python](../sdk/python)): they give the same `Handler` shape and loop
+as the Go SDK (credits, cancellation, deadlines, statuses), and their echo
+adapters pass the conformance host and `pkg/adapterkit`.
+
+In any other language, generate the server stubs from
 [`proto/typhon/adapter/v1/adapter.proto`](../proto/typhon/adapter/v1/adapter.proto)
 (it imports nothing) and serve `typhon.adapter.v1.AdapterService` on the
 unix socket; the behaviour the schema cannot say is in its
@@ -275,7 +283,9 @@ or imports `github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1`
 directly.
  [examples/echo-adapter/python](../examples/echo-adapter/python)
 shows one. Check any adapter with [`pkg/adapterkit`](../pkg/adapterkit/kit.go)
-before relying on its numbers.
+before relying on its numbers. An adapter whose `Prepare` needs real
+settings gets them with `adapterkit.WithPrepareConfig` and
+`adapterkit.WithPrepareSecrets`; by default the kit sends `{"ready":"1"}`.
 
 The contract is versioned (`contracts.Version`, 1.0.0). An adapter's
 `Describe` reports its `contract_version`, and the host, `adapterkit` and the

@@ -604,7 +604,17 @@ func mergeFleet(in *finishInput) (*mergedRun, error) {
 	if in.loss != nil && in.loss.maxShare > 0 {
 		tol = fleetTolerance{lostWorkers: true, lateExcluded: in.loss.lateExcluded}
 	}
-	report := fleetVerdictGates(in.plan, in.gates, merged, hists, journeys, workerFailed, in.missing, in.failovers, tol)
+	report := fleetVerdictGates(fleetVerdictInput{
+		plan:         in.plan,
+		gates:        in.gates,
+		counters:     merged,
+		hists:        hists,
+		journeys:     journeys,
+		workerFailed: workerFailed,
+		missing:      in.missing,
+		failovers:    in.failovers,
+		tol:          tol,
+	})
 	loss := lossValidity(&report, in.plan, in.hardEnd, in.loss)
 	outageValidity(&report, in.outages, in.outageBound)
 	if n := len(in.unaccounted); n > 0 {
@@ -910,19 +920,6 @@ func writeMergedHistograms(dir string, hists map[string]*hdr.Histogram) error {
 	return os.WriteFile(filepath.Join(dir, "latency.json"), raw, 0o644)
 }
 
-// fleetVerdict judges the merged run the same way a standalone run is judged:
-// validity gates and plan thresholds over the merged counters and histograms,
-// then a failed journey is an objective failure. On top of that, evidence
-// the fleet cannot vouch for makes the run invalid: a worker's own failed
-// validity signal (an overload abort, say), a slot with no upload, or a slot
-// whose first holder died, since that holder's share of the load hit the
-// target but was never measured.
-func fleetVerdict(plan *planv1.Plan, counters map[string]uint64, hists map[string]*hdr.Histogram, journeys *evidencev1.JourneyOutcomes, workerFailed map[string]int, missing, failovers int) verdict.Report {
-	return fleetVerdictGates(plan, nil, counters, hists, journeys, workerFailed, missing, failovers, fleetTolerance{})
-}
-
-// fleetVerdictGates is fleetVerdict with the operator's validity gates
-// (--gate); nil uses verdict.DefaultGates.
 // fleetTolerance is what the operator chose to tolerate in the fleet
 // verdict.
 type fleetTolerance struct {
@@ -933,14 +930,39 @@ type fleetTolerance struct {
 	lateExcluded uint64
 }
 
-func fleetVerdictGates(plan *planv1.Plan, gates map[string]verdict.Gate, counters map[string]uint64, hists map[string]*hdr.Histogram, journeys *evidencev1.JourneyOutcomes, workerFailed map[string]int, missing, failovers int, tol fleetTolerance) verdict.Report {
+// fleetVerdictInput is what fleetVerdictGates judges.
+type fleetVerdictInput struct {
+	plan *planv1.Plan
+	// gates are the operator's validity gates (--gate); nil uses
+	// verdict.DefaultGates.
+	gates    map[string]verdict.Gate
+	counters map[string]uint64
+	hists    map[string]*hdr.Histogram
+	journeys *evidencev1.JourneyOutcomes
+	// workerFailed counts, per validity signal, the workers that failed it.
+	workerFailed map[string]int
+	// missing is the slots with no upload; failovers the slots whose
+	// first holder died.
+	missing, failovers int
+	tol                fleetTolerance
+}
+
+// fleetVerdictGates judges the merged run the same way a standalone run is
+// judged: validity gates and plan thresholds over the merged counters and
+// histograms, then a failed journey is an objective failure. On top of that,
+// evidence the fleet cannot vouch for makes the run invalid: a worker's own
+// failed validity signal (an overload abort, say), a slot with no upload, or
+// a slot whose first holder died, since that holder's share of the load hit
+// the target but was never measured.
+func fleetVerdictGates(in fleetVerdictInput) verdict.Report {
+	gates := in.gates
 	if gates == nil {
 		gates = verdict.DefaultGates()
 	}
 	report := verdict.Evaluate(verdict.Input{
-		Plan:       plan,
-		Counters:   counters,
-		Histograms: hists,
+		Plan:       in.plan,
+		Counters:   in.counters,
+		Histograms: in.hists,
 		Gates:      gates,
 	})
 	fail := func(signal string, observed float64) {
@@ -953,12 +975,12 @@ func fleetVerdictGates(plan *planv1.Plan, gates map[string]verdict.Gate, counter
 		})
 		report.Invalid = true
 	}
-	sigs := make([]string, 0, len(workerFailed))
+	sigs := make([]string, 0, len(in.workerFailed))
 	// Workers evaluate the default gates locally. The fleet either
 	// re-evaluates each default over merged data or explicitly disables it.
 	// Only independent failures such as overload_abort must carry through.
 	defaults := verdict.DefaultGates()
-	for sig := range workerFailed {
+	for sig := range in.workerFailed {
 		if _, isDefault := defaults[sig]; isDefault {
 			continue
 		}
@@ -968,25 +990,25 @@ func fleetVerdictGates(plan *planv1.Plan, gates map[string]verdict.Gate, counter
 	}
 	slices.Sort(sigs)
 	for _, sig := range sigs {
-		fail(sig, float64(workerFailed[sig]))
+		fail(sig, float64(in.workerFailed[sig]))
 	}
-	if missing > 0 && !tol.lostWorkers {
-		fail("missing_worker_evidence", float64(missing))
+	if in.missing > 0 && !in.tol.lostWorkers {
+		fail("missing_worker_evidence", float64(in.missing))
 	}
-	if failovers > 0 && !tol.lostWorkers {
-		fail("worker_failover", float64(failovers))
+	if in.failovers > 0 && !in.tol.lostWorkers {
+		fail("worker_failover", float64(in.failovers))
 	}
 	// A worker that started more than a second after the shared start (a
 	// slot first filled after Start, or a start frame that arrived late)
 	// skipped the arrivals it missed, so the fleet ran less load than the
 	// plan asked for.
-	if late := counters["late_join_skipped_nano"] - min(tol.lateExcluded, counters["late_join_skipped_nano"]); late > 0 {
+	if late := in.counters["late_join_skipped_nano"] - min(in.tol.lateExcluded, in.counters["late_join_skipped_nano"]); late > 0 {
 		fail("late_worker_start_seconds", float64(late)/1e9)
 	}
 	switch {
 	case report.Invalid:
 		report.ExitCode = 2
-	case report.ExitCode == 0 && slo.UncoveredFailures(plan, counters, journeys.GetJourneysFailed()) > 0:
+	case report.ExitCode == 0 && slo.UncoveredFailures(in.plan, in.counters, in.journeys.GetJourneysFailed()) > 0:
 		// Failed journeys fail the run, but no objective did: read as
 		// journey_fail, as a standalone run reports it.
 		report.ExitCode = 1

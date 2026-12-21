@@ -330,7 +330,9 @@ const kafkaStopGrace = 5 * time.Second
 
 // newKafkaServer builds the in-process Kafka adapter. Tests replace it to
 // watch the adapter's lifecycle.
-var newKafkaServer = func() adapterv1.AdapterServiceServer { return kafka.New(kafka.NewMemory()) }
+var newKafkaServer = func(opts ...kafka.Option) adapterv1.AdapterServiceServer {
+	return kafka.New(kafka.NewMemory(), opts...)
+}
 
 func startKafka(ctx context.Context, cfg Config, h *host.Host, allow map[string]struct{}, warn io.Writer, rec *record.Recorder) (port.AdapterPort, map[string]string, func(), error) {
 	opts, _, err := adapterOptions(ctx, cfg, "kafka")
@@ -379,19 +381,19 @@ func startKafka(ctx context.Context, cfg Config, h *host.Host, allow map[string]
 		return nil, nil, nil, fmt.Errorf("run: kafka adapter socket: %w", err)
 	}
 	srv := grpc.NewServer()
-	ks := newKafkaServer()
-	if t, ok := ks.(interface{ SetThrottleHook(func(time.Duration)) }); ok && rec != nil {
-		t.SetThrottleHook(func(d time.Duration) {
+	// Answered TIMEOUT while the host still waited, but written: the host
+	// counts it as completed after its timeout, as it does an
+	// acknowledgement that arrives after it gave up.
+	kopts := []kafka.Option{
+		kafka.WithWrittenAfterDeadlineHook(func(wire uint64) { h.CompletedAfterDeadline("kafka", wire) }),
+	}
+	if rec != nil {
+		kopts = append(kopts, kafka.WithThrottleHook(func(d time.Duration) {
 			rec.Add(KafkaThrottleKey, 1)
 			rec.Add(KafkaThrottleNanoKey, uint64(d))
-		})
+		}))
 	}
-	if t, ok := ks.(interface{ SetWrittenAfterDeadlineHook(func(uint64)) }); ok {
-		// Answered TIMEOUT while the host still waited, but written: the
-		// host counts it as completed after its timeout, as it does an
-		// acknowledgement that arrives after it gave up.
-		t.SetWrittenAfterDeadlineHook(func(wire uint64) { h.CompletedAfterDeadline("kafka", wire) })
-	}
+	ks := newKafkaServer(kopts...)
 	adapterv1.RegisterAdapterServiceServer(srv, ks)
 	go func() { _ = srv.Serve(lis) }()
 	stop := func() {

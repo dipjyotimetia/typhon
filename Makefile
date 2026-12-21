@@ -1,4 +1,4 @@
-.PHONY: proto proto-check proto-python proto-lint test test-race conformance lint staticcheck vuln gate refserver typhon adapters
+.PHONY: proto proto-check proto-python proto-lint sdk-proto sdk-proto-check sdk-test sdk-e2e test test-race conformance lint staticcheck vuln gate refserver typhon adapters
 
 export PATH := $(PATH):$(shell go env GOPATH)/bin
 
@@ -21,6 +21,30 @@ proto-check: proto
 # proto-python regenerates the echo sidecar's stubs from BSR remote plugins.
 proto-python:
 	$(BUF) generate --template buf.gen.python.yaml
+
+# sdk-proto regenerates the TypeScript and Python SDKs' protobuf code
+# (sdk/typescript/src/gen, sdk/python/src/typhon_sdk/_proto). It needs
+# `npm ci` in sdk/typescript (protoc-gen-es is pinned there) and network
+# access for the Python plugins, which are BSR remote plugins.
+sdk-proto:
+	$(BUF) generate --template sdk/typescript/buf.gen.yaml
+	$(BUF) generate --template sdk/python/buf.gen.yaml
+	python3 sdk/python/scripts/fix_imports.py
+
+# sdk-proto-check fails when the SDKs' checked-in generated code is stale.
+sdk-proto-check: sdk-proto
+	git add -N -- sdk/typescript/src/gen sdk/python/src/typhon_sdk/_proto
+	git diff --exit-code -- sdk/typescript/src/gen sdk/python/src/typhon_sdk/_proto
+
+# sdk-test runs each SDK's own checks (lint, types, unit tests, packaging).
+sdk-test:
+	cd sdk/typescript && npm ci && npm run check
+	cd sdk/python && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest
+
+# sdk-e2e runs both SDKs' echo adapters through the conformance kits and
+# `typhon run` (sdk/scripts/e2e.sh). Run sdk-test first: it builds them.
+sdk-e2e:
+	bash sdk/scripts/e2e.sh
 
 proto-lint:
 	$(BUF) lint

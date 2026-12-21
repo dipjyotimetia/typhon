@@ -1,0 +1,111 @@
+name: SDKs
+
+# Checks the TypeScript (sdk/typescript, npm typhon-sdk) and Python
+# (sdk/python, PyPI typhon-sdk) SDKs: lint, types, unit tests and package
+# metadata on every supported runtime, generated code freshness, and both
+# SDKs' echo adapters against the real Go engine (sdk/scripts/e2e.sh).
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths:
+      - "sdk/**"
+      - "proto/**"
+      - "conformance/adapter/**"
+      - "pkg/adapterkit/**"
+      - "pkg/adaptersdk/**"
+      - "Makefile"
+      - "internal/engine/host/**"
+      - "contracts/VERSION"
+      - "buf.yaml"
+      - "buf.lock"
+      - ".github/workflows/sdk.yml"
+      - ".github/workflows/sdk-release.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  typescript:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["22", "24"]
+    defaults:
+      run:
+        working-directory: sdk/typescript
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: sdk/typescript/package-lock.json
+      - run: npm ci
+      - name: typecheck, lint, test, build, publint
+        run: npm run check
+      - name: package contents
+        run: npm pack --dry-run
+
+  python:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+    defaults:
+      run:
+        working-directory: sdk/python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+      - run: uv run pytest
+      - name: build and check the distributions
+        run: |
+          uv build
+          uvx twine check --strict dist/*
+
+  # The checked-in generated code must match the protos.
+  generated:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: npm ci
+        working-directory: sdk/typescript
+      - name: make sdk-proto-check
+        run: make sdk-proto-check
+
+  # Both SDKs' echo adapters through the conformance kits and `typhon run`.
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: prepare the SDKs
+        run: |
+          (cd sdk/typescript && npm ci && npm run build)
+          (cd sdk/python && uv sync --locked)
+      - name: sdk/scripts/e2e.sh
+        run: bash sdk/scripts/e2e.sh

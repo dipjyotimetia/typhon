@@ -375,7 +375,7 @@ func RenderManifest(in RenderInput) (Manifest, error) {
 		r.workerJob(r.workerWiring(tls.secret)),
 		r.disruptionBudget(),
 	}
-	docs = append(docs, networkPolicies(in, r.ns, r.id)...)
+	docs = append(docs, r.networkPolicies()...)
 	if in.Correlator {
 		docs = append(docs, r.correlatorObjects()...)
 	}
@@ -386,7 +386,7 @@ func RenderManifest(in RenderInput) (Manifest, error) {
 		docs = append(docs, r.evidenceClaimObject(ev.claim))
 	}
 	if in.ServiceMonitor {
-		docs = append(docs, metricsObjects(in, r.ns, r.id, r.ctrlName, tls.secret)...)
+		docs = append(docs, r.metricsObjects(tls.secret)...)
 		if in.MetricsNamespace == "" && len(in.MetricsPodLabels) == 0 {
 			m.Warnings = append(m.Warnings, "a ServiceMonitor is rendered but no metrics namespace or pod labels are set, so the NetworkPolicies block the scrape")
 		}
@@ -722,7 +722,7 @@ func (r *run) scheduling() scheduling {
 func (r *run) scenarioConfigMap() object {
 	return object{
 		APIVersion: "v1", Kind: "ConfigMap",
-		Metadata:   meta(r.cmName, r.ns, r.id, "scenarios"),
+		Metadata:   r.meta(r.cmName, "scenarios"),
 		Data:       r.layout.data,
 		BinaryData: r.layout.binary,
 	}
@@ -731,7 +731,7 @@ func (r *run) scenarioConfigMap() object {
 func (r *run) controllerService() object {
 	return object{
 		APIVersion: "v1", Kind: "Service",
-		Metadata: meta(r.ctrlName, r.ns, r.id, "controller"),
+		Metadata: r.meta(r.ctrlName, "controller"),
 		Spec: serviceSpec{
 			Selector: selectorLabels(r.id, "controller"),
 			Ports:    []servicePort{{Name: "grpc", Port: controllerPort, TargetPort: controllerPort}},
@@ -763,7 +763,7 @@ func (r *run) controllerJob(w wiring) object {
 	}
 	return object{
 		APIVersion: "batch/v1", Kind: "Job",
-		Metadata: meta(r.ctrlName, r.ns, r.id, "controller"),
+		Metadata: r.meta(r.ctrlName, "controller"),
 		Spec: jobSpec{
 			PodFailurePolicy:        failurePolicy,
 			BackoffLimit:            new(backoff),
@@ -827,7 +827,7 @@ func (r *run) workerJob(w wiring) object {
 	}
 	return object{
 		APIVersion: "batch/v1", Kind: "Job",
-		Metadata: meta(r.workerName, r.ns, r.id, "worker"),
+		Metadata: r.meta(r.workerName, "worker"),
 		Spec: jobSpec{
 			Parallelism:             new(pods),
 			Completions:             new(pods),
@@ -880,7 +880,7 @@ func (r *run) workerJob(w wiring) object {
 func (r *run) disruptionBudget() object {
 	return object{
 		APIVersion: "policy/v1", Kind: "PodDisruptionBudget",
-		Metadata: meta(scopedName(r.id, "pdb"), r.ns, r.id, "run"),
+		Metadata: r.meta(scopedName(r.id, "pdb"), "run"),
 		Spec: pdbSpec{
 			MaxUnavailable: new(0),
 			Selector: runSelector{
@@ -899,7 +899,7 @@ func (r *run) correlatorObjects() []any {
 	secret := cmp.Or(r.in.CorrelatorSecret, "typhon-correlator")
 	return []any{object{
 		APIVersion: "v1", Kind: "Service",
-		Metadata: meta(name, r.ns, r.id, "correlator"),
+		Metadata: r.meta(name, "correlator"),
 		Spec: serviceSpec{
 			Selector: selectorLabels(r.id, "correlator"),
 			Ports:    []servicePort{{Name: "http", Port: correlatorPort, TargetPort: correlatorPort}},
@@ -909,7 +909,7 @@ func (r *run) correlatorObjects() []any {
 		// stopped by the Job controller (it ends DeadlineExceeded,
 		// which is expected), so it cannot outlive the run.
 		APIVersion: "batch/v1", Kind: "Job",
-		Metadata: meta(name, r.ns, r.id, "correlator"),
+		Metadata: r.meta(name, "correlator"),
 		Spec: jobSpec{
 			Parallelism:             new(1),
 			Completions:             new(1),
@@ -940,7 +940,7 @@ func (r *run) correlatorObjects() []any {
 func (r *run) tlsSecretObject(name string, t runTLS) object {
 	return object{
 		APIVersion: "v1", Kind: "Secret",
-		Metadata:   meta(name, r.ns, r.id, "tls"),
+		Metadata:   r.meta(name, "tls"),
 		Type:       "kubernetes.io/tls",
 		StringData: map[string]string{"tls.crt": t.Cert, "tls.key": t.Key, "ca.crt": t.CACert},
 	}
@@ -949,7 +949,7 @@ func (r *run) tlsSecretObject(name string, t runTLS) object {
 func (r *run) evidenceClaimObject(name string) object {
 	return object{
 		APIVersion: "v1", Kind: "PersistentVolumeClaim",
-		Metadata: meta(name, r.ns, r.id, "evidence"),
+		Metadata: r.meta(name, "evidence"),
 		Spec: claimSpec{
 			AccessModes: []string{"ReadWriteOnce"},
 			Resources:   claimResources{Requests: map[string]string{"storage": r.in.EvidenceSize}},
@@ -960,7 +960,7 @@ func (r *run) evidenceClaimObject(name string) object {
 func (r *run) joinSecretObject() object {
 	return object{
 		APIVersion: "v1", Kind: "Secret",
-		Metadata:   meta(r.joinSecret, r.ns, r.id, "join"),
+		Metadata:   r.meta(r.joinSecret, "join"),
 		Type:       "Opaque",
 		StringData: map[string]string{"token": r.in.JoinToken},
 	}
@@ -1044,8 +1044,9 @@ func selectorLabels(runID, component string) labels {
 	return labels{App: "typhon", Component: component, RunID: runID}
 }
 
-func meta(name, ns, runID, component string) objectMeta {
-	return objectMeta{Name: name, Namespace: ns, Labels: selectorLabels(runID, component)}
+// meta is the metadata of the run's object name, labelled as component.
+func (r *run) meta(name, component string) objectMeta {
+	return objectMeta{Name: name, Namespace: r.ns, Labels: selectorLabels(r.id, component)}
 }
 
 type serviceSpec struct {

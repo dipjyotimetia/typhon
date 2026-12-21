@@ -2,6 +2,7 @@ package importer
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -140,7 +141,7 @@ func HAR(text string, opts HAROptions) (string, error) {
 		kept = append(kept, e)
 	}
 	if len(sc.Requests) == 0 {
-		return "", fmt.Errorf("har: no HTTP requests to import")
+		return "", errors.New("har: no HTTP requests to import")
 	}
 	if skipped > 0 {
 		doc.Notes = append(doc.Notes, fmt.Sprintf("Imported from HAR: %d requests kept, %d skipped (static assets or non-HTTP). Pass --include-assets to keep assets.", len(sc.Requests), skipped))

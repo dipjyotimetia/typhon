@@ -1,0 +1,199 @@
+name: SDK release
+
+# Publishes an SDK when its tag is pushed:
+#
+#   sdk-ts-v0.1.0  -> npm   typhon-sdk 0.1.0 (sdk/typescript)
+#   sdk-py-v0.1.0  -> PyPI  typhon-sdk 0.1.0 (sdk/python)
+#
+# The tag's version must equal the package's (package.json, _version.py);
+# a tag with a pre-release suffix (sdk-ts-v0.2.0-rc.1) publishes under the
+# npm dist-tag "next" and as a PyPI pre-release (0.2.0rc1 in _version.py).
+#
+# No long-lived tokens: both registries trust this workflow through GitHub
+# OIDC (npm trusted publishing, PyPI trusted publishing), and both attach
+# provenance: npm --provenance and PyPI PEP 740 attestations. Each publish
+# job runs in a GitHub environment (npm, pypi) that a maintainer sets to
+# require approval, so a pushed tag waits for a person before anything is
+# published. One-time setup is in sdk/RELEASING.md.
+#
+# A tag must point at a commit on main, and the release reruns the checks
+# CI runs on main (generated code, both SDKs' echo adapters against the
+# engine) before it builds.
+#
+# Run it by hand (workflow_dispatch) for a dry run: it builds and checks
+# both packages and publishes nothing.
+on:
+  push:
+    tags: ["sdk-ts-v*", "sdk-py-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      sdk: ${{ steps.tag.outputs.sdk }}
+      version: ${{ steps.tag.outputs.version }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
+    steps:
+      - id: tag
+        env:
+          REF: ${{ github.ref }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != push ]; then
+            echo "sdk=none" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          tag=${REF#refs/tags/}
+          case "$tag" in
+            sdk-ts-v*) sdk=typescript; version=${tag#sdk-ts-v} ;;
+            sdk-py-v*) sdk=python; version=${tag#sdk-py-v} ;;
+            *) echo "not an SDK tag: $tag" >&2; exit 1 ;;
+          esac
+          case "$version" in *-*) pre=true ;; *) pre=false ;; esac
+          { echo "sdk=$sdk"; echo "version=$version"; echo "prerelease=$pre"; } >> "$GITHUB_OUTPUT"
+
+  # The tagged commit is on main, its generated code is fresh, and both
+  # SDKs' echo adapters pass the conformance kits and a `typhon run`.
+  verify:
+    needs: plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: the tag is on main
+        if: needs.plan.outputs.sdk != 'none'
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main ||
+            { echo "$GITHUB_SHA is not on main: tag a commit that has merged" >&2; exit 1; }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: prepare the SDKs
+        run: |
+          (cd sdk/typescript && npm ci)
+          (cd sdk/python && uv sync --locked)
+      - run: make sdk-proto-check
+      - run: bash sdk/scripts/e2e.sh
+
+  typescript-build:
+    needs: [plan, verify]
+    if: needs.plan.outputs.sdk == 'typescript' || needs.plan.outputs.sdk == 'none'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk/typescript
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: the tag matches package.json
+        if: needs.plan.outputs.sdk == 'typescript'
+        env:
+          WANT: ${{ needs.plan.outputs.version }}
+        run: |
+          got=$(node -p 'require("./package.json").version')
+          [ "$got" = "$WANT" ] || { echo "package.json is $got, tag is $WANT" >&2; exit 1; }
+      - run: npm ci
+      - run: npm run check
+      - name: pack
+        run: |
+          npm pack
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-package
+          path: sdk/typescript/typhon-sdk-*.tgz
+          if-no-files-found: error
+
+  typescript-publish:
+    needs: [plan, typescript-build]
+    if: needs.plan.outputs.sdk == 'typescript'
+    runs-on: ubuntu-latest
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/typhon-sdk
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing and provenance
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+      # Publish the tarball that was built and tested, not a rebuild.
+      # npm authenticates through trusted publishing (OIDC). Only the very
+      # first publish, before the package exists on npm, uses a one-off
+      # granular token stored as the npm environment's NPM_BOOTSTRAP_TOKEN
+      # secret; delete it afterwards (sdk/RELEASING.md).
+      - name: npm publish
+        env:
+          PRE: ${{ needs.plan.outputs.prerelease }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_BOOTSTRAP_TOKEN }}
+        run: |
+          tag=latest
+          [ "$PRE" = true ] && tag=next
+          npm publish typhon-sdk-*.tgz --provenance --access public --tag "$tag"
+
+  python-build:
+    needs: [plan, verify]
+    if: needs.plan.outputs.sdk == 'python' || needs.plan.outputs.sdk == 'none'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk/python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+      - name: the tag matches _version.py
+        if: needs.plan.outputs.sdk == 'python'
+        env:
+          WANT: ${{ needs.plan.outputs.version }}
+        run: |
+          got=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/typhon_sdk/_version.py)
+          # PEP 440 spells 0.2.0-rc.1 as 0.2.0rc1.
+          want=$(echo "$WANT" | sed -E 's/-?(a|alpha)\.?/a/; s/-?(b|beta)\.?/b/; s/-?rc\.?/rc/')
+          [ "$got" = "$want" ] || { echo "_version.py is $got, tag is $WANT ($want)" >&2; exit 1; }
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run mypy
+      - run: uv run pytest
+      - name: build
+        run: |
+          uv build
+          uvx twine check --strict dist/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-dist
+          path: sdk/python/dist/
+          if-no-files-found: error
+
+  python-publish:
+    needs: [plan, python-build]
+    if: needs.plan.outputs.sdk == 'python'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/typhon-sdk/
+    permissions:
+      contents: read
+      id-token: write # PyPI trusted publishing and attestations
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
