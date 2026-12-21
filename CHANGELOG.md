@@ -600,8 +600,12 @@ All notable changes to Typhon are listed here. The format follows
   comparisons) no longer fails at run time once the body passes a few
   kilobytes (about 6 KB for a bare `contains`, 2.5 KB in a larger
   expression) while `typhon validate` accepted it. The cost budget is now
-  256 plus 2 per byte of the longest variable, `contains` is priced as one
-  pass over both strings instead of their product, and validate checks
+  256 plus 2 per byte of the longest variable, `contains` and `matches`
+  are priced as one pass over both strings instead of their product (Go's
+  regexp runs in time linear in its input; the product rejected any
+  pattern over about 80 characters, such as a UUID check, on a slot, at
+  validate and at run time on a 64 KiB or 1 MiB slot, while a 300 KB slot
+  ran on the budget's rounding), and validate checks
   each expression against that budget for variables up to 1 MiB, so what
   validate accepts runs, and what would exceed the budget (deep
   `hex_encode` nesting, nested loops over the variables) is reported at

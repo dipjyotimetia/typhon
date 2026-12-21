@@ -491,6 +491,12 @@ func callCost(in, out uint64) uint64 {
 	return 1 + uint64(math.Ceil(float64(sat(in, out))*byteCostFactor))
 }
 
+// matchCost prices a regex match: one pass over the string and the
+// pattern, plus compiling the pattern (CEL's regex length factor).
+func matchCost(str, pat uint64) uint64 {
+	return sat(callCost(sat(str, pat), 0), uint64(math.Ceil(float64(pat)*0.25)))
+}
+
 func sat(a, b uint64) uint64 {
 	if a+b < a {
 		return math.MaxUint64
@@ -549,6 +555,23 @@ func (sizeCost) EstimateCallCost(_, overload string, target *checker.AstNode, ar
 		in := nodeSize(target).Add(nodeSize(&args[0]))
 		return &checker.CallEstimate{Min: callCost(in.Min, 0), Max: callCost(in.Max, 0)}
 	}
+	if overload == overloads.MatchesString || overload == overloads.Matches {
+		// Go's regexp (RE2) runs in time linear in its input: one pass
+		// over the string and the pattern, plus compiling the pattern.
+		// CEL's product of the two sizes outgrew the per-byte budget for
+		// any pattern over about 80 characters, so validate rejected a
+		// UUID check on a slot that runs in a fraction of its budget.
+		str, pat := nodeSize(target), checker.SizeEstimate{}
+		if target == nil || *target == nil {
+			str = nodeSize(&args[0])
+			if len(args) > 1 {
+				pat = nodeSize(&args[1])
+			}
+		} else if len(args) > 0 {
+			pat = nodeSize(&args[0])
+		}
+		return &checker.CallEstimate{Min: matchCost(str.Min, pat.Min), Max: matchCost(str.Max, pat.Max)}
+	}
 	if _, ok := outSize(overload, 0); !ok {
 		return nil
 	}
@@ -605,6 +628,19 @@ func (sizeCost) CallCost(_, overload string, args []ref.Val, result ref.Val) *ui
 			}
 		}
 		c := callCost(in, 0)
+		return &c
+	}
+	if overload == overloads.MatchesString || overload == overloads.Matches {
+		var str, pat uint64
+		if len(args) == 2 {
+			if v, ok := args[0].(types.String); ok {
+				str = uint64(len(v))
+			}
+			if v, ok := args[1].(types.String); ok {
+				pat = uint64(len(v))
+			}
+		}
+		c := matchCost(str, pat)
 		return &c
 	}
 	if _, ok := outSize(overload, 0); !ok {
