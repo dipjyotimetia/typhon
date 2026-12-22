@@ -76,6 +76,25 @@ type Capacity struct {
 	// QueueTimeout, when set, rejects a request that has waited this long
 	// for a worker.
 	QueueTimeout Duration `json:"queueTimeout,omitempty" yaml:"queueTimeout,omitempty"`
+	// Contention, when set, makes the service time grow with the share of
+	// workers busy (see Contention).
+	Contention *Contention `json:"contention,omitempty" yaml:"contention,omitempty"`
+}
+
+// Contention stretches each service time by 1 + Factor x u^Exponent,
+// where u is the share of the endpoint's workers busy (this request
+// included) when it gets one: locks, caches and a database pool shared by
+// the requests in service make each slower as more run at once, so
+// latency bends well before the queue fills. Factor 1, exponent 2: +25%
+// at half the workers, x2 with all busy.
+type Contention struct {
+	Factor   float64 `json:"factor" yaml:"factor"`
+	Exponent float64 `json:"exponent" yaml:"exponent"`
+}
+
+// stretch is the multiplier at utilisation u.
+func (c *Contention) stretch(u float64) float64 {
+	return 1 + c.Factor*math.Pow(u, c.Exponent)
 }
 
 func (c *Capacity) validate() error {
@@ -93,6 +112,14 @@ func (c *Capacity) validate() error {
 	}
 	if c.QueueTimeout < 0 {
 		return errors.New("queueTimeout must not be negative")
+	}
+	if k := c.Contention; k != nil {
+		if !(k.Factor >= 0) || math.IsInf(k.Factor, 0) {
+			return errors.New("contention.factor must be at least 0")
+		}
+		if !(k.Exponent >= 1) || k.Exponent > 16 {
+			return errors.New("contention.exponent must be within 1..16")
+		}
 	}
 	return nil
 }

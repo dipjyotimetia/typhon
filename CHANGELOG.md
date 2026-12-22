@@ -17,6 +17,10 @@ All notable changes to Typhon are listed here. The format follows
   `hang` and `truncate` reset the stream on h2. `/mock/stats` reports
   `connections.https` with handshakes, failures, resumptions and requests
   by protocol.
+- **`typhon mock-server` capacity `contention`**: the service time grows
+  with the share of workers busy (`1 + factor x u^exponent`), so latency
+  bends before the knee. `/mock/stats` adds per endpoint `utilisation`
+  (with any capacity) and `contention`.
 
 ## [0.1.0] - 2026-12-21
 

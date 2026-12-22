@@ -293,20 +293,22 @@ func (o outcome) kind() string {
 // work sleeps endpoint ep's drawn service time and reports whether the
 // request is a scripted error. When ep has a capacity it first waits for a
 // worker, and holds it while it sleeps. The service time is scaled by the
-// warm-up, replaced by a slow failure's after, and stretched by pauses: a
-// request that starts or would end inside one waits for it to end. A hang
+// warm-up and the capacity's contention, replaced by a slow failure's
+// after, and stretched by pauses: a request that starts or would end inside one waits for it to end. A hang
 // holds the request for its time instead, or until ctx ends, and returns
 // without error: the caller ends it without an answer. err is
 // admission.ErrRejected when the capacity turned the request away, or
 // ctx's error when ctx ended first.
 func (s *Server) work(ctx context.Context, ep string) (o outcome, err error) {
 	lim := s.beh.limits[ep]
+	var util float64
 	if lim != nil {
 		o.queued, err = lim.Acquire(ctx)
 		if err != nil {
 			return o, err
 		}
 		defer lim.Release()
+		util = float64(lim.InService()) / float64(s.beh.eps[ep].Capacity.Workers)
 	}
 	tl := s.clock.Load()
 	el := tl.elapsed()
@@ -324,6 +326,14 @@ func (s *Server) work(ctx context.Context, ep string) (o outcome, err error) {
 		d = fail.after
 	} else {
 		d = tl.warm(d, el)
+	}
+	if lim != nil {
+		var extra time.Duration
+		if k := s.beh.eps[ep].Capacity.Contention; k != nil && d > 0 && (fail == nil || fail.after == 0) {
+			extra = time.Duration(float64(d) * (k.stretch(util) - 1))
+			d += extra
+		}
+		s.stats.utilised(ep, util, extra)
 	}
 	if tl.pauses != nil {
 		if p := tl.pausedUntil(el); p > 0 {

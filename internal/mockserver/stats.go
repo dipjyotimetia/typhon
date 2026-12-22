@@ -56,6 +56,11 @@ type endpointStats struct {
 	stalled  int64
 	stallNS  int64
 	stallMax int64
+	// Utilisation of the capacity's workers at each acquire, and the time
+	// contention added.
+	utilN, contN    int64
+	utilSum, utilMx float64
+	contNS          int64
 }
 
 func newEndpointStats() *endpointStats {
@@ -82,6 +87,7 @@ func (e *endpointStats) reset() {
 	e.count, e.errors, e.rejected, e.cancelled, e.bytesIn, e.bytesOut = 0, 0, 0, 0, 0, 0
 	e.sumNS, e.queueNS, e.totalNS = 0, 0, 0
 	e.byKind, e.stalled, e.stallNS, e.stallMax = nil, 0, 0, 0
+	e.utilN, e.contN, e.utilSum, e.utilMx, e.contNS = 0, 0, 0, 0, 0
 	e.buckets = make([]int64, len(bucketBounds)+1)
 }
 
@@ -157,6 +163,21 @@ func (s *Stats) endpoint(ep string) *endpointStats {
 		s.eps[ep] = e
 	}
 	return e
+}
+
+// utilised records the share of ep's workers busy when a request got one,
+// and the time contention added to its service time.
+func (s *Stats) utilised(ep string, u float64, extra time.Duration) {
+	e := s.endpoint(ep)
+	e.mu.Lock()
+	e.utilN++
+	e.utilSum += u
+	e.utilMx = max(e.utilMx, u)
+	if extra > 0 {
+		e.contN++
+		e.contNS += extra.Nanoseconds()
+	}
+	e.mu.Unlock()
 }
 
 // Observe adds one handled request. A rejected or cancelled request
@@ -259,6 +280,25 @@ type EndpointSnapshot struct {
 	// gives up or the hold ends, which the two sides time differently,
 	// so `typhon mock-server verify` compares the other requests.
 	ExceptHung *ExceptHung `json:"except_hung,omitempty"`
+	// Utilisation is the share of the capacity's workers busy (the
+	// request included) each time a request got one: its mean and max.
+	// Present with a capacity.
+	Utilisation *Utilisation `json:"utilisation,omitempty"`
+	// Contention is the requests whose service time the capacity's
+	// contention stretched, and the time it added (in their service time).
+	Contention *ContentionStats `json:"contention,omitempty"`
+}
+
+// Utilisation is a capacity's busy share, 0..1.
+type Utilisation struct {
+	Mean float64 `json:"mean"`
+	Max  float64 `json:"max"`
+}
+
+// ContentionStats is the time contention added.
+type ContentionStats struct {
+	Count   int64   `json:"count"`
+	TotalMS float64 `json:"totalMs"`
 }
 
 // ExceptHung is an endpoint's times over the requests that did not hang.
@@ -360,6 +400,14 @@ func (s *Stats) Snapshot() Snapshot {
 					Count:   e.nhCount,
 					Service: timing(e.nhHist, e.nhSumNS, max(e.nhCount, 1)),
 					Total:   timing(e.nhTotalHist, e.nhTotalNS, e.nhAll),
+				}
+				out.Endpoints[name] = snap
+			}
+			if e.utilN > 0 {
+				snap := out.Endpoints[name]
+				snap.Utilisation = &Utilisation{Mean: math.Round(e.utilSum/float64(e.utilN)*1e4) / 1e4, Max: math.Round(e.utilMx*1e4) / 1e4}
+				if e.contN > 0 {
+					snap.Contention = &ContentionStats{Count: e.contN, TotalMS: ms(e.contNS)}
 				}
 				out.Endpoints[name] = snap
 			}

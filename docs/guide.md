@@ -133,6 +133,20 @@ endpoints:
     capacity: {workers: 8, queue: 64, overflowStatus: 503, queueTimeout: 1s}
 ```
 
+A real service also slows down as it gets busier, well before it turns
+requests away: `contention` stretches each service time by
+`1 + factor x u^exponent`, where `u` is the share of the workers busy
+(this request included) when the request gets one. With factor 1 and
+exponent 2 a request takes 25% longer at half the workers, 64% at 80% and
+twice as long with all of them busy, so latency bends before the knee.
+
+<!-- fragment -->
+```yaml
+endpoints:
+  http.product:
+    capacity: {workers: 16, queue: 64, queueTimeout: 1s, contention: {factor: 1, exponent: 2}}
+```
+
 `/mock/stats` reports, per endpoint, the service time of the requests it
 served (the top-level percentiles and mean; time waiting for a worker is
 not in it, nor are rejected requests, which were never served), `queue`
@@ -230,7 +244,10 @@ last), when the config has `payload` or the request names `per_page` or
 errors by kind (`status_503`, `code_UNAVAILABLE`, `reset`, `hang`,
 `truncate`, `close_1013`, `error_frame`, `refused`, `rejected`,
 `cancelled`; they sum to `errors`), and `stalled` (`count`, `totalMs`,
-`maxMs` of requests a pause held; the stall is in their service time).
+`maxMs` of requests a pause held; the stall is in their service time);
+with a capacity, `utilisation` (`mean` and `max` share of the workers
+busy when a request got one) and, with `contention`, `contention`
+(`count` and `totalMs` it added; in the service time).
 At the top: `events`, the pause and burst windows begun since the reset
 (`kind`, `endpoint`, `startMs`, `endMs`, at most 1000);
 `connections.http` (`accepted`, `active`, `peak`, `closedIdle`,

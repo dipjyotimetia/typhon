@@ -58,7 +58,8 @@ for demos and for checking what Typhon reports against the truth:
 per-endpoint latency (fixed, uniform, lognormal by median and p99, or a
 weighted mixture of those for a multi-modal service), errorRate and
 errorStatus, an optional capacity (workers, queue, overflowStatus,
-queueTimeout: requests past the workers wait, past the queue get 503), Pub/Sub
+queueTimeout: requests past the workers wait, past the queue get 503;
+contention: service time x (1 + factor x busy share^exponent)), Pub/Sub
 subscriptions, and the seed. Each endpoint draws from its own stream of the
 seed. An empty listen address turns a protocol off.
 
