@@ -17,6 +17,7 @@ import (
 func newMockServer() *cobra.Command {
 	var (
 		configPath string
+		tlsDir     string
 		printCfg   bool
 		listen     mockserver.Listen
 	)
@@ -41,6 +42,10 @@ for demos and for checking what Typhon reports against the truth:
     POST /mock/reset          clear the stats and restart the pause, burst and warm-up clock
     GET  /mock/config         the effective configuration
     GET  /metrics             the same as Prometheus metrics (typhon_mock_*)
+  HTTPS (--https, off by default): the same routes over TLS with HTTP/2
+    and http/1.1 (wss:// for the chat); without tls.certFile a CA and a
+    server certificate are generated into --tls-dir (ca.pem, server.pem,
+    server-key.pem; default a temporary directory, printed at start)
   gRPC (--grpc, default :50051): typhon.refserver.v1.EchoService/Echo (unary,
     with server reflection) and typhon.stream.v1.EchoService/Talk (bidi, the
     grpcstream adapter's default method)
@@ -64,8 +69,9 @@ burst (error rates x factor in recurring windows); and the top-level
 sections pauses (process-wide stalls), warmup (slow start), payload
 (long-tailed description sizes), http (idleTimeout, maxRequestsPerConn,
 maxConns), grpc (maxConcurrentStreams, maxConnectionAge,
-maxConnectionAgeGrace, keepaliveMinTime) and ws (pingInterval,
-idleTimeout, maxSession, push, maxConns). examples/mocks has a config
+maxConnectionAgeGrace, keepaliveMinTime), ws (pingInterval,
+idleTimeout, maxSession, push, maxConns) and tls (certFile, keyFile,
+dir, hosts, http2, maxConcurrentStreams, grpc: gRPC over TLS too). examples/mocks has a config
 that saturates and one that turns all of this on (realistic.yaml).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -73,11 +79,17 @@ that saturates and one that turns all of this on (realistic.yaml).`,
 			if err != nil {
 				return &ExitError{Code: 3, Err: err}
 			}
-			for flag, dst := range map[string]*string{"http": &cfg.Listen.HTTP, "grpc": &cfg.Listen.GRPC, "pubsub": &cfg.Listen.PubSub, "temporal": &cfg.Listen.Temporal} {
+			for flag, dst := range map[string]*string{"http": &cfg.Listen.HTTP, "https": &cfg.Listen.HTTPS, "grpc": &cfg.Listen.GRPC, "pubsub": &cfg.Listen.PubSub, "temporal": &cfg.Listen.Temporal} {
 				if cmd.Flags().Changed(flag) {
 					v, _ := cmd.Flags().GetString(flag)
 					*dst = v
 				}
+			}
+			if cmd.Flags().Changed("tls-dir") {
+				if cfg.TLS == nil {
+					cfg.TLS = &mockserver.TLSConf{}
+				}
+				cfg.TLS.Dir = tlsDir
 			}
 			if printCfg {
 				fmt.Fprintln(cmd.OutOrStdout(), string(cfg.JSON()))
@@ -95,6 +107,7 @@ that saturates and one that turns all of this on (realistic.yaml).`,
 			out := cmd.OutOrStdout()
 			for _, l := range []struct{ name, addr string }{
 				{"http (shop API, /ws/chat, /mock/stats, /metrics)", srv.HTTPAddr},
+				{"https (the same over TLS, h2 and http/1.1)", srv.HTTPSAddr},
 				{"grpc", srv.GRPCAddr},
 				{"pubsub", srv.PubSubAddr},
 				{"temporal", srv.TemporalAddr},
@@ -102,6 +115,9 @@ that saturates and one that turns all of this on (realistic.yaml).`,
 				if l.addr != "" {
 					fmt.Fprintf(out, "mock %s on %s\n", l.name, l.addr)
 				}
+			}
+			if srv.TLSDir != "" {
+				fmt.Fprintf(out, "mock tls CA %s (server.pem, server-key.pem beside it)\n", filepath.Join(srv.TLSDir, "ca.pem"))
 			}
 			<-ctx.Done()
 			return srv.Close()
@@ -111,6 +127,8 @@ that saturates and one that turns all of this on (realistic.yaml).`,
 	f.StringVar(&configPath, "config", "", "YAML or JSON file of endpoint behaviour over the defaults")
 	f.BoolVar(&printCfg, "print-config", false, "print the effective configuration as JSON and exit")
 	f.StringVar(&listen.HTTP, "http", "", "HTTP listen address (default :8080; empty turns it off)")
+	f.StringVar(&listen.HTTPS, "https", "", "HTTPS (TLS, HTTP/2) listen address for the shop API and /ws/chat (default off)")
+	f.StringVar(&tlsDir, "tls-dir", "", "directory for the generated ca.pem, server.pem and server-key.pem (default a new temporary directory)")
 	f.StringVar(&listen.GRPC, "grpc", "", "gRPC listen address (default :50051)")
 	f.StringVar(&listen.PubSub, "pubsub", "", "Pub/Sub REST listen address (default :8085)")
 	f.StringVar(&listen.Temporal, "temporal", "", "Temporal HTTP API listen address (default :7243)")

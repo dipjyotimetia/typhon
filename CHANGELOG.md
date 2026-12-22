@@ -7,6 +7,17 @@ All notable changes to Typhon are listed here. The format follows
 
 ## Unreleased
 
+### Added
+
+- **`typhon mock-server` serves HTTPS, HTTP/2 and gRPC over TLS**:
+  `listen.https` (`--https`) serves the shop API and `/ws/chat` over TLS
+  with h2 and http/1.1 in ALPN; the `tls` section names a certificate or
+  has one generated with its CA in `--tls-dir`, sets h2's
+  `maxConcurrentStreams`, and turns TLS on for gRPC. Scripted `reset`,
+  `hang` and `truncate` reset the stream on h2. `/mock/stats` reports
+  `connections.https` with handshakes, failures, resumptions and requests
+  by protocol.
+
 ## [0.1.0] - 2026-12-21
 
 First public release.

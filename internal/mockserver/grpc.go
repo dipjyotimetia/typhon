@@ -9,6 +9,7 @@ import (
 	"github.com/dipjyotimetia/typhon/internal/adapters/grpcstream/rawstream"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/reflection"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -118,6 +119,9 @@ func (s *Server) talkDesc() *grpc.ServiceDesc {
 func (s *Server) newGRPC() *grpc.Server {
 	opts, conns := grpcOptions(s.cfg.GRPC)
 	s.grpcConns = conns
+	if s.grpcTLS != nil {
+		opts = append(opts, grpc.Creds(credentials.NewTLS(s.grpcTLS.Clone())))
+	}
 	g := grpc.NewServer(opts...)
 	refserverv1.RegisterEchoServiceServer(g, &echoGRPC{s: s})
 	// A nil implementation skips the handler type check: talkDesc's handler

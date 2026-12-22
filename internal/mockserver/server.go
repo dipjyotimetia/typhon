@@ -2,6 +2,7 @@ package mockserver
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"maps"
 	"net"
@@ -25,14 +26,23 @@ type Server struct {
 
 	// Bound addresses, set by Start (port 0 resolved).
 	HTTPAddr     string
+	HTTPSAddr    string
 	GRPCAddr     string
 	PubSubAddr   string
 	TemporalAddr string
+	// TLSDir holds the generated ca.pem, server.pem and server-key.pem
+	// (empty when TLS is off or the config names its own certificate).
+	TLSDir string
 
 	pubsub   *pubsubState
 	temporal *temporalState
 	// conns counts the shop HTTP listener's connections (nil until Start).
 	conns *connTracker
+	// httpsConns and tlsStats count the HTTPS listener (nil without it).
+	httpsConns *connTracker
+	tlsStats   *tlsStats
+	// grpcTLS is the gRPC listener's TLS config (nil for cleartext).
+	grpcTLS *tls.Config
 	// ws counts WebSocket sessions.
 	ws *wsTracker
 	// grpcConns counts gRPC connections when the grpc section is set.
@@ -90,6 +100,10 @@ func (s *Server) Reset() {
 	if s.conns != nil {
 		s.conns.reset()
 	}
+	if s.httpsConns != nil {
+		s.httpsConns.reset()
+		s.tlsStats.reset()
+	}
 	if s.grpcConns != nil {
 		s.grpcConns.reset()
 	}
@@ -107,7 +121,7 @@ func (s *Server) Snapshot() Snapshot {
 	if s.PubSubAddr != "" {
 		snap.Subscriptions = s.pubsub.snapshot()
 	}
-	if s.conns != nil || s.grpcConns != nil {
+	if s.conns != nil || s.grpcConns != nil || s.httpsConns != nil {
 		snap.Connections = &Connections{}
 	}
 	if s.conns != nil {
@@ -115,6 +129,9 @@ func (s *Server) Snapshot() Snapshot {
 	}
 	if s.grpcConns != nil {
 		snap.Connections.GRPC = s.grpcConns.snapshot()
+	}
+	if s.httpsConns != nil {
+		snap.Connections.HTTPS = s.tlsStats.snapshot(s.httpsConns)
 	}
 	return snap
 }
@@ -176,6 +193,37 @@ func (s *Server) Start(ctx context.Context) error {
 		}
 		s.httpSrvs = append(s.httpSrvs, hs)
 		serve = append(serve, func() { _ = hs.Serve(ln) })
+	}
+	var base *tls.Config
+	if s.cfg.Listen.HTTPS != "" || (s.cfg.TLS != nil && s.cfg.TLS.GRPC && s.cfg.Listen.GRPC != "") {
+		var err error
+		if base, s.TLSDir, err = serverTLS(s.cfg.TLS); err != nil {
+			return fail(err)
+		}
+		if s.TLSDir != "" {
+			// /mock/config shows where the CA is.
+			t := TLSConf{}
+			if s.cfg.TLS != nil {
+				t = *s.cfg.TLS
+			}
+			t.Dir = s.TLSDir
+			s.cfg.TLS = &t
+		}
+	}
+	if s.cfg.Listen.HTTPS != "" {
+		ln, err := net.Listen("tcp", s.cfg.Listen.HTTPS)
+		if err != nil {
+			return fail(err)
+		}
+		lns = append(lns, ln)
+		s.HTTPSAddr = ln.Addr().String()
+		hs := s.newHTTPSServer(base)
+		tln := &trackedListener{Listener: ln, t: s.httpsConns}
+		s.httpSrvs = append(s.httpSrvs, hs)
+		serve = append(serve, func() { _ = hs.ServeTLS(tln, "", "") })
+	}
+	if s.cfg.TLS != nil && s.cfg.TLS.GRPC {
+		s.grpcTLS = base
 	}
 	if s.cfg.Listen.GRPC != "" {
 		ln, err := net.Listen("tcp", s.cfg.Listen.GRPC)

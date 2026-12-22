@@ -248,6 +248,40 @@ from the evidence beside summary.json), and requires the server's request
 and error counts to equal the run's: Typhon does not resend a request the
 server may have seen, so an extra server request is a mismatch.
 
+### HTTPS, HTTP/2 and gRPC over TLS
+
+`listen.https` (or `--https ADDR`) serves the shop API and `/ws/chat` a
+second time, over TLS, offering HTTP/2 and HTTP/1.1 in ALPN, so a test
+pays for handshakes and runs over h2 as against a production service. The
+`http` section shapes it as it does the cleartext listener; on h2,
+`maxRequestsPerConn` closes a connection gracefully (GOAWAY), and the
+scripted errors `reset`, `hang` and `truncate` reset the stream
+(RST_STREAM; `truncate` after the headers and half the body) instead of
+the connection.
+
+<!-- fragment -->
+```yaml
+listen: {http: 127.0.0.1:8080, https: 127.0.0.1:8443, grpc: 127.0.0.1:50051}
+tls:
+  # Without certFile and keyFile, a CA and a server certificate it signs
+  # (ECDSA P-256, valid 10 days) are generated at start and written to
+  # dir (or --tls-dir; default a new temporary directory, printed) as
+  # ca.pem, server.pem and server-key.pem.
+  dir: ./mock-tls
+  hosts: [localhost, 127.0.0.1]   # the certificate's names (default these and ::1)
+  http2: true                     # default; false offers only http/1.1
+  maxConcurrentStreams: 100       # h2 streams per connection (default 250)
+  grpc: true                      # gRPC (listen.grpc) over TLS too
+```
+
+Point a plan at the CA with `adapters.http.tls.caFile: mock-tls/ca.pem`
+(and the gRPC adapters' TLS settings at the same file). `/mock/stats`
+then has `connections.https`: the `connections.http` counts, plus
+`handshakes` (connections whose handshake completed and that then sent a
+request), `handshakeFailures` (such as a client that does not trust the
+CA), `resumed` (handshakes that resumed a session) and `requestsByProto`
+(`h2`, `http/1.1`).
+
 `typhon init DIR` writes a starter `scenario.yaml` (a shopper journey
 against `mock-server` on 127.0.0.1:8080), a `.typhon/allow` allowlist and a
 `.gitignore` that keeps evidence out of Git. `--target URL` writes a

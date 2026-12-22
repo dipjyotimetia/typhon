@@ -336,7 +336,9 @@ type Endpoint struct {
 // turns that protocol off. Port 0 picks a free port.
 type Listen struct {
 	// HTTP serves the shop API, WebSocket chat, /metrics and /mock/*.
-	HTTP     string `json:"http" yaml:"http"`
+	HTTP string `json:"http" yaml:"http"`
+	// HTTPS serves the same over TLS, with HTTP/2 (see TLSConf).
+	HTTPS    string `json:"https,omitempty" yaml:"https,omitempty"`
 	GRPC     string `json:"grpc" yaml:"grpc"`
 	PubSub   string `json:"pubsub" yaml:"pubsub"`
 	Temporal string `json:"temporal" yaml:"temporal"`
@@ -372,6 +374,9 @@ type Config struct {
 	GRPC *GRPCConn `json:"grpc,omitempty" yaml:"grpc,omitempty"`
 	// WS is the WebSocket chat's session behaviour (see WSConn).
 	WS *WSConn `json:"ws,omitempty" yaml:"ws,omitempty"`
+	// TLS is the HTTPS listener's certificate and HTTP/2 settings, and
+	// whether gRPC uses TLS too (see TLSConf).
+	TLS *TLSConf `json:"tls,omitempty" yaml:"tls,omitempty"`
 }
 
 // Endpoint names. Stats, /metrics and the config file use these.
@@ -492,6 +497,9 @@ func LoadConfig(path string) (Config, error) {
 	if file.WS != nil {
 		cfg.WS = file.WS
 	}
+	if file.TLS != nil {
+		cfg.TLS = file.TLS
+	}
 	return cfg, cfg.Validate()
 }
 
@@ -538,6 +546,7 @@ func (c Config) Validate() error {
 	for name, err := range map[string]error{
 		"pauses": c.Pauses.validate(), "warmup": c.Warmup.validate(), "payload": c.Payload.validate(),
 		"http": c.HTTP.validate(), "grpc": c.GRPC.validate(), "ws": c.WS.validate(),
+		"tls": c.TLS.validate(),
 	} {
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)

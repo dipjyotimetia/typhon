@@ -128,6 +128,22 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request, entry time.Time, 
 // then closes.
 func (s *Server) failHTTP(w http.ResponseWriter, entry, start time.Time, ep string, in int, o outcome, status int, raw []byte) {
 	service := time.Since(start) - o.queued
+	if _, ok := w.(http.Hijacker); !ok {
+		// HTTP/2: the connection is shared, so the stream is reset
+		// (RST_STREAM) instead; truncate first sends the headers and half
+		// the body it promised.
+		n := 0
+		if o.fail.kind == "truncate" {
+			h := w.Header()
+			h.Set("Content-Type", "application/json")
+			h.Set("Content-Length", strconv.Itoa(len(raw)))
+			w.WriteHeader(status)
+			n, _ = w.Write(raw[:len(raw)/2])
+			_ = http.NewResponseController(w).Flush()
+		}
+		s.stats.Observe(ep, Observation{Service: service, Queue: o.queued, Total: time.Since(entry), Failed: true, Kind: o.fail.key, Stall: o.stall, In: in, Out: n})
+		panic(http.ErrAbortHandler)
+	}
 	var prefix []byte
 	if o.fail.kind == "truncate" {
 		prefix = truncatedResponse(status, raw)
@@ -179,6 +195,7 @@ func abortConn(w http.ResponseWriter, rst bool, prefix []byte) int {
 
 // setLingerZero makes closing c send a RST instead of a FIN.
 func setLingerZero(c net.Conn) {
+	c = netConn(c)
 	if u, ok := c.(interface{ Unwrap() net.Conn }); ok {
 		c = u.Unwrap()
 	}

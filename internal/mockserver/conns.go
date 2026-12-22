@@ -86,6 +86,8 @@ type trackedConn struct {
 	reqs      atomic.Int64
 	idleSince atomic.Int64 // unix ns it went idle, 0 while a request is in flight
 	lastReq   atomic.Bool
+	// handshook marks a TLS connection whose handshake was counted.
+	handshook atomic.Bool
 }
 
 // Unwrap is the accepted connection.
@@ -118,7 +120,7 @@ func (c *trackedConn) Close() error {
 
 // connState records when a connection goes idle.
 func connState(c net.Conn, st http.ConnState) {
-	t, ok := c.(*trackedConn)
+	t, ok := netConn(c).(*trackedConn)
 	if !ok {
 		return
 	}
@@ -134,7 +136,7 @@ type connKey struct{}
 
 // connContext lets a handler find its connection.
 func connContext(ctx context.Context, c net.Conn) context.Context {
-	return context.WithValue(ctx, connKey{}, c)
+	return context.WithValue(ctx, connKey{}, netConn(c))
 }
 
 // limitRequests answers a connection's maxth request with Connection:

@@ -4,6 +4,8 @@ package mockserver
 type Connections struct {
 	HTTP *HTTPConnStats `json:"http,omitempty"`
 	GRPC *GRPCConnStats `json:"grpc,omitempty"`
+	// HTTPS is the HTTPS listener's, with its TLS handshakes.
+	HTTPS *HTTPSConnStats `json:"https,omitempty"`
 }
 
 // HTTPConnStats are the shop HTTP listener's connections: accepted since
