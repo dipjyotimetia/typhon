@@ -254,42 +254,82 @@ func TestGuardSendsNoBodyForGetFamily(t *testing.T) {
 // reuses them. Those requests never reached the server, so they are sent
 // again and counted in http.retried_unsent, not reported as errors; every
 // request the run reports as a success reached the server exactly once.
+//
+// Not every race can be told: a request written just before the close
+// reaches a socket whose server is about to close it, which resets the
+// connection like a server that read it, and stays an error. How many do
+// depends on how late a busy machine runs the server, so the test judges the
+// others, whose connection the server had closed before the client took it:
+// each of those must be sent again. It goes on until it has seen enough.
 func TestIdleCloseRaceIsResentAndCounted(t *testing.T) {
 	if testing.Short() {
 		t.Skip("timing test")
 	}
+	const idle, enough, limit = 20 * time.Millisecond, 20, 20 * time.Second
 	var served atomic.Int64
+	var closed sync.Map // client address -> time.Time, taken once the server closed it
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { served.Add(1) }))
-	srv.Config.IdleTimeout = 20 * time.Millisecond
+	srv.Config.IdleTimeout = idle
+	srv.Config.ConnState = func(c net.Conn, s http.ConnState) {
+		switch s {
+		case http.StateNew:
+			closed.Delete(c.RemoteAddr().String()) // a port used again
+		case http.StateClosed:
+			closed.Store(c.RemoteAddr().String(), time.Now())
+		}
+	}
 	srv.Start()
 	defer srv.Close()
-	var resent atomic.Int64
+	var resent, ok, failed, late, lateFailed atomic.Int64
 	a := New(WithRetriedUnsent(func() { resent.Add(1) }))
 	prep(t, a, map[string]string{"allow_hosts": "127.0.0.1"})
-	ctx := opmeta.WithIdempotencyKey(context.Background(), "run-key")
-	var ok, failed int64
-	for range 300 {
-		out := execCtx(t, a, ctx, "get", map[string]any{"url": srv.URL + "/x"})
-		if out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
-			ok++
-		} else {
-			failed++
-		}
-		time.Sleep(20 * time.Millisecond)
+	var wg sync.WaitGroup
+	end := time.Now().Add(limit)
+	for w := range 8 {
+		wg.Go(func() {
+			for i := 0; (i < 40 || late.Load() < enough) && time.Now().Before(end); i++ {
+				// Whether the server had closed the connection the request was
+				// given last. A resend can meet a second one that closes.
+				var tooLate bool
+				ctx := httptrace.WithClientTrace(opmeta.WithIdempotencyKey(t.Context(), "run-key"), &httptrace.ClientTrace{
+					GotConn: func(info httptrace.GotConnInfo) {
+						now := time.Now()
+						if c := tracked(info.Conn); c != nil && c.poisoned.Load() {
+							// The connection of a resend the guard refused:
+							// the request failed on the one before.
+							return
+						}
+						at, gone := closed.Load(info.Conn.LocalAddr().String())
+						if tooLate = info.Reused && gone && at.(time.Time).Before(now); tooLate {
+							late.Add(1)
+						}
+					},
+				})
+				out := execCtxSession(t, a, ctx, fmt.Sprintf("s-%d", w), srv.URL+"/x")
+				switch {
+				case out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK:
+					ok.Add(1)
+				case tooLate:
+					lateFailed.Add(1)
+					fallthrough
+				default:
+					failed.Add(1)
+				}
+				time.Sleep(idle)
+			}
+		})
 	}
-	if served.Load() != ok {
-		t.Fatalf("server served %d requests, run reported %d successes: a request was sent twice or lost", served.Load(), ok)
+	wg.Wait()
+	t.Logf("%d requests: %d resent unsent, %d failed; the server had closed %d of the connections first", ok.Load()+failed.Load(), resent.Load(), failed.Load(), late.Load())
+	if served.Load() != ok.Load() {
+		t.Fatalf("server served %d requests, run reported %d successes: a request was sent twice or lost", served.Load(), ok.Load())
 	}
-	if resent.Load() == 0 {
-		t.Skipf("no request raced the idle close on this machine (failed %d)", failed)
+	if late.Load() == 0 {
+		t.Skip("no request raced the idle close on this machine")
 	}
-	// Some races stay errors: a request written just before the close
-	// reaches a socket the server already closed, which resets the
-	// connection like a server that read it. Most are provably unsent.
-	if failed > resent.Load() {
-		t.Fatalf("%d requests failed and %d were resent: most idle-close races should be resent", failed, resent.Load())
+	if lateFailed.Load() > 0 || resent.Load() < late.Load() {
+		t.Fatalf("of %d requests on a connection the server had closed, %d failed; %d requests were resent", late.Load(), lateFailed.Load(), resent.Load())
 	}
-	t.Logf("300 requests: %d resent unsent, %d failed", resent.Load(), failed)
 }
 
 // The guard's decision, attempt by attempt.
