@@ -154,21 +154,21 @@ A run is **valid** only if every validity gate is within its limit. The gates ar
 | `p99_wake_delay` | **5 ms** | 10 ms | p99 of `wake_delay_nano` (how late a goroutine ran after a kernel timer in the network poller expired, as a response waits for its executor; Linux only, ADR-036, ADR-037) |
 | `in_flight_ceiling_hit` | **0** | 0 | Count of arrivals that met a scenario's `inFlight` ceiling: refused under Drop or Abort, or made to wait under Queue |
 | `adapter_backpressure_time_fraction` | **1%** | 1% | Time the generator waited for sidecar adapter credits, over the worker's run time (`credit_wait_nano / credit_window_nano`) |
-| `interrupted_journey_rate` | **5%** | 5% | The larger of journeys cut with a request in flight over started journeys for the whole run and, with a graceful stop, journeys cut with a request left unanswered through all of it over those started in the final window (see [Interrupted journeys](#interrupted-journeys)) |
+| `interrupted_journey_rate` | **5%** | 5% | The larger of journeys cut with a request in flight or unanswered over started journeys for the whole run and, with a graceful stop, journeys cut with a request left unanswered through all of it over those started in the final window (see [Interrupted journeys](#interrupted-journeys)) |
 | `generator_resource_faults` | **0** | 0 | Count of operations that failed with error class `generator_fault` (the generator ran out of open files or local ports) |
 
 `p99_wake_delay` became a default gate in ADR-037 (ADR-036 made it opt-in). A p99 between 2 ms and the gate is a warning in the verdict's reasons, not a validity failure. Where the run (or, in a fleet, a worker) recorded no `wake_delay_nano` samples (not Linux, or the probe's timerfd could not be created), its record has observed **-1**, "not measured": the default gate passes on it, as a default gate passes where a run has no data, while a gate set with `--gate p99_wake_delay=...` fails, since there is nothing to judge, and the reason says it was not measured.
 
-Small samples: with fewer than 100 samples the p99 gates pass when at most one sample is over the limit, and `interrupted_journey_rate` ignores a single journey cut with a request in flight. The reported value is always the true statistic.
+Small samples: with fewer than 100 samples the p99 gates pass when at most one sample is over the limit, and `interrupted_journey_rate` ignores a single journey cut with a request in flight or unanswered. The reported value is always the true statistic.
 
 ### Interrupted journeys
 
 A journey the end of the run cuts is `interrupted`. The cut found it in one of two states (ADR-038):
 
-- **Waiting for the target**: an operation had been handed to an adapter and had no final outcome, in the journey or in any of its fork branches, or the journey was waiting for a correlated reply (`await`). An operation still waiting for a connection, a stream slot or a sidecar's credit counts: it was due and unanswered.
-- **Between requests**: nothing was outstanding. It was in think time, a pause or pacing, or between two steps. The counter `interrupted.between_requests` counts these; every interrupted journey writes it, as 0 or 1.
+- **Waiting for the target**: an operation had been handed to an adapter and had no final outcome, in the journey or in any of its fork branches, or the journey was waiting for a correlated reply (`await`). An operation still waiting for a connection, a stream slot or a sidecar's credit counts: it was due and unanswered. So does a journey cut later, in think time or a pause, whose **last request got no answer**: it timed out, or failed with class `transport`, `socket` or `unavailable` (refused, reset, unreachable), and `onError: continue` let the journey go on. With forks, the last request of any branch. An error the target answered with (an HTTP 500) is an answer; an operation that never left the generator, or a message that expects no reply (`ws_send`), leaves the state as it was.
+- **Between requests**: nothing was outstanding and the last request, if any, was answered. It was in think time, a pause or pacing, or between two steps. The counter `interrupted.between_requests` counts these; every interrupted journey writes it, as 0 or 1.
 
-`interrupted_journey_rate` counts `interrupted - interrupted.between_requests`. The subtraction makes an unknown count against the run: evidence without the counter, and the share of a fleet worker that did not write it, is judged as if every interrupted journey had a request in flight, as it was before the counter existed.
+`interrupted_journey_rate` counts `interrupted - interrupted.between_requests`. The subtraction makes an unknown count against the run: evidence without the counter, and the share of a fleet worker that did not write it, is judged as if every interrupted journey was waiting for the target, as it was before the counter existed.
 
 A journey with an operation that failed before the cut (and was not tolerated), or that had failed an assertion or a capture and was only waiting for its branches, is a failed journey, not an interrupted one. An arrival still waiting for an executor never started: it is missed.
 

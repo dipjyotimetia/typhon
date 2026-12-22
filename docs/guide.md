@@ -1241,11 +1241,13 @@ journeys still running are counted as `interrupted` and queued arrivals that
 never started as missed (`missed_arrival.hard_end`).
 
 An interrupted journey was cut either while it waited for the target (a
-request in flight, or an `await` for a reply) or between requests, in think
-time or a pause. Only the first kind counts towards
-`interrupted_journey_rate`; the second is counted in
+request in flight, or an `await` for a reply), or after a last request that
+got no answer (a timeout, a connection refused or reset, with `onError:
+continue`), or between requests, in think time or a pause. Only the last
+kind says nothing about the target. It does not count towards
+`interrupted_journey_rate`; it is counted in
 `interrupted.between_requests` and shown in the reasons. Closed-loop
-sessions with long think times usually end with many of the second kind.
+sessions with long think times usually end with many of that kind.
 To let sessions finish instead, set `gracefulStop` above the journey's p95
 duration.
 
@@ -1330,7 +1332,7 @@ summary, so a short run never passes for a full one.
 | --- | --- |
 | 0 | Valid run, every objective passed |
 | 1 | Valid run, an objective (threshold, enforced SLO) failed, or journeys that no SLO covers failed |
-| 2 | Invalid run: the generator could not keep its promises (missed arrivals over 0.1%, p99 scheduler lag over 2 ms, p99 executor queue wait over 5 ms, requests that failed for lack of open files or local ports, more than 5% of journeys cut off at the end with a request in flight, no load offered, a worker lost, and so on) |
+| 2 | Invalid run: the generator could not keep its promises (missed arrivals over 0.1%, p99 scheduler lag over 2 ms, p99 executor queue wait over 5 ms, requests that failed for lack of open files or local ports, more than 5% of journeys cut off at the end with a request in flight or unanswered, no load offered, a worker lost, and so on) |
 | 3 | Tool or configuration error, or a setup or teardown hook failed |
 
 The default validity gates are:
@@ -1343,7 +1345,7 @@ The default validity gates are:
 | `p99_wake_delay` | 5 ms (`--gate ci`: 10 ms) | the generator was too short of CPU to see responses when they arrived (below) |
 | `in_flight_ceiling_hit` | 0 | an arrival met a scenario's `inFlight` ceiling |
 | `adapter_backpressure_time_fraction` | 1% | arrivals waited because an adapter (Kafka, a sidecar) had its whole credit window of operations in flight and unanswered, usually because the target answered more slowly than the plan sends (a broker quota, a saturated service) |
-| `interrupted_journey_rate` | 5% | journeys were cut off at the end with a request in flight (journeys cut in think time or a pause do not count) |
+| `interrupted_journey_rate` | 5% | journeys were cut off at the end with a request in flight, or after a last request that got no answer (journeys cut in think time or a pause after an answered one do not count) |
 | `generator_resource_faults` | 0 | a request failed because this machine ran out of open files or local ports (error class `generator_fault`) |
 
 Beyond the gates there is
@@ -1358,9 +1360,9 @@ separate series, `queue_wait_nano`. With fewer than 100 samples the p99 is
 just the largest one, so the lag and queue-wait gates then tolerate a
 single sample over the limit (two or more still fail); the reported value
 is always the true p99. `interrupted_journey_rate` ignores a single
-journey cut with a request in flight, and makes a run against a target
+journey cut with a request in flight or unanswered, and makes a run against a target
 that never answers invalid instead of passing. It is the larger of two
-rates: journeys cut with a request in flight over started journeys for the
+rates: journeys cut with a request in flight or unanswered over started journeys for the
 whole run, and, with a graceful stop, journeys cut with a request
 unanswered through all of it over those started in the last op timeout plus
 graceful stop, so a long run's early journeys do not dilute it. Evidence

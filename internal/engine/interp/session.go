@@ -70,6 +70,8 @@ type Session struct {
 	failPC uint32
 	// cutAwaiting is Result.CutAwaiting.
 	cutAwaiting bool
+	// unanswered is Result.Unanswered as of the last op.
+	unanswered bool
 }
 
 type forkFrame struct {
@@ -176,6 +178,7 @@ func (s *Session) reset() {
 	}
 	s.failPC = 0
 	s.cutAwaiting = false
+	s.unanswered = false
 	s.detach()
 }
 

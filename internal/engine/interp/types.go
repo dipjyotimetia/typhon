@@ -93,6 +93,12 @@ type Result struct {
 	// branch of it, while it waited for a correlated reply (AWAIT): the
 	// target still owed it an answer, though no op was in flight.
 	CutAwaiting bool
+	// Unanswered is set when the journey's last request, or that of a
+	// branch still running or just joined, got no answer: it timed out or
+	// its connection was refused or broke (onError: continue lets the
+	// journey go on). A journey cut in the pause after it was not waiting
+	// between two answered requests.
+	Unanswered bool
 }
 
 // CheckSample is one evaluated soft check.

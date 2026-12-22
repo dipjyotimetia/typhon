@@ -459,6 +459,7 @@ func (s *Session) invoke(step *planv1.Step, stream bool) (Result, error, bool) {
 		case completedOK(out, err):
 			// The answer arrived as the run ended: it is a measured
 			// request like any other, not a cut-off one.
+			s.noteAnswer(step, out)
 			s.emit(s.okSample(opIntended, out, meta, step))
 		case sentAt > 0 && s.runCtx != nil && s.runCtx.Err() != nil:
 			s.emit(cutOffSample(opIntended, sentAt, s.clock.Mono(), s.firstSample(), out, meta, step))
@@ -496,6 +497,7 @@ func (s *Session) invoke(step *planv1.Step, stream bool) (Result, error, bool) {
 	if len(out.PhasesNano) > 0 {
 		sample.Phases = opmeta.PhasesFrom(out.PhasesNano)
 	}
+	s.noteAnswer(step, out)
 	s.emit(sample)
 	if out.Status != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK && step.FailureClass != 0 {
 		res, ferr := s.fail(step.FailureClass, detailAdapter)
@@ -591,6 +593,9 @@ func (s *Session) spawn(step *planv1.Step) bool {
 	}
 	child.opsStarted = true
 	child.forked = true
+	// The branch's requests come after the ones so far: its answers settle
+	// what those left open.
+	child.unanswered, s.unanswered = s.unanswered, false
 	child.ensureCapture(child.limit)
 	frame := &forkFrame{
 		sess:   child,
@@ -678,6 +683,7 @@ func (s *Session) waitForks() (aborted bool, failed bool, class uint32, saved ui
 			s.samples = append(s.samples, f.sess.samples...)
 			s.checks = append(s.checks, f.sess.checks...)
 			s.cutAwaiting = s.cutAwaiting || f.sess.cutAwaiting
+			s.unanswered = s.unanswered || f.sess.unanswered
 			if s.pool != nil {
 				s.pool.Put(f.sess)
 			}
@@ -709,6 +715,26 @@ func (s *Session) firstSample() bool {
 	}
 	s.firstDone = true
 	return true
+}
+
+// noteAnswer keeps whether the last request got an answer
+// (Result.Unanswered). An op that never left the generator, and a message
+// sent or a stream closed, which wait for no reply, leave it as it was.
+func (s *Session) noteAnswer(step *planv1.Step, out *adapterv1.Outcome) {
+	if out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
+		oneWay := step.Opcode == planv1.Opcode_OPCODE_STREAM_SEND || step.Opcode == planv1.Opcode_OPCODE_STREAM_CLOSE ||
+			step.Kind == "ws_send" || step.Kind == "ws_close"
+		s.unanswered = s.unanswered && oneWay
+		return
+	}
+	// An out-of-process adapter may name a class of its own.
+	class := errorClass(out)
+	switch {
+	case out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, opmeta.Unanswered(class):
+		s.unanswered = true
+	case !opmeta.NeverSent(class):
+		s.unanswered = false
+	}
 }
 
 // emit hands an op's sample to the run as it completes (Request.OnOp), or
@@ -790,7 +816,7 @@ func (s *Session) finish(status Status, class uint32) (Result, error) {
 }
 
 func (s *Session) build(status Status, class uint32) Result {
-	res := Result{Status: status, FailureClass: class, Steps: s.steps, CutAwaiting: s.cutAwaiting}
+	res := Result{Status: status, FailureClass: class, Steps: s.steps, CutAwaiting: s.cutAwaiting, Unanswered: s.unanswered}
 	if len(s.samples) > 0 {
 		res.Ops = append([]OpSample(nil), s.samples...)
 	}

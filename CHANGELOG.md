@@ -10,8 +10,9 @@ All notable changes to Typhon are listed here. The format follows
 ### Upgrade notes
 
 - **`interrupted_journey_rate` no longer counts journeys cut in think time
-  or a pause**, only those cut with a request in flight or waiting for a
-  reply ([ADR-038](docs/adr/ADR-038.md)). A closed-loop run with long
+  or a pause after an answered request**, only those cut with a request in
+  flight, waiting for a reply, or after a last request that got no answer
+  (a timeout, a connection refused or reset) ([ADR-038](docs/adr/ADR-038.md)). A closed-loop run with long
   think times that was INVALID (exit 2) on this gate can now pass. For the
   old rule, bound the rest as well with
   `--gate interrupted.between_requests=lte:N`.

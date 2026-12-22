@@ -93,7 +93,7 @@ func (r *runner) runJourney(ctx context.Context, rec *record.Recorder, scenario 
 		err:         err,
 		ok:          ok,
 		hung:        interrupted && jt.hung,
-		idle:        interrupted && !jt.outstanding && !res.CutAwaiting,
+		idle:        interrupted && !jt.outstanding && !res.CutAwaiting && !res.Unanswered,
 		interrupted: interrupted,
 		intended:    intended,
 	})
@@ -274,8 +274,9 @@ type journeyEnd struct {
 	// such journeys count against the final window
 	// (verdict.InterruptedFinalWindow).
 	hung bool
-	// idle is set when the journey was cut between requests: nothing it
-	// had sent was unanswered (verdict.InterruptedBetweenRequests).
+	// idle is set when the journey was cut between requests: nothing was
+	// outstanding and its last request had an answer
+	// (verdict.InterruptedBetweenRequests).
 	idle bool
 	// intended is when the journey was scheduled to start (run clock).
 	intended int64

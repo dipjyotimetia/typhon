@@ -79,6 +79,30 @@ func SocketErrorClass(class string) bool {
 	return false
 }
 
+// Unanswered reports whether an operation that failed with class went out
+// (or tried to) and got no answer from the target: it timed out, was cut
+// off, or its connection was refused or broke. ClassUnavailable is a gRPC
+// server's own answer as well as an unreachable one; the class does not say
+// which, so it counts as unanswered.
+func Unanswered(class string) bool {
+	switch class {
+	case ClassTimeout, ClassCutOff, ClassTransport, ClassSocket, ClassUnavailable:
+		return true
+	}
+	return false
+}
+
+// NeverSent reports whether an operation that failed with class never left
+// the generator, or not for a reason of the target's: it says nothing about
+// whether the target answers.
+func NeverSent(class string) bool {
+	switch class {
+	case ClassAdapterFault, ClassCancelled, ClassGeneratorFault, ClassNoConnection, ClassPanic, ClassRejected, ClassSubscribe:
+		return true
+	}
+	return false
+}
+
 // SentOps is the requests that left the generator: ops.total less those
 // that failed on the generator's side (error class generator_fault, such
 // as no free file descriptor or local port), which never reached the

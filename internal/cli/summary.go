@@ -38,7 +38,7 @@ func writeHuman(w io.Writer, s run.Summary) {
 	fmt.Fprintf(w, "journeys     %d started, %d completed, %d failed, %d interrupted",
 		s.Dispatched, s.Completed, s.Failed, s.Interrupted)
 	if idle := min(c[verdict.InterruptedBetweenRequests], s.Interrupted); idle > 0 {
-		fmt.Fprintf(w, " (%d with a request in flight, %d between requests)", s.Interrupted-idle, idle)
+		fmt.Fprintf(w, " (%d with a request in flight or unanswered, %d between requests)", s.Interrupted-idle, idle)
 	}
 	fmt.Fprintln(w)
 	total, failed := c["ops.total"], c["ops.failed"]

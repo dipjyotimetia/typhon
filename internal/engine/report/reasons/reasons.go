@@ -316,9 +316,9 @@ func interruptedMeaning(c map[string]uint64) string {
 	case !known:
 		msg = "journeys were cut off when the run ended (these results do not record whether they were waiting for the target)"
 	case n > 0:
-		msg = humanize.Plural(n, "journey was", "journeys were") + " cut off with a request in flight when the run ended"
+		msg = humanize.Plural(n, "journey was", "journeys were") + " cut off with a request in flight or unanswered when the run ended"
 	default:
-		msg += " were cut off with a request in flight when the run ended"
+		msg += " were cut off with a request in flight or unanswered when the run ended"
 	}
 	msg += ", so how they would have ended is unknown."
 	if k := c["ops.failed.cut_off"]; k > 0 {
@@ -351,7 +351,7 @@ func interruptedMessage(n uint64, in Input) string {
 			msg += ": a gracefulStop longer than the journey lets them finish"
 		}
 		if flying := n - idle; flying > 0 {
-			msg += "; " + humanize.Group(int64(flying)) + " with a request in flight"
+			msg += "; " + humanize.Group(int64(flying)) + " with a request in flight or unanswered"
 		}
 	}
 	if k := in.Counters["ops.failed.cut_off"]; k > 0 {

@@ -595,8 +595,8 @@ func smallSampleAllowance(sig, cmp string, limit float64, in Input) bool {
 // effect of where the hard end fell: it counts in the run-wide rate only.
 //
 // InterruptedBetweenRequests counts the interrupted journeys that had
-// nothing outstanding at the cut: they were in think time or a pause, or
-// between two steps. Their every request was answered, so they say nothing
+// nothing outstanding at the cut and whose last request was answered: they
+// were in think time or a pause, or between two steps. They say nothing
 // about the target and neither rate counts them (ADR-038): a closed-loop
 // run whose users mostly think was invalid at 38% with 6 requests in
 // flight. Every other interrupted journey counts. The counter is written,
@@ -609,8 +609,8 @@ const (
 )
 
 // InterruptedInFlight is how many of the interrupted journeys count
-// against the target: those cut with a request in flight or waiting for a
-// reply. It subtracts the journeys known to be between requests, so one
+// against the target: those cut with a request in flight, waiting for a
+// reply, or after a last request that got no answer. It subtracts the journeys known to be between requests, so one
 // that no engine classified (a bundle, or a worker's share of a merge,
 // from before the counter) counts, as it always did: an unknown must not
 // pass a hung target. known is false when journeys were interrupted and

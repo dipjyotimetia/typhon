@@ -63,4 +63,4 @@ status shown as written in the ADR, including "Proposed" or
 | [035](ADR-035.md) | TIMING.md describes the gates and measures Typhon implements | Accepted | 2026-12-20 |  |
 | [036](ADR-036.md) | Generator wake delay is measured on every run, and gated only on request | Accepted | 2026-12-20 | Opt-in gate superseded by ADR-037 |
 | [037](ADR-037.md) | Generator wake delay is a default validity gate at 5 ms | Accepted | 2026-12-20 | Supersedes ADR-036's opt-in gate |
-| [038](ADR-038.md) | Only journeys cut with a request in flight count as interrupted for the gate | Accepted | 2026-12-22 | Amends ADR-022's run-wide interrupted rate |
+| [038](ADR-038.md) | Only journeys cut with a request in flight or unanswered count as interrupted for the gate | Accepted | 2026-12-22 | Amends ADR-022's run-wide interrupted rate |
