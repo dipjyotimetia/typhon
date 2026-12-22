@@ -304,7 +304,7 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 		}
 		errs, errsDiffer := "", false
 		if m.PerOp <= 1 {
-			if errs = cut.check("errors", row.ClientErrs, row.ServerErrs); errs != "" {
+			if errs = cut.errors(row.ServerCount-row.ClientCount).check("errors", row.ClientErrs, row.ServerErrs); errs != "" {
 				row.Problems = append(row.Problems, errs)
 			}
 			errsDiffer = row.ClientErrs != row.ServerErrs
@@ -396,7 +396,18 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 type cutOffRange struct{ under, over int64 }
 
 func (c cutOffRange) String() string {
-	return fmt.Sprintf("the requests cut off at the end, which the server may or may not have received (it may count up to %d more and %d fewer)", c.over, c.under)
+	return fmt.Sprintf("the requests cut off at the end, which the server may or may not have received (it may count %d fewer to %d more)", c.under, c.over)
+}
+
+// errors is the range for the error counts, given that the server counted
+// extra more requests than the client (negative: fewer). Of the cut-off
+// requests, u uncounted and c counted ones reached the server, out of U and
+// C, so extra = u + c - C. The client has all C as errors, the server at
+// most u + c of them: it can have at most u + c - C = extra more errors,
+// and down to C fewer (none of them failed there).
+func (c cutOffRange) errors(extra int64) cutOffRange {
+	c.over = max(min(extra, c.over), -c.under)
+	return c
 }
 
 // check is the problem with a pair of counts, or "" when they agree.
@@ -407,7 +418,7 @@ func (c cutOffRange) check(what string, client, server int64) string {
 	}
 	p := fmt.Sprintf("%s: client %d, server %d", what, client, server)
 	if c.under+c.over > 0 {
-		p += ", more than " + c.String()
+		p += ", outside what is explained by " + c.String()
 	}
 	return p
 }

@@ -37,6 +37,15 @@ func TestCompareCutOffRequests(t *testing.T) {
 		{"counted ones cannot add requests", 100, 2, 101, 2, counted, false},
 		{"another step's cut-offs do not count", 100, 1, 101, 1, map[string]uint64{"ops.cut_off": 5, "cut_off.s.b.uncounted": 5}, false},
 		{"none cut off", 100, 1, 101, 1, nil, false},
+		// A cut-off request the server never counted cannot be one of its
+		// errors.
+		{"errors with no extra request", 1000, 0, 1000, 50, map[string]uint64{"cut_off.s.a.uncounted": 50}, false},
+		{"more errors than extra requests", 100, 0, 110, 11, map[string]uint64{"cut_off.s.a.uncounted": 50}, false},
+		{"as many errors as extra requests", 100, 0, 110, 10, map[string]uint64{"cut_off.s.a.uncounted": 50}, true},
+		// Counted ones are errors of the client's already.
+		{"counted ones cannot add errors", 100, 2, 100, 4, counted, false},
+		{"one of two counted ones arrived, one error too many", 100, 2, 99, 2, counted, false},
+		{"one of two counted ones arrived and failed", 100, 2, 99, 1, counted, true},
 	} {
 		r := cutoffRow(tc.count, tc.errs, tc.srvCount, tc.srvErrs, tc.counters)
 		if r.OK() != tc.ok {
