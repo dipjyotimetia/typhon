@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
-	"io"
 	"log"
 	"net"
 	nethttp "net/http"
@@ -19,16 +18,88 @@ import (
 	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 )
 
-// h2Target is a TLS server whose HTTP/2 connections take limit streams.
-func h2Target(t *testing.T, limit int, h nethttp.HandlerFunc) (*httptest.Server, string) {
+// h2Limit is how many streams an h2Target's connection takes.
+const h2Limit = 10
+
+// h2Target is a TLS server whose HTTP/2 connections take h2Limit streams.
+func h2Target(t *testing.T, h nethttp.HandlerFunc) (srv *httptest.Server, ca string, starved *starvedConns) {
 	t.Helper()
-	srv := httptest.NewUnstartedServer(h)
+	starved = &starvedConns{}
+	srv = httptest.NewUnstartedServer(h)
 	srv.EnableHTTP2 = true
-	srv.Config.HTTP2 = &nethttp.HTTP2Config{MaxConcurrentStreams: limit}
-	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.Config.HTTP2 = &nethttp.HTTP2Config{MaxConcurrentStreams: h2Limit}
+	srv.Config.ErrorLog = log.New(starved, "", 0)
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
-	return srv, caFile(t, srv)
+	return srv, caFile(t, srv), starved
+}
+
+// starvedConns is a server's log. It counts the connections Go's HTTP/2
+// server gave up because it had not handled the client's SETTINGS within
+// its fixed 2 s: it sent them right behind the handshake, so the machine had
+// no CPU for one of the two. Such a connection is reset with all its
+// requests, which says nothing about the adapter.
+type starvedConns struct{ n atomic.Int64 }
+
+func (s *starvedConns) Write(line []byte) (int, error) {
+	if strings.Contains(string(line), "timeout waiting for SETTINGS frames") {
+		s.n.Add(1)
+	}
+	return len(line), nil
+}
+
+// excuse reports whether the n connections the server gave up on account for
+// every failed request: each lost its connection, and there are no more than
+// those connections could carry.
+func (s *starvedConns) excuse(n int64, failed []string) bool {
+	lost := 0
+	for _, f := range failed {
+		for _, how := range []string{"connection reset by peer", "broken pipe", "EOF", "client connection lost", "client conn could not be established"} {
+			if strings.Contains(f, how) {
+				lost++
+				break
+			}
+		}
+	}
+	return lost == len(failed) && int64(lost) <= n*h2Limit
+}
+
+// burstSize is the requests of one burst. The race detector makes each
+// handshake several times as dear, and a burst several seconds of CPU.
+func burstSize() int {
+	if raceEnabled {
+		return 100
+	}
+	return 600
+}
+
+// burstTries is how often a burst is made when the server starved.
+const burstTries = 5
+
+// limitBurst makes a burst on a target that takes h2Limit streams with a
+// client from fresh, given its option to count resends. No request may fail,
+// be refused and sent again, or wait in net/http's back-off. Only a burst in
+// which the server gave up on starved connections, and whose failures those
+// explain, is made again, with a new client.
+func limitBurst(t *testing.T, starved *starvedConns, url string, fresh func(resends Option) *Adapter) {
+	t.Helper()
+	for try := 1; ; try++ {
+		var resent atomic.Int64
+		before, backedOff := starved.n.Load(), watchBackOff()
+		a := fresh(WithRetriedUnsent(func() { resent.Add(1) }))
+		_, _, failed := tryBurst(t, a, url, burstSize())
+		_ = a.Shutdown(context.Background())
+		waited, gaveUp := backedOff(), starved.n.Load()-before
+		if len(failed) == 0 && resent.Load() == 0 && waited == 0 {
+			return
+		}
+		msg := fmt.Sprintf("%d requests failed %q, %d were refused and sent again, up to %d at once backed off; the server gave up on %d starved connections",
+			len(failed), failed[:min(3, len(failed))], resent.Load(), waited, gaveUp)
+		if try == burstTries || gaveUp == 0 || !starved.excuse(gaveUp, failed) {
+			t.Fatal(msg)
+		}
+		t.Logf("try %d: %s", try, msg)
+	}
 }
 
 // A burst on an HTTP/2 target with a low stream limit fails no request and
@@ -37,28 +108,21 @@ func h2Target(t *testing.T, limit int, h nethttp.HandlerFunc) (*httptest.Server,
 // new connections full wait for net/http's back-off of 1 s and more, which
 // would read as the target's latency.
 func TestBurstKeepsToTheStreamLimit(t *testing.T) {
-	srv, ca := h2Target(t, 10, func(nethttp.ResponseWriter, *nethttp.Request) { time.Sleep(20 * time.Millisecond) })
-	backedOff := watchBackOff()
+	srv, ca, starved := h2Target(t, func(nethttp.ResponseWriter, *nethttp.Request) { time.Sleep(20 * time.Millisecond) })
 	for _, pending := range []string{"", "0"} {
-		var resent atomic.Int64
 		for range 5 {
-			a := New(WithRetriedUnsent(func() { resent.Add(1) }))
-			cfg := map[string]string{"allow_hosts": "127.0.0.1", "max_idle_per_host": "4096", "tls.ca_file": ca}
-			if pending != "" {
-				cfg["max_pending_dials"] = pending
-			}
-			if err := a.Prepare(t.Context(), nil, cfg); err != nil {
-				t.Fatal(err)
-			}
-			burst(t, a, srv.URL, 600)
-			_ = a.Shutdown(context.Background())
+			limitBurst(t, starved, srv.URL, func(resends Option) *Adapter {
+				a := New(resends)
+				cfg := map[string]string{"allow_hosts": "127.0.0.1", "max_idle_per_host": "4096", "tls.ca_file": ca}
+				if pending != "" {
+					cfg["max_pending_dials"] = pending
+				}
+				if err := a.Prepare(t.Context(), nil, cfg); err != nil {
+					t.Fatal(err)
+				}
+				return a
+			})
 		}
-		if n := resent.Load(); n != 0 {
-			t.Errorf("maxPendingDials %q: %d requests refused and sent again", pending, n)
-		}
-	}
-	if n := backedOff(); n != 0 {
-		t.Errorf("up to %d requests at once waited in net/http's back-off", n)
 	}
 }
 
@@ -79,8 +143,9 @@ func watchBackOff() (most func() int) {
 			}
 			k := 0
 			for g := range strings.SplitSeq(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
-				// Its own frame on top: elsewhere it waits in a callee.
-				if l := strings.SplitN(g, "\n", 3); len(l) > 1 && strings.Contains(l[1], ".RoundTripOpt(") {
+				// Its own frame on top, in its select: elsewhere it waits in
+				// a callee, or for a CPU.
+				if l := strings.SplitN(g, "\n", 3); len(l) > 1 && strings.Contains(l[0], "[select") && strings.Contains(l[1], ".RoundTripOpt(") {
 					k++
 				}
 			}
@@ -94,7 +159,7 @@ func watchBackOff() (most func() int) {
 // client counts reached the server once.
 func TestClosedLoopKeepsToTheStreamLimit(t *testing.T) {
 	var got atomic.Int64
-	srv, ca := h2Target(t, 10, func(nethttp.ResponseWriter, *nethttp.Request) {
+	srv, ca, _ := h2Target(t, func(nethttp.ResponseWriter, *nethttp.Request) {
 		got.Add(1)
 		time.Sleep(2 * time.Millisecond)
 	})

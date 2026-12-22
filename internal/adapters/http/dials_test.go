@@ -90,14 +90,27 @@ func prepared(t *testing.T, c *connCounts, config map[string]string) *Adapter {
 // the time they all took. Every one must succeed.
 func burst(t *testing.T, a *Adapter, url string, n int) (blocked, took time.Duration) {
 	t.Helper()
+	blocked, took, failed := tryBurst(t, a, url, n)
+	for _, f := range failed {
+		t.Error(f)
+	}
+	return blocked, took
+}
+
+// tryBurst is burst, but returns the requests that failed.
+func tryBurst(t *testing.T, a *Adapter, url string, n int) (blocked, took time.Duration, failed []string) {
+	t.Helper()
 	var longest atomic.Int64
+	var mu sync.Mutex
 	var wg sync.WaitGroup
 	start := time.Now()
 	for i := range n {
 		wg.Go(func() {
 			out := mustExec(t, a, fmt.Sprintf("s-%d", i), "get", map[string]any{"url": url})
 			if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
-				t.Errorf("status %s (%s)", out.GetStatus(), out.GetErrorMessage())
+				mu.Lock()
+				failed = append(failed, fmt.Sprintf("status %s (%s)", out.GetStatus(), out.GetErrorMessage()))
+				mu.Unlock()
 			}
 			b := out.GetPhasesNano()["blocked"]
 			for cur := longest.Load(); b > cur && !longest.CompareAndSwap(cur, b); cur = longest.Load() {
@@ -105,7 +118,7 @@ func burst(t *testing.T, a *Adapter, url string, n int) (blocked, took time.Dura
 		})
 	}
 	wg.Wait()
-	return time.Duration(longest.Load()), time.Since(start)
+	return time.Duration(longest.Load()), time.Since(start), failed
 }
 
 // A burst on an empty pool of a fast TLS target reuses the first few
@@ -402,10 +415,17 @@ func TestHungHandshakesAreCounted(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
+		// Held: the garbage collector closes a connection nobody has.
+		var held []net.Conn
 		for {
-			if _, err := ln.Accept(); err != nil {
+			conn, err := ln.Accept()
+			if err != nil {
+				for _, conn := range held {
+					_ = conn.Close()
+				}
 				return
 			}
+			held = append(held, conn)
 		}
 	}()
 	c := &connCounts{}
