@@ -67,6 +67,12 @@ type OpSample struct {
 	// adapters that report none.
 	MsgsSent int64
 	MsgsRecv int64
+	// MsgsUnconfirmed are the messages opmeta.AddUnconfirmed added. An op
+	// the run's end cut off has none: what is unknown about it is counted
+	// as the cut-off request itself.
+	MsgsUnconfirmed int64
+	// Unrecognised is set on a failed op by opmeta.SetUnrecognised.
+	Unrecognised bool
 	// Phases are the adapter's Outcome.PhasesNano: canonical phases in a
 	// fixed array, valid extra names in a slice (see opmeta.PhasesFrom).
 	Phases opmeta.PhaseSet

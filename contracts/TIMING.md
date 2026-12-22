@@ -98,6 +98,10 @@ the engine uses the Outcome field only when `opmeta` reported 0. Counters: `byte
 (run-wide) and `bytes.<scenario>.sent` / `bytes.<scenario>.received`. They, and the message counters
 (`messages.sent`, `messages.<scenario>.<step>.sent` and the `received` ones), also include what an operation cut
 off by the end of the run had exchanged up to the cut, whether or not it counts in `ops.total`: it crossed the wire.
+`messages.<scenario>.<step>.unconfirmed` counts the sent messages that got no reply before their stream or connection
+failed, which the peer need not have read; an operation cut off by the end of the run adds none.
+`messages.<scenario>.<step>.unrecognised` counts failed receives that dropped messages matching neither pattern and had
+no `failOn`: their latency is how long they waited, which can be longer than the peer took to answer.
 
 ## Objective accounting (ADR-010)
 

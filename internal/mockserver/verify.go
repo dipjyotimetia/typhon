@@ -249,10 +249,13 @@ func (s ClientSummary) cutOffs(step string) (uncounted, counted int64) {
 }
 
 // Compare checks each mapping: request and error counts must match, but
-// for the requests the run's end cut off (cutOffs), and each client latency figure must be within tol of the server's: its
+// for the requests the run's end cut off (cutOffs) and messages written to
+// a stream that ended before the server read them, and each client latency figure must be within tol of the server's: its
 // service time, or, on an endpoint whose capacity made requests wait for
 // a worker or turned them away, its total time (queue and service), which
-// is what the client timed.
+// is what the client timed. Requests the two sides time differently with
+// both right (a hang, an error frame the client waited past) are left out
+// of both.
 func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []Row {
 	rows := make([]Row, 0, len(maps))
 	for _, m := range maps {
@@ -276,10 +279,18 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 		// The server's count may be off the client's by the requests cut
 		// off at the end: under of them fewer, over more.
 		var under, over int64
+		// unconfirmed are the messages the run wrote to a stream or
+		// connection that ended without a reply to them.
+		var unconfirmed int64
+		// waited are the receives that failed after dropping messages
+		// they did not match, with no failOn to know a failure by.
+		var waited int64
 		// ran are the steps the run measured; the others never ran.
 		var ran, missing []string
 		for _, step := range m.Steps {
 			uncounted, counted := sum.cutOffs(step)
+			unconfirmed += int64(sum.Counters["messages."+step+".unconfirmed"])
+			waited += int64(sum.Counters["messages."+step+".unrecognised"])
 			sent, exact := sum.Counters["messages."+step+".sent"]
 			exact = exact && per > 1
 			switch {
@@ -316,11 +327,7 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 		}
 		if len(ran) > 1 {
 			if h := sum.merged(ran); h != nil {
-				ms := func(ns float64) float64 { return ns / 1e6 }
-				row.Client = [4]float64{
-					ms(float64(h.ValueAtQuantile(50))), ms(float64(h.ValueAtQuantile(95))),
-					ms(float64(h.ValueAtQuantile(99))), ms(h.Mean()),
-				}
+				row.Client = figures(h)
 			} else {
 				row.MeanOnly = true
 			}
@@ -337,7 +344,11 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 			rows = append(rows, row)
 			continue
 		}
-		cut := cutOffRange{under: under, over: over}
+		// Of the unconfirmed messages the server read the ones it recorded
+		// as unanswered; the others are those it never read (or whose
+		// answer the client gave up on). Only they can be missing here.
+		unread := max(unconfirmed-srv.Unanswered, 0)
+		cut := countRange{under: under + unread, over: over, unread: unread}
 		counts := cut.check("requests", row.ClientCount, row.ServerCount)
 		if counts != "" {
 			if !ok {
@@ -378,12 +389,21 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 			}
 			return problems
 		}
+		// Error frames the client did not know for answers: at most as
+		// many as the server sent, and as the client's receives that
+		// dropped messages and failed.
+		frames := srv.ExceptErrorFrames
+		if frames != nil {
+			waited = min(waited, frames.ErrorFrames)
+		} else {
+			waited = 0
+		}
 		if row.Latency && total {
 			// Rejected requests are in the total time as in the client's
 			// latency: both timed their quick answers (or their wait up
 			// to the queue timeout).
 			note := fmt.Sprintf("compared on the server's total time, queue and service (queue mean %.2f ms, max %.2f ms)", srv.Queue.MeanMS, srv.Queue.MaxMS)
-			if srv.Rejected > 0 {
+			if srv.Rejected > 0 && waited == 0 {
 				note += fmt.Sprintf(", %d rejected requests included", srv.Rejected)
 			}
 			row.Note = joinNote(row.Note, note)
@@ -402,14 +422,7 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 					t = srv.ExceptHung.Total
 				}
 				row.Server = [4]float64{t.P50MS, t.P95MS, t.P99MS, t.MeanMS}
-				drop := func(k int64) {
-					h := withoutSlowest(h, k)
-					ms := func(ns float64) float64 { return ns / 1e6 }
-					row.Client = [4]float64{
-						ms(float64(h.ValueAtQuantile(50))), ms(float64(h.ValueAtQuantile(95))),
-						ms(float64(h.ValueAtQuantile(99))), ms(h.Mean()),
-					}
-				}
+				drop := func(k int64) { row.Client = figures(withoutSlowest(h, k)) }
 				// A hung request the run's end cut off, outside its
 				// counts, is not in the client's histogram either:
 				// dropping one for it would drop a real request. How
@@ -430,6 +443,28 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 				skip = true
 			}
 		}
+		if row.Latency && waited > 0 {
+			// The server answered these in milliseconds and the client
+			// waited on, each to its timeout or the session's end: both
+			// are right about different spans. As with hangs, the rest is
+			// compared: the server's times without its error frames, the
+			// client's without its slowest that many, which these are
+			// unless the session ended first.
+			how := fmt.Sprintf("%d of the %d error frames the server answered with matched neither match nor failOn, so the client waited on for a reply (give the step failOn to end it there)", waited, frames.ErrorFrames)
+			if h := sum.merged(ran); h != nil && h.TotalCount() > waited && frames.Total.MaxMS > 0 {
+				row.MeanOnly = false
+				t := frames.Service
+				if total {
+					t = frames.Total
+				}
+				row.Server = [4]float64{t.P50MS, t.P95MS, t.P99MS, t.MeanMS}
+				row.Client = figures(withoutSlowest(h, waited))
+				row.Note = joinNote(row.Note, "compared without the error frames: "+how)
+			} else {
+				row.Note = joinNote(row.Note, "latency not compared: "+how+", and the client's histogram is not there to leave them out")
+				skip = true
+			}
+		}
 		if row.Latency && !skip && weights > 0 && ok {
 			row.Problems = append(row.Problems, latency()...)
 		}
@@ -438,28 +473,39 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 	return rows
 }
 
-// cutOffRange is how far the server's count may be from the client's
-// because of requests cut off at the end: at most under fewer, at most
-// over more.
-type cutOffRange struct{ under, over int64 }
+// countRange is how far the server's count may be from the client's: at
+// most under fewer, at most over more. unread of under are messages the
+// client wrote to a stream or session that the server had ended or was
+// ending, which it discards unread; the rest of the range is the requests
+// cut off at the end.
+type countRange struct{ under, over, unread int64 }
 
-func (c cutOffRange) String() string {
-	return fmt.Sprintf("the requests cut off at the end, which the server may or may not have received (it may count %d fewer to %d more)", c.under, c.over)
+func (c countRange) String() string {
+	var why []string
+	if c.unread > 0 {
+		why = append(why, fmt.Sprintf("the messages written to a stream that ended before the server is known to have read them (it may count up to %d fewer)", c.unread))
+	}
+	if cut := c.under - c.unread; cut+c.over > 0 {
+		why = append(why, fmt.Sprintf("the requests cut off at the end, which the server may or may not have received (it may count %d fewer to %d more)", cut, c.over))
+	}
+	return strings.Join(why, " and ")
 }
 
 // errors is the range for the error counts, given that the server counted
-// extra more requests than the client (negative: fewer). Of the cut-off
+// extra more requests than the client (negative: fewer). An unread message
+// is an error to the client alone, as a counted cut-off request that did
+// not reach the server is. Of the cut-off
 // requests, u uncounted and c counted ones reached the server, out of U and
 // C, so extra = u + c - C. The client has all C as errors, the server at
 // most u + c of them: it can have at most u + c - C = extra more errors,
 // and down to C fewer (none of them failed there).
-func (c cutOffRange) errors(extra int64) cutOffRange {
+func (c countRange) errors(extra int64) countRange {
 	c.over = max(min(extra, c.over), -c.under)
 	return c
 }
 
 // check is the problem with a pair of counts, or "" when they agree.
-func (c cutOffRange) check(what string, client, server int64) string {
+func (c countRange) check(what string, client, server int64) string {
 	d := server - client
 	if d >= -c.under && d <= c.over {
 		return ""
@@ -469,6 +515,15 @@ func (c cutOffRange) check(what string, client, server int64) string {
 		p += ", outside what is explained by " + c.String()
 	}
 	return p
+}
+
+// figures are h's p50, p95, p99 and mean, in ms.
+func figures(h *hdr.Histogram) [4]float64 {
+	ms := func(ns float64) float64 { return ns / 1e6 }
+	return [4]float64{
+		ms(float64(h.ValueAtQuantile(50))), ms(float64(h.ValueAtQuantile(95))),
+		ms(float64(h.ValueAtQuantile(99))), ms(h.Mean()),
+	}
 }
 
 // withoutSlowest is h without its k largest values.

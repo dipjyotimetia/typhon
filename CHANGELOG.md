@@ -30,6 +30,20 @@ All notable changes to Typhon are listed here. The format follows
   the run counted; and lists endpoints with no requests on either side as
   not exercised instead of as mismatches (it fails when that is all of
   them).
+- **`typhon mock-server verify`** accounts for messages written to a gRPC
+  stream or WebSocket session as the server was ending it, which the server
+  drops unread. The run counts those that got no reply
+  (`messages.<scenario>.<step>.unconfirmed`, new in `summary.json`), the
+  mock those it read and did not answer (`unanswered`, new in
+  `/mock/stats`), and the server may have fewer by at most the difference;
+  the row says so. A larger difference, or the server having more, is still
+  a mismatch.
+- **`typhon mock-server verify`** no longer fails `ws.message` on its mean
+  when a `ws_receive` without `failOn` waited its timeout out on an error
+  frame the server had sent in milliseconds. Those requests are left out of
+  both sides (`except_error_frames`, new in `/mock/stats`), at most as many
+  as the run's new counter `messages.<scenario>.<step>.unrecognised`; the
+  row says how many and suggests `failOn`. The tolerances are unchanged.
 
 ### Fixed
 
@@ -55,6 +69,12 @@ All notable changes to Typhon are listed here. The format follows
   used to wait its full second and answer with nothing.
 - `typhon mock-server`: a very large `warmup.factor` overflowed and made
   every service time zero; it now saturates.
+- `typhon mock-server`: a WebSocket session the client closed could be
+  counted in `closesByCode` as `ping_timeout`, `1001` or `1012` when a ping
+  or a server close came up while the client's close was being answered. It
+  counts as `client`.
+- `typhon mock-server`: a `grpc.talk` frame whose client went away while its
+  answer was being sent is counted (as `cancelled`).
 - Streams and requests cut off at the end of a run lost the messages and
   bytes they had exchanged: `messages.*` and `bytes.*` now include them up
   to the cut.

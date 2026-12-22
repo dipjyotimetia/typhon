@@ -269,6 +269,11 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 	opmeta.AddMessages(ctx, int64(res.sent), int64(res.count+res.extra))
 	var out *adapterv1.Outcome
 	if err != nil {
+		// A message is sent once it is handed to the connection. When the
+		// stream then fails, the server need not have read the ones no
+		// reply came for: a message that crosses the stream's end on the
+		// wire is dropped by the server's gRPC library.
+		opmeta.AddUnconfirmed(ctx, int64(res.sent-res.count-res.extra))
 		out = failed(ctx, op, dispatched, err, conn.dial.Faulted())
 	} else {
 		if res.frames == nil {

@@ -1,0 +1,60 @@
+package mockserver
+
+import (
+	"strings"
+	"testing"
+)
+
+// verify allows the server as many fewer messages as the run wrote to
+// streams that ended without a reply, less the ones the server read and
+// did not answer, in that direction only.
+func TestCompareUnreadMessages(t *testing.T) {
+	off := false
+	row := func(perOp int, clientCount, clientErrs, unconfirmed, cut uint64, srv EndpointSnapshot) Row {
+		sum := ClientSummary{
+			Metrics:  map[string]clientMetric{"g.talk.latency_nano": {Count: int64(clientCount), Errors: int64(clientErrs)}},
+			Counters: map[string]uint64{"messages.g.talk.sent": clientCount, "messages.g.talk.unconfirmed": unconfirmed, "cut_off.g.talk.uncounted": cut},
+		}
+		return Compare(sum, Snapshot{Endpoints: map[string]EndpointSnapshot{EPGRPCTalk: srv}},
+			[]Mapping{{Endpoint: EPGRPCTalk, Steps: []string{"g.talk"}, PerOp: perOp, Latency: &off}}, DefaultTolerance)[0]
+	}
+	for _, tc := range []struct {
+		name        string
+		unconfirmed uint64
+		cut         uint64
+		srv         EndpointSnapshot
+		ok, noted   bool
+	}{
+		// The round-3 mixed run: 14 failed streams, 6 of them on a status
+		// the server recorded, 1 frame unread.
+		{"the campaign's row", 7, 0, EndpointSnapshot{Count: 17908, Errors: 14, Unanswered: 6}, true, true},
+		{"equal counts", 7, 0, EndpointSnapshot{Count: 17909, Errors: 14, Unanswered: 7}, true, false},
+		{"one more missing", 7, 0, EndpointSnapshot{Count: 17907, Errors: 14, Unanswered: 6}, false, false},
+		{"all unconfirmed ones were read", 7, 0, EndpointSnapshot{Count: 17908, Errors: 14, Unanswered: 7}, false, false},
+		{"none unconfirmed", 0, 0, EndpointSnapshot{Count: 17908, Errors: 14}, false, false},
+		{"the server has more", 7, 0, EndpointSnapshot{Count: 17910, Errors: 14, Unanswered: 6}, false, false},
+		{"with one cut off too", 7, 1, EndpointSnapshot{Count: 17907, Errors: 14, Unanswered: 6}, true, true},
+		{"one more than both", 7, 1, EndpointSnapshot{Count: 17906, Errors: 14, Unanswered: 6}, false, false},
+	} {
+		r := row(3, 17909, 14, tc.unconfirmed, tc.cut, tc.srv)
+		if r.OK() != tc.ok || strings.Contains(r.Note, "before the server is known to have read them") != tc.noted {
+			t.Errorf("%s: ok %v, note %q, problems %v", tc.name, r.OK(), r.Note, r.Problems)
+		}
+	}
+	// One request per op (ws.message): the unread one is the client's
+	// error alone.
+	for _, tc := range []struct {
+		name       string
+		count, err int64
+		ok         bool
+	}{
+		{"its error is the client's", 99, 2, true},
+		{"the server has its error too", 99, 3, false},
+		{"another error is missing", 99, 1, false},
+		{"a second request is missing", 98, 1, false},
+	} {
+		if r := row(1, 100, 3, 1, 0, EndpointSnapshot{Count: tc.count, Errors: tc.err}); r.OK() != tc.ok {
+			t.Errorf("%s: ok %v, note %q, problems %v", tc.name, r.OK(), r.Note, r.Problems)
+		}
+	}
+}

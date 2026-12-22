@@ -92,7 +92,7 @@ func (s *Server) talkDesc() *grpc.ServiceDesc {
 				start := time.Now()
 				o, err := s.work(stream.Context(), EPGRPCTalk)
 				if rejected(err) {
-					s.stats.Observe(EPGRPCTalk, Observation{Service: time.Since(start) - o.queued, Queue: o.queued, Total: time.Since(start), Rejected: true, Kind: "rejected", In: len(frame)})
+					s.stats.Observe(EPGRPCTalk, Observation{Service: time.Since(start) - o.queued, Queue: o.queued, Total: time.Since(start), Rejected: true, Unanswered: true, Kind: "rejected", In: len(frame)})
 					return status.Error(codes.ResourceExhausted, "over capacity")
 				}
 				if err != nil {
@@ -100,11 +100,14 @@ func (s *Server) talkDesc() *grpc.ServiceDesc {
 					return status.FromContextError(err).Err()
 				}
 				if o.fail != nil && o.fail.kind != "reset" {
-					s.stats.Observe(EPGRPCTalk, Observation{Service: time.Since(start) - o.queued, Queue: o.queued, Total: time.Since(start), Failed: true, Kind: o.fail.key, Stall: o.stall, In: len(frame)})
+					s.stats.Observe(EPGRPCTalk, Observation{Service: time.Since(start) - o.queued, Queue: o.queued, Total: time.Since(start), Failed: true, Unanswered: true, Kind: o.fail.key, Stall: o.stall, In: len(frame)})
 					return grpcFailure(stream.Context(), o.fail)
 				}
 				service := time.Since(start) - o.queued
 				if err := stream.SendMsg(&frame); err != nil {
+					// Read and served, but the client went away before
+					// the answer.
+					s.cancelled(EPGRPCTalk, start, start, o.queued, len(frame))
 					return err
 				}
 				if o.fail != nil {

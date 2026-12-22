@@ -263,11 +263,28 @@ Pub/Sub subscription `published`, `delivered`, `acked`, `dropped` and
 `backlog` (published = delivered + backlog + dropped). The endpoint
 `ws.push` counts the pushed messages. An endpoint with hung requests
 also gets `except_hung`: its service and total times without them.
+`ws.message` gets `except_error_frames` when it answered any message with
+an error frame (`errorFrames`: scripted ones and rejections): its times
+without them.
+`grpc.talk` and `ws.message` have `unanswered`: messages the server read
+but ended the stream or session on instead of replying.
 `typhon mock-server verify` compares latency on such an endpoint without
 the hung requests (the client's histogram without its slowest that many,
 from the evidence beside summary.json), and requires the server's request
 and error counts to equal the run's: Typhon does not resend a request the
 server may have seen, so an extra server request is a mismatch.
+
+A `ws_receive` with `match` and no `failOn` drops the server's error frame
+and waits on, usually to its timeout, so four such frames can put 7 ms on
+the mean of 3,000 requests that the server answered as fast as ever. Both
+sides are right about different spans, as with a hang. The run counts
+failed receives that had dropped messages and had no `failOn` in
+`messages.<scenario>.<step>.unrecognised`; `verify` leaves that many of the
+client's slowest out, at most as many as the server sent error frames, and
+the error frames out of the server's times. Every other request is compared
+to the same tolerances, and the row says how many were left out. Give the
+step `failOn` (`payload: {match: '"ack"', failOn: '"error"'}`) and it ends on
+the error frame, with nothing to leave out.
 
 ### HTTPS, HTTP/2 and gRPC over TLS
 
@@ -433,7 +450,12 @@ request's service time (`/mock/stats`, `/metrics`), and
 record. Counts must be equal, except for the requests the run's end cut
 off: each step's `cut_off.<scenario>.<step>` counters bound how far the
 server may differ, and in which direction, and the row says when it used
-them. Endpoints no step reached are listed as not exercised. [deploy/demo](../deploy/demo/README.md) runs it in Docker with a
+them. So do the messages a run wrote to a stream or session that the server
+was ending: the server drops what arrives after that without reading it.
+The run counts them in `messages.<scenario>.<step>.unconfirmed`, together
+with those the server read and did not answer (`unanswered` in
+`/mock/stats`), and the server may have fewer messages by at most the
+difference. Endpoints no step reached are listed as not exercised. [deploy/demo](../deploy/demo/README.md) runs it in Docker with a
 Kafka broker, a mixed-protocol scenario, Prometheus, Grafana and Jaeger.
 
 Every HTTP request Typhon sends carries the header `X-Typhon-Synthetic: 1`,
@@ -841,7 +863,12 @@ telemetry feed instead of one burst; the pauses are part of the stream's
 latency. Streams and WebSocket ops count their messages: the
 `messages.sent` and `messages.received` counters (per step as
 `messages.<scenario>.<step>.sent` and `.received`) are in `summary.json`
-and the report, so frame counts can be checked against the server's.
+and the report, so frame counts can be checked against the server's. A
+message counts as sent once it is handed to the connection. When the stream
+or session then ends with no reply to it, the server may never have read
+it: `messages.<scenario>.<step>.unconfirmed` counts those (for WebSocket,
+on the `ws_receive` that was waiting for the reply). Only steps that had
+any have the counter.
 
 `consume` captures the first record's `topic`, `partition`, `offset`, `key`
 and `value`, plus `messages` and `count`. Consume ops on one topic and

@@ -26,6 +26,11 @@ type Op struct {
 	// messages) of an op that exchanges more than one; see AddMessages.
 	msgSent atomic.Int64
 	msgRecv atomic.Int64
+	// msgUnconfirmed counts messages sent that nothing shows the peer
+	// read; see AddUnconfirmed.
+	msgUnconfirmed atomic.Int64
+	// unrecognised is set by SetUnrecognised.
+	unrecognised atomic.Bool
 
 	// Unbound is set when nothing in the plan reads this op's response
 	// beyond its status, timing and bytes: it has no capture rules and no
@@ -175,6 +180,42 @@ func (o *Op) Messages() (sent, recv int64) {
 	}
 	return o.msgSent.Load(), o.msgRecv.Load()
 }
+
+// AddUnconfirmed adds messages that the operation in ctx (or an earlier
+// one it waits on) wrote to a stream or connection that then ended without
+// a reply to them. Writing returns when the message is on its way, not
+// when the peer has read it, so whether the peer got these is not known
+// here. It is a no-op when ctx carries no operation.
+func AddUnconfirmed(ctx context.Context, n int64) {
+	if op := From(ctx); op != nil && n > 0 {
+		op.msgUnconfirmed.Add(n)
+	}
+}
+
+// Unconfirmed reports the messages AddUnconfirmed added. A nil op reports
+// zero.
+func (o *Op) Unconfirmed() int64 {
+	if o == nil {
+		return 0
+	}
+	return o.msgUnconfirmed.Load()
+}
+
+// SetUnrecognised records that the operation in ctx failed waiting for a
+// message it wants after it dropped others that did not match, and that it
+// has no pattern for a failure (failOn). One of those may have been the
+// peer's answer, such as an error reply: the op's latency is then how long
+// it waited, not how long the peer took. It is a no-op when ctx carries no
+// operation.
+func SetUnrecognised(ctx context.Context) {
+	if op := From(ctx); op != nil {
+		op.unrecognised.Store(true)
+	}
+}
+
+// Unrecognised reports whether SetUnrecognised was called. A nil op
+// reports false.
+func (o *Op) Unrecognised() bool { return o != nil && o.unrecognised.Load() }
 
 // Canonical phase names (k6-aligned) an adapter reports in
 // adapterv1.Outcome.PhasesNano, in wire order. See contracts/TIMING.md.
