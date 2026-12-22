@@ -48,6 +48,11 @@ import (
 // dialForceGap, so every waiting dial starts in the end and dials that hang
 // after connecting, or a journey's forked branches, cannot block the others.
 //
+// It also doubles, at most every dialReview, while waiting serves nobody: fewer
+// than a quarter as many waiting requests got a connection another one freed
+// as had to dial after all. A target that closes every connection gets
+// its dials unpaced within a second, for none of them can be saved.
+//
 // It does not apply where waiting cannot pay off: with connectionMode
 // perUser no user can take another's connection, so each dial starts at
 // once. Nor to cleartext, whose connects are cheap, nor to TLS through a
@@ -59,6 +64,9 @@ const (
 	dialTick     = 20 * time.Millisecond
 	dialMaxWait  = 250 * time.Millisecond
 	dialForceGap = 50 * time.Millisecond
+	// dialReview is how long the bound watches whether waiting pays off
+	// before it doubles because it does not.
+	dialReview = 100 * time.Millisecond
 	// dialLate is how late a tick shows that this process is short of
 	// CPU: its own delay, not the target, is then why no dial finished.
 	dialLate = 10 * time.Millisecond
@@ -130,6 +138,11 @@ type hostDials struct {
 	// Of the run: the fastest dial and the fastest TCP connect.
 	fastest, rtt time.Duration
 
+	// Since the review began: waiting requests that were served by a
+	// connection another one freed, and that got to dial themselves.
+	review      time.Time
+	served, own int
+
 	// Of the current window: its start and the most dials in progress.
 	window time.Time
 	peak   int
@@ -189,7 +202,11 @@ func (s *dialSlot) leave(ok bool) {
 	if s == nil {
 		return
 	}
-	h, took := s.h, time.Since(s.start)
+	s.leaveAt(time.Now(), ok)
+}
+
+func (s *dialSlot) leaveAt(now time.Time, ok bool) {
+	h, took := s.h, now.Sub(s.start)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.active.Remove(s.el)
@@ -200,7 +217,7 @@ func (s *dialSlot) leave(ok bool) {
 			h.fastest = took
 		}
 	}
-	h.grantLocked(time.Now())
+	h.grantLocked(now)
 }
 
 // enter waits until a dial to addr may start; the slot's leave must be
@@ -235,11 +252,13 @@ func (g *dialGate) enter(ctx context.Context, addr string) (*dialSlot, error) {
 }
 
 // join starts a dial (its ticket is ready) or queues it.
-func (h *hostDials) join() *dialTicket {
-	now := time.Now()
+func (h *hostDials) join() *dialTicket { return h.joinAt(time.Now()) }
+
+func (h *hostDials) joinAt(now time.Time) *dialTicket {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.shrinkLocked(now)
+	h.reviewLocked(now)
 	t := &dialTicket{since: now, ready: make(chan struct{})}
 	t.el = h.queue.PushBack(t)
 	h.grantLocked(now)
@@ -249,6 +268,23 @@ func (h *hostDials) join() *dialTicket {
 		time.AfterFunc(dialTick, h.tick)
 	}
 	return t
+}
+
+// reviewLocked raises the bound when waiting serves nobody (see the top of
+// this file). It needs a few rounds of dials to judge by, and forgets what
+// it counted before a quiet spell.
+func (h *hostDials) reviewLocked(now time.Time) {
+	age := now.Sub(h.review)
+	if h.mode.fixed || age < dialReview {
+		return
+	}
+	enough := h.own >= 2*h.limit
+	if enough && age < 10*dialReview && 4*h.served < h.own {
+		h.limit = min(2*h.limit, 1<<20)
+	}
+	if enough || age >= 10*dialReview {
+		h.review, h.served, h.own = now, 0, 0
+	}
 }
 
 // startTickLocked clears the tick's counts.
@@ -262,6 +298,9 @@ func (h *hostDials) grantLocked(now time.Time) {
 	for h.active.Len() < h.limit && h.queue.Len() > 0 {
 		t := h.queue.Remove(h.queue.Front()).(*dialTicket)
 		t.granted = true
+		if now.After(t.since) {
+			h.own++
+		}
 		t.el = h.active.PushBack(now)
 		h.peak = max(h.peak, h.active.Len())
 		close(t.ready)
@@ -274,6 +313,9 @@ func (h *hostDials) quit(t *dialTicket, starved bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.starved = h.starved || starved
+	if !starved {
+		h.served++
+	}
 	if t.granted {
 		h.active.Remove(t.el)
 		h.grantLocked(time.Now())

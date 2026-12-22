@@ -1069,7 +1069,10 @@ HTTP connections:
   doubles every 20 ms while requests keep waiting and the dials are held
   up by the network rather than a CPU, and in any case once a dial has
   waited 250 ms, so a slow or distant target still gets every connection
-  it needs, a fraction of a second later at the start. The wait is in the
+  it needs, a fraction of a second later at the start. It also doubles every
+  100 ms while hardly any waiting request gets a connection another one
+  freed: a target that closes each connection after its response is soon
+  not paced at all. The wait is in the
   request's `blocked` phase and its latency, as the pool's always was.
   **This changes what the target sees**: a cold start opens fewer
   connections, more gradually, than a crowd of new clients would. To test

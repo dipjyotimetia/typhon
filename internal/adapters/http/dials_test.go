@@ -393,6 +393,30 @@ func TestDialMode(t *testing.T) {
 	}
 }
 
+// Against a target that closes every connection the bound gives way, for
+// no dial it holds back is ever saved.
+func TestNoReuseIsNotPaced(t *testing.T) {
+	srv, _, ca := tlsTarget(t, func(nethttp.ResponseWriter, *nethttp.Request) { time.Sleep(5 * time.Millisecond) })
+	srv.Config.SetKeepAlivesEnabled(false)
+	a := prepared(t, &connCounts{}, map[string]string{"tls.ca_file": ca, "http2": "false", "transport_shards": "1"})
+	h := a.transport().gate.host(srv.Listener.Addr().String())
+	var wg sync.WaitGroup
+	end := time.Now().Add(1500 * time.Millisecond)
+	for u := range 100 {
+		wg.Go(func() {
+			for time.Now().Before(end) {
+				mustExec(t, a, fmt.Sprintf("u-%d", u), "get", map[string]any{"url": srv.URL})
+			}
+		})
+	}
+	wg.Wait()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.limit < 4*h.mode.base {
+		t.Errorf("bound %d from %d, want it out of the way", h.limit, h.mode.base)
+	}
+}
+
 // tickHost is a hostDials whose ticks the test runs by hand.
 type tickHost struct {
 	*hostDials
@@ -452,6 +476,34 @@ func TestDialBoundGrowth(t *testing.T) {
 	}
 	if n := h.after(dialForceGap); n != 8 {
 		t.Errorf("bound %d after %s more, want 8", n, dialForceGap)
+	}
+
+	// Waits shorter than a tick, but nobody is served by a connection
+	// another request freed (the target closes each one): pacing only
+	// delays, so the bound grows until nobody waits.
+	unreused := func(served int) *tickHost {
+		h := newTickHost(2)
+		h.rtt, h.fastest = 100*time.Microsecond, time.Millisecond
+		now := time.Now()
+		for i := range 200 {
+			h.joinAt(now)
+			h.joinAt(now)
+			waiting := h.joinAt(now)
+			if i < served {
+				h.quit(waiting, false)
+			}
+			for h.active.Len() > 0 {
+				(&dialSlot{h: h.hostDials, el: h.active.Front(), start: now}).leaveAt(now.Add(time.Millisecond), true)
+			}
+			now = now.Add(2 * time.Millisecond)
+		}
+		return h
+	}
+	if h = unreused(0); h.limit < 3 {
+		t.Errorf("bound %d though no connection was ever reused, want it to grow", h.limit)
+	}
+	if h = unreused(200); h.limit != 2 {
+		t.Errorf("bound %d while waiting requests get freed connections, want 2", h.limit)
 	}
 
 	// A late tick says this process is short of CPU.

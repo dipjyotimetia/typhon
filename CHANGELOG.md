@@ -107,7 +107,8 @@ All notable changes to Typhon are listed here. The format follows
   empty pool opened a connection per arrival (6,300 at 6,000 requests/s,
   where a few dozen do) and could stall the generator into an INVALID run.
   Dials in progress per host now start at one per CPU and grow while that
-  does not get requests a connection. The target sees a gentler cold
+  does not get requests a connection, or while connections are not reused
+  (a target without keep-alive). The target sees a gentler cold
   start; `maxPendingDials: 0` restores the old one. `connectionMode:
   perUser` and cleartext HTTP are unchanged.
 - **New connections of the shared HTTP pools and of gRPC resume TLS
