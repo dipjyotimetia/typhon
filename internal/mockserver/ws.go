@@ -1,11 +1,15 @@
 package mockserver
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"maps"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -138,7 +142,8 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		s.stats.Observe(EPWSConnect, Observation{Service: time.Since(entry) - o.queued, Queue: o.queued, Total: time.Since(entry), Failed: true, Kind: o.fail.key, Stall: o.stall})
 		return
 	}
-	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	hw := &closeWatcher{ResponseWriter: w}
+	c, err := websocket.Accept(hw, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	service := time.Since(entry) - o.queued
 	kind := ""
 	if err != nil {
@@ -150,7 +155,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 	defer c.CloseNow()
 	admitted = false // the session's end is counted by closed
-	ss := &wsSession{s: s, c: c, cfg: s.cfg.WS}
+	ss := &wsSession{s: s, c: c, wire: hw.wire, cfg: s.cfg.WS}
 	s.ws.closed(ss.run(r.Context()))
 }
 
@@ -168,8 +173,11 @@ type wsFrame struct {
 // a slow consumer: the session is closed with 1008), and a supervisor
 // closes idle and expired sessions and pushes messages.
 type wsSession struct {
-	s        *Server
-	c        *websocket.Conn
+	s *Server
+	c *websocket.Conn
+	// wire says whether the server's close went out before the client's
+	// came in.
+	wire     *closeWire
 	cfg      *WSConn
 	out      chan wsFrame
 	lastRead atomic.Int64
@@ -178,12 +186,70 @@ type wsSession struct {
 }
 
 // wsClose is a close the server asked for: its closesByCode key, the code
-// it sends, and the one close frame the closing handshake read (-1: none,
-// or the session's reader read it).
+// of the close frame the closing handshake read (-1: none, or the
+// session's reader read it, or it echoed the server's), and whether the
+// server's own close frame went out before the client's came in.
 type wsClose struct {
-	key      string
-	code     websocket.StatusCode
-	received websocket.StatusCode
+	key       string
+	received  websocket.StatusCode
+	sentFirst bool
+}
+
+// closeWire is a session's connection. The library sends one close frame,
+// the server's or the answer to the client's, and does not say which; the
+// close code cannot tell, since a client may answer with its own or close
+// with the server's.
+type closeWire struct {
+	net.Conn
+	// frame is the server's close frame, set before it may be written.
+	frame atomic.Pointer[[]byte]
+	// sent is set as frame is written, readAfter once anything came in
+	// after that. A client's close is the last thing it sends, so without
+	// readAfter it had already arrived.
+	sent, readAfter atomic.Bool
+}
+
+// expect names the close frame the server is about to ask for. It is as the
+// library writes it: unfragmented, unmasked, in one write.
+func (w *closeWire) expect(code websocket.StatusCode, reason string) {
+	b := binary.BigEndian.AppendUint16([]byte{0x88, byte(2 + len(reason))}, uint16(code))
+	b = append(b, reason...)
+	w.frame.Store(&b)
+}
+
+func (w *closeWire) Write(b []byte) (int, error) {
+	if f := w.frame.Load(); f != nil && bytes.Equal(b, *f) {
+		w.sent.Store(true)
+	}
+	return w.Conn.Write(b)
+}
+
+func (w *closeWire) Read(b []byte) (int, error) {
+	n, err := w.Conn.Read(b)
+	if n > 0 && w.sent.Load() {
+		w.readAfter.Store(true)
+	}
+	return n, err
+}
+
+// closeWatcher hands the upgrade a connection wrapped in a closeWire.
+type closeWatcher struct {
+	http.ResponseWriter
+	wire *closeWire
+}
+
+func (w *closeWatcher) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	c, rw, err := http.NewResponseController(w.ResponseWriter).Hijack()
+	if err != nil {
+		return nil, nil, err
+	}
+	w.wire = &closeWire{Conn: c}
+	if err := rw.Writer.Flush(); err != nil {
+		c.Close()
+		return nil, nil, err
+	}
+	rw.Writer.Reset(w.wire)
+	return w.wire, rw, nil
 }
 
 // closeWith closes the session once, with code, and remembers why. It
@@ -192,11 +258,15 @@ func (ss *wsSession) closeWith(code websocket.StatusCode, reason, key string) {
 	if !ss.closing.CompareAndSwap(false, true) {
 		return
 	}
-	by := wsClose{key: key, code: code, received: -1}
+	by := wsClose{key: key, received: -1}
 	if key == "reset" {
 		_ = ss.c.CloseNow()
 	} else {
+		if ss.wire != nil {
+			ss.wire.expect(code, reason)
+		}
 		by.received = websocket.CloseStatus(ss.c.Close(code, reason))
+		by.sentFirst = ss.wire != nil && ss.wire.readAfter.Load()
 	}
 	ss.closedBy.Store(&by)
 }
@@ -204,10 +274,11 @@ func (ss *wsSession) closeWith(code websocket.StatusCode, reason, key string) {
 // ending is why a session ended whose reader stopped on err: a close code
 // the server sent, "ping_timeout", "reset", "client" when the client
 // closed first, or "dropped". A server close (a ping timeout, an expiry)
-// can come up while the client's close is being answered: it then never
-// went out, and the close frame that arrived carries the client's own
-// code, not the echo of the server's. by is nil when the server asked for
-// no close; it must be read once closeWith returned.
+// can come up while the client's close is being answered or waits behind a
+// message: whose it is depends on which came first, not on the code, which
+// some clients do not echo. When the two cross on the network the server's
+// went out first and counts. by is nil when the server asked for no close;
+// it must be read once closeWith returned.
 func ending(by *wsClose, err error) string {
 	received := websocket.CloseStatus(err)
 	if by == nil {
@@ -219,13 +290,10 @@ func ending(by *wsClose, err error) string {
 	if received == -1 {
 		received = by.received
 	}
-	switch received {
-	case -1, by.code, websocket.StatusNoStatusRcvd:
-		// No frame, or the answer to the server's (which may leave the
-		// code out).
-		return by.key
+	if received != -1 && !by.sentFirst {
+		return "client"
 	}
-	return "client"
+	return by.key
 }
 
 // send answers through the writer (ws section) or directly. It reports

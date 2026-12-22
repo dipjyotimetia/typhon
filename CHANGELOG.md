@@ -80,7 +80,10 @@ All notable changes to Typhon are listed here. The format follows
 - `typhon mock-server`: a WebSocket session the client closed could be
   counted in `closesByCode` as `ping_timeout`, `1001` or `1012` when a ping
   or a server close came up while the client's close was being answered. It
-  counts as `client`.
+  counts as `client`. The close that came first decides, not its code: a
+  server close that the client answers with another code (some libraries
+  always answer 1000) keeps its own key, and a client's own 1001 is not taken
+  for an idle or ping close of the server's.
 - `typhon mock-server`: a `grpc.talk` frame whose client went away while its
   answer was being sent is counted (as `cancelled`).
 - Streams and requests cut off at the end of a run lost the messages and

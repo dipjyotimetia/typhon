@@ -258,7 +258,9 @@ At the top: `events`, the pause and burst windows begun since the reset
 `closedMaxRequests`, `refused`) and, with the grpc section,
 `connections.grpc` (`accepted`, `active`, `peak`, `closed`); `ws`
 (`active`, `peak`, `refused`, `closesByCode`: 1001, 1008, 1011-1013,
-`ping_timeout`, `reset`, `client`, `dropped`); and `subscriptions`, per
+`ping_timeout`, `reset`, `client`, `dropped`: the side whose close came
+first, whatever code the other answered with, the server's when the two
+crossed on the network); and `subscriptions`, per
 Pub/Sub subscription `published`, `delivered`, `acked`, `dropped` and
 `backlog` (published = delivered + backlog + dropped). The endpoint
 `ws.push` counts the pushed messages. An endpoint with hung requests
