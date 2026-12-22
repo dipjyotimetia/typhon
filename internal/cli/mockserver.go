@@ -46,7 +46,8 @@ for demos and for checking what Typhon reports against the truth:
   HTTPS (--https, off by default): the same routes over TLS with HTTP/2
     and http/1.1 (wss:// for the chat); without tls.certFile a CA and a
     server certificate are generated into --tls-dir (ca.pem, server.pem,
-    server-key.pem; default a temporary directory, printed at start).
+    server-key.pem, mode 0600; default a temporary directory, printed at
+    start and removed on exit).
     A tls section or --tls-dir with nothing listening over TLS (--https, or
     tls.grpc with --grpc) is an error, as are dir and hosts with certFile
     and maxConcurrentStreams with http2: false
@@ -144,7 +145,7 @@ the same over TLS with every section above (realistic-tls.yaml).`,
 	f.BoolVar(&printCfg, "print-config", false, "print the effective configuration as JSON and exit")
 	f.StringVar(&listen.HTTP, "http", "", "HTTP listen address (default :8080; empty turns it off)")
 	f.StringVar(&listen.HTTPS, "https", "", "HTTPS (TLS, HTTP/2) listen address for the shop API and /ws/chat (default off)")
-	f.StringVar(&tlsDir, "tls-dir", "", "directory for the generated ca.pem, server.pem and server-key.pem (default a new temporary directory)")
+	f.StringVar(&tlsDir, "tls-dir", "", "directory for the generated ca.pem, server.pem and server-key.pem (created 0700; default a new temporary directory, removed on exit)")
 	f.StringVar(&listen.GRPC, "grpc", "", "gRPC listen address (default :50051)")
 	f.StringVar(&listen.PubSub, "pubsub", "", "Pub/Sub REST listen address (default :8085)")
 	f.StringVar(&listen.Temporal, "temporal", "", "Temporal HTTP API listen address (default :7243)")

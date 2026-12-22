@@ -30,7 +30,8 @@ type TLSConf struct {
 	CertFile string `json:"certFile,omitempty" yaml:"certFile,omitempty"`
 	KeyFile  string `json:"keyFile,omitempty" yaml:"keyFile,omitempty"`
 	// Dir is where the generated files go (default: a new temporary
-	// directory, printed at start). --tls-dir overrides it.
+	// directory, printed at start and removed on exit). --tls-dir
+	// overrides it.
 	Dir string `json:"dir,omitempty" yaml:"dir,omitempty"`
 	// Hosts are the generated certificate's names and addresses (default
 	// localhost, 127.0.0.1 and ::1).
@@ -177,7 +178,7 @@ func serverTLS(c *TLSConf) (cfg *tls.Config, dir string, err error) {
 		if dir, err = os.MkdirTemp("", "typhon-mock-tls-"); err != nil {
 			return nil, "", err
 		}
-	} else if err := os.MkdirAll(dir, 0o755); err != nil {
+	} else if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, "", err
 	}
 	hosts := c.Hosts
@@ -186,6 +187,9 @@ func serverTLS(c *TLSConf) (cfg *tls.Config, dir string, err error) {
 	}
 	cert, err := generateCert(dir, hosts)
 	if err != nil {
+		if c.Dir == "" {
+			_ = os.RemoveAll(dir)
+		}
 		return nil, "", fmt.Errorf("tls: %w", err)
 	}
 	return &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, dir, nil
@@ -244,15 +248,40 @@ func generateCert(dir string, hosts []string) (tls.Certificate, error) {
 	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
-	for name, b := range map[string][]byte{"ca.pem": caPEM, "server.pem": certPEM} {
-		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+	for _, f := range []struct {
+		name string
+		data []byte
+		mode os.FileMode
+	}{{"ca.pem", caPEM, 0o644}, {"server.pem", certPEM, 0o644}, {"server-key.pem", keyPEM, 0o600}} {
+		if err := replaceFile(filepath.Join(dir, f.name), f.data, f.mode); err != nil {
 			return tls.Certificate{}, err
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "server-key.pem"), keyPEM, 0o600); err != nil {
-		return tls.Certificate{}, err
-	}
 	return tls.X509KeyPair(certPEM, keyPEM)
+}
+
+// replaceFile writes data to a new file (0600 until complete) and renames
+// it to path, so neither the mode of a file already there nor a reader
+// that has it open reaches the new content.
+func replaceFile(path string, data []byte, mode os.FileMode) error {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Chmod(mode)
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+	}
+	return err
 }
 
 // newHTTPSServer is the HTTPS listener's server: the shop routes over TLS,

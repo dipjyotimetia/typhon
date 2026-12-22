@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -235,5 +236,93 @@ func TestWSStatsWithOnlyHTTPS(t *testing.T) {
 	s := start(t, Config{Listen: Listen{HTTPS: "127.0.0.1:0"}, TLS: &TLSConf{Dir: t.TempDir()}})
 	if s.Snapshot().WS == nil {
 		t.Fatal("no ws block")
+	}
+}
+
+func fileMode(t *testing.T, path string) os.FileMode {
+	t.Helper()
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st.Mode().Perm()
+}
+
+// The key is private whatever was there before, the directory is created
+// private, and it is still there after Close: the user named it.
+func TestTLSFilesArePrivate(t *testing.T) {
+	https := Listen{HTTPS: "127.0.0.1:0"}
+	dir := filepath.Join(t.TempDir(), "certs")
+	s := start(t, Config{Listen: https, TLS: &TLSConf{Dir: dir}})
+	if m := fileMode(t, dir); m != 0o700 {
+		t.Errorf("directory %o", m)
+	}
+	key := filepath.Join(dir, "server-key.pem")
+	if m := fileMode(t, key); m != 0o600 {
+		t.Errorf("new key %o", m)
+	}
+	_ = s.Close()
+	if err := os.WriteFile(key, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(key, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Whoever opened the old file must not see the new key through it.
+	old, err := os.Open(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	start(t, Config{Listen: https, TLS: &TLSConf{Dir: dir}})
+	if m := fileMode(t, key); m != 0o600 {
+		t.Errorf("replaced key %o", m)
+	}
+	if b, _ := io.ReadAll(old); string(b) != "old" {
+		t.Error("the new key was written into the old, readable file")
+	}
+	if m := fileMode(t, filepath.Join(dir, "ca.pem")); m != 0o644 {
+		t.Errorf("ca.pem %o", m)
+	}
+	files, _ := os.ReadDir(dir)
+	if len(files) != 3 {
+		t.Errorf("left behind: %v", files)
+	}
+}
+
+// A temporary directory the server made goes with it, on Close and when
+// Start fails.
+func TestTLSTempDirRemoved(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	left := func() int {
+		files, err := os.ReadDir(tmp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(files)
+	}
+	s := start(t, Config{Listen: Listen{HTTPS: "127.0.0.1:0"}})
+	if left() != 1 {
+		t.Fatalf("%d temporary directories while serving", left())
+	}
+	_ = s.Close()
+	if left() != 0 {
+		t.Error("the temporary directory outlived Close")
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	bad, err := New(Config{Listen: Listen{HTTPS: "127.0.0.1:0", GRPC: ln.Addr().String()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bad.Start(context.Background()); err == nil {
+		t.Fatal("started on a port in use")
+	}
+	if left() != 0 {
+		t.Error("the temporary directory outlived a failed Start")
 	}
 }

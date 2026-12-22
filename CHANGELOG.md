@@ -65,7 +65,9 @@ All notable changes to Typhon are listed here. The format follows
   `hang` and `truncate` reset the stream on h2. `/mock/stats` reports
   `connections.https` with handshakes, failures, resumptions and requests
   by protocol. TLS settings that nothing would use (such as `--tls-dir`
-  without `--https`) are refused.
+  without `--https`) are refused. The generated key is always written with
+  mode 0600 and a new `--tls-dir` with 0700, and a temporary directory is
+  removed on exit.
 - **`typhon mock-server` capacity `contention`**: the service time grows
   with the share of workers busy (`1 + factor x u^exponent`), so latency
   bends before the knee. `factor` is at most 1000. `/mock/stats` adds per endpoint `utilisation`

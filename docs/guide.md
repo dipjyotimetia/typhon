@@ -290,8 +290,9 @@ listen: {http: 127.0.0.1:8080, https: 127.0.0.1:8443, grpc: 127.0.0.1:50051}
 tls:
   # Without certFile and keyFile, a CA and a server certificate it signs
   # (ECDSA P-256, valid 10 days) are generated at start and written to
-  # dir (or --tls-dir; default a new temporary directory, printed) as
-  # ca.pem, server.pem and server-key.pem.
+  # dir (or --tls-dir; default a new temporary directory, printed, and
+  # removed on exit) as ca.pem, server.pem and server-key.pem (0600). A
+  # dir that does not exist is created for this user only (0700).
   dir: ./mock-tls
   hosts: [localhost, 127.0.0.1]   # the certificate's names (default these and ::1)
   http2: true                     # default; false offers only http/1.1
