@@ -91,8 +91,12 @@ Readers must ignore keys they do not know. These keys were added during the
   unanswered through the whole graceful stop, counted as failed),
   `started.final_window` and `interrupted.final_window` (journeys started,
   and cut with a hanging request, in the last op timeout plus graceful
-  stop), and `late_join_skipped_nano` (a fleet worker that started more
-  than a second after the shared start).
+  stop), `interrupted.between_requests` (the interrupted journeys that had
+  no request in flight at the cut; absent in bundles from before it, where
+  every interrupted journey counts towards `interrupted_journey_rate`),
+  `cut_off.<scenario>.<step>.counted` and `.uncounted` (each step's share
+  of `ops.failed.cut_off` and `ops.cut_off`), and `late_join_skipped_nano`
+  (a fleet worker that started more than a second after the shared start).
 - `histograms/`: `wake_delay_nano`, the generator's wake delay (Linux
   only; ADR-036, ADR-037). Like `scheduler_lag_nano` and `queue_wait_nano` it is a
   generator series, not a step.

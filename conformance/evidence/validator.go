@@ -231,6 +231,11 @@ func rederviveValidity(dir string, counters map[string]uint64, records []evidenc
 			continue
 		}
 		pass := compare(r.Comparison, observed, r.Limit)
+		if r.Signal == "interrupted_journey_rate" && r.Comparison == "lte" && interruptedInFlight(counters) <= 1 {
+			// One journey caught by the cut is an edge effect
+			// (contracts/TIMING.md, "Small samples").
+			pass = true
+		}
 		if pass != r.Passed {
 			return fmt.Errorf("validity %s passed %v != recomputed %v", r.Signal, r.Passed, pass)
 		}
@@ -242,6 +247,35 @@ func rederviveValidity(dir string, counters map[string]uint64, records []evidenc
 // run could not measure (verdict.NotMeasuredValue): p99_wake_delay without
 // wake_delay_nano samples.
 const notMeasured = -1
+
+// interruptedInFlight is the interrupted journeys that were waiting for
+// the target: all of them but those counted as between requests. A bundle
+// from before that counter counts every one (ADR-038).
+func interruptedInFlight(counters map[string]uint64) uint64 {
+	n := counters["interrupted"]
+	return n - min(counters["interrupted.between_requests"], n)
+}
+
+// interruptedRate recomputes interrupted_journey_rate: the larger of the
+// run-wide rate and the final window's (contracts/TIMING.md).
+func interruptedRate(counters map[string]uint64) float64 {
+	started := counters["started"]
+	if started == 0 {
+		failed, ok := counters["journey.failed"]
+		if !ok {
+			failed = counters["ops.errors"]
+		}
+		started = counters["completed"] + counters["interrupted"] + failed
+	}
+	var rate float64
+	if started > 0 {
+		rate = float64(interruptedInFlight(counters)) / float64(started)
+	}
+	if n := counters["started.final_window"]; n > 0 {
+		rate = max(rate, float64(counters["interrupted.final_window"])/float64(n))
+	}
+	return rate
+}
 
 func validityObserved(dir, signal string, counters map[string]uint64) (float64, error) {
 	switch signal {
@@ -265,6 +299,10 @@ func validityObserved(dir, signal string, counters map[string]uint64) (float64, 
 			return 0, nil
 		}
 		return float64(iev.Percentile(h, 99)), nil
+	case "interrupted_journey_rate":
+		return interruptedRate(counters), nil
+	case "generator_resource_faults":
+		return float64(counters["ops.failed.generator_fault"]), nil
 	case "adapter_backpressure_time_fraction":
 		if elapsed := counters["credit_window_nano"]; elapsed > 0 {
 			return float64(counters["credit_wait_nano"]) / float64(elapsed), nil

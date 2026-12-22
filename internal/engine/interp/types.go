@@ -89,6 +89,10 @@ type Result struct {
 	// Checks are the soft checks the journey evaluated, in order. A failed
 	// check is recorded but does not fail the journey.
 	Checks []CheckSample
+	// CutAwaiting is set when the end of the run cut the journey, or a
+	// branch of it, while it waited for a correlated reply (AWAIT): the
+	// target still owed it an answer, though no op was in flight.
+	CutAwaiting bool
 }
 
 // CheckSample is one evaluated soft check.

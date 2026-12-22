@@ -284,6 +284,9 @@ func (s *Session) dispatch(pc uint32) (Result, error) {
 			}
 			payload, err := s.corr.Await(s.ctx, key, timeout)
 			if err != nil {
+				if s.runCtx != nil && s.runCtx.Err() != nil {
+					s.cutAwaiting = true
+				}
 				if s.ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 					return s.abort()
 				}
@@ -674,6 +677,7 @@ func (s *Session) waitForks() (aborted bool, failed bool, class uint32, saved ui
 			// Keep the branch's measurements before its session is recycled.
 			s.samples = append(s.samples, f.sess.samples...)
 			s.checks = append(s.checks, f.sess.checks...)
+			s.cutAwaiting = s.cutAwaiting || f.sess.cutAwaiting
 			if s.pool != nil {
 				s.pool.Put(f.sess)
 			}
@@ -786,7 +790,7 @@ func (s *Session) finish(status Status, class uint32) (Result, error) {
 }
 
 func (s *Session) build(status Status, class uint32) Result {
-	res := Result{Status: status, FailureClass: class, Steps: s.steps}
+	res := Result{Status: status, FailureClass: class, Steps: s.steps, CutAwaiting: s.cutAwaiting}
 	if len(s.samples) > 0 {
 		res.Ops = append([]OpSample(nil), s.samples...)
 	}

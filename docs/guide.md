@@ -1184,6 +1184,15 @@ run with `run --graceful-stop 10s` (`0s` cancels at once). When it expires,
 journeys still running are counted as `interrupted` and queued arrivals that
 never started as missed (`missed_arrival.hard_end`).
 
+An interrupted journey was cut either while it waited for the target (a
+request in flight, or an `await` for a reply) or between requests, in think
+time or a pause. Only the first kind counts towards
+`interrupted_journey_rate`; the second is counted in
+`interrupted.between_requests` and shown in the reasons. Closed-loop
+sessions with long think times usually end with many of the second kind.
+To let sessions finish instead, set `gracefulStop` above the journey's p95
+duration.
+
 A request still waiting for its answer when the graceful stop expires
 (sent before the hard end, unanswered through the whole graceful stop) is
 a failed request of error class `cut_off`: it counts in `ops.total`,
@@ -1265,7 +1274,7 @@ summary, so a short run never passes for a full one.
 | --- | --- |
 | 0 | Valid run, every objective passed |
 | 1 | Valid run, an objective (threshold, enforced SLO) failed, or journeys that no SLO covers failed |
-| 2 | Invalid run: the generator could not keep its promises (missed arrivals over 0.1%, p99 scheduler lag over 2 ms, p99 executor queue wait over 5 ms, requests that failed for lack of open files or local ports, more than 5% of journeys interrupted at the hard end, no load offered, a worker lost, and so on) |
+| 2 | Invalid run: the generator could not keep its promises (missed arrivals over 0.1%, p99 scheduler lag over 2 ms, p99 executor queue wait over 5 ms, requests that failed for lack of open files or local ports, more than 5% of journeys cut off at the end with a request in flight, no load offered, a worker lost, and so on) |
 | 3 | Tool or configuration error, or a setup or teardown hook failed |
 
 The default validity gates are:
@@ -1278,7 +1287,7 @@ The default validity gates are:
 | `p99_wake_delay` | 5 ms (`--gate ci`: 10 ms) | the generator was too short of CPU to see responses when they arrived (below) |
 | `in_flight_ceiling_hit` | 0 | an arrival met a scenario's `inFlight` ceiling |
 | `adapter_backpressure_time_fraction` | 1% | arrivals waited because an adapter (Kafka, a sidecar) had its whole credit window of operations in flight and unanswered, usually because the target answered more slowly than the plan sends (a broker quota, a saturated service) |
-| `interrupted_journey_rate` | 5% | journeys were cut off at the hard end with a request the target left unanswered |
+| `interrupted_journey_rate` | 5% | journeys were cut off at the end with a request in flight (journeys cut in think time or a pause do not count) |
 | `generator_resource_faults` | 0 | a request failed because this machine ran out of open files or local ports (error class `generator_fault`) |
 
 Beyond the gates there is
@@ -1293,11 +1302,14 @@ separate series, `queue_wait_nano`. With fewer than 100 samples the p99 is
 just the largest one, so the lag and queue-wait gates then tolerate a
 single sample over the limit (two or more still fail); the reported value
 is always the true p99. `interrupted_journey_rate` ignores a single
-interrupted journey, and makes a run against a target that never answers
-invalid instead of passing. It is the larger of two rates: interrupted over
-started journeys for the whole run, and, with a graceful stop, journeys cut
-with a hanging request over those started in the last op timeout plus
-graceful stop, so a long run's early journeys do not dilute it.
+journey cut with a request in flight, and makes a run against a target
+that never answers invalid instead of passing. It is the larger of two
+rates: journeys cut with a request in flight over started journeys for the
+whole run, and, with a graceful stop, journeys cut with a request
+unanswered through all of it over those started in the last op timeout plus
+graceful stop, so a long run's early journeys do not dilute it. Evidence
+from before `interrupted.between_requests` existed counts every interrupted
+journey ([ADR-038](adr/ADR-038.md)).
 
 **Adapter backpressure.** Kafka and sidecar adapters take at most a credit
 window of operations at once. An operation the run timed out is answered
@@ -1340,6 +1352,16 @@ valid runs invalid, while a saturated generator reads 37 ms and more. In
 a fleet the gate is judged per worker like scheduler lag, and the warning
 reads each worker's own p99 and names the worst worker, since one
 saturated worker is diluted in the merged series.
+
+The probe runs in the Typhon process, so it covers the HTTP, gRPC,
+WebSocket and Kafka adapters built into it, and not the separate processes
+of sidecar adapters (Pub/Sub, Temporal, SQL and your own). A sidecar short
+of CPU adds its delay to the latency of its operations while
+`p99_wake_delay` stays low: at 1,000 to 1,500 operations a second on two
+cores, the reported p99 of Pub/Sub and Temporal was 5 to 6 ms above the
+server's own with a wake delay p99 of 1.2 ms. For such steps watch the
+sidecar's CPU, leave it spare cores, and compare with the target's own
+timing where you can.
 
 It is Linux only: elsewhere (or where the probe's kernel timer cannot be
 created) the series is absent. The default gate then passes and the

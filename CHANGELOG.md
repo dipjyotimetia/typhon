@@ -7,6 +7,22 @@ All notable changes to Typhon are listed here. The format follows
 
 ## Unreleased
 
+### Upgrade notes
+
+- **`interrupted_journey_rate` no longer counts journeys cut in think time
+  or a pause**, only those cut with a request in flight or waiting for a
+  reply ([ADR-038](docs/adr/ADR-038.md)). A closed-loop run with long
+  think times that was INVALID (exit 2) on this gate can now pass. For the
+  old rule, bound the rest as well with
+  `--gate interrupted.between_requests=lte:N`.
+
+### Changed
+
+- The reason given for a failed `interrupted_journey_rate` says how many
+  journeys were cut with a request in flight, and blames the target only
+  for requests it left unanswered through the whole graceful stop.
+  Journeys cut between requests are reported apart (new counter
+  `interrupted.between_requests`).
 ### Fixed
 
 - Streams and requests cut off at the end of a run lost the messages and
@@ -15,6 +31,12 @@ All notable changes to Typhon are listed here. The format follows
 - An op whose only deadline was the end of the run could be recorded as a
   `timeout`, and its journey as failed, instead of as cut off, when a gRPC
   server answered the deadline just before the run ended.
+- A journey that had failed an assertion and was waiting for its forked
+  branches when the run ended counted as interrupted; it counts as failed.
+- The evidence conformance validator rejected every bundle with a non-zero
+  `interrupted_journey_rate` or `generator_resource_faults`: it now
+  recomputes both.
+
 ### Added
 
 - Counters `cut_off.<scenario>.<step>.counted` and `.uncounted`: the
