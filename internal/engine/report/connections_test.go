@@ -3,6 +3,7 @@ package report
 import (
 	"bytes"
 	"maps"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +39,13 @@ func TestConnectionsShown(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("text lacks %q:\n%s", want, text)
 		}
+	}
+	ids := map[string]bool{}
+	for _, m := range regexp.MustCompile(` id="([^"]+)"`).FindAllStringSubmatch(html, -1) {
+		if ids[m[1]] {
+			t.Errorf("duplicate id %q in the HTML report", m[1])
+		}
+		ids[m[1]] = true
 	}
 	for _, want := range []string{`id="connections"`, "Dials abandoned", "TLS unfinished", "3,075", ">grpcstream<"} {
 		if got := strings.Contains(html, want); got != (want != ">grpcstream<") {

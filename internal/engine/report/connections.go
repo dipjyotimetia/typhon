@@ -42,7 +42,7 @@ func connRows(c map[string]uint64) []connRow {
 }
 
 func connTable(c map[string]uint64) table {
-	t := table{ID: "connections", Cols: []col{
+	t := table{ID: "connection-counts", Cols: []col{
 		{Label: "Adapter", Left: true},
 		{Label: "Opened", Title: "TCP connections established, used by a request or not"},
 		{Label: "TLS handshakes", Title: "handshakes completed, resumed ones included"},
