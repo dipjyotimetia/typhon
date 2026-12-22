@@ -1195,7 +1195,9 @@ in it, or when the run was stopped early by `abortOnFail`, an overload
 abort or a signal) is counted only in `ops.cut_off`, outside the request
 totals and latency, and shown in the summary as `cut off .. N in flight at
 the end, not counted as requests`. `--gate ops.failed.cut_off=lte:N`
-bounds the first kind. A distributed run
+bounds the first kind. Per step, `cut_off.<scenario>.<step>.counted` and
+`.uncounted` count the two kinds. The bytes and messages a cut request or
+stream had exchanged count in `bytes.*` and `messages.*` in both. A distributed run
 (`controller`, `worker`, `local`) behaves the same: workers stop new arrivals
 at the fleet's hard end, journeys in flight get the plan's graceful stop, and
 the controller waits that long after the hard end before it expects uploads.

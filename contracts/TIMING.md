@@ -95,7 +95,9 @@ The per-step key joins scenario and step with `.`, like plan metric keys: a run-
 **Bytes.** Built-in adapters report application-level bytes (payload plus the protocol headers they can see)
 through `opmeta.AddBytes`; out-of-process adapters set `Outcome.bytes_sent` / `bytes_received`. For each direction
 the engine uses the Outcome field only when `opmeta` reported 0. Counters: `bytes.sent` and `bytes.received`
-(run-wide) and `bytes.<scenario>.sent` / `bytes.<scenario>.received`, recorded for the same population as phases.
+(run-wide) and `bytes.<scenario>.sent` / `bytes.<scenario>.received`. They, and the message counters
+(`messages.sent`, `messages.<scenario>.<step>.sent` and the `received` ones), also include what an operation cut
+off by the end of the run had exchanged up to the cut, whether or not it counts in `ops.total`: it crossed the wire.
 
 ## Objective accounting (ADR-010)
 

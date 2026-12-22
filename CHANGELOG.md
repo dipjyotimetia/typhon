@@ -7,8 +7,18 @@ All notable changes to Typhon are listed here. The format follows
 
 ## Unreleased
 
+### Fixed
+
+- Streams and requests cut off at the end of a run lost the messages and
+  bytes they had exchanged: `messages.*` and `bytes.*` now include them up
+  to the cut.
+- An op whose only deadline was the end of the run could be recorded as a
+  `timeout`, and its journey as failed, instead of as cut off, when a gRPC
+  server answered the deadline just before the run ended.
 ### Added
 
+- Counters `cut_off.<scenario>.<step>.counted` and `.uncounted`: the
+  requests of each step that the run's end cut off.
 - **`typhon mock-server` serves HTTPS, HTTP/2 and gRPC over TLS**:
   `listen.https` (`--https`) serves the shop API and `/ws/chat` over TLS
   with h2 and http/1.1 in ALPN; the `tls` section names a certificate or

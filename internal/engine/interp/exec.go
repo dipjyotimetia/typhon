@@ -441,6 +441,9 @@ func (s *Session) invoke(step *planv1.Step, stream bool) (Result, error, bool) {
 	} else {
 		out, err = s.adapter.Execute(callCtx, req)
 	}
+	if s.ctx != nil && err == nil && timedOutAtRunEnd(callCtx, s.ctx, out) {
+		<-s.ctx.Done()
+	}
 	// An op that answers a request an earlier op sent (a ws_receive after
 	// its ws_send) is due when that request went out: the target was at
 	// work from then on, and a journey slow to reach the op must not take
@@ -455,7 +458,7 @@ func (s *Session) invoke(step *planv1.Step, stream bool) (Result, error, bool) {
 			// request like any other, not a cut-off one.
 			s.emit(s.okSample(opIntended, out, meta, step))
 		case sentAt > 0 && s.runCtx != nil && s.runCtx.Err() != nil:
-			s.emit(cutOffSample(opIntended, sentAt, s.clock.Mono(), s.firstSample(), out, step))
+			s.emit(cutOffSample(opIntended, sentAt, s.clock.Mono(), s.firstSample(), out, meta, step))
 		}
 		res, aerr := s.abort()
 		return res, aerr, true
@@ -835,11 +838,33 @@ func (s *Session) okSample(intended int64, out *adapterv1.Outcome, meta *opmeta.
 	return op
 }
 
+// runEndSlack is how long before the run's deadline a server that was sent
+// that deadline may act on it, its own timer being a little ahead.
+const runEndSlack = 50 * time.Millisecond
+
+// timedOutAtRunEnd reports whether out is a timeout that is really the end
+// of the run. An op without an earlier deadline of its own inherits the
+// run's, and gRPC sends it to the server, which can answer
+// DEADLINE_EXCEEDED just before this side's context ends: the op would then
+// be recorded as a request that timed out, and its journey as failed,
+// rather than as cut off.
+func timedOutAtRunEnd(call, run context.Context, out *adapterv1.Outcome) bool {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT {
+		return false
+	}
+	end, ok := run.Deadline()
+	if !ok || time.Until(end) > runEndSlack {
+		return false
+	}
+	own, ok := call.Deadline()
+	return ok && !own.Before(end)
+}
+
 // cutOffSample is the sample of an op the run's end cut off after it was
 // sent at sentAt: failed, class CutOffClass, completed when the cut reached
-// it. A partial outcome's send time and bytes are kept when the adapter
-// returned one.
-func cutOffSample(intended, sentAt, now int64, first bool, out *adapterv1.Outcome, step *planv1.Step) OpSample {
+// it. A partial outcome's send time is kept when the adapter returned one,
+// and so are the bytes and messages it reported up to the cut.
+func cutOffSample(intended, sentAt, now int64, first bool, out *adapterv1.Outcome, meta *opmeta.Op, step *planv1.Step) OpSample {
 	op := OpSample{
 		Intended:       intended,
 		FirstOfJourney: first,
@@ -854,8 +879,9 @@ func cutOffSample(intended, sentAt, now int64, first bool, out *adapterv1.Outcom
 			op.Dispatched = d
 		}
 		op.FirstByte = out.GetFirstByteTimeUnixNano()
-		op.BytesSent, op.BytesRecv = out.GetBytesSent(), out.GetBytesReceived()
 	}
+	op.BytesSent, op.BytesRecv = opBytes(meta, out)
+	op.MsgsSent, op.MsgsRecv = meta.Messages()
 	return op
 }
 

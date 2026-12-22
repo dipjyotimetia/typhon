@@ -352,8 +352,14 @@ func (r *runner) recordOp(rec *record.Recorder, sctx context.Context, scenario u
 		if !r.cutOffCounts(&op, cut) {
 			// An edge effect of how the run ended, not the target's
 			// answer: counted apart, outside the requests and their
-			// latency (see cutOffCounts).
-			rec.Add(CutOffEdgeKey, 1)
+			// latency (see cutOffCounts). What it sent and received
+			// crossed the wire all the same.
+			rec.Update(func(tx record.Tx) {
+				keys := r.opKeys.forOp(scenario, op.PlanStep)
+				tx.Add(CutOffEdgeKey, 1)
+				tx.Add(keys.cutUncounted, 1)
+				countTraffic(tx, keys, &op)
+			})
 			return false
 		}
 		op.OK = false
@@ -452,21 +458,12 @@ func (r *runner) countOpTx(tx record.Tx, scenario uint32, op *interp.OpSample) {
 		if op.OK {
 			tx.Add("ops.ok", 1)
 		}
-		if op.BytesSent > 0 {
-			tx.Add("bytes.sent", uint64(op.BytesSent))
-		}
-		if op.BytesRecv > 0 {
-			tx.Add("bytes.received", uint64(op.BytesRecv))
-		}
-		if op.MsgsSent > 0 {
-			tx.Add(MessagesSentKey, uint64(op.MsgsSent))
-		}
-		if op.MsgsRecv > 0 {
-			tx.Add(MessagesReceivedKey, uint64(op.MsgsRecv))
-		}
 		if !op.OK {
 			tx.Add("ops.failed", 1)
 			tx.Add(failedKey(op.ErrorClass), 1)
+			if op.ErrorClass == interp.CutOffClass {
+				tx.Add(keys.cutCounted, 1)
+			}
 			if opmeta.SocketErrorClass(op.ErrorClass) {
 				tx.NoteSocketError()
 			}
