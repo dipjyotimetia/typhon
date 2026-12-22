@@ -86,7 +86,9 @@ All notable changes to Typhon are listed here. The format follows
   and refuse signals once finished; `/mock/stats` reports `workflows`.
 - **`typhon mock-server verify` truth-map `expected`**: errorsByKind keys
   the steps accept (such as `status_401` with `expectStatus: [201, 401]`)
-  are left out of the server's error count.
+  are left out of the server's error count, and the row says how many.
+  Only 4xx keys are accepted, each counted once, and a 401 for a missing
+  or invalid token (`tokenInvalid` in `/mock/stats`) is never left out.
 - **Connection counters**: `<adapter>.connections_opened`,
   `.tls_handshakes`, `.tls_resumed`, `.tls_failed` and `.dials_abandoned`
   for `http`, `grpc`, `grpcstream` and `websocket`, in the text summary

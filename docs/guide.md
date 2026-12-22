@@ -357,7 +357,11 @@ it is `token_expired` refreshes and sends the request again in an `if`
 step. `/mock/stats` counts the 401s in
 the endpoint's `errorsByKind` (`status_401`), which the run, having
 expected them, does not count as errors: give the truth map's entry
-`expected: [status_401]` for `mock-server verify`. It also has `auth`: `issued` (by
+`expected: [status_401]` for `mock-server verify`. Only 4xx statuses can be
+expected, and the row says how many errors were left out. 401s for a token
+that is missing or that the server did not issue are never left out, so a
+plan whose token capture is broken fails the check; the endpoint counts
+them in `tokenInvalid`. `/mock/stats` also has `auth`: `issued` (by
 a login), `refreshed`, `expired` and `invalid` (401s answered for each
 reason). Without `auth` any `Bearer tok_...` token passes and there is no
 `/api/refresh`.

@@ -321,8 +321,8 @@ func (s *Server) handleCart(w http.ResponseWriter, r *http.Request) {
 	entry := time.Now()
 	raw, _ := readBody(r)
 	if body, v := s.authorize(w, r); body != nil {
-		if s.reply(w, r, entry, EPCart, len(raw), http.StatusUnauthorized, body) && s.auth != nil {
-			s.auth.count(v)
+		if s.reply(w, r, entry, EPCart, len(raw), http.StatusUnauthorized, body) {
+			s.refused(EPCart, v)
 		}
 		return
 	}
@@ -347,8 +347,8 @@ func (s *Server) handleCheckout(w http.ResponseWriter, r *http.Request) {
 	entry := time.Now()
 	raw, _ := readBody(r)
 	if body, v := s.authorize(w, r); body != nil {
-		if s.reply(w, r, entry, EPCheckout, len(raw), http.StatusUnauthorized, body) && s.auth != nil {
-			s.auth.count(v)
+		if s.reply(w, r, entry, EPCheckout, len(raw), http.StatusUnauthorized, body) {
+			s.refused(EPCheckout, v)
 		}
 		return
 	}

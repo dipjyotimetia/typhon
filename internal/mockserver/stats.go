@@ -63,6 +63,8 @@ type endpointStats struct {
 	contNS          int64
 	// Answers sent gzip-compressed, and every answer's plain size.
 	compressed, outPlain int64
+	// tokenInvalid is the 401s for a missing or invalid token.
+	tokenInvalid int64
 }
 
 func newEndpointStats() *endpointStats {
@@ -90,7 +92,7 @@ func (e *endpointStats) reset() {
 	e.sumNS, e.queueNS, e.totalNS = 0, 0, 0
 	e.byKind, e.stalled, e.stallNS, e.stallMax = nil, 0, 0, 0
 	e.utilN, e.contN, e.utilSum, e.utilMx, e.contNS = 0, 0, 0, 0, 0
-	e.compressed, e.outPlain = 0, 0
+	e.compressed, e.outPlain, e.tokenInvalid = 0, 0, 0
 	e.buckets = make([]int64, len(bucketBounds)+1)
 }
 
@@ -184,6 +186,15 @@ func (s *Stats) utilised(ep string, u float64, extra time.Duration) {
 		e.contN++
 		e.contNS += extra.Nanoseconds()
 	}
+	e.mu.Unlock()
+}
+
+// refusedToken records that one of ep's 401s was for a missing or invalid
+// token, not an expired one.
+func (s *Stats) refusedToken(ep string) {
+	e := s.endpoint(ep)
+	e.mu.Lock()
+	e.tokenInvalid++
 	e.mu.Unlock()
 }
 
@@ -286,6 +297,10 @@ type EndpointSnapshot struct {
 	// reset, hang, truncate, close_<code>, error_frame, refused,
 	// rejected, cancelled, failed. Its values sum to Errors.
 	ErrorsByKind map[string]int64 `json:"errorsByKind,omitempty"`
+	// TokenInvalid is how many of the status_401 were for a token that is
+	// missing or that the server did not issue; the others had expired or
+	// were scripted.
+	TokenInvalid int64 `json:"tokenInvalid,omitempty"`
 	// Stalled is the requests that waited out a pause.
 	Stalled *Stalled `json:"stalled,omitempty"`
 	// ExceptHung is the service and total times without the requests
@@ -416,6 +431,7 @@ func (s *Stats) Snapshot() Snapshot {
 			if e.byKind != nil {
 				snap := out.Endpoints[name]
 				snap.ErrorsByKind = maps.Clone(e.byKind)
+				snap.TokenInvalid = e.tokenInvalid
 				out.Endpoints[name] = snap
 			}
 			if e.byKind["hang"] > 0 && e.nhAll > 0 {

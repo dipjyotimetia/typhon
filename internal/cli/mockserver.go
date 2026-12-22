@@ -186,6 +186,9 @@ endpoint, the check fails.
 A status the steps accept (expectStatus: [201, 401]) is an error to the
 server but not to the run: list its errorsByKind key under the entry's
 expected (expected: [status_401]) to leave it out of the server's errors.
+Only 4xx keys are allowed, and the row says how many errors were left out.
+A 401 for a missing or invalid token always counts: only an expired token
+is expected, so a plan whose token capture is broken fails.
 
 Reset the server's record before the run (POST /mock/reset) so it holds
 only that run. Exits 1 when anything differs.`,

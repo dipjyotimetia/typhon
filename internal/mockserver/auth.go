@@ -161,6 +161,16 @@ func unauthorized(w http.ResponseWriter, v int) map[string]string {
 	return map[string]string{"error": "token_invalid"}
 }
 
+// refused records a 401 ep answered for verdict v.
+func (s *Server) refused(ep string, v int) {
+	if s.auth != nil {
+		s.auth.count(v)
+	}
+	if v == tokenInvalid {
+		s.stats.refusedToken(ep)
+	}
+}
+
 // authorize checks a request's bearer token. Without the auth section
 // any "Bearer tok_" passes, as before. On a refusal it returns the 401
 // body and the verdict.
@@ -196,7 +206,7 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	user, v := s.auth.check(req.RefreshToken, "rt_")
 	if v != tokenOK {
 		if s.reply(w, r, entry, EPRefresh, len(raw), http.StatusUnauthorized, unauthorized(w, v)) {
-			s.auth.count(v)
+			s.refused(EPRefresh, v)
 		}
 		return
 	}
