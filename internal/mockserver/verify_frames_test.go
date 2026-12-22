@@ -1,6 +1,7 @@
 package mockserver
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -170,3 +171,53 @@ func TestCompareFewWaitsOfManyErrorFrames(t *testing.T) {
 		t.Error("answers timed at twice their time verified")
 	}
 }
+
+// Without the evidence histograms the mean is compared, less the exact sum
+// of the waits from summary.json. What cannot be compared at all is never
+// reported as verified.
+func TestCompareWaitsWithoutHistograms(t *testing.T) {
+	ms := time.Millisecond
+	waits := repeated(5*time.Second, 1)
+	slow := slices.Concat(repeated(900*ms, 999), waits)
+	if r := framesRow(chatServer(1000, 1), slow, waits, 1, false); r.OK() {
+		t.Errorf("client mean %.0f ms against 3 ms verified: note %q", r.Client[3], r.Note)
+	}
+	fine := slices.Concat(repeated(3*ms, 999), waits)
+	if r := framesRow(chatServer(1000, 1), fine, waits, 1, false); !r.OK() || !r.MeanOnly || math.Abs(r.Client[3]-3) > 0.1 {
+		t.Errorf("the wait alone: mean only %v, mean %.2f ms, %v", r.MeanOnly, r.Client[3], r.Problems)
+	}
+	// More waits than error frames: which of them to leave out is not
+	// known from a sum.
+	if r := framesRow(chatServer(1000, 1), slices.Concat(repeated(3*ms, 998), waits, waits), repeated(5*time.Second, 2), 1, false); r.OK() {
+		t.Error("a wait no error frame explains verified")
+	}
+	// Recorded waits that are not in the step's latencies.
+	if r := framesRow(chatServer(1000, 1), fine, repeated(time.Second, 1), 1, true); r.OK() {
+		t.Error("evidence that contradicts itself verified")
+	}
+	// A run that counted the wait and did not record its latency.
+	sum := ClientSummary{
+		Metrics:  map[string]clientMetric{"chat.ack.latency_nano": {Count: 1000, Errors: 1, P50MS: 900, P95MS: 900, P99MS: 900, MeanMS: 900}},
+		Counters: map[string]uint64{"messages.chat.ack.unrecognised": 1},
+	}
+	if r := Compare(sum, chatServer(1000, 1).Snapshot(), []Mapping{{Endpoint: EPWSMessage, Steps: []string{"chat.ack"}}}, DefaultTolerance)[0]; r.OK() {
+		t.Errorf("a latency that was not compared verified: %q", r.Note)
+	}
+}
+
+// Hung requests without the histogram to leave them out by: the row says
+// that only its counts were compared, not "ok".
+func TestCompareHungWithoutHistogramSaysSo(t *testing.T) {
+	st := chatServer(0, 0)
+	st.Observe(EPProduct, Observation{Service: ms5, Total: ms5})
+	st.Observe(EPProduct, Observation{Service: time.Second, Total: time.Second, Failed: true, Kind: "hang"})
+	sum := ClientSummary{Metrics: map[string]clientMetric{"s.a.latency_nano": {Count: 2, Errors: 1, MeanMS: 900}}}
+	rows := Compare(sum, st.Snapshot(), []Mapping{{Endpoint: EPProduct, Steps: []string{"s.a"}}}, DefaultTolerance)
+	var out strings.Builder
+	WriteRows(&out, rows)
+	if first, _, _ := strings.Cut(out.String()[strings.Index(out.String(), EPProduct):], "\n"); !strings.HasSuffix(first, "counts only") {
+		t.Errorf("row %q", first)
+	}
+}
+
+const ms5 = 5 * time.Millisecond

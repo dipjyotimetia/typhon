@@ -285,7 +285,9 @@ failed receives that had dropped messages and had no `failOn` in
 (`unrecognised_nano:<scenario>.<step>`). `verify` takes exactly those
 latencies out of the client's, at most as many as the server sent error
 frames, and the error frames out of the server's times (unless the client
-knew most of them for answers). Every other request is compared
+knew most of them for answers). Without the evidence directory beside
+summary.json it compares the mean alone, and when it cannot tell what to
+leave out the row is a mismatch. Every other request is compared
 to the same tolerances, and the row says how many were left out. Give the
 step `failOn` (`payload: {match: '"ack"', failOn: '"error"'}`) and it ends on
 the error frame, with nothing to leave out.

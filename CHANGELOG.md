@@ -46,7 +46,12 @@ All notable changes to Typhon are listed here. The format follows
   requests the run recorded as such (new counters
   `messages.<scenario>.<step>.unrecognised` and `.unrecognised_nano`, and the
   evidence histogram `unrecognised_nano:<scenario>.<step>`), and at most as
-  many as the server sent error frames; the row says how many and suggests `failOn`. The tolerances are unchanged.
+  many as the server sent error frames. Without the evidence directory only
+  the mean is compared, and a row whose latency cannot be compared at all is a
+  mismatch. The row says how many and suggests `failOn`. The tolerances are unchanged.
+- **`typhon mock-server verify`** marks an endpoint with hung requests whose
+  latency it could not compare (no evidence directory beside `summary.json`)
+  as `counts only`, not `ok`.
 
 ### Fixed
 

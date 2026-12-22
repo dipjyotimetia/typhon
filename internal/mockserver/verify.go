@@ -260,6 +260,9 @@ type Row struct {
 	// Idle is true when neither side saw a request: the mapped steps
 	// never ran, so there was nothing to compare.
 	Idle bool
+	// CountsOnly is true when the latency was to be compared and could not
+	// be: the row vouches for its counts and errors alone.
+	CountsOnly bool
 	// Note says how the row was compared, when not in the plain way.
 	Note     string
 	Problems []string
@@ -423,10 +426,10 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 		// frame, not knowing it for the answer. Without one from the
 		// server there is nothing they waited past: they are compared.
 		frames := srv.ExceptErrorFrames
-		var waited int64
+		var waited, waitedNanos int64
 		var waits *hdr.Histogram
 		if frames != nil {
-			waited, _, waits = sum.unrecognised(ran)
+			waited, waitedNanos, waits = sum.unrecognised(ran)
 		}
 		if row.Latency && total {
 			// Rejected requests are in the total time as in the client's
@@ -470,7 +473,7 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 				row.Note = joinNote(row.Note, fmt.Sprintf("compared without the %d requests that hung (the server's times without them, the client's without its %d slowest)", hung, dropped))
 			} else {
 				row.Note = joinNote(row.Note, fmt.Sprintf("latency not compared: %d requests hung, which the client timed to its own timeout and the server to its hold, and the client's histogram is not there to leave them out", hung))
-				skip = true
+				skip, row.CountsOnly = true, true
 			}
 		}
 		if row.Latency && waited > 0 {
@@ -497,13 +500,22 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 				}
 				row.Server = [4]float64{t.P50MS, t.P95MS, t.P99MS, t.MeanMS}
 			}
-			rest := without(sum.merged(ran), waits)
-			if rest != nil && rest.TotalCount() > 0 {
+			all := sum.merged(ran)
+			rest := without(all, waits)
+			switch {
+			case rest != nil && rest.TotalCount() > 0:
 				row.MeanOnly = false
 				row.Client = figures(rest)
 				row.Note = joinNote(row.Note, "compared without the error frames: "+how)
-			} else {
-				row.Note = joinNote(row.Note, "latency not compared: "+how+", and the client's histogram is not there to leave them out")
+			case all == nil && waitedNanos > 0 && left == waited && weights > float64(waited):
+				// summary.json has the sum of what to leave out, which is
+				// enough for the mean alone.
+				row.MeanOnly = true
+				row.Client[3] = (row.Client[3]*weights - float64(waitedNanos)/1e6) / (weights - float64(waited))
+				row.Note = joinNote(row.Note, "compared on the mean without the error frames: "+how)
+			default:
+				// A latency nobody checked must not read as verified.
+				row.Problems = append(row.Problems, "latency not compared: "+how+", and the run's evidence does not say which latencies to leave out for them (keep the evidence directory beside summary.json)")
 				skip = true
 			}
 		}
@@ -622,6 +634,9 @@ func WriteRows(w io.Writer, rows []Row) int {
 		mark := "ok"
 		if r.Idle {
 			mark = "not exercised"
+		}
+		if r.CountsOnly {
+			mark = "counts only"
 		}
 		if !r.OK() {
 			mark = "MISMATCH"
