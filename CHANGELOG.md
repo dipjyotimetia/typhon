@@ -143,9 +143,11 @@ All notable changes to Typhon are listed here. The format follows
   where a few dozen do) and could stall the generator into an INVALID run.
   Dials in progress per host now start at one per CPU and grow while that
   does not get requests a connection, or while connections are not reused
-  (a target without keep-alive). The target sees a gentler cold
-  start; `maxPendingDials: 0` restores the old one. `connectionMode:
-  perUser` and cleartext HTTP are unchanged.
+  (a target without keep-alive), up to what keeps a quarter of the CPUs busy
+  with handshakes. So a distant target, whose dials take several round
+  trips, does not get one per arrival either. This holds through a proxy
+  too. The target sees a gentler cold start; `maxPendingDials: 0` restores
+  the old one. `connectionMode: perUser` and cleartext HTTP are unchanged.
 - **New connections of the shared HTTP pools and of gRPC resume TLS
   sessions**, as one client's do, so their `tls` phase is shorter and the
   target does fewer full handshakes. `sessionResumption: off` restores

@@ -1081,13 +1081,19 @@ HTTP connections:
   request whose dial waits takes the first connection another request
   frees, in which case its dial is given up (`dials abandoned`). The bound
   doubles every 20 ms while requests keep waiting and the dials are held
-  up by the network rather than a CPU, and in any case once a dial has
-  waited 250 ms, so a slow or distant target still gets every connection
-  it needs, a fraction of a second later at the start. It also doubles every
-  100 ms while hardly any waiting request gets a connection another one
+  up by the network rather than a CPU, up to what keeps a quarter of the
+  CPUs busy with handshakes; once a dial has waited 250 ms it keeps growing,
+  slowly, whatever the reason. It also doubles every 100 ms (or two round
+  trips) while hardly any waiting request gets a connection another one
   freed: a target that closes each connection after its response is soon
-  not paced at all. The wait is in the
-  request's `blocked` phase and its latency, as the pool's always was.
+  not paced at all. The wait is in the request's `blocked` phase and its
+  latency, as the pool's always was. **A distant target** still gets every
+  connection it needs, a little later: at 1,000 requests/s on 2 cores with a
+  round trip of 50 ms the first half second was about 100 ms slower than
+  unpaced (150 to 200 ms with 150 ms), and the same from then on. At 6,000/s,
+  where the unpaced start missed a quarter of the arrivals, the paced one
+  missed none (6% with 150 ms), though either overran the 2 cores for a
+  moment. An SLO's `window: "2s.."` leaves the start out.
   **This changes what the target sees**: a cold start opens fewer
   connections, more gradually, than a crowd of new clients would. To test
   the target's own handshake capacity, use `connectionMode: perUser`

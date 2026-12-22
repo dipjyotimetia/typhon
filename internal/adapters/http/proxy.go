@@ -86,7 +86,7 @@ func (a *Adapter) dialTunnel(ctx context.Context, u *url.URL, cfg *tls.Config, n
 	}
 	conn := raw
 	if u.Scheme == "https" {
-		if conn, err = a.shake(ctx, raw, forProxy(cfg, u)); err != nil {
+		if conn, _, err = a.shake(ctx, raw, forProxy(cfg, u)); err != nil {
 			return nil, proxyError(err)
 		}
 	}

@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -320,6 +321,113 @@ func TestDistantTarget(t *testing.T) {
 	}
 }
 
+// distance is a relay to target that holds everything back for half of rtt
+// in each direction, however much of it is on its way: what a network does,
+// but for the connect, which delayConnects adds.
+func distance(t *testing.T, target string, rtt time.Duration) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	type chunk struct {
+		due  time.Time
+		data []byte
+	}
+	carry := func(dst, src net.Conn) {
+		way := make(chan chunk, 1024)
+		go func() {
+			defer close(way)
+			for {
+				b := make([]byte, 16<<10)
+				n, err := src.Read(b)
+				if err != nil {
+					return
+				}
+				way <- chunk{time.Now().Add(rtt / 2), b[:n]}
+			}
+		}()
+		for c := range way {
+			time.Sleep(time.Until(c.due))
+			_, _ = dst.Write(c.data) // on an error the reader ends as well
+		}
+		_ = dst.Close()
+	}
+	go func() {
+		for {
+			in, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				out, err := net.Dial("tcp", target)
+				if err != nil {
+					_ = in.Close()
+					return
+				}
+				go carry(out, in)
+				carry(in, out)
+			}()
+		}
+	}()
+	return "https://" + l.Addr().String()
+}
+
+// An open-loop load on a target a real round trip away, which answers at
+// once: with the bound it opens about as many connections as without, soon
+// has all it needs, and from then on reports the round trip and nothing else.
+func TestLoadOnADistantTarget(t *testing.T) {
+	const rtt, settle = 50 * time.Millisecond, 1200 * time.Millisecond
+	rate := 600
+	if raceEnabled {
+		rate = 100 // what the detector leaves of two CPUs
+	}
+	n := 2 * rate // 2 s
+	srv, conns, ca := tlsTarget(t, func(nethttp.ResponseWriter, *nethttp.Request) {})
+	url := distance(t, srv.Listener.Addr().String(), rtt)
+	for _, http2 := range []string{"false", "true"} {
+		opened := map[string]int64{}
+		for _, pending := range []string{"", "0"} {
+			cfg := map[string]string{"tls.ca_file": ca, "http2": http2}
+			if pending != "" {
+				cfg["max_pending_dials"] = pending
+			}
+			a := prepared(t, &connCounts{}, cfg)
+			delayConnects(a, rtt, 0)
+			before := conns.Load()
+			took := make([]time.Duration, n)
+			var wg sync.WaitGroup
+			start := time.Now()
+			for i := range n {
+				time.Sleep(time.Until(start.Add(time.Duration(i) * time.Second / time.Duration(rate))))
+				wg.Go(func() {
+					out := mustExec(t, a, fmt.Sprintf("s-%d", i), "get", map[string]any{"url": url})
+					if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
+						t.Errorf("status %s (%s)", out.GetStatus(), out.GetErrorMessage())
+					}
+					took[i] = time.Duration(out.GetCompleteTimeUnixNano() - out.GetDispatchTimeUnixNano())
+				})
+			}
+			wg.Wait()
+			opened[pending] = conns.Load() - before
+			late := took[int(settle.Seconds()*float64(rate)):]
+			slices.Sort(late)
+			p50 := late[len(late)/2]
+			t.Logf("http2 %s, bound %q: %d connections; after %s p50 %s, p90 %s", http2, pending, opened[pending], settle, p50, late[len(late)*9/10])
+			if p50 < rtt {
+				t.Errorf("p50 %s is less than the round trip: the relay does not delay", p50)
+			}
+			if pending == "" && p50 > rtt+rtt/2 {
+				t.Errorf("http2 %s: p50 %s still %s after the start, want about the round trip of %s", http2, p50, settle, rtt)
+			}
+		}
+		if on, off := opened[""], opened["0"]; on > off+off/2+4 {
+			t.Errorf("http2 %s: %d connections with a bound, %d without", http2, on, off)
+		}
+	}
+}
+
 // Connects nobody answers do not block the others: none has connected, so
 // the bound grows at once.
 func TestHungConnectsDoNotBlockOthers(t *testing.T) {
@@ -600,6 +708,46 @@ func TestDialBoundGrowth(t *testing.T) {
 	h.join()
 	if h.limit != 6 {
 		t.Errorf("bound %d a window after a peak of 3, want 6", h.limit)
+	}
+}
+
+// Dials that wait for the network show nothing until they are back, so the
+// bound stops where they would keep a quarter of the CPUs busy.
+func TestDialBoundStopsAtItsCPUShare(t *testing.T) {
+	distant := func(last time.Duration) *tickHost {
+		h := newTickHost(2)
+		h.rtt, h.fastest = 50*time.Millisecond, 101*time.Millisecond
+		h.wait, h.compute = 100*time.Millisecond, time.Millisecond-dialCPU
+		for range 1000 {
+			h.join()
+		}
+		h.last = h.now.Add(last)
+		return h
+	}
+	// Each keeps a CPU for 1 ms of the 101 it takes.
+	const want = 2 * 101 / dialCPUShare
+	h := distant(0)
+	for range 10 {
+		h.after(dialTick)
+	}
+	if h.limit != want {
+		t.Errorf("bound %d for a target 50 ms away, want %d", h.limit, want)
+	}
+	// Dials that contend, so that the oldest is old while others finish, do
+	// not make room for more; a long wait does, a few at a time.
+	h.last = h.now.Add(dialMaxWait)
+	h.after(dialMaxWait)
+	h.after(dialForceGap)
+	if h.limit > want+3*h.mode.base {
+		t.Errorf("bound %d while dials contend, want at most %d", h.limit, want+3*h.mode.base)
+	}
+	// When none finishes any more they hang, and the bound goes on.
+	h = distant(-time.Minute)
+	for range 40 {
+		h.after(dialForceGap)
+	}
+	if h.limit < 8*want {
+		t.Errorf("bound %d after two seconds of dials that hang, want at least %d", h.limit, 8*want)
 	}
 }
 
