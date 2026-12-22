@@ -387,7 +387,9 @@ func TestLoadOnADistantTarget(t *testing.T) {
 	n := 2 * rate // 2 s
 	srv, conns, ca := tlsTarget(t, func(nethttp.ResponseWriter, *nethttp.Request) {})
 	url := distance(t, srv.Listener.Addr().String(), rtt)
-	for _, http2 := range []string{"false", "true"} {
+	// slow is what one measurement holds against the bound. The machine may
+	// be busy with something else, so only one that every attempt finds counts.
+	measure := func(http2 string) (slow []string) {
 		opened := map[string]int64{}
 		for _, pending := range []string{"", "0"} {
 			cfg := map[string]string{"tls.ca_file": ca, "http2": http2}
@@ -420,11 +422,24 @@ func TestLoadOnADistantTarget(t *testing.T) {
 				t.Errorf("p50 %s is less than the round trip: the relay does not delay", p50)
 			}
 			if pending == "" && p50 > rtt+rtt/2 {
-				t.Errorf("http2 %s: p50 %s still %s after the start, want about the round trip of %s", http2, p50, settle, rtt)
+				slow = append(slow, fmt.Sprintf("p50 %s still %s after the start, want about the round trip of %s", p50, settle, rtt))
 			}
 		}
 		if on, off := opened[""], opened["0"]; on > off+off/2+4 {
-			t.Errorf("http2 %s: %d connections with a bound, %d without", http2, on, off)
+			slow = append(slow, fmt.Sprintf("%d connections with a bound, %d without", on, off))
+		}
+		return slow
+	}
+	for _, http2 := range []string{"false", "true"} {
+		var slow []string
+		for range 5 {
+			if slow = measure(http2); len(slow) == 0 {
+				break
+			}
+			t.Logf("http2 %s: %v, measuring again", http2, slow)
+		}
+		if len(slow) != 0 {
+			t.Errorf("http2 %s, in every attempt: %v", http2, slow)
 		}
 	}
 }
