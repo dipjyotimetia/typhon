@@ -280,7 +280,7 @@ func Build(in Input) *Summary {
 	}
 	maps.Copy(s.Metrics, in.Digests)
 	for k, h := range in.Histograms {
-		if h == nil || strings.HasPrefix(k, record.OKPrefix) {
+		if h == nil || record.CopySeries(k) {
 			continue
 		}
 		s.Metrics[k] = digest(h)

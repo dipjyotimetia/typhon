@@ -777,10 +777,11 @@ func (a *Adapter) receive(ctx context.Context, key string, op *adapterv1.Operati
 					}
 					out := a.finish(op, dispatched, adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR, mustJSON(captured{Messages: msgs, Count: len(msgs)}), opmeta.ClassClosed, fmt.Sprintf("%s after %d of %d messages", msg, len(msgs), want))
 					out.NativeCode = closeCode(s.err)
-					if asked > 0 && len(msgs) == 0 {
+					if asked > 0 && taken == 0 {
 						// The message this op waits on the reply to may
 						// have crossed the server's close, which discards
-						// what arrives after it.
+						// what arrives after it. A dropped message may be
+						// the reply (an error frame), so any rules it out.
 						opmeta.AddUnconfirmed(ctx, 1)
 					}
 					return measured(out)

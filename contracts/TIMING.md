@@ -103,7 +103,9 @@ off by the end of the run had exchanged up to the cut, whether or not it counts 
 `messages.<scenario>.<step>.unconfirmed` counts the sent messages that got no reply before their stream or connection
 failed, which the peer need not have read; an operation cut off by the end of the run adds none.
 `messages.<scenario>.<step>.unrecognised` counts failed receives that dropped messages matching neither pattern and had
-no `failOn`: their latency is how long they waited, which can be longer than the peer took to answer.
+no `failOn`: their latency is how long they waited, which can be longer than the peer took to answer. Only receives with
+a sample in the step's latency series count; `messages.<scenario>.<step>.unrecognised_nano` is the exact sum of those
+samples and the histogram `unrecognised_nano:<scenario>.<step>` holds them a second time (it is no metric of its own).
 
 ## Objective accounting (ADR-010)
 

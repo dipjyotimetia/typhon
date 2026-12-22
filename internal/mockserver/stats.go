@@ -308,8 +308,10 @@ type EndpointSnapshot struct {
 	// Unanswered is, on a stream endpoint (grpc.talk, ws.message), how
 	// many of Errors the server read but sent no reply to, because the
 	// stream or session ended instead: scripted statuses and closes, and
-	// rejected (grpc.talk) and cancelled messages.
-	Unanswered int64   `json:"unanswered,omitempty"`
+	// rejected (grpc.talk) and cancelled messages. Those two endpoints
+	// always have it, 0 included; without it (another endpoint, an older
+	// server) the number is not known.
+	Unanswered *int64  `json:"unanswered,omitempty"`
 	BytesIn    int64   `json:"bytes_in"`
 	BytesOut   int64   `json:"bytes_out"`
 	RatePerS   float64 `json:"rate_per_s"`
@@ -470,7 +472,7 @@ func (s *Stats) Snapshot() Snapshot {
 			}
 			if name == EPGRPCTalk || name == EPWSMessage {
 				snap := out.Endpoints[name]
-				snap.Unanswered = e.unanswered
+				snap.Unanswered = new(e.unanswered)
 				out.Endpoints[name] = snap
 			}
 			if e.byKind != nil {

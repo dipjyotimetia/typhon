@@ -134,7 +134,7 @@ func (c *Comparison) add(regress bool, format string, args ...any) {
 func latencySeries(h map[string]*hdr.Histogram) []string {
 	series := make([]string, 0, len(h))
 	for k := range h {
-		if strings.HasPrefix(k, record.OKPrefix) {
+		if record.CopySeries(k) {
 			continue
 		}
 		if strings.HasSuffix(k, "_nano") || strings.Contains(k, "_nano@") {

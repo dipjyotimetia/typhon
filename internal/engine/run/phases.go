@@ -72,18 +72,32 @@ func StepMessagesKeys(scenario, step string) (sent, received string) {
 
 // StepUnconfirmedKey counts the messages a step wrote to a stream or
 // connection that then ended without a reply to them
-// (opmeta.AddUnconfirmed): the server may or may not have read them. They
-// are part of the step's sent messages.
+// (opmeta.AddUnconfirmed): the server may or may not have read them. On a
+// gRPC stream step they are part of its sent messages; on WebSocket they
+// count on the ws_receive that waited for the reply, and the message is in
+// the sent count of the ws_send before it.
 func StepUnconfirmedKey(scenario, step string) string {
 	return "messages." + scenario + "." + step + ".unconfirmed"
 }
 
-// StepUnrecognisedKey counts a step's failed receives that dropped
+// StepUnrecognisedKeys count a step's failed receives that dropped
 // messages they did not match and had no failOn to know a failure by
 // (opmeta.SetUnrecognised): an error reply may have been among them, and
-// the op then waited on to its timeout.
-func StepUnrecognisedKey(scenario, step string) string {
-	return "messages." + scenario + "." + step + ".unrecognised"
+// the op then waited on to its timeout. n is how many of the step's
+// latency samples they are and nanos those samples' exact sum;
+// StepUnrecognisedSeries is their histogram.
+func StepUnrecognisedKeys(scenario, step string) (n, nanos string) {
+	k := "messages." + scenario + "." + step + ".unrecognised"
+	return k, k + "_nano"
+}
+
+// StepUnrecognisedSeries is the evidence histogram of those latencies, or
+// "" when the key would be too long.
+func StepUnrecognisedSeries(scenario, step string) string {
+	if k := record.UnrecognisedPrefix + scenario + "." + step; len(k) <= maxSeriesKey {
+		return k
+	}
+	return ""
 }
 
 // StepCutOffKeys are the per-step counts of requests the run's end cut
@@ -104,10 +118,13 @@ type opKeys struct {
 	sent, received string
 	// msgSent and msgRecv are the step's message counters.
 	msgSent, msgRecv string
-	// msgUnconfirmed counts its messages the server may not have read.
+	// msgUnconfirmed counts messages the server may not have read
+	// (StepUnconfirmedKey).
 	msgUnconfirmed string
-	// unrecognised counts its receives that may have dropped the answer.
-	unrecognised string
+	// unrecognised counts its receives that may have dropped the answer,
+	// unrecognisedNanos sums their latency and unrecognisedSeries is its
+	// histogram ("" when it has none).
+	unrecognised, unrecognisedNanos, unrecognisedSeries string
 	// cutUncounted and cutCounted are its cut-off requests.
 	cutUncounted, cutCounted string
 
@@ -123,7 +140,8 @@ func newOpKeys(scenario, step string) *opKeys {
 	k.sent, k.received = ScenarioBytesKeys(scenario)
 	k.msgSent, k.msgRecv = StepMessagesKeys(scenario, step)
 	k.msgUnconfirmed = StepUnconfirmedKey(scenario, step)
-	k.unrecognised = StepUnrecognisedKey(scenario, step)
+	k.unrecognised, k.unrecognisedNanos = StepUnrecognisedKeys(scenario, step)
+	k.unrecognisedSeries = StepUnrecognisedSeries(scenario, step)
 	k.cutUncounted, k.cutCounted = StepCutOffKeys(scenario, step)
 	return k
 }
@@ -255,8 +273,15 @@ func countTraffic(tx record.Tx, k *opKeys, op *interp.OpSample) {
 	if op.MsgsUnconfirmed > 0 {
 		tx.Add(k.msgUnconfirmed, uint64(op.MsgsUnconfirmed))
 	}
-	if op.Unrecognised {
-		tx.Add(k.unrecognised, 1)
+}
+
+// recordUnrecognised records an unrecognised op's latency once more on its
+// own, beside its sample in the step's latency series.
+func recordUnrecognised(tx record.Tx, k *opKeys, nanos int64) {
+	tx.Add(k.unrecognised, 1)
+	tx.Add(k.unrecognisedNanos, uint64(nanos))
+	if k.unrecognisedSeries != "" {
+		tx.Observe(k.unrecognisedSeries, nanos)
 	}
 }
 

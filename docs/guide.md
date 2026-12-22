@@ -258,7 +258,9 @@ At the top: `events`, the pause and burst windows begun since the reset
 `closedMaxRequests`, `refused`) and, with the grpc section,
 `connections.grpc` (`accepted`, `active`, `peak`, `closed`); `ws`
 (`active`, `peak`, `refused`, `closesByCode`: 1001, 1008, 1011-1013,
-`ping_timeout`, `reset`, `client`, `dropped`); and `subscriptions`, per
+`ping_timeout`, `reset`, `client`, `dropped`: the side whose close came
+first, whatever code the other answered with, the server's when the two
+crossed on the network); and `subscriptions`, per
 Pub/Sub subscription `published`, `delivered`, `acked`, `dropped` and
 `backlog` (published = delivered + backlog + dropped). The endpoint
 `ws.push` counts the pushed messages. An endpoint with hung requests
@@ -267,7 +269,8 @@ also gets `except_hung`: its service and total times without them.
 an error frame (`errorFrames`: scripted ones and rejections): its times
 without them.
 `grpc.talk` and `ws.message` have `unanswered`: messages the server read
-but ended the stream or session on instead of replying.
+but ended the stream or session on instead of replying (always present,
+0 included; `verify` allows for unread messages only where it is).
 `typhon mock-server verify` compares latency on such an endpoint without
 the hung requests (the client's histogram without its slowest that many,
 from the evidence beside summary.json), and requires the server's request
@@ -279,9 +282,14 @@ and waits on, usually to its timeout, so four such frames can put 7 ms on
 the mean of 3,000 requests that the server answered as fast as ever. Both
 sides are right about different spans, as with a hang. The run counts
 failed receives that had dropped messages and had no `failOn` in
-`messages.<scenario>.<step>.unrecognised`; `verify` leaves that many of the
-client's slowest out, at most as many as the server sent error frames, and
-the error frames out of the server's times. Every other request is compared
+`messages.<scenario>.<step>.unrecognised`, their exact latencies summed in
+`.unrecognised_nano` and as a histogram in the evidence
+(`unrecognised_nano:<scenario>.<step>`). `verify` takes exactly those
+latencies out of the client's, at most as many as the server sent error
+frames, and the error frames out of the server's times (unless the client
+knew most of them for answers). Without the evidence directory beside
+summary.json it compares the mean alone, and when it cannot tell what to
+leave out the row is a mismatch. Every other request is compared
 to the same tolerances, and the row says how many were left out. Give the
 step `failOn` (`payload: {match: '"ack"', failOn: '"error"'}`) and it ends on
 the error frame, with nothing to leave out.
@@ -455,7 +463,7 @@ was ending: the server drops what arrives after that without reading it.
 The run counts them in `messages.<scenario>.<step>.unconfirmed`, together
 with those the server read and did not answer (`unanswered` in
 `/mock/stats`), and the server may have fewer messages by at most the
-difference. Endpoints no step reached are listed as not exercised. [deploy/demo](../deploy/demo/README.md) runs it in Docker with a
+difference, and fewer errors by at most the messages it is missing. Endpoints no step reached are listed as not exercised. [deploy/demo](../deploy/demo/README.md) runs it in Docker with a
 Kafka broker, a mixed-protocol scenario, Prometheus, Grafana and Jaeger.
 
 Every HTTP request Typhon sends carries the header `X-Typhon-Synthetic: 1`,
@@ -867,7 +875,8 @@ and the report, so frame counts can be checked against the server's. A
 message counts as sent once it is handed to the connection. When the stream
 or session then ends with no reply to it, the server may never have read
 it: `messages.<scenario>.<step>.unconfirmed` counts those (for WebSocket,
-on the `ws_receive` that was waiting for the reply). Only steps that had
+on the `ws_receive` that was waiting for the reply, and only when it got no
+message at all, since one it dropped may have been the reply). Only steps that had
 any have the counter.
 
 `consume` captures the first record's `topic`, `partition`, `offset`, `key`

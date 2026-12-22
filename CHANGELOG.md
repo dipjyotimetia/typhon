@@ -35,15 +35,23 @@ All notable changes to Typhon are listed here. The format follows
   drops unread. The run counts those that got no reply
   (`messages.<scenario>.<step>.unconfirmed`, new in `summary.json`), the
   mock those it read and did not answer (`unanswered`, new in
-  `/mock/stats`), and the server may have fewer by at most the difference;
-  the row says so. A larger difference, or the server having more, is still
+  `/mock/stats`), and the server may have fewer by at most the difference,
+  and fewer errors by at most the messages it is missing; the row says so. A
+  larger difference, or the server having more, is still
   a mismatch.
 - **`typhon mock-server verify`** no longer fails `ws.message` on its mean
   when a `ws_receive` without `failOn` waited its timeout out on an error
   frame the server had sent in milliseconds. Those requests are left out of
-  both sides (`except_error_frames`, new in `/mock/stats`), at most as many
-  as the run's new counter `messages.<scenario>.<step>.unrecognised`; the
-  row says how many and suggests `failOn`. The tolerances are unchanged.
+  both sides (`except_error_frames`, new in `/mock/stats`): exactly the
+  requests the run recorded as such (new counters
+  `messages.<scenario>.<step>.unrecognised` and `.unrecognised_nano`, and the
+  evidence histogram `unrecognised_nano:<scenario>.<step>`), and at most as
+  many as the server sent error frames. Without the evidence directory only
+  the mean is compared, and a row whose latency cannot be compared at all is a
+  mismatch. The row says how many and suggests `failOn`. The tolerances are unchanged.
+- **`typhon mock-server verify`** marks an endpoint with hung requests whose
+  latency it could not compare (no evidence directory beside `summary.json`)
+  as `counts only`, not `ok`.
 
 ### Fixed
 
@@ -79,7 +87,14 @@ All notable changes to Typhon are listed here. The format follows
 - `typhon mock-server`: a WebSocket session the client closed could be
   counted in `closesByCode` as `ping_timeout`, `1001` or `1012` when a ping
   or a server close came up while the client's close was being answered. It
-  counts as `client`.
+  counts as `client`. The close that came first decides, not its code: a
+  server close that the client answers with another code (some libraries
+  always answer 1000) keeps its own key, and a client's own 1001 is not taken
+  for an idle or ping close of the server's.
+- `typhon mock-server`: a WebSocket connection lost while a ping was waiting
+  for its pong counts in `closesByCode` as `dropped`, no longer as
+  `ping_timeout`, which now means only that the pong was overdue. A check on
+  the `ping_timeout` count may need `dropped` added.
 - `typhon mock-server`: a `grpc.talk` frame whose client went away while its
   answer was being sent is counted (as `cancelled`).
 - Streams and requests cut off at the end of a run lost the messages and

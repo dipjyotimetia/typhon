@@ -3,11 +3,13 @@ package ws
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 )
@@ -149,6 +151,36 @@ func TestUnrecognisedReply(t *testing.T) {
 		}
 		if got := receive(tc.payload); got != tc.want {
 			t.Errorf("%s: %v", tc.name, got)
+		}
+	}
+}
+
+// A message is unconfirmed when its session closed before anything came
+// back. One answered with a frame that match drops was read.
+func TestAnsweredMessageIsNotUnconfirmed(t *testing.T) {
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		if _, msg, err := c.Read(r.Context()); err == nil && string(msg) == "answer" {
+			_ = c.Write(r.Context(), websocket.MessageText, []byte(`{"type":"error"}`))
+		}
+		_ = c.Close(websocket.StatusInternalError, "")
+	}))
+	defer hs.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	a := New()
+	defer a.Shutdown(ctx)
+	for msg, want := range map[string]int64{"answer": 0, "drop": 1} {
+		mustOK(t, wsExec(t, a, ctx, msg, KindConnect, map[string]any{"url": "ws" + strings.TrimPrefix(hs.URL, "http")}))
+		mustOK(t, wsExec(t, a, ctx, msg, KindSend, map[string]any{"message": msg}))
+		meta := &opmeta.Op{}
+		out := wsExec(t, a, opmeta.With(ctx, meta), msg, KindReceive, map[string]any{"match": "ack"})
+		if out.GetErrorClass() != opmeta.ClassClosed || meta.Unconfirmed() != want {
+			t.Errorf("%s: %s, %d unconfirmed, want %d", msg, out.GetErrorClass(), meta.Unconfirmed(), want)
 		}
 	}
 }

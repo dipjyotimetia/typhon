@@ -71,7 +71,7 @@ func stepKeys(ev *Evidence) []stepSeries {
 	}
 	keys := make([]string, 0, len(ev.Histograms))
 	for k := range ev.Histograms {
-		if strings.HasPrefix(k, record.OKPrefix) {
+		if record.CopySeries(k) {
 			continue
 		}
 		keys = append(keys, k)
