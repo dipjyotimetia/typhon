@@ -868,18 +868,27 @@ func (s *Session) okSample(intended int64, out *adapterv1.Outcome, meta *opmeta.
 	return op
 }
 
-// runEndSlack is how long before the run's deadline a server that was sent
-// that deadline may act on it, its own timer being a little ahead.
-const runEndSlack = 50 * time.Millisecond
+// runEndSlack is how long before the run's deadline an answer to that
+// deadline can still come from a server that was sent it. gRPC sends the time
+// left, rounded up, when the call starts, so a server acts on it no earlier
+// than this side by the clock (20,000 streams: never before the deadline, up
+// to 1.4 ms before this side's timer fired); the slack is for servers whose
+// timers are coarser.
+const runEndSlack = 5 * time.Millisecond
+
+// grpcDeadlineExceeded is the gRPC status code DEADLINE_EXCEEDED.
+const grpcDeadlineExceeded = 4
 
 // timedOutAtRunEnd reports whether out is a timeout that is really the end
 // of the run. An op without an earlier deadline of its own inherits the
 // run's, and gRPC sends it to the server, which can answer
 // DEADLINE_EXCEEDED just before this side's context ends: the op would then
 // be recorded as a request that timed out, and its journey as failed,
-// rather than as cut off.
+// rather than as cut off. Only the gRPC adapters need this (their outcome
+// carries that code): the others time out when their own context ends. A
+// DEADLINE_EXCEEDED any earlier is the server's own answer.
 func timedOutAtRunEnd(call, run context.Context, out *adapterv1.Outcome) bool {
-	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT || out.GetNativeCode() != grpcDeadlineExceeded {
 		return false
 	}
 	end, ok := run.Deadline()

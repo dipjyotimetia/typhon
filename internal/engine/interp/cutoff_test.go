@@ -62,30 +62,42 @@ func TestCompletedOutcomeAtTheCutIsRecorded(t *testing.T) {
 	}
 }
 
-// timeoutAdapter answers TIMEOUT at once, as a gRPC server that was sent
-// the call's deadline can just before the client's own context ends.
-type timeoutAdapter struct{ nopAdapter }
+// timeoutAdapter answers TIMEOUT with a native code, wait after the call,
+// as a gRPC server that was sent the call's deadline can just before the
+// client's own context ends.
+type timeoutAdapter struct {
+	nopAdapter
+	wait time.Duration
+	code int32
+}
 
-func (timeoutAdapter) Execute(ctx context.Context, _ port.ExecuteRequest) (*adapterv1.Outcome, error) {
+func (a timeoutAdapter) Execute(ctx context.Context, _ port.ExecuteRequest) (*adapterv1.Outcome, error) {
 	opmeta.AddMessages(ctx, 1, 7)
 	opmeta.AddBytes(ctx, 10, 70)
+	time.Sleep(a.wait)
 	now := time.Now().UnixNano()
-	return &adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, ErrorClass: "timeout", DispatchTimeUnixNano: now, CompleteTimeUnixNano: now}, nil
+	return &adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, NativeCode: a.code, ErrorClass: "timeout", DispatchTimeUnixNano: now, CompleteTimeUnixNano: now}, nil
 }
 
 // An op that timed out on the run's own deadline was cut off, with what it
 // had exchanged; one that timed out on its own, or long before the end,
-// timed out.
+// timed out. So did one a server ended for a reason of its own a little
+// before the end: a server that was sent the deadline cannot act on it much
+// earlier than this side.
 func TestTimeoutAtTheRunsEndIsACutOff(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		left      time.Duration
+		wait      time.Duration
+		code      int32
 		opTimeout time.Duration
 		class     string
 	}{
-		{"the run's deadline", 20 * time.Millisecond, time.Minute, CutOffClass},
-		{"the op's own", 40 * time.Millisecond, time.Millisecond, "timeout"},
-		{"long before the end", time.Minute, 2 * time.Minute, "timeout"},
+		{"the run's deadline", 200 * time.Millisecond, 198 * time.Millisecond, 4, time.Minute, CutOffClass},
+		{"the server's own timeout, near the end", 1040 * time.Millisecond, time.Second, 4, time.Minute, "timeout"},
+		{"not a gRPC deadline", 200 * time.Millisecond, 100 * time.Millisecond, 0, time.Minute, "timeout"},
+		{"the op's own", 40 * time.Millisecond, 0, 4, time.Millisecond, "timeout"},
+		{"long before the end", time.Minute, 0, 4, 2 * time.Minute, "timeout"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), tc.left)
@@ -94,7 +106,7 @@ func TestTimeoutAtTheRunsEndIsACutOff(t *testing.T) {
 				&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "bidi", FailureClass: 1},
 				&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
 			)
-			res, err := Execute(ctx, Request{Plan: plan, Adapter: timeoutAdapter{}, OpTimeout: tc.opTimeout})
+			res, err := Execute(ctx, Request{Plan: plan, Adapter: timeoutAdapter{wait: tc.wait, code: tc.code}, OpTimeout: tc.opTimeout})
 			if err != nil {
 				t.Fatal(err)
 			}

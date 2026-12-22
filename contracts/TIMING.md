@@ -172,7 +172,7 @@ A journey the end of the run cuts is `interrupted`. The cut found it in one of t
 
 A journey with an operation that failed before the cut (and was not tolerated), or that had failed an assertion or a capture and was only waiting for its branches, is a failed journey, not an interrupted one. An arrival still waiting for an executor never started: it is missed.
 
-An operation that inherits the run's end as its deadline and is answered with a timeout within 50 ms of it is cut off, not timed out: a gRPC server that was sent the deadline can answer just before the generator's own context ends.
+A gRPC operation that inherits the run's end as its deadline and is answered `DEADLINE_EXCEEDED` within 5 ms of it is cut off, not timed out: the server was sent the deadline and can answer just before the generator's own context ends. An earlier `DEADLINE_EXCEEDED` is the server's own answer and counts as a `timeout`; so does any other adapter's timeout before the end.
 
 Besides the gates, a run is also invalid with `no_load_offered`, and a distributed run with the fleet records (`missing_worker_evidence`, `worker_failover`, `worker_lost` and others). These are not gates and `--gate` cannot change them. The user-facing description is in [docs/guide.md](../docs/guide.md).
 

@@ -969,6 +969,11 @@ func (a *adapter) executeSubscribe(ctx context.Context, req port.ExecuteRequest)
 		ev, err := stream.Recv()
 		if err != nil {
 			if ctx.Err() != nil || subscribeHitDeadline(ctx, err) {
+				// The deadline may be the run's end: let it come, so
+				// the engine can tell a cut-off from a timeout.
+				if dl, ok := ctx.Deadline(); ok && time.Until(dl) <= subscribeDeadlineSlack {
+					<-ctx.Done()
+				}
 				return timeoutOutcomeAt(ctx, req, a.clock, before)
 			}
 			msg := "subscription ended"
