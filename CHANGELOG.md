@@ -84,6 +84,10 @@ All notable changes to Typhon are listed here. The format follows
   server close that the client answers with another code (some libraries
   always answer 1000) keeps its own key, and a client's own 1001 is not taken
   for an idle or ping close of the server's.
+- `typhon mock-server`: a WebSocket connection lost while a ping was waiting
+  for its pong counts in `closesByCode` as `dropped`, no longer as
+  `ping_timeout`, which now means only that the pong was overdue. A check on
+  the `ping_timeout` count may need `dropped` added.
 - `typhon mock-server`: a `grpc.talk` frame whose client went away while its
   answer was being sent is counted (as `cancelled`).
 - Streams and requests cut off at the end of a run lost the messages and
