@@ -172,6 +172,10 @@ errors are compared. Typhon sends a request again only when it never
 reached the server, so the server's request and error counts must equal
 the run's: a client that resent a request after a reset or hang fails.
 
+A status the steps accept (expectStatus: [201, 401]) is an error to the
+server but not to the run: list its errorsByKind key under the entry's
+expected (expected: [status_401]) to leave it out of the server's errors.
+
 Reset the server's record before the run (POST /mock/reset) so it holds
 only that run. Exits 1 when anything differs.`,
 		Args: cobra.NoArgs,
@@ -211,7 +215,7 @@ only that run. Exits 1 when anything differs.`,
 	f := cmd.Flags()
 	f.StringVar(&summaryPath, "summary", "evidence/summary.json", "the run's summary.json")
 	f.StringVar(&statsURL, "stats", "http://localhost:8080/mock/stats", "the mock server's /mock/stats URL")
-	f.StringVar(&mapPath, "map", "truth-map.yaml", "YAML list of {endpoint, steps, perOp, latency}")
+	f.StringVar(&mapPath, "map", "truth-map.yaml", "YAML list of {endpoint, steps, perOp, latency, expected}")
 	f.Float64Var(&tol.OverheadMS, "overhead", tol.OverheadMS, "most a client figure may exceed the server's, in ms")
 	f.Float64Var(&tol.UnderMS, "under", tol.UnderMS, "most a client figure may fall below the server's, in ms")
 	return cmd

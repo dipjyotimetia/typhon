@@ -41,6 +41,9 @@ All notable changes to Typhon are listed here. The format follows
 - **`typhon mock-server` `temporal` section**: workflows complete (or
   fail, `failRate`) after a drawn `runTime`, can then be started again,
   and refuse signals once finished; `/mock/stats` reports `workflows`.
+- **`typhon mock-server verify` truth-map `expected`**: errorsByKind keys
+  the steps accept (such as `status_401` with `expectStatus: [201, 401]`)
+  are left out of the server's error count.
 
 ## [0.1.0] - 2026-12-21
 

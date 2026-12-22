@@ -348,9 +348,12 @@ its time with 401, `WWW-Authenticate: Bearer error="invalid_token"` and
 `{"refresh_token":"..."}` answers a new pair, or 401 (endpoint
 `http.refresh`, with its own latency). Tokens are signed, not stored, so
 checking one costs no shared state. A plan accepts the 401
-(`expectStatus: [201, 401]`), captures the status, and in an `if` step
-refreshes and sends the request again. `/mock/stats` counts the 401s in
-the endpoint's `errorsByKind` (`status_401`) and has `auth`: `issued` (by
+(`expectStatus: [201, 401]`), captures `/error` from the body, and when
+it is `token_expired` refreshes and sends the request again in an `if`
+step. `/mock/stats` counts the 401s in
+the endpoint's `errorsByKind` (`status_401`), which the run, having
+expected them, does not count as errors: give the truth map's entry
+`expected: [status_401]` for `mock-server verify`. It also has `auth`: `issued` (by
 a login), `refreshed`, `expired` and `invalid` (401s answered for each
 reason). Without `auth` any `Bearer tok_...` token passes and there is no
 `/api/refresh`.

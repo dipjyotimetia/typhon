@@ -32,6 +32,10 @@ type Mapping struct {
 	// Latency false skips the latency comparison, for ops that are not one
 	// server request (a stream of several frames).
 	Latency *bool `json:"latency,omitempty" yaml:"latency,omitempty"`
+	// Expected are errorsByKind keys the steps accept (expectStatus:
+	// [201, 401] makes status_401 one), which the server counts as errors
+	// and the client does not: they are left out of the server's errors.
+	Expected []string `json:"expected,omitempty" yaml:"expected,omitempty"`
 }
 
 // LoadMappings reads a YAML or JSON list of Mapping.
@@ -192,6 +196,9 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 			row.Problems = append(row.Problems, "the server recorded no requests")
 		}
 		row.ServerCount, row.ServerErrs = srv.Count, srv.Errors
+		for _, k := range m.Expected {
+			row.ServerErrs -= srv.ErrorsByKind[k]
+		}
 		row.Server = [4]float64{srv.P50MS, srv.P95MS, srv.P99MS, srv.MeanMS}
 		// An endpoint with a capacity makes requests wait for a worker,
 		// and the client times that wait too: it sees queue and service.

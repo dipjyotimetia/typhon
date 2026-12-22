@@ -1,0 +1,164 @@
+# examples/mocks/realistic.yaml plus what a production service behind TLS
+# does (typhon mock-server --config examples/mocks/realistic-tls.yaml):
+#
+# - HTTPS with HTTP/2 on :8443 (the shop and wss:// chat), gRPC over TLS
+#   on :50051; a CA is generated into ./mock-tls (point the plan's
+#   adapters.http.tls.caFile and the gRPC adapters at mock-tls/ca.pem).
+# - Service time grows with the share of workers busy (contention), so
+#   latency bends before the knee.
+# - Tokens expire after 45 s: 401 token_expired, then POST /api/refresh.
+# - A gRPC server-streaming Feed (grpcstream mode: server).
+# - JSON answers of 1 KB or more are gzip-compressed.
+# - Pub/Sub delivers at least once; Temporal workflows finish.
+#
+# See "Make the mock realistic" in docs/guide.md.
+listen: {http: ":8080", https: ":8443", grpc: ":50051", pubsub: ":8085", temporal: ":7243"}
+seed: 42
+
+pauses: {every: 12s, jitter: 4s, duration: {kind: lognormal, median: 40ms, p99: 250ms}}
+warmup: {duration: 30s, factor: 3}
+payload: {descriptionMedian: 180, descriptionP99: 2500}
+http: {idleTimeout: 5s, maxRequestsPerConn: 100, maxConns: 2000, gzip: {minBytes: 1024, level: 5}}
+grpc:
+  maxConcurrentStreams: 100
+  maxConnectionAge: 30s
+  maxConnectionAgeGrace: 5s
+  keepaliveMinTime: 10s
+  # Server-streaming Feed: ~20 frames of ~300 B (long tails), 20-200 ms apart.
+  feed:
+    frames: {kind: lognormal, median: 20, p99: 200}
+    size: {kind: lognormal, median: 300, p99: 8000}
+    every: {kind: uniform, min: 20ms, max: 200ms}
+# HTTPS (h2 + http/1.1) on listen.https, gRPC over TLS with the same
+# certificate; ca.pem is written to dir.
+tls: {dir: mock-tls, hosts: [localhost, 127.0.0.1], http2: true, maxConcurrentStreams: 100, grpc: true}
+# Tokens last 45 s; then 401 token_expired and POST /api/refresh.
+auth: {tokenTTL: 45s, refreshTTL: 30m}
+# Pub/Sub delivers at least once: 10 s ack deadline, 0.2% lost acks.
+pubsub: {ackDeadline: 10s, duplicateRate: 0.002, maxDeliveryAttempts: 5}
+# Workflows run ~2 s (p99 20 s), 1% fail.
+temporal: {runTime: {kind: lognormal, median: 2s, p99: 20s}, failRate: 0.01}
+ws:
+  pingInterval: 10s
+  idleTimeout: 60s
+  maxSession: {kind: lognormal, median: 120s, p99: 300s}
+  push: {every: {kind: uniform, min: 2s, max: 8s}, size: 200}
+  maxConns: 10000
+
+endpoints:
+  # Knee about 570 logins/s (mean 28 ms, 16 workers).
+  http.login:
+    latency: {kind: lognormal, median: 25ms, p99: 80ms}
+    capacity: {workers: 16, queue: 64, overflowStatus: 429, queueTimeout: 2s, contention: {factor: 1, exponent: 2}}
+    errors:
+      - {rate: 0.002, kind: status, status: 429, retryAfter: 1s}
+      - {rate: 0.001, kind: status, status: 503}
+  # Knee about 400 refreshes/s (mean 12 ms, 8 workers).
+  http.refresh:
+    latency: {kind: lognormal, median: 10ms, p99: 40ms}
+    capacity: {workers: 8, queue: 32, overflowStatus: 429, queueTimeout: 2s, contention: {factor: 1, exponent: 2}}
+    errors:
+      - {rate: 0.001, kind: status, status: 503}
+  # A fast path and a slow (cache miss) one; knee about 2100/s.
+  http.products:
+    latency:
+      kind: mixture
+      components:
+        - {weight: 0.9, latency: {kind: lognormal, median: 8ms, p99: 30ms}}
+        - {weight: 0.1, latency: {kind: lognormal, median: 60ms, p99: 180ms}}
+    capacity: {workers: 32, queue: 128, queueTimeout: 2s, contention: {factor: 1, exponent: 2}}
+    errors:
+      - {rate: 0.002, kind: status, status: 503}
+      - {rate: 0.0005, kind: status, status: 504, after: 2s}
+      - {rate: 0.0005, kind: truncate}
+    burst: {every: 120s, jitter: 30s, duration: 5s, factor: 20}
+  # Knee about 1300/s (mean 12 ms, 16 workers).
+  http.product:
+    latency:
+      kind: mixture
+      components:
+        - {weight: 0.95, latency: {kind: lognormal, median: 5ms, p99: 20ms}}
+        - {weight: 0.05, latency: {kind: lognormal, median: 120ms, p99: 400ms}}
+    capacity: {workers: 16, queue: 64, overflowStatus: 503, queueTimeout: 1s, contention: {factor: 1, exponent: 2}}
+    errors:
+      - {rate: 0.001, kind: status, status: 503}
+      - {rate: 0.0002, kind: truncate}
+  # Knee about 1200/s.
+  http.cart:
+    latency: {kind: lognormal, median: 18ms, p99: 60ms}
+    capacity: {workers: 24, queue: 96, queueTimeout: 2s, contention: {factor: 1, exponent: 2}}
+    errors:
+      - {rate: 0.002, kind: status, status: 503}
+      - {rate: 0.0005, kind: reset}
+  # The slow, flaky one: knee about 340/s, errors in bursts.
+  http.checkout:
+    latency: {kind: lognormal, median: 60ms, p99: 220ms}
+    capacity: {workers: 24, queue: 48, queueTimeout: 2s, contention: {factor: 1, exponent: 2}}
+    errors:
+      - {rate: 0.006, kind: status, status: 503}
+      - {rate: 0.004, kind: status, status: 429, retryAfter: 1s}
+      - {rate: 0.002, kind: status, status: 504, after: 3s}
+      - {rate: 0.001, kind: reset}
+      - {rate: 0.0005, kind: hang, for: 10s}
+      - {rate: 0.0005, kind: truncate}
+    burst: {every: 90s, jitter: 20s, duration: 4s, factor: 30}
+  ws.connect:
+    latency: {kind: lognormal, median: 3ms, p99: 15ms}
+    capacity: {workers: 16, queue: 256, queueTimeout: 2s}
+    errors:
+      - {rate: 0.002, kind: status, status: 503}
+  # Knee about 5300 messages/s.
+  ws.message:
+    latency: {kind: uniform, min: 3ms, max: 9ms}
+    capacity: {workers: 32, queue: 256, queueTimeout: 1s, contention: {factor: 0.5, exponent: 2}}
+    errors:
+      - {rate: 0.001, kind: status}
+      - {rate: 0.0001, kind: close, code: "1011"}
+  # Knee about 3400/s.
+  grpc.echo:
+    latency: {kind: lognormal, median: 4ms, p99: 15ms}
+    capacity: {workers: 16, queue: 128, queueTimeout: 1s, contention: {factor: 0.5, exponent: 2}}
+    errors:
+      - {rate: 0.002, kind: status, code: UNAVAILABLE}
+      - {rate: 0.001, kind: status, code: RESOURCE_EXHAUSTED}
+      - {rate: 0.0002, kind: hang, for: 5s}
+  # Knee about 5300 frames/s. Any error ends the stream.
+  grpc.talk:
+    latency: {kind: uniform, min: 1ms, max: 5ms}
+    capacity: {workers: 16, queue: 128, queueTimeout: 1s, contention: {factor: 0.5, exponent: 2}}
+    errors:
+      - {rate: 0.0005, kind: status, code: UNAVAILABLE}
+      - {rate: 0.0005, kind: reset}
+  # One frame of the Feed stream; any error ends the stream.
+  grpc.feed:
+    latency: {kind: uniform, min: 1ms, max: 3ms}
+    capacity: {workers: 32, queue: 256, queueTimeout: 1s, contention: {factor: 0.5, exponent: 2}}
+    errors:
+      - {rate: 0.0005, kind: status, code: UNAVAILABLE}
+      - {rate: 0.0005, kind: reset}
+  pubsub.publish:
+    latency: {kind: lognormal, median: 3ms, p99: 12ms}
+    capacity: {workers: 16, queue: 128, queueTimeout: 1s, contention: {factor: 0.5, exponent: 2}}
+    errors:
+      - {rate: 0.001, kind: status, status: 503}
+      - {rate: 0.001, kind: status, status: 429, retryAfter: 1s}
+  pubsub.pull:
+    latency: {kind: lognormal, median: 4ms, p99: 15ms}
+    capacity: {workers: 16, queue: 128, queueTimeout: 1s, contention: {factor: 0.5, exponent: 2}}
+    errors:
+      - {rate: 0.001, kind: status, status: 503}
+  temporal.start:
+    latency: {kind: lognormal, median: 15ms, p99: 50ms}
+    capacity: {workers: 16, queue: 64, queueTimeout: 2s, contention: {factor: 0.5, exponent: 2}}
+    errors:
+      - {rate: 0.001, kind: status, status: 503}
+  temporal.signal:
+    latency: {kind: lognormal, median: 8ms, p99: 30ms}
+    capacity: {workers: 16, queue: 64, queueTimeout: 2s}
+  temporal.query:
+    latency: {kind: lognormal, median: 5ms, p99: 20ms}
+    capacity: {workers: 16, queue: 64, queueTimeout: 2s}
+
+subscriptions:
+  orders-audit: orders
+  payments-sub: payments
