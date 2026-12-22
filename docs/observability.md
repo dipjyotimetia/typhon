@@ -270,7 +270,8 @@ were written to a stream or session that ended with no reply to them) and
 messages). `<adapter>.connections_opened`,
 `.tls_started`, `.tls_handshakes`, `.tls_resumed`, `.tls_failed` and `.dials_abandoned`
 (`http`, `grpc`, `grpcstream`, `websocket`) count connections, whether or
-not a request waited for them. They merge across a
+not a request waited for them; `http.tls_cpu_nanos` is the CPU time the
+HTTP adapter spent in TLS handshakes (Linux). They merge across a
 fleet like the other series and appear in `summary.json` (`metrics` and
 `counters`). The rules (canonical names, zeros, the 16-name cap, the 1 µs HDR
 floor) are in [contracts/TIMING.md](../contracts/TIMING.md#phases-per-operation-breakdown).

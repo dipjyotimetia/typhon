@@ -9,10 +9,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
-	"github.com/dipjyotimetia/typhon/internal/adapters/connobs"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/report/humanize"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 )
@@ -88,6 +87,9 @@ type Input struct {
 	// the worst worker's, and WakeDelayWorker names that worker.
 	WakeDelayP99    float64
 	WakeDelayWorker string
+	// Plan is the run's plan, when the evidence has it: a reason does not
+	// suggest what the plan already does.
+	Plan *planv1.Plan
 }
 
 // WithWakeDelay sets the wake delay the warning reads: the merged p99, or
@@ -119,7 +121,7 @@ func (in Input) WithWakeDelay(merged float64, perWorker map[string]int64) Input 
 // run may still have warnings (interrupted journeys, failovers).
 func Compute(in Input) []Reason {
 	var out []Reason
-	handshakes := handshakeHint(in.Counters)
+	handshakes := handshakeHint(in.Counters, in.Plan)
 	for i := range in.Validity {
 		v := &in.Validity[i]
 		if v.GetPassed() {
@@ -418,36 +420,6 @@ func cpuSignal(sig string) bool {
 		}
 	}
 	return false
-}
-
-// handshakeCPU is about what a full TLS handshake costs the client: 0.9 to
-// 1.1 ms on a 2.1 GHz Xeon core with Go's default key exchange and a
-// two-certificate ECDSA chain.
-const handshakeCPU = time.Millisecond
-
-// handshakeHint says that new TLS connections are what the generator's CPU
-// went to, and what to do about it; "" when they took less than half of it.
-func handshakeHint(c map[string]uint64) string {
-	var full uint64
-	for k, n := range c {
-		if a, ok := strings.CutSuffix(k, "."+connobs.Handshakes); ok {
-			full += n - min(n, c[a+"."+connobs.Resumed])
-		}
-	}
-	cpu := c["cpu_nanos"]
-	spent := full * uint64(handshakeCPU)
-	if cpu == 0 || 2*spent < cpu {
-		return ""
-	}
-	each := ""
-	if ops := c["ops.total"]; ops > 0 {
-		each = fmt.Sprintf(" for %s", humanize.Plural(ops, "request", "requests"))
-	}
-	return fmt.Sprintf("New TLS connections took most of this generator's CPU: it made %s%s, at about 1 ms of CPU each, "+
-		"of %.1f s of CPU in all. If real clients keep their connections, reuse them "+
-		"(connectionMode: shared, several requests per journey) or resume sessions (tls.sessionResumption: shared); "+
-		"if every visitor is new, plan about two cores per 900 new connections/s, or see tls.keyExchange for a cheaper handshake.",
-		humanize.Plural(full, "full handshake", "full handshakes"), each, time.Duration(cpu).Seconds())
 }
 
 // SignalHint is the fix for a failed validity signal, with a leading

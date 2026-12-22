@@ -77,6 +77,8 @@ type Adapter struct {
 
 	// conns counts connections and handshakes; set at construction.
 	conns connobs.Counter
+	// nanos sums what connections cost; set at construction.
+	nanos connobs.Nanos
 	// certs checks server certificates (dialTLS); set at construction.
 	certs *tlsconf.Verifier
 	// dialTCP makes one TCP connection; tests replace it to delay or hang
@@ -104,6 +106,12 @@ func WithRetriedUnsent(fn func()) Option {
 // handshakes (the run records them as http.<name>; see connobs).
 func WithConnCounter(c connobs.Counter) Option {
 	return func(a *Adapter) { a.conns = c }
+}
+
+// WithConnNanos sums what connections cost, in time (the run records the
+// sums as http.<name>; see connobs).
+func WithConnNanos(n connobs.Nanos) Option {
+	return func(a *Adapter) { a.nanos = n }
 }
 
 func (a *Adapter) noteRetriedUnsent() {

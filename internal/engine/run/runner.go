@@ -404,6 +404,7 @@ func (r *runner) startAdapters() error {
 		httpadapter.WithClock(r.clock),
 		httpadapter.WithRetriedUnsent(func() { rec.Add(HTTPRetriedUnsentKey, 1) }),
 		httpadapter.WithConnCounter(connCounter(rec, "http")),
+		httpadapter.WithConnNanos(connNanos(rec, "http")),
 	)
 	_, httpSecrets, err := adapterOptions(r.setupBound(), cfg, "http")
 	if err != nil {

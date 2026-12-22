@@ -10,6 +10,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"net"
+	"time"
 
 	"google.golang.org/grpc/credentials"
 )
@@ -33,7 +34,21 @@ const (
 	// Abandoned counts dials given up before they opened a connection,
 	// because the request they were for no longer needed one.
 	Abandoned = "dials_abandoned"
+	// HandshakeCPU sums the CPU time this process spent in TLS handshakes,
+	// failed ones included, in nanoseconds: not the time they waited for
+	// the peer or for a CPU. Only the HTTP adapter measures it, on Linux.
+	HandshakeCPU = "tls_cpu_nanos"
 )
+
+// Nanos receives a time to add to a sum. A nil Nanos drops it.
+type Nanos func(name string, d time.Duration)
+
+// Add adds d to the sum called name.
+func (n Nanos) Add(name string, d time.Duration) {
+	if n != nil && d > 0 {
+		n(name, d)
+	}
+}
 
 // Counter receives the name of one event. A nil Counter drops it.
 type Counter func(name string)

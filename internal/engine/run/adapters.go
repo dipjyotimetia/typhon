@@ -61,6 +61,11 @@ func connCounter(rec *record.Recorder, adapter string) connobs.Counter {
 	return func(name string) { rec.Add(adapter+"."+name, 1) }
 }
 
+// connNanos sums an adapter's times in the run's counters, named alike.
+func connNanos(rec *record.Recorder, adapter string) connobs.Nanos {
+	return func(name string, d time.Duration) { rec.Add(adapter+"."+name, uint64(d)) }
+}
+
 // lateKeys holds the per-adapter counter names, built once per adapter.
 var lateKeys sync.Map // [2]string{key, adapter} -> key.adapter
 

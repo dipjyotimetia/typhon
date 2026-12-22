@@ -1189,7 +1189,12 @@ but neither completed nor failed is shown as `unfinished`: the target had
 not finished it when the run ended (a handshake fails only after 10 s), or
 it was given up with its request. A few are normal; as many as connections
 opened means the target accepts connections and does not answer. They count every connection, used or
-not. The `connect` and `tls` phases count something else: the requests that
+not. `http.tls_cpu_nanos` (Linux; "s of CPU" in the summary) is the CPU time
+the generator spent in handshakes, without the time they waited for the
+target or for a free CPU. When it is at least half of the CPU the run used
+and a CPU gate failed, the reason says so and names what the scenario can
+still change. Other adapters, and evidence from before this counter, have no
+measurement: the reason then gives a range and calls it an estimate. The `connect` and `tls` phases count something else: the requests that
 waited for a dial of their own ("tls ... in 332 requests"), which can be far
 fewer.
 

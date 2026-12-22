@@ -348,7 +348,7 @@ func reasonInput(ev *Evidence) reasons.Input {
 	in := reasons.Input{
 		ExitCode: ev.Report.ExitCode, Validity: ev.Report.Validity, Objectives: ev.Report.Objectives,
 		Counters: ev.Counters, JourneysStarted: j.Started, JourneysFailed: j.Failed, JourneysInterrupted: j.Interrupted,
-		Failovers: ev.Failovers,
+		Failovers: ev.Failovers, Plan: ev.Plan,
 	}
 	for _, w := range ev.Workers {
 		if !w.Uploaded && !w.Evicted {

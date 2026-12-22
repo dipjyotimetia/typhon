@@ -153,7 +153,11 @@ All notable changes to Typhon are listed here. The format follows
   key exchanges a handshake offers. The default is unchanged (Go's); a
   browser's `[X25519MLKEM768, X25519]` or `X25519` alone costs less CPU.
 - An INVALID run whose CPU went to new TLS connections says so in the
-  reason, with the number of handshakes and what to change.
+  reason, with the number of handshakes, the CPU time they were measured to
+  take and what to change that the scenario does not do already. Where
+  there is no measurement (gRPC, WebSocket) it gives an estimate as one.
+- **`http.tls_cpu_nanos`**: the CPU time spent in TLS handshakes (Linux), in
+  `summary.json`, the summary's `connections` line and the HTML report.
 
 ### Changed
 

@@ -670,12 +670,14 @@ func (a *Adapter) shake(ctx context.Context, raw net.Conn, cfg *tls.Config) (_ *
 		trace.TLSHandshakeStart()
 	}
 	timed := &timedConn{Conn: raw}
+	timed.run()
 	c := tls.Client(timed, cfg)
 	hctx, cancel := context.WithTimeout(ctx, tlsHandshakeTimeout)
 	defer cancel()
 	start := time.Now()
 	err := c.HandshakeContext(hctx)
 	compute = time.Since(start) - timed.stop()
+	a.nanos.Add(connobs.HandshakeCPU, timed.cpu)
 	if err != nil && hctx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
 		err = errTLSTimeout{}
 	}
@@ -694,19 +696,41 @@ func (a *Adapter) shake(ctx context.Context, raw net.Conn, cfg *tls.Config) (_ *
 	return c, compute, nil
 }
 
-// timedConn measures how long a handshake waits to read.
+// timedConn measures how long a handshake waits to read, and the CPU time it
+// takes between its reads. The time between reads is not that: with every CPU
+// busy a handshake waits for one there too, and those waits would add up to
+// more than the process used. The goroutine that makes the handshake makes
+// its reads, and keeps its thread between them, whose clock it is.
 type timedConn struct {
 	net.Conn
 	over   atomic.Bool
 	waited atomic.Int64
+
+	cpu, from time.Duration
+	clocked   bool
+}
+
+// run starts a stretch of the handshake's own work, pause ends it.
+func (c *timedConn) run() {
+	runtime.LockOSThread()
+	c.from, c.clocked = threadCPU()
+}
+
+func (c *timedConn) pause() {
+	if now, ok := threadCPU(); ok && c.clocked {
+		c.cpu += now - c.from
+	}
+	runtime.UnlockOSThread()
 }
 
 func (c *timedConn) Read(b []byte) (int, error) {
 	if c.over.Load() {
 		return c.Conn.Read(b)
 	}
+	c.pause()
 	start := time.Now()
 	n, err := c.Conn.Read(b)
+	c.run()
 	c.waited.Add(int64(time.Since(start)))
 	return n, err
 }
@@ -714,6 +738,7 @@ func (c *timedConn) Read(b []byte) (int, error) {
 // stop ends the measurement and returns the time waited.
 func (c *timedConn) stop() time.Duration {
 	c.over.Store(true)
+	c.pause()
 	return time.Duration(c.waited.Load())
 }
 
