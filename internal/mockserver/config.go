@@ -404,11 +404,15 @@ type Config struct {
 	// TLS is the HTTPS listener's certificate and HTTP/2 settings, and
 	// whether gRPC uses TLS too (see TLSConf).
 	TLS *TLSConf `json:"tls,omitempty" yaml:"tls,omitempty"`
+	// Auth makes tokens expire and adds POST /api/refresh (see Auth).
+	Auth *Auth `json:"auth,omitempty" yaml:"auth,omitempty"`
 }
 
 // Endpoint names. Stats, /metrics and the config file use these.
 const (
-	EPLogin     = "http.login"
+	EPLogin = "http.login"
+	// EPRefresh is POST /api/refresh, served with the auth section.
+	EPRefresh   = "http.refresh"
 	EPProducts  = "http.products"
 	EPProduct   = "http.product"
 	EPCart      = "http.cart"
@@ -429,7 +433,7 @@ const (
 
 // EndpointNames lists every endpoint the server mocks.
 var EndpointNames = []string{
-	EPLogin, EPProducts, EPProduct, EPCart, EPCheckout,
+	EPLogin, EPRefresh, EPProducts, EPProduct, EPCart, EPCheckout,
 	EPWSConnect, EPWSMessage, EPWSPush,
 	EPGRPCEcho, EPGRPCTalk,
 	EPPubSubPublish, EPPubSubPull,
@@ -454,6 +458,7 @@ func DefaultConfig() Config {
 		},
 		Endpoints: map[string]Endpoint{
 			EPLogin:          {Latency: lognormal(25*ms, 80*ms)},
+			EPRefresh:        {Latency: lognormal(10*ms, 40*ms)},
 			EPProducts:       {Latency: lognormal(12*ms, 45*ms)},
 			EPProduct:        {Latency: lognormal(6*ms, 25*ms)},
 			EPCart:           {Latency: lognormal(18*ms, 60*ms)},
@@ -527,6 +532,9 @@ func LoadConfig(path string) (Config, error) {
 	if file.TLS != nil {
 		cfg.TLS = file.TLS
 	}
+	if file.Auth != nil {
+		cfg.Auth = file.Auth
+	}
 	return cfg, cfg.Validate()
 }
 
@@ -573,7 +581,7 @@ func (c Config) Validate() error {
 	for name, err := range map[string]error{
 		"pauses": c.Pauses.validate(), "warmup": c.Warmup.validate(), "payload": c.Payload.validate(),
 		"http": c.HTTP.validate(), "grpc": c.GRPC.validate(), "ws": c.WS.validate(),
-		"tls": c.TLS.validate(),
+		"tls": c.TLS.validate(), "auth": c.Auth.validate(),
 	} {
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)

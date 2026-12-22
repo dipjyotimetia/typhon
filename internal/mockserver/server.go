@@ -34,7 +34,9 @@ type Server struct {
 	// (empty when TLS is off or the config names its own certificate).
 	TLSDir string
 
-	pubsub   *pubsubState
+	pubsub *pubsubState
+	// auth mints and checks expiring tokens (nil without the section).
+	auth     *authState
 	temporal *temporalState
 	// conns counts the shop HTTP listener's connections (nil until Start).
 	conns *connTracker
@@ -85,6 +87,7 @@ func New(cfg Config) (*Server, error) {
 		done:     make(chan struct{}),
 	}
 	s.ws = newWSTracker(cfg.WS, s.beh.seed)
+	s.auth = newAuth(cfg.Auth, s.beh.seed)
 	if cfg.Payload != nil {
 		s.catalog = newCatalog(s.beh.seed, *cfg.Payload)
 	}
@@ -109,6 +112,9 @@ func (s *Server) Reset() {
 	}
 	s.ws.reset()
 	s.pubsub.reset()
+	if s.auth != nil {
+		s.auth.reset()
+	}
 }
 
 // Snapshot is the server's record: /mock/stats.
@@ -117,6 +123,9 @@ func (s *Server) Snapshot() Snapshot {
 	snap.Events = s.clock.Load().events()
 	if s.HTTPAddr != "" {
 		snap.WS = s.ws.snapshot()
+	}
+	if s.auth != nil {
+		snap.Auth = s.auth.snapshot()
 	}
 	if s.PubSubAddr != "" {
 		snap.Subscriptions = s.pubsub.snapshot()

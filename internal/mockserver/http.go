@@ -69,6 +69,9 @@ func (s *Server) httpRoutes() http.Handler {
 	})
 
 	mux.HandleFunc("POST /api/login", s.handleLogin)
+	if s.auth != nil {
+		mux.HandleFunc("POST /api/refresh", s.handleRefresh)
+	}
 	mux.HandleFunc("GET /api/products", s.handleProducts)
 	mux.HandleFunc("GET /api/products/{id}", s.handleProduct)
 	mux.HandleFunc("POST /api/cart", s.handleCart)
@@ -81,22 +84,23 @@ func (s *Server) httpRoutes() http.Handler {
 // draw is a scripted error, and records the request. A status of 400 or
 // more is recorded as an error (a 4xx the client caused is one too).
 // entry is when the handler was entered: the request's total time runs
-// from it.
-func (s *Server) reply(w http.ResponseWriter, r *http.Request, entry time.Time, ep string, in int, status int, body any) {
+// from it. It reports whether the answer was status and body (not a
+// scripted error, a rejection or a client that went away).
+func (s *Server) reply(w http.ResponseWriter, r *http.Request, entry time.Time, ep string, in int, status int, body any) bool {
 	start := time.Now()
 	o, err := s.work(r.Context(), ep)
 	if rejected(err) {
 		s.rejectHTTP(w, entry, start, ep, in, o.queued)
-		return
+		return false
 	}
 	if err != nil {
 		s.cancelled(ep, entry, start, o.queued, in) // client went away
-		return
+		return false
 	}
 	if o.fail != nil && o.fail.kind != "status" {
 		raw, _ := json.Marshal(body)
 		s.failHTTP(w, entry, start, ep, in, o, status, raw)
-		return
+		return false
 	}
 	var raw []byte
 	kind := ""
@@ -119,6 +123,7 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request, entry time.Time, 
 	w.WriteHeader(status)
 	n, _ := w.Write(raw)
 	s.stats.Observe(ep, Observation{Service: service, Queue: o.queued, Total: time.Since(entry), Failed: status >= 400, Kind: kind, Stall: o.stall, In: in, Out: n})
+	return o.fail == nil
 }
 
 // failHTTP ends a request with a scripted connection-level error, and
@@ -252,6 +257,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, entry, EPLogin, len(raw), http.StatusBadRequest, map[string]string{"error": `body must be {"user": "..."}`})
 		return
 	}
+	if s.auth != nil {
+		if s.reply(w, r, entry, EPLogin, len(raw), http.StatusOK, s.auth.pair(req.User)) {
+			s.auth.issued.Add(1)
+		}
+		return
+	}
 	s.reply(w, r, entry, EPLogin, len(raw), http.StatusOK, map[string]any{
 		"token":      "tok_" + req.User + "_" + strconv.FormatUint(idSeq.Add(1), 36),
 		"user":       req.User,
@@ -294,15 +305,13 @@ func (s *Server) handleProduct(w http.ResponseWriter, r *http.Request) {
 	s.reply(w, r, entry, EPProduct, 0, http.StatusOK, s.product(id))
 }
 
-func authorized(r *http.Request) bool {
-	return strings.HasPrefix(r.Header.Get("Authorization"), "Bearer tok_")
-}
-
 func (s *Server) handleCart(w http.ResponseWriter, r *http.Request) {
 	entry := time.Now()
 	raw, _ := readBody(r)
-	if !authorized(r) {
-		s.reply(w, r, entry, EPCart, len(raw), http.StatusUnauthorized, map[string]string{"error": "missing bearer token"})
+	if body, v := s.authorize(w, r); body != nil {
+		if s.reply(w, r, entry, EPCart, len(raw), http.StatusUnauthorized, body) && s.auth != nil {
+			s.auth.count(v)
+		}
 		return
 	}
 	var req struct {
@@ -325,8 +334,10 @@ func (s *Server) handleCart(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleCheckout(w http.ResponseWriter, r *http.Request) {
 	entry := time.Now()
 	raw, _ := readBody(r)
-	if !authorized(r) {
-		s.reply(w, r, entry, EPCheckout, len(raw), http.StatusUnauthorized, map[string]string{"error": "missing bearer token"})
+	if body, v := s.authorize(w, r); body != nil {
+		if s.reply(w, r, entry, EPCheckout, len(raw), http.StatusUnauthorized, body) && s.auth != nil {
+			s.auth.count(v)
+		}
 		return
 	}
 	var req struct {

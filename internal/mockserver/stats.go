@@ -359,6 +359,8 @@ type Snapshot struct {
 	WS *WSStats `json:"ws,omitempty"`
 	// Subscriptions are each Pub/Sub subscription's message counts.
 	Subscriptions map[string]SubscriptionStats `json:"subscriptions,omitempty"`
+	// Auth is the tokens issued and refused, with the auth section.
+	Auth *AuthStats `json:"auth,omitempty"`
 }
 
 func ms(ns int64) float64 { return math.Round(float64(ns)/1e3) / 1e3 }

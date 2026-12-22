@@ -299,6 +299,32 @@ request), `handshakeFailures` (such as a client that does not trust the
 CA), `resumed` (handshakes that resumed a session) and `requestsByProto`
 (`h2`, `http/1.1`).
 
+### Expiring tokens
+
+`auth` makes the shop's tokens expire, so a long test exercises the
+journey a real client runs when its session ages: a 401, a refresh, the
+request again.
+
+<!-- fragment -->
+```yaml
+auth: {tokenTTL: 45s, refreshTTL: 30m}   # refreshTTL defaults to 30m
+```
+
+`POST /api/login` then answers `token`, `refresh_token`, `expires_in` and
+`refresh_expires_in` (seconds). The cart and checkout answer a token past
+its time with 401, `WWW-Authenticate: Bearer error="invalid_token"` and
+`{"error":"token_expired"}`, and one the server did not issue with
+`{"error":"token_invalid"}`. `POST /api/refresh` with
+`{"refresh_token":"..."}` answers a new pair, or 401 (endpoint
+`http.refresh`, with its own latency). Tokens are signed, not stored, so
+checking one costs no shared state. A plan accepts the 401
+(`expectStatus: [201, 401]`), captures the status, and in an `if` step
+refreshes and sends the request again. `/mock/stats` counts the 401s in
+the endpoint's `errorsByKind` (`status_401`) and has `auth`: `issued` (by
+a login), `refreshed`, `expired` and `invalid` (401s answered for each
+reason). Without `auth` any `Bearer tok_...` token passes and there is no
+`/api/refresh`.
+
 `typhon init DIR` writes a starter `scenario.yaml` (a shopper journey
 against `mock-server` on 127.0.0.1:8080), a `.typhon/allow` allowlist and a
 `.gitignore` that keeps evidence out of Git. `--target URL` writes a

@@ -19,6 +19,7 @@ func FuzzLoadConfig(f *testing.F) {
 	f.Add("endpoints:\n  http.checkout:\n    errors:\n      - {rate: 0.5, kind: status, status: 429, retryAfter: 1s}\n      - {rate: 0.1, kind: hang, for: 1s}\n    burst: {every: 90s, jitter: 20s, duration: 4s, factor: 30}\n  grpc.echo: {errors: [{rate: 0.1, kind: status, code: INTERNAL}]}\n  ws.message: {errors: [{rate: 0.1, kind: close, code: 1013}]}\n")
 	f.Add("listen: {https: 127.0.0.1:0}\ntls: {hosts: [localhost], http2: false, maxConcurrentStreams: 50, grpc: true}\n")
 	f.Add("endpoints:\n  http.cart: {capacity: {workers: 4, contention: {factor: 1, exponent: 2}}}\n")
+	f.Add("auth: {tokenTTL: 45s, refreshTTL: 30m}\n")
 	f.Fuzz(func(t *testing.T, body string) {
 		path := filepath.Join(t.TempDir(), "mock.yaml")
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {

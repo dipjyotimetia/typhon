@@ -21,6 +21,10 @@ All notable changes to Typhon are listed here. The format follows
   with the share of workers busy (`1 + factor x u^exponent`), so latency
   bends before the knee. `/mock/stats` adds per endpoint `utilisation`
   (with any capacity) and `contention`.
+- **`typhon mock-server` `auth` section**: tokens expire after `tokenTTL`
+  (401 `token_expired`), `POST /api/refresh` (endpoint `http.refresh`)
+  exchanges a refresh token for a new pair, and `/mock/stats` reports
+  `auth` (`issued`, `refreshed`, `expired`, `invalid`).
 
 ## [0.1.0] - 2026-12-21
 

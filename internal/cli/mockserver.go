@@ -29,6 +29,7 @@ for demos and for checking what Typhon reports against the truth:
 
   HTTP (--http, default :8080)
     POST /api/login           {"user":"u1"} -> {"token":"tok_..."}
+    POST /api/refresh         with auth: {"refresh_token":"rt_..."} -> a new token pair
     GET  /api/products        a page of products (?page=N&per_page=M&q=category)
     GET  /api/products/{id}   one product (any positive id, else 404)
     POST /api/cart            Bearer token; {"sku":"...","qty":1} -> 201 {"cart_id":...}
@@ -72,7 +73,8 @@ sections pauses (process-wide stalls), warmup (slow start), payload
 maxConns), grpc (maxConcurrentStreams, maxConnectionAge,
 maxConnectionAgeGrace, keepaliveMinTime), ws (pingInterval,
 idleTimeout, maxSession, push, maxConns) and tls (certFile, keyFile,
-dir, hosts, http2, maxConcurrentStreams, grpc: gRPC over TLS too). examples/mocks has a config
+dir, hosts, http2, maxConcurrentStreams, grpc: gRPC over TLS too) and
+auth (tokenTTL, refreshTTL: tokens expire, 401 token_expired). examples/mocks has a config
 that saturates and one that turns all of this on (realistic.yaml).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
