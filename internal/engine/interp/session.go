@@ -68,6 +68,10 @@ type Session struct {
 	// failed journey stopped at.
 	checks []CheckSample
 	failPC uint32
+	// cutAwaiting is Result.CutAwaiting.
+	cutAwaiting bool
+	// unanswered is Result.Unanswered as of the last op.
+	unanswered bool
 }
 
 type forkFrame struct {
@@ -173,6 +177,8 @@ func (s *Session) reset() {
 		s.trace = nil
 	}
 	s.failPC = 0
+	s.cutAwaiting = false
+	s.unanswered = false
 	s.detach()
 }
 

@@ -284,6 +284,9 @@ func (s *Session) dispatch(pc uint32) (Result, error) {
 			}
 			payload, err := s.corr.Await(s.ctx, key, timeout)
 			if err != nil {
+				if s.runCtx != nil && s.runCtx.Err() != nil {
+					s.cutAwaiting = true
+				}
 				if s.ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 					return s.abort()
 				}
@@ -441,6 +444,9 @@ func (s *Session) invoke(step *planv1.Step, stream bool) (Result, error, bool) {
 	} else {
 		out, err = s.adapter.Execute(callCtx, req)
 	}
+	if s.ctx != nil && err == nil && timedOutAtRunEnd(callCtx, s.ctx, out) {
+		<-s.ctx.Done()
+	}
 	// An op that answers a request an earlier op sent (a ws_receive after
 	// its ws_send) is due when that request went out: the target was at
 	// work from then on, and a journey slow to reach the op must not take
@@ -453,9 +459,10 @@ func (s *Session) invoke(step *planv1.Step, stream bool) (Result, error, bool) {
 		case completedOK(out, err):
 			// The answer arrived as the run ended: it is a measured
 			// request like any other, not a cut-off one.
+			s.noteAnswer(step, out)
 			s.emit(s.okSample(opIntended, out, meta, step))
 		case sentAt > 0 && s.runCtx != nil && s.runCtx.Err() != nil:
-			s.emit(cutOffSample(opIntended, sentAt, s.clock.Mono(), s.firstSample(), out, step))
+			s.emit(cutOffSample(opIntended, sentAt, s.clock.Mono(), s.firstSample(), out, meta, step))
 		}
 		res, aerr := s.abort()
 		return res, aerr, true
@@ -490,6 +497,7 @@ func (s *Session) invoke(step *planv1.Step, stream bool) (Result, error, bool) {
 	if len(out.PhasesNano) > 0 {
 		sample.Phases = opmeta.PhasesFrom(out.PhasesNano)
 	}
+	s.noteAnswer(step, out)
 	s.emit(sample)
 	if out.Status != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK && step.FailureClass != 0 {
 		res, ferr := s.fail(step.FailureClass, detailAdapter)
@@ -585,6 +593,9 @@ func (s *Session) spawn(step *planv1.Step) bool {
 	}
 	child.opsStarted = true
 	child.forked = true
+	// The branch's requests come after the ones so far: its answers settle
+	// what those left open.
+	child.unanswered, s.unanswered = s.unanswered, false
 	child.ensureCapture(child.limit)
 	frame := &forkFrame{
 		sess:   child,
@@ -671,6 +682,8 @@ func (s *Session) waitForks() (aborted bool, failed bool, class uint32, saved ui
 			// Keep the branch's measurements before its session is recycled.
 			s.samples = append(s.samples, f.sess.samples...)
 			s.checks = append(s.checks, f.sess.checks...)
+			s.cutAwaiting = s.cutAwaiting || f.sess.cutAwaiting
+			s.unanswered = s.unanswered || f.sess.unanswered
 			if s.pool != nil {
 				s.pool.Put(f.sess)
 			}
@@ -702,6 +715,26 @@ func (s *Session) firstSample() bool {
 	}
 	s.firstDone = true
 	return true
+}
+
+// noteAnswer keeps whether the last request got an answer
+// (Result.Unanswered). An op that never left the generator, and a message
+// sent or a stream closed, which wait for no reply, leave it as it was.
+func (s *Session) noteAnswer(step *planv1.Step, out *adapterv1.Outcome) {
+	if out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
+		oneWay := step.Opcode == planv1.Opcode_OPCODE_STREAM_SEND || step.Opcode == planv1.Opcode_OPCODE_STREAM_CLOSE ||
+			step.Kind == "ws_send" || step.Kind == "ws_close"
+		s.unanswered = s.unanswered && oneWay
+		return
+	}
+	// An out-of-process adapter may name a class of its own.
+	class := errorClass(out)
+	switch {
+	case out.GetStatus() == adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, opmeta.Unanswered(class):
+		s.unanswered = true
+	case !opmeta.NeverSent(class):
+		s.unanswered = false
+	}
 }
 
 // emit hands an op's sample to the run as it completes (Request.OnOp), or
@@ -783,7 +816,7 @@ func (s *Session) finish(status Status, class uint32) (Result, error) {
 }
 
 func (s *Session) build(status Status, class uint32) Result {
-	res := Result{Status: status, FailureClass: class, Steps: s.steps}
+	res := Result{Status: status, FailureClass: class, Steps: s.steps, CutAwaiting: s.cutAwaiting, Unanswered: s.unanswered}
 	if len(s.samples) > 0 {
 		res.Ops = append([]OpSample(nil), s.samples...)
 	}
@@ -835,11 +868,42 @@ func (s *Session) okSample(intended int64, out *adapterv1.Outcome, meta *opmeta.
 	return op
 }
 
+// runEndSlack is how long before the run's deadline an answer to that
+// deadline can still come from a server that was sent it. gRPC sends the time
+// left, rounded up, when the call starts, so a server acts on it no earlier
+// than this side by the clock (20,000 streams: never before the deadline, up
+// to 1.4 ms before this side's timer fired); the slack is for servers whose
+// timers are coarser.
+const runEndSlack = 5 * time.Millisecond
+
+// grpcDeadlineExceeded is the gRPC status code DEADLINE_EXCEEDED.
+const grpcDeadlineExceeded = 4
+
+// timedOutAtRunEnd reports whether out is a timeout that is really the end
+// of the run. An op without an earlier deadline of its own inherits the
+// run's, and gRPC sends it to the server, which can answer
+// DEADLINE_EXCEEDED just before this side's context ends: the op would then
+// be recorded as a request that timed out, and its journey as failed,
+// rather than as cut off. Only the gRPC adapters need this (their outcome
+// carries that code): the others time out when their own context ends. A
+// DEADLINE_EXCEEDED any earlier is the server's own answer.
+func timedOutAtRunEnd(call, run context.Context, out *adapterv1.Outcome) bool {
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT || out.GetNativeCode() != grpcDeadlineExceeded {
+		return false
+	}
+	end, ok := run.Deadline()
+	if !ok || time.Until(end) > runEndSlack {
+		return false
+	}
+	own, ok := call.Deadline()
+	return ok && !own.Before(end)
+}
+
 // cutOffSample is the sample of an op the run's end cut off after it was
 // sent at sentAt: failed, class CutOffClass, completed when the cut reached
-// it. A partial outcome's send time and bytes are kept when the adapter
-// returned one.
-func cutOffSample(intended, sentAt, now int64, first bool, out *adapterv1.Outcome, step *planv1.Step) OpSample {
+// it. A partial outcome's send time is kept when the adapter returned one,
+// and so are the bytes and messages it reported up to the cut.
+func cutOffSample(intended, sentAt, now int64, first bool, out *adapterv1.Outcome, meta *opmeta.Op, step *planv1.Step) OpSample {
 	op := OpSample{
 		Intended:       intended,
 		FirstOfJourney: first,
@@ -854,8 +918,9 @@ func cutOffSample(intended, sentAt, now int64, first bool, out *adapterv1.Outcom
 			op.Dispatched = d
 		}
 		op.FirstByte = out.GetFirstByteTimeUnixNano()
-		op.BytesSent, op.BytesRecv = out.GetBytesSent(), out.GetBytesReceived()
 	}
+	op.BytesSent, op.BytesRecv = opBytes(meta, out)
+	op.MsgsSent, op.MsgsRecv = meta.Messages()
 	return op
 }
 

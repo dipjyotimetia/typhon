@@ -133,6 +133,21 @@ endpoints:
     capacity: {workers: 8, queue: 64, overflowStatus: 503, queueTimeout: 1s}
 ```
 
+A real service also slows down as it gets busier, well before it turns
+requests away: `contention` stretches each service time by
+`1 + factor x u^exponent`, where `u` is the share of the workers busy
+(this request included) when the request gets one. With factor 1 and
+exponent 2 a request takes 25% longer at half the workers, 64% at 80% and
+twice as long with all of them busy, so latency bends before the knee.
+`factor` is 0 to 1000 and `exponent` 1 to 16.
+
+<!-- fragment -->
+```yaml
+endpoints:
+  http.product:
+    capacity: {workers: 16, queue: 64, queueTimeout: 1s, contention: {factor: 1, exponent: 2}}
+```
+
 `/mock/stats` reports, per endpoint, the service time of the requests it
 served (the top-level percentiles and mean; time waiting for a worker is
 not in it, nor are rejected requests, which were never served), `queue`
@@ -174,8 +189,9 @@ warmup: {duration: 30s, factor: 3}
 payload: {descriptionMedian: 180, descriptionP99: 2500}
 # The shop listener (--http): close connections idle 5s, answer every
 # 100th request on a connection with Connection: close, accept at most
-# 2000 connections (more are closed at once).
-http: {idleTimeout: 5s, maxRequestsPerConn: 100, maxConns: 2000}
+# 2000 connections (more are closed at once). gzip compresses an answer
+# of at least minBytes for a client that sends Accept-Encoding: gzip.
+http: {idleTimeout: 5s, maxRequestsPerConn: 100, maxConns: 2000, gzip: {minBytes: 1024, level: 5}}
 # gRPC transport limits: streams per connection, GOAWAY after a
 # connection's age, the shortest keep-alive ping interval allowed.
 grpc: {maxConcurrentStreams: 100, maxConnectionAge: 30s, maxConnectionAgeGrace: 5s, keepaliveMinTime: 10s}
@@ -230,7 +246,12 @@ last), when the config has `payload` or the request names `per_page` or
 errors by kind (`status_503`, `code_UNAVAILABLE`, `reset`, `hang`,
 `truncate`, `close_1013`, `error_frame`, `refused`, `rejected`,
 `cancelled`; they sum to `errors`), and `stalled` (`count`, `totalMs`,
-`maxMs` of requests a pause held; the stall is in their service time).
+`maxMs` of requests a pause held; the stall is in their service time);
+with `http.gzip`, `compressed` (answers sent gzip-compressed; `bytes_out`
+counts their compressed bytes) and `outUncompressed` (what `bytes_out`
+would be without compression); with a capacity, `utilisation` (`mean` and `max` share of the workers
+busy when a request got one) and, with `contention`, `contention`
+(`count` and `totalMs` it added; in the service time).
 At the top: `events`, the pause and burst windows begun since the reset
 (`kind`, `endpoint`, `startMs`, `endMs`, at most 1000);
 `connections.http` (`accepted`, `active`, `peak`, `closedIdle`,
@@ -247,6 +268,150 @@ the hung requests (the client's histogram without its slowest that many,
 from the evidence beside summary.json), and requires the server's request
 and error counts to equal the run's: Typhon does not resend a request the
 server may have seen, so an extra server request is a mismatch.
+
+### HTTPS, HTTP/2 and gRPC over TLS
+
+The features in this and the next sections are off unless the config has
+them too; [examples/mocks/realistic-tls.yaml](../examples/mocks/realistic-tls.yaml)
+turns them all on beside those of `realistic.yaml`.
+
+`listen.https` (or `--https ADDR`) serves the shop API and `/ws/chat` a
+second time, over TLS, offering HTTP/2 and HTTP/1.1 in ALPN, so a test
+pays for handshakes and runs over h2 as against a production service. The
+`http` section shapes it as it does the cleartext listener; on h2,
+`maxRequestsPerConn` closes a connection gracefully (GOAWAY), and the
+scripted errors `reset`, `hang` and `truncate` reset the stream
+(RST_STREAM; `truncate` after the headers and half the body) instead of
+the connection.
+
+<!-- fragment -->
+```yaml
+listen: {http: 127.0.0.1:8080, https: 127.0.0.1:8443, grpc: 127.0.0.1:50051}
+tls:
+  # Without certFile and keyFile, a CA and a server certificate it signs
+  # (ECDSA P-256, valid 10 days) are generated at start and written to
+  # dir (or --tls-dir; default a new temporary directory, printed, and
+  # removed on exit) as ca.pem, server.pem and server-key.pem (0600). A
+  # dir that does not exist is created for this user only (0700).
+  dir: ./mock-tls
+  hosts: [localhost, 127.0.0.1]   # the certificate's names (default these and ::1)
+  http2: true                     # default; false offers only http/1.1
+  maxConcurrentStreams: 100       # h2 streams per connection (default 250)
+  grpc: true                      # gRPC (listen.grpc) over TLS too
+```
+
+A setting that nothing would use is an error, so a test cannot believe it
+runs over TLS when it does not: a `tls` section (or `--tls-dir`) with
+neither `listen.https` nor `grpc: true` and `listen.grpc`, `http2` or
+`maxConcurrentStreams` without `listen.https`, `maxConcurrentStreams` with
+`http2: false`, and `dir` or `hosts` beside `certFile`.
+
+Point a plan at the CA with `adapters.http.tls.caFile: mock-tls/ca.pem`
+(and the gRPC adapters' TLS settings at the same file). `/mock/stats`
+then has `connections.https`: the `connections.http` counts, plus
+`handshakes` (connections whose handshake completed and that then sent a
+request), `handshakeFailures` (such as a client that does not trust the
+CA), `resumed` (handshakes that resumed a session) and `requestsByProto`
+(`h2`, `http/1.1`).
+
+### A gRPC server-streaming feed
+
+Beside the bidi `Talk`, the gRPC listener serves
+`/typhon.stream.v1.EchoService/Feed`, a server-streaming method on the
+grpcstream adapter's raw codec: a step with `mode: server` and that
+`method` reads it. It reads one request frame (JSON `{"frames": N}`
+asks for N frames), then sends a drawn number of frames of drawn sizes
+(`{"seq":N,"pad":"..."}`), a drawn gap apart. Each frame takes the
+service time of endpoint `grpc.feed`, whose capacity, pauses and errors
+(`status`, `hang`, `reset`: the stream ends UNAVAILABLE) apply per frame.
+
+<!-- fragment -->
+```yaml
+grpc:
+  feed:
+    frames: {kind: lognormal, median: 20, p99: 200}    # per stream, at least 1 (plain numbers)
+    size: {kind: lognormal, median: 300, p99: 8000}    # bytes per frame, at most 4 MiB
+    every: {kind: uniform, min: 20ms, max: 200ms}      # the gap between frames
+```
+
+Without `feed` a stream sends 10 frames of 256 bytes back to back.
+`/mock/stats` counts each frame in `grpc.feed` (bytes out are the
+frame's), and has `feeds`: streams `opened`, `completed` (every frame
+sent), `cancelled` (the client went away), `failed` (a scripted error or
+a rejection) and `frames` sent. For completed streams Typhon's messages
+received equal the frames sent.
+
+### Expiring tokens
+
+`auth` makes the shop's tokens expire, so a long test exercises the
+journey a real client runs when its session ages: a 401, a refresh, the
+request again.
+
+<!-- fragment -->
+```yaml
+auth: {tokenTTL: 45s, refreshTTL: 30m}   # refreshTTL defaults to 30m
+```
+
+`POST /api/login` then answers `token`, `refresh_token`, `expires_in` and
+`refresh_expires_in` (seconds, from the moment of the answer). The cart and checkout answer a token past
+its time with 401, `WWW-Authenticate: Bearer error="invalid_token"` and
+`{"error":"token_expired"}`, and one the server did not issue with
+`{"error":"token_invalid"}`. `POST /api/refresh` with
+`{"refresh_token":"..."}` answers a new pair, or 401 (endpoint
+`http.refresh`, with its own latency). Tokens are signed, not stored, so
+checking one costs no shared state. A plan accepts the 401
+(`expectStatus: [201, 401]`), captures `/error` from the body, and when
+it is `token_expired` refreshes and sends the request again in an `if`
+step. `/mock/stats` counts the 401s in
+the endpoint's `errorsByKind` (`status_401`), which the run, having
+expected them, does not count as errors: give the truth map's entry
+`expected: [status_401]` for `mock-server verify`. Only 4xx statuses can be
+expected, and the row says how many errors were left out. 401s for a token
+that is missing or that the server did not issue are never left out, so a
+plan whose token capture is broken fails the check; the endpoint counts
+them in `tokenInvalid`. `/mock/stats` also has `auth`: `issued` (by
+a login), `refreshed`, `expired` and `invalid` (401s answered for each
+reason). Without `auth` any `Bearer tok_...` token passes and there is no
+`/api/refresh`.
+
+### At-least-once Pub/Sub and workflows that finish
+
+The real Pub/Sub delivers at least once. With the `pubsub` section a
+pulled message is outstanding until acknowledged; when its ack deadline
+passes it goes back to the head of the queue and is delivered again (its
+ack ID changes, so a late ack of the old delivery is ignored), an ack is
+now and then lost (the message is delivered once more), and a message
+whose deadline passed `maxDeliveryAttempts` times is dropped
+(dead-lettered). A pull waiting on an empty queue (up to 1 s) answers as
+soon as a message comes back.
+
+<!-- fragment -->
+```yaml
+pubsub: {ackDeadline: 10s, duplicateRate: 0.002, maxDeliveryAttempts: 5}
+```
+
+Each subscription in `/mock/stats` then also has `redelivered`
+(deliveries after a message's first; `delivered` counts them too),
+`duplicates` (lost acks), `expired` (deliveries whose deadline passed),
+`deadLettered` and `outstanding` (waiting for their ack), and
+published = acked + backlog + outstanding + dropped + deadLettered.
+
+With the `temporal` section a workflow runs for a drawn time and then
+completes, or fails with probability `failRate`; its status (`RUNNING`,
+then `COMPLETED` or `FAILED`) is what a query answers. A start on a
+finished id begins a new run; on a running one it is 409, as before. A
+finished workflow answers a signal with 404. The temporal sidecar has
+only start, signal and query, so a plan polls the query in a `loop`
+until the status changes.
+
+<!-- fragment -->
+```yaml
+temporal: {runTime: {kind: lognormal, median: 2s, p99: 20s}, failRate: 0.01}
+```
+
+`/mock/stats` then has `workflows`: runs `started`, `completed` and
+`failed` since the reset, `open` (running now) and `rejectedDuplicate`
+(starts refused with 409).
 
 `typhon init DIR` writes a starter `scenario.yaml` (a shopper journey
 against `mock-server` on 127.0.0.1:8080), a `.typhon/allow` allowlist and a
@@ -265,7 +430,10 @@ read the validity reasons (a busy laptop can fail `p99_scheduler_lag` or
 `p99_wake_delay`; `--gate ci` loosens the timing gates). The mock server records every
 request's service time (`/mock/stats`, `/metrics`), and
 `typhon mock-server verify` checks a run's `summary.json` against that
-record. [deploy/demo](../deploy/demo/README.md) runs it in Docker with a
+record. Counts must be equal, except for the requests the run's end cut
+off: each step's `cut_off.<scenario>.<step>` counters bound how far the
+server may differ, and in which direction, and the row says when it used
+them. Endpoints no step reached are listed as not exercised. [deploy/demo](../deploy/demo/README.md) runs it in Docker with a
 Kafka broker, a mixed-protocol scenario, Prometheus, Grafana and Jaeger.
 
 Every HTTP request Typhon sends carries the header `X-Typhon-Synthetic: 1`,
@@ -399,6 +567,8 @@ server closed the connection on (FIN) without acknowledging any of it
 happens when a server closes a keep-alive connection just as Typhon
 reuses it; each such resend is one request to the target and is counted
 in `http.retried_unsent` (shown as `resent unsent` in the summary). A
+request that moves on from an HTTP/2 connection with no stream left before
+any of it was sent is waiting (`blocked`), not resent. A
 request written before such a close can still fail with a reset, which
 looks the same on the wire as a server that read it, so it stays an
 error. Over HTTP/1.1 the idempotency headers go out with lower-case
@@ -697,6 +867,16 @@ intervals) and shown as `kafka quota` in the summary. `--gate
 ops.completed_after_timeout=lte:0` makes a run in which any timed-out
 work was done after all invalid.
 
+The step's `timeout` (60s when it sets none) is the produce's whole
+deadline, retries included: it stands in for a producer's
+`delivery.timeout.ms`, which is 120 s in the Java client. With a short
+timeout, a broker failover or a quota fails records that a producer with
+default settings would have retried and delivered. That is right when the
+application gives up that early, and overstates the failures when it does
+not. To model a default producer, set `timeout: 120s` on the produce step,
+and `gracefulStop: 120s` on the scenario so the last records get the same
+time; use your application's own `delivery.timeout.ms` if it sets one.
+
 A gRPC `json` request needs the
 method's schema: from `adapters.grpc.protoset` (a `FileDescriptorSet` from
 `buf build -o x.binpb` or `protoc --include_imports --descriptor_set_out`)
@@ -794,6 +974,7 @@ adapters:
     defaultTimeout: 30s      # for steps without a timeout (default 60s)
     maxBody: 10485760        # bytes kept for captures (default 1 MiB)
     maxConnsPerHost: 200     # default: the run's concurrency; 0: no limit
+    maxPendingDials: 16      # dials in progress per host (default: adaptive, TLS only); 0: no bound
     maxIdleConnsPerHost: 512 # default: the run's concurrency
     idleConnTimeout: 30s     # default 10s
     transportShards: 8       # connection pools (default: grows with load)
@@ -805,6 +986,7 @@ adapters:
       certFile: certs/client.pem   # mutual TLS
       keyFile: certs/client-key.pem
       minVersion: "1.3"      # default 1.2
+      sessionResumption: perClient   # default; or shared, off
       hosts:
         legacy.example.com: {serverName: legacy.internal, insecureSkipVerify: true}
   grpc:
@@ -889,6 +1071,41 @@ HTTP connections:
   the same time as the journey that forked them and a cap sized by
   journeys made them wait for each other's connections. A number caps the
   connections per host as written, on one pool; `0` removes the cap.
+- **`maxPendingDials`** bounds the dials in progress per host, not the
+  connections. A handshake costs about a millisecond of CPU on each side,
+  so a load that starts at full rate on an empty pool used to open
+  thousands of TLS connections in its first seconds where a few dozen are
+  enough, and stalled the generator. By default Typhon now paces TLS
+  dials: it starts with one in progress per CPU (at least 2), and a
+  request whose dial waits takes the first connection another request
+  frees, in which case its dial is given up (`dials abandoned`). The bound
+  doubles every 20 ms while requests keep waiting and the dials are held
+  up by the network rather than a CPU, and in any case once a dial has
+  waited 250 ms, so a slow or distant target still gets every connection
+  it needs, a fraction of a second later at the start. It also doubles every
+  100 ms while hardly any waiting request gets a connection another one
+  freed: a target that closes each connection after its response is soon
+  not paced at all. The wait is in the
+  request's `blocked` phase and its latency, as the pool's always was.
+  **This changes what the target sees**: a cold start opens fewer
+  connections, more gradually, than a crowd of new clients would. To test
+  the target's own handshake capacity, use `connectionMode: perUser`
+  (nobody can wait for another's connection there, so nothing is paced)
+  or `maxPendingDials: 0`, which turns pacing off. A number is a fixed
+  bound, for cleartext connections and `perUser` too: dials that hang then
+  hold their places until they time out (30 s to connect, 10 s to shake
+  hands). Cleartext connections, and TLS through a proxy, are not paced
+  by default.
+- **`tls.sessionResumption`** says which new connections resume an earlier
+  TLS session (a cheaper handshake) and which make a full one. A session
+  is one client's memory of the server. With `perClient`, the default, the
+  `shared` pools and an adapter's gRPC connections are one client whose
+  later connections resume; with `connectionMode: perUser` each user is a
+  client: its reconnects resume, its first connection never does, because
+  the server has not seen it before. Every WebSocket and Kafka connection
+  makes a full handshake. `shared` lets every connection of the adapter
+  resume any session, which models returning visitors; `off` makes every
+  handshake a full one.
 - **`maxIdleConnsPerHost`** overrides how many idle connections the adapter
   keeps per host, split over the pools (by default, the run's concurrency).
 - **`idleConnTimeout`** closes a connection idle that long (default 10s).
@@ -897,6 +1114,19 @@ HTTP connections:
   timeout instead of staying open for the rest of the run. A journey that
   waits longer than this between requests to a host reconnects (its
   `connect` phase shows it); raise the timeout for such low-rate runs.
+
+The summary's `connections` line, the report's Connections table and the
+`counters` of `summary.json` say what the run opened, per adapter (`http`,
+`grpc`, `grpcstream`, `websocket`): `<adapter>.connections_opened`,
+`.tls_started`, `.tls_handshakes` (completed, resumed ones included),
+`.tls_resumed`, `.tls_failed` and `.dials_abandoned`. A handshake started
+but neither completed nor failed is shown as `unfinished`: the target had
+not finished it when the run ended (a handshake fails only after 10 s), or
+it was given up with its request. A few are normal; as many as connections
+opened means the target accepts connections and does not answer. They count every connection, used or
+not. The `connect` and `tls` phases count something else: the requests that
+waited for a dial of their own ("tls ... in 332 requests"), which can be far
+fewer.
 
 HTTP responses are kept for captures only on steps that need them (their
 own captures, or a later `bind:` can read them). gRPC streams spread a
@@ -1032,6 +1262,17 @@ run with `run --graceful-stop 10s` (`0s` cancels at once). When it expires,
 journeys still running are counted as `interrupted` and queued arrivals that
 never started as missed (`missed_arrival.hard_end`).
 
+An interrupted journey was cut either while it waited for the target (a
+request in flight, or an `await` for a reply), or after a last request that
+got no answer (a timeout, a connection refused or reset, with `onError:
+continue`), or between requests, in think time or a pause. Only the last
+kind says nothing about the target. It does not count towards
+`interrupted_journey_rate`; it is counted in
+`interrupted.between_requests` and shown in the reasons. Closed-loop
+sessions with long think times usually end with many of that kind.
+To let sessions finish instead, set `gracefulStop` above the journey's p95
+duration.
+
 A request still waiting for its answer when the graceful stop expires
 (sent before the hard end, unanswered through the whole graceful stop) is
 a failed request of error class `cut_off`: it counts in `ops.total`,
@@ -1043,7 +1284,9 @@ in it, or when the run was stopped early by `abortOnFail`, an overload
 abort or a signal) is counted only in `ops.cut_off`, outside the request
 totals and latency, and shown in the summary as `cut off .. N in flight at
 the end, not counted as requests`. `--gate ops.failed.cut_off=lte:N`
-bounds the first kind. A distributed run
+bounds the first kind. Per step, `cut_off.<scenario>.<step>.counted` and
+`.uncounted` count the two kinds. The bytes and messages a cut request or
+stream had exchanged count in `bytes.*` and `messages.*` in both. A distributed run
 (`controller`, `worker`, `local`) behaves the same: workers stop new arrivals
 at the fleet's hard end, journeys in flight get the plan's graceful stop, and
 the controller waits that long after the hard end before it expects uploads.
@@ -1111,7 +1354,7 @@ summary, so a short run never passes for a full one.
 | --- | --- |
 | 0 | Valid run, every objective passed |
 | 1 | Valid run, an objective (threshold, enforced SLO) failed, or journeys that no SLO covers failed |
-| 2 | Invalid run: the generator could not keep its promises (missed arrivals over 0.1%, p99 scheduler lag over 2 ms, p99 executor queue wait over 5 ms, requests that failed for lack of open files or local ports, more than 5% of journeys interrupted at the hard end, no load offered, a worker lost, and so on) |
+| 2 | Invalid run: the generator could not keep its promises (missed arrivals over 0.1%, p99 scheduler lag over 2 ms, p99 executor queue wait over 5 ms, requests that failed for lack of open files or local ports, more than 5% of journeys cut off at the end with a request in flight or unanswered, no load offered, a worker lost, and so on) |
 | 3 | Tool or configuration error, or a setup or teardown hook failed |
 
 The default validity gates are:
@@ -1124,7 +1367,7 @@ The default validity gates are:
 | `p99_wake_delay` | 5 ms (`--gate ci`: 10 ms) | the generator was too short of CPU to see responses when they arrived (below) |
 | `in_flight_ceiling_hit` | 0 | an arrival met a scenario's `inFlight` ceiling |
 | `adapter_backpressure_time_fraction` | 1% | arrivals waited because an adapter (Kafka, a sidecar) had its whole credit window of operations in flight and unanswered, usually because the target answered more slowly than the plan sends (a broker quota, a saturated service) |
-| `interrupted_journey_rate` | 5% | journeys were cut off at the hard end with a request the target left unanswered |
+| `interrupted_journey_rate` | 5% | journeys were cut off at the end with a request in flight, or after a last request that got no answer (journeys cut in think time or a pause after an answered one do not count) |
 | `generator_resource_faults` | 0 | a request failed because this machine ran out of open files or local ports (error class `generator_fault`) |
 
 Beyond the gates there is
@@ -1139,11 +1382,14 @@ separate series, `queue_wait_nano`. With fewer than 100 samples the p99 is
 just the largest one, so the lag and queue-wait gates then tolerate a
 single sample over the limit (two or more still fail); the reported value
 is always the true p99. `interrupted_journey_rate` ignores a single
-interrupted journey, and makes a run against a target that never answers
-invalid instead of passing. It is the larger of two rates: interrupted over
-started journeys for the whole run, and, with a graceful stop, journeys cut
-with a hanging request over those started in the last op timeout plus
-graceful stop, so a long run's early journeys do not dilute it.
+journey cut with a request in flight or unanswered, and makes a run against a target
+that never answers invalid instead of passing. It is the larger of two
+rates: journeys cut with a request in flight or unanswered over started journeys for the
+whole run, and, with a graceful stop, journeys cut with a request
+unanswered through all of it over those started in the last op timeout plus
+graceful stop, so a long run's early journeys do not dilute it. Evidence
+from before `interrupted.between_requests` existed counts every interrupted
+journey ([ADR-038](adr/ADR-038.md)).
 
 **Adapter backpressure.** Kafka and sidecar adapters take at most a credit
 window of operations at once. An operation the run timed out is answered
@@ -1186,6 +1432,16 @@ valid runs invalid, while a saturated generator reads 37 ms and more. In
 a fleet the gate is judged per worker like scheduler lag, and the warning
 reads each worker's own p99 and names the worst worker, since one
 saturated worker is diluted in the merged series.
+
+The probe runs in the Typhon process, so it covers the HTTP, gRPC,
+WebSocket and Kafka adapters built into it, and not the separate processes
+of sidecar adapters (Pub/Sub, Temporal, SQL and your own). A sidecar short
+of CPU adds its delay to the latency of its operations while
+`p99_wake_delay` stays low: at 1,000 to 1,500 operations a second on two
+cores, the reported p99 of Pub/Sub and Temporal was 5 to 6 ms above the
+server's own with a wake delay p99 of 1.2 ms. For such steps watch the
+sidecar's CPU, leave it spare cores, and compare with the target's own
+timing where you can.
 
 It is Linux only: elsewhere (or where the probe's kernel timer cannot be
 created) the series is absent. The default gate then passes and the
@@ -1363,7 +1619,7 @@ and `journey.failed` instead.
 | --- | --- |
 | `--duration 2m` | Override the plan's `hardEnd`. |
 | `--gate ci` | Loosen the timing gates for shared CI runners: p99 scheduler lag 10 ms, p99 queue wait 20 ms, p99 wake delay 10 ms, missed arrivals 1%. |
-| `--gate signal=lte:LIMIT` / `--gate signal=off` | Change or drop one validity gate (`missed_arrival_rate`, `p99_scheduler_lag`, `p99_queue_wait` and `p99_wake_delay` in ns, `in_flight_ceiling_hit`, `adapter_backpressure_time_fraction`, `interrupted_journey_rate`, `generator_resource_faults`), or add one on a counter such as `arrivals.truncated`, `arrivals.beyond_end`, `vu_iterations_not_run`, `ops.cut_off`, `ops.failed.cut_off` or `ops.completed_after_timeout`; the others keep their defaults. `no_load_offered` and the fleet records (`missing_worker_evidence`, `worker_failover`, `late_worker_start_seconds` and so on) are not gates and cannot be changed this way. |
+| `--gate signal=lte:LIMIT` / `--gate signal=off` | Change or drop one validity gate (`missed_arrival_rate`, `p99_scheduler_lag`, `p99_queue_wait` and `p99_wake_delay` in ns, `in_flight_ceiling_hit`, `adapter_backpressure_time_fraction`, `interrupted_journey_rate`, `generator_resource_faults`), or add one on a counter such as `arrivals.truncated`, `arrivals.beyond_end`, `vu_iterations_not_run`, `ops.cut_off`, `ops.failed.cut_off`, `interrupted.between_requests` or `ops.completed_after_timeout`; the others keep their defaults. `no_load_offered` and the fleet records (`missing_worker_evidence`, `worker_failover`, `late_worker_start_seconds` and so on) are not gates and cannot be changed this way. |
 | `--executors N` | Fix the executor pool at N journeys instead of the elastic default. |
 | `--allow-high-load` | Run past the 100,000,000-arrival typo guard. |
 | `--allow-low-fd-limit` | Run even when the journeys that each hold a connection do not fit under the open-files limit (see [Running at enterprise scale](#running-at-enterprise-scale)). |

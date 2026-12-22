@@ -76,6 +76,39 @@ type Capacity struct {
 	// QueueTimeout, when set, rejects a request that has waited this long
 	// for a worker.
 	QueueTimeout Duration `json:"queueTimeout,omitempty" yaml:"queueTimeout,omitempty"`
+	// Contention, when set, makes the service time grow with the share of
+	// workers busy (see Contention).
+	Contention *Contention `json:"contention,omitempty" yaml:"contention,omitempty"`
+}
+
+// Contention stretches each service time by 1 + Factor x u^Exponent,
+// where u is the share of the endpoint's workers busy (this request
+// included) when it gets one: locks, caches and a database pool shared by
+// the requests in service make each slower as more run at once, so
+// latency bends well before the queue fills. Factor 1, exponent 2: +25%
+// at half the workers, x2 with all busy.
+type Contention struct {
+	Factor   float64 `json:"factor" yaml:"factor"`
+	Exponent float64 `json:"exponent" yaml:"exponent"`
+}
+
+// maxContentionFactor bounds Contention.Factor: with every worker busy a
+// request then takes 1001 times as long, past any service worth mocking.
+const maxContentionFactor = 1000
+
+// scale is d x f, at most the longest Duration: past it the conversion
+// would wrap round to a negative time.
+func scale(d time.Duration, f float64) time.Duration {
+	v := float64(d) * f
+	if v >= math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return time.Duration(v)
+}
+
+// stretch is the multiplier at utilisation u.
+func (c *Contention) stretch(u float64) float64 {
+	return 1 + c.Factor*math.Pow(u, c.Exponent)
 }
 
 func (c *Capacity) validate() error {
@@ -93,6 +126,14 @@ func (c *Capacity) validate() error {
 	}
 	if c.QueueTimeout < 0 {
 		return errors.New("queueTimeout must not be negative")
+	}
+	if k := c.Contention; k != nil {
+		if !(k.Factor >= 0) || k.Factor > maxContentionFactor {
+			return fmt.Errorf("contention.factor must be within 0..%d", maxContentionFactor)
+		}
+		if !(k.Exponent >= 1) || k.Exponent > 16 {
+			return errors.New("contention.exponent must be within 1..16")
+		}
 	}
 	return nil
 }
@@ -336,7 +377,9 @@ type Endpoint struct {
 // turns that protocol off. Port 0 picks a free port.
 type Listen struct {
 	// HTTP serves the shop API, WebSocket chat, /metrics and /mock/*.
-	HTTP     string `json:"http" yaml:"http"`
+	HTTP string `json:"http" yaml:"http"`
+	// HTTPS serves the same over TLS, with HTTP/2 (see TLSConf).
+	HTTPS    string `json:"https,omitempty" yaml:"https,omitempty"`
 	GRPC     string `json:"grpc" yaml:"grpc"`
 	PubSub   string `json:"pubsub" yaml:"pubsub"`
 	Temporal string `json:"temporal" yaml:"temporal"`
@@ -372,11 +415,22 @@ type Config struct {
 	GRPC *GRPCConn `json:"grpc,omitempty" yaml:"grpc,omitempty"`
 	// WS is the WebSocket chat's session behaviour (see WSConn).
 	WS *WSConn `json:"ws,omitempty" yaml:"ws,omitempty"`
+	// TLS is the HTTPS listener's certificate and HTTP/2 settings, and
+	// whether gRPC uses TLS too (see TLSConf).
+	TLS *TLSConf `json:"tls,omitempty" yaml:"tls,omitempty"`
+	// Auth makes tokens expire and adds POST /api/refresh (see Auth).
+	Auth *Auth `json:"auth,omitempty" yaml:"auth,omitempty"`
+	// PubSubDelivery makes Pub/Sub deliver at least once (see Delivery).
+	PubSubDelivery *Delivery `json:"pubsub,omitempty" yaml:"pubsub,omitempty"`
+	// Workflows makes Temporal workflows finish (see Workflows).
+	Workflows *Workflows `json:"temporal,omitempty" yaml:"temporal,omitempty"`
 }
 
 // Endpoint names. Stats, /metrics and the config file use these.
 const (
-	EPLogin     = "http.login"
+	EPLogin = "http.login"
+	// EPRefresh is POST /api/refresh, served with the auth section.
+	EPRefresh   = "http.refresh"
 	EPProducts  = "http.products"
 	EPProduct   = "http.product"
 	EPCart      = "http.cart"
@@ -385,9 +439,11 @@ const (
 	EPWSMessage = "ws.message"
 	// EPWSPush counts the messages the server pushed unasked (ws.push in
 	// the config); it has no latency, errors or capacity.
-	EPWSPush         = "ws.push"
-	EPGRPCEcho       = "grpc.echo"
-	EPGRPCTalk       = "grpc.talk"
+	EPWSPush   = "ws.push"
+	EPGRPCEcho = "grpc.echo"
+	EPGRPCTalk = "grpc.talk"
+	// EPGRPCFeed is one frame of the server-streaming Feed.
+	EPGRPCFeed       = "grpc.feed"
 	EPPubSubPublish  = "pubsub.publish"
 	EPPubSubPull     = "pubsub.pull"
 	EPTemporalStart  = "temporal.start"
@@ -397,9 +453,9 @@ const (
 
 // EndpointNames lists every endpoint the server mocks.
 var EndpointNames = []string{
-	EPLogin, EPProducts, EPProduct, EPCart, EPCheckout,
+	EPLogin, EPRefresh, EPProducts, EPProduct, EPCart, EPCheckout,
 	EPWSConnect, EPWSMessage, EPWSPush,
-	EPGRPCEcho, EPGRPCTalk,
+	EPGRPCEcho, EPGRPCTalk, EPGRPCFeed,
 	EPPubSubPublish, EPPubSubPull,
 	EPTemporalStart, EPTemporalSignal, EPTemporalQuery,
 }
@@ -422,6 +478,7 @@ func DefaultConfig() Config {
 		},
 		Endpoints: map[string]Endpoint{
 			EPLogin:          {Latency: lognormal(25*ms, 80*ms)},
+			EPRefresh:        {Latency: lognormal(10*ms, 40*ms)},
 			EPProducts:       {Latency: lognormal(12*ms, 45*ms)},
 			EPProduct:        {Latency: lognormal(6*ms, 25*ms)},
 			EPCart:           {Latency: lognormal(18*ms, 60*ms)},
@@ -430,6 +487,7 @@ func DefaultConfig() Config {
 			EPWSMessage:      {Latency: Latency{Kind: "uniform", Min: Duration(3 * ms), Max: Duration(9 * ms)}},
 			EPGRPCEcho:       {Latency: lognormal(4*ms, 15*ms)},
 			EPGRPCTalk:       {Latency: Latency{Kind: "uniform", Min: Duration(1 * ms), Max: Duration(5 * ms)}},
+			EPGRPCFeed:       {Latency: Latency{Kind: "uniform", Min: Duration(1 * ms), Max: Duration(3 * ms)}},
 			EPPubSubPublish:  {Latency: lognormal(3*ms, 12*ms)},
 			EPPubSubPull:     {Latency: lognormal(4*ms, 15*ms)},
 			EPTemporalStart:  {Latency: lognormal(15*ms, 50*ms)},
@@ -445,11 +503,23 @@ func DefaultConfig() Config {
 }
 
 // LoadConfig reads a YAML or JSON file over DefaultConfig: fields and
-// endpoints the file leaves out keep their defaults.
-func LoadConfig(path string) (Config, error) {
+// endpoints the file leaves out keep their defaults. Overrides (a
+// command's flags) are applied before the result is validated.
+func LoadConfig(path string, overrides ...func(*Config)) (Config, error) {
+	cfg, err := readConfig(path)
+	if err != nil {
+		return cfg, err
+	}
+	for _, f := range overrides {
+		f(&cfg)
+	}
+	return cfg, cfg.Validate()
+}
+
+func readConfig(path string) (Config, error) {
 	cfg := DefaultConfig()
 	if path == "" {
-		return cfg, cfg.Validate()
+		return cfg, nil
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -492,7 +562,19 @@ func LoadConfig(path string) (Config, error) {
 	if file.WS != nil {
 		cfg.WS = file.WS
 	}
-	return cfg, cfg.Validate()
+	if file.TLS != nil {
+		cfg.TLS = file.TLS
+	}
+	if file.Auth != nil {
+		cfg.Auth = file.Auth
+	}
+	if file.PubSubDelivery != nil {
+		cfg.PubSubDelivery = file.PubSubDelivery
+	}
+	if file.Workflows != nil {
+		cfg.Workflows = file.Workflows
+	}
+	return cfg, nil
 }
 
 // Validate refuses unknown endpoints and impossible distributions.
@@ -538,6 +620,8 @@ func (c Config) Validate() error {
 	for name, err := range map[string]error{
 		"pauses": c.Pauses.validate(), "warmup": c.Warmup.validate(), "payload": c.Payload.validate(),
 		"http": c.HTTP.validate(), "grpc": c.GRPC.validate(), "ws": c.WS.validate(),
+		"tls": c.TLS.validate(c.Listen), "auth": c.Auth.validate(), "pubsub": c.PubSubDelivery.validate(),
+		"temporal": c.Workflows.validate(),
 	} {
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)

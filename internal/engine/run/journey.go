@@ -93,6 +93,7 @@ func (r *runner) runJourney(ctx context.Context, rec *record.Recorder, scenario 
 		err:         err,
 		ok:          ok,
 		hung:        interrupted && jt.hung,
+		idle:        interrupted && !jt.outstanding && !res.CutAwaiting && !res.Unanswered,
 		interrupted: interrupted,
 		intended:    intended,
 	})
@@ -191,14 +192,17 @@ func (r *runner) dataExhausted(rec *record.Recorder, scenario uint32) {
 
 // journeyTally is what classifying a journey needs from its ops, kept as
 // they are recorded rather than by holding them: whether one failed the
-// journey, when the earliest failure that was not the cut's completed, and
+// journey, when the earliest failure that was not the cut's completed,
+// whether one was still outstanding at the cut (any cut-off op), and
 // whether one was a request left hanging (a counted cut-off). Forked
-// branches record from their own goroutines.
+// branches record from their own goroutines; the journey ends, and is
+// classified, after all of them have, so one branch in flight is enough.
 type journeyTally struct {
-	mu        sync.Mutex
-	failed    bool
-	firstFail int64
-	hung      bool
+	mu          sync.Mutex
+	failed      bool
+	firstFail   int64
+	outstanding bool
+	hung        bool
 }
 
 func (t *journeyTally) op(op *interp.OpSample, hung bool) {
@@ -211,6 +215,9 @@ func (t *journeyTally) op(op *interp.OpSample, hung bool) {
 	// so it must not make a later cut look like the target's failure.
 	if !op.OK && !op.Tolerated && op.ErrorClass != interp.CutOffClass && op.Completed > 0 && (t.firstFail == 0 || op.Completed < t.firstFail) {
 		t.firstFail = op.Completed
+	}
+	if op.ErrorClass == interp.CutOffClass {
+		t.outstanding = true
 	}
 	if hung {
 		t.hung = true
@@ -231,6 +238,12 @@ func (t *journeyTally) classify(res interp.Result, err error, cancelled bool, cu
 	if t.firstFail > 0 && t.firstFail < cut {
 		return false, false
 	}
+	// So is a journey that had failed without a failed op (an assertion, a
+	// missing capture) and only waited for its forked branches when the
+	// cut came: the cut itself ends a journey as aborted, not failed.
+	if t.firstFail == 0 && res.Status == interp.StatusFailed {
+		return false, false
+	}
 	return false, true
 }
 
@@ -239,7 +252,8 @@ func (t *journeyTally) classify(res interp.Result, err error, cancelled bool, cu
 // ok when it completed and every op passed or was tolerated. A journey
 // that is not ok while the run's context has ended (cancelled) is
 // interrupted, unless one of its ops had already failed before the cut
-// (cutAt, called only then): that failure is the target's.
+// (cutAt, called only then), or it had failed on its own (an assertion):
+// that failure is the target's.
 func classifyJourney(res interp.Result, err error, cancelled bool, cutAt func() int64) (ok, interrupted bool) {
 	var t journeyTally
 	for i := range res.Ops {
@@ -260,6 +274,10 @@ type journeyEnd struct {
 	// such journeys count against the final window
 	// (verdict.InterruptedFinalWindow).
 	hung bool
+	// idle is set when the journey was cut between requests: nothing was
+	// outstanding and its last request had an answer
+	// (verdict.InterruptedBetweenRequests).
+	idle bool
 	// intended is when the journey was scheduled to start (run clock).
 	intended int64
 }
@@ -297,6 +315,13 @@ func (r *runner) recordJourney(ctx context.Context, rec *record.Recorder, j jour
 			tx.Add("completed", 1)
 		case interrupted:
 			tx.Add("interrupted", 1)
+			// Written as 0 too, which says the journey was classified
+			// (verdict.InterruptedInFlight).
+			var idle uint64
+			if j.idle {
+				idle = 1
+			}
+			tx.Add(verdict.InterruptedBetweenRequests, idle)
 		default:
 			tx.Add("journey.failed", 1)
 			tx.Add(legacyJourneysFailed, 1)
@@ -352,8 +377,14 @@ func (r *runner) recordOp(rec *record.Recorder, sctx context.Context, scenario u
 		if !r.cutOffCounts(&op, cut) {
 			// An edge effect of how the run ended, not the target's
 			// answer: counted apart, outside the requests and their
-			// latency (see cutOffCounts).
-			rec.Add(CutOffEdgeKey, 1)
+			// latency (see cutOffCounts). What it sent and received
+			// crossed the wire all the same.
+			rec.Update(func(tx record.Tx) {
+				keys := r.opKeys.forOp(scenario, op.PlanStep)
+				tx.Add(CutOffEdgeKey, 1)
+				tx.Add(keys.cutUncounted, 1)
+				countTraffic(tx, keys, &op)
+			})
 			return false
 		}
 		op.OK = false
@@ -452,21 +483,12 @@ func (r *runner) countOpTx(tx record.Tx, scenario uint32, op *interp.OpSample) {
 		if op.OK {
 			tx.Add("ops.ok", 1)
 		}
-		if op.BytesSent > 0 {
-			tx.Add("bytes.sent", uint64(op.BytesSent))
-		}
-		if op.BytesRecv > 0 {
-			tx.Add("bytes.received", uint64(op.BytesRecv))
-		}
-		if op.MsgsSent > 0 {
-			tx.Add(MessagesSentKey, uint64(op.MsgsSent))
-		}
-		if op.MsgsRecv > 0 {
-			tx.Add(MessagesReceivedKey, uint64(op.MsgsRecv))
-		}
 		if !op.OK {
 			tx.Add("ops.failed", 1)
 			tx.Add(failedKey(op.ErrorClass), 1)
+			if op.ErrorClass == interp.CutOffClass {
+				tx.Add(keys.cutCounted, 1)
+			}
 			if opmeta.SocketErrorClass(op.ErrorClass) {
 				tx.NoteSocketError()
 			}

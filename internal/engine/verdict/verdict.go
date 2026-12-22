@@ -451,7 +451,7 @@ func KnownSignal(sig string) bool {
 // gateCounters are counters a validity gate may name.
 var gateCounters = []string{
 	"in_flight_ceiling_hit", "credit_starvation", "socket_errors", "missed", "missed_arrival",
-	"dropped", "paused", "interrupted", "started", "arrivals.truncated", "arrivals.beyond_end", "vu_iterations_not_run", "ops.failed", "ops.errors", "ops.ok", "journey.failed",
+	"dropped", "paused", "interrupted", InterruptedBetweenRequests, "started", "arrivals.truncated", "arrivals.beyond_end", "vu_iterations_not_run", "ops.failed", "ops.errors", "ops.ok", "journey.failed",
 	"scheduled", "dispatched", "completed", "ops.cut_off", "ops.completed_after_timeout",
 }
 
@@ -524,8 +524,9 @@ func LagSeries(sig string) (series string, ok bool) {
 const MinLagSamples = 100
 
 // MinInterruptedJourneys is how many journeys may be cut off at the hard end
-// before interrupted_journey_rate is judged: one journey caught by the cut
-// is an edge effect, not evidence that the target stopped answering.
+// with a request in flight before interrupted_journey_rate is judged: one
+// journey caught by the cut is an edge effect, not evidence that the
+// target stopped answering.
 const MinInterruptedJourneys = 1
 
 // SchedulerLagP99 is the p99 scheduler lag the gate reports: the
@@ -562,7 +563,7 @@ func countAbove(h *hdr.Histogram, limit float64) int64 {
 //   - p99_queue_wait and p99_wake_delay follow the same rule over
 //     queue_wait_nano and wake_delay_nano.
 //   - interrupted_journey_rate passes while no more than
-//     MinInterruptedJourneys journeys were interrupted.
+//     MinInterruptedJourneys journeys were cut with a request in flight.
 func smallSampleAllowance(sig, cmp string, limit float64, in Input) bool {
 	if cmp != "lte" {
 		return false
@@ -576,7 +577,8 @@ func smallSampleAllowance(sig, cmp string, limit float64, in Input) bool {
 		}
 		return countAbove(h, limit) <= 1
 	case "interrupted_journey_rate":
-		return in.Counters["interrupted"] <= MinInterruptedJourneys
+		n, _ := InterruptedInFlight(in.Counters)
+		return n <= MinInterruptedJourneys
 	}
 	return false
 }
@@ -589,24 +591,45 @@ func smallSampleAllowance(sig, cmp string, limit float64, in Input) bool {
 // window can still be in flight at the cut, so a long run's earlier
 // journeys do not dilute that rate.
 //
-// Journeys cut while pausing, between ops, or with a request sent late in
-// the graceful stop are an edge effect of where the hard end fell, not of
-// the target: they count in the run-wide rate only (interrupted over
-// started), as before the window existed. Counting them in the window too
-// made a healthy run of long journeys (a 10 s pause, 200 s hard end)
-// invalid at 12.9% while 4% of all its journeys were cut.
+// A journey cut with a request sent late in the graceful stop is an edge
+// effect of where the hard end fell: it counts in the run-wide rate only.
+//
+// InterruptedBetweenRequests counts the interrupted journeys that had
+// nothing outstanding at the cut and whose last request was answered: they
+// were in think time or a pause, or between two steps. They say nothing
+// about the target and neither rate counts them (ADR-038): a closed-loop
+// run whose users mostly think was invalid at 38% with 6 requests in
+// flight. Every other interrupted journey counts. The counter is written,
+// possibly as 0, by every journey the end cuts, so a bundle that has
+// interrupted journeys without it predates it.
 const (
-	StartedFinalWindow     = "started.final_window"
-	InterruptedFinalWindow = "interrupted.final_window"
+	StartedFinalWindow         = "started.final_window"
+	InterruptedFinalWindow     = "interrupted.final_window"
+	InterruptedBetweenRequests = "interrupted.between_requests"
 )
 
+// InterruptedInFlight is how many of the interrupted journeys count
+// against the target: those cut with a request in flight, waiting for a
+// reply, or after a last request that got no answer. It subtracts the journeys known to be between requests, so one
+// that no engine classified (a bundle, or a worker's share of a merge,
+// from before the counter) counts, as it always did: an unknown must not
+// pass a hung target. known is false when journeys were interrupted and
+// nothing in c classifies them.
+func InterruptedInFlight(c map[string]uint64) (n uint64, known bool) {
+	idle, ok := c[InterruptedBetweenRequests]
+	total := c["interrupted"]
+	return total - min(idle, total), ok || total == 0
+}
+
 // interruptedRate is interrupted_journey_rate: the larger of the run-wide
-// rate and, when the engine records the final window, the window's rate of
-// journeys cut with a request left hanging.
+// rate of journeys cut with a request in flight and, when the engine
+// records the final window, the window's rate of journeys cut with a
+// request left hanging.
 func interruptedRate(c map[string]uint64) float64 {
 	var rate float64
 	if started := journeysStarted(c); started > 0 {
-		rate = float64(c["interrupted"]) / float64(started)
+		n, _ := InterruptedInFlight(c)
+		rate = float64(n) / float64(started)
 	}
 	if n := c[StartedFinalWindow]; n > 0 {
 		rate = max(rate, float64(c[InterruptedFinalWindow])/float64(n))

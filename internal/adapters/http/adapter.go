@@ -31,6 +31,7 @@ import (
 
 	"github.com/dipjyotimetia/typhon/contracts"
 	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	"github.com/dipjyotimetia/typhon/internal/adapters/connobs"
 	"github.com/dipjyotimetia/typhon/internal/adapters/httpobs"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
@@ -73,6 +74,12 @@ type Adapter struct {
 	// retriedUnsent is called for each request net/http sent again
 	// because it provably never reached the server (resend.go).
 	retriedUnsent atomic.Pointer[func()]
+
+	// conns counts connections and handshakes; set at construction.
+	conns connobs.Counter
+	// dialTCP makes one TCP connection; tests replace it to delay or hang
+	// the connect. Nil is net.Dialer.
+	dialTCP func(ctx context.Context, d *net.Dialer, network, addr string) (net.Conn, error)
 }
 
 // Option configures an Adapter at construction; see New.
@@ -89,6 +96,12 @@ func WithRetriedUnsent(fn func()) Option {
 		}
 		a.retriedUnsent.Store(&fn)
 	}
+}
+
+// WithConnCounter counts the connections the adapter opens and their TLS
+// handshakes (the run records them as http.<name>; see connobs).
+func WithConnCounter(c connobs.Counter) Option {
+	return func(a *Adapter) { a.conns = c }
 }
 
 func (a *Adapter) noteRetriedUnsent() {
@@ -516,24 +529,6 @@ func (a *Adapter) Prepare(_ context.Context, secrets, config map[string]string) 
 		shardConns = shardShare(budget, shards)
 	}
 	shardIdle := shardShare(maxIdle, shards)
-	newTransport := func(host string) *http.Transport {
-		return &http.Transport{
-			Proxy:                 proxy,
-			DialContext:           a.dialContext,
-			MaxIdleConns:          0,
-			MaxIdleConnsPerHost:   shardIdle,
-			MaxConnsPerHost:       shardConns,
-			IdleConnTimeout:       idleTimeout,
-			TLSHandshakeTimeout:   10 * time.Second,
-			TLSClientConfig:       tlsSet.For(host),
-			ForceAttemptHTTP2:     http2,
-			ExpectContinueTimeout: time.Second,
-			// The adapter asks for gzip itself and inflates after the
-			// byte counter, so bytes received are wire bytes, not the
-			// decompressed size (see askGzip).
-			DisableCompression: true,
-		}
-	}
 	perUser := false
 	switch mode := strings.TrimSpace(config["connection_mode"]); mode {
 	case "", "shared":
@@ -542,7 +537,46 @@ func (a *Adapter) Prepare(_ context.Context, secrets, config map[string]string) 
 	default:
 		return fmt.Errorf("connection_mode: %q is not shared or per_user", mode)
 	}
-	trs := &transports{hosts: map[string][]*http.Transport{}, tls: tlsSet, mk: newTransport, perUser: perUser}
+	// The dials in progress per host are bounded apart from the
+	// connections (dials.go).
+	dials, err := dialModeFor(config, perUser)
+	if err != nil {
+		return err
+	}
+	gate := newDialGate(dials, a.conns)
+	// The shared pools are one client, whose new connections resume its
+	// TLS sessions; a perUser user is a client of its own.
+	pool := tlsSet.Client()
+	newTransport := func(host string) *http.Transport {
+		client := pool
+		if perUser {
+			client = tlsSet.Client()
+		}
+		tr := &http.Transport{
+			Proxy: proxy,
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				return a.dialPlain(ctx, gate, network, addr)
+			},
+			MaxIdleConns:          0,
+			MaxIdleConnsPerHost:   shardIdle,
+			MaxConnsPerHost:       shardConns,
+			IdleConnTimeout:       idleTimeout,
+			TLSHandshakeTimeout:   10 * time.Second,
+			TLSClientConfig:       client.For(host),
+			ForceAttemptHTTP2:     http2,
+			ExpectContinueTimeout: time.Second,
+			// The adapter asks for gzip itself and inflates after the
+			// byte counter, so bytes received are wire bytes, not the
+			// decompressed size (see askGzip).
+			DisableCompression: true,
+		}
+		// net/http adds h2 to this config's NextProtos before it dials.
+		tr.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return a.dialTLS(ctx, gate, tr.TLSClientConfig, network, addr)
+		}
+		return tr
+	}
+	trs := &transports{hosts: map[string][]*http.Transport{}, tls: tlsSet, mk: newTransport, perUser: perUser, gate: gate, http2: http2}
 	for range shards {
 		trs.shards = append(trs.shards, newTransport(""))
 	}
@@ -591,7 +625,9 @@ type transports struct {
 	hosts    map[string][]*http.Transport
 	// perUser gives each connection group its own transports.
 	perUser bool
-	users   sync.Map // group -> *userTransports
+	http2   bool      // the adapter negotiates HTTP/2 over TLS
+	gate    *dialGate // the bound on dials in progress (dials.go)
+	users   sync.Map  // group -> *userTransports
 }
 
 // userTransports are one connection group's own transports (perUser).
@@ -616,7 +652,11 @@ func (r route) RoundTrip(req *http.Request) (*http.Response, error) {
 		r.t.grow(r.t.inflight.Add(1))
 		defer r.t.inflight.Add(-1)
 	}
-	return r.t.pick(req.URL.Hostname(), r).RoundTrip(req)
+	tr := r.t.pick(req.URL.Hostname(), r)
+	if r.t.http2 && req.URL.Scheme == "https" {
+		return roundTripH2(tr, req)
+	}
+	return tr.RoundTrip(req)
 }
 
 // defaultIdleConnTimeout is how long an idle connection is kept.
@@ -918,7 +958,7 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 	// After every header is set: a reset is reported, not hidden by a
 	// silent resend; only a request that never reached the server is sent
 	// again (resend.go).
-	req, guard, release := guardRequest(req, a.noteRetriedUnsent)
+	req, guard, release := a.guardRequest(req)
 	defer release()
 
 	if err := a.authorize(req.Context(), req.URL); err != nil {

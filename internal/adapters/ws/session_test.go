@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	"github.com/dipjyotimetia/typhon/internal/adapters/connobs"
 	"github.com/dipjyotimetia/typhon/internal/tlsconf/tlstest"
 )
 
@@ -175,7 +177,9 @@ func TestWSSMutualTLS(t *testing.T) {
 	url := "wss" + strings.TrimPrefix(hs.URL, "https")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	a := New()
+	var mu sync.Mutex
+	counts := map[string]int{}
+	a := New(WithConnCounter(func(name string) { mu.Lock(); counts[name]++; mu.Unlock() }))
 	if err := a.Prepare(ctx, nil, map[string]string{"tls.ca_file": pki.CAFile}); err != nil {
 		t.Fatal(err)
 	}
@@ -188,6 +192,12 @@ func TestWSSMutualTLS(t *testing.T) {
 	if c := mustOK(t, wsExec(t, a, ctx, "s", KindOneShot, map[string]any{"url": url, "message": "x"})); c.Body != "x" {
 		t.Fatalf("body %q", c.Body)
 	}
+	mu.Lock()
+	// TLS 1.3 completes the refused client's handshake before the refusal.
+	if counts[connobs.Opened] != 2 || counts[connobs.Handshakes]+counts[connobs.Failed] != 2 || counts[connobs.Resumed] != 0 {
+		t.Errorf("connection counts %v", counts)
+	}
+	mu.Unlock()
 	_ = a.Shutdown(ctx)
 }
 

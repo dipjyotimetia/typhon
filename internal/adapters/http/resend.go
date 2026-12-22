@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -87,13 +88,17 @@ func lowerIdempotency(k string) string {
 // reached the server.
 type resendGuard struct {
 	cancel context.CancelCauseFunc
-	onSent func() // a permitted resend; may be nil
+	ended  <-chan struct{} // the request's context
+	onSent func()          // a permitted resend; may be nil
+	// wait tells the dials the request started whether it still needs one.
+	wait connWait
 
 	mu       sync.Mutex
 	started  bool         // a GetConn was seen
 	got      bool         // the current attempt has a connection
 	answered bool         // the current attempt has a response byte
 	h2       bool         // the current attempt runs over HTTP/2
+	wrote    bool         // the current attempt's headers went out
 	conn     *trackedConn // the current attempt's connection, if tracked
 	snap     int64        // conn's bytes written before this attempt
 	blocked  bool         // a resend was refused
@@ -102,17 +107,41 @@ type resendGuard struct {
 // guardRequest prepares req for sending: the idempotency headers are
 // hidden from net/http and a resendGuard watches the request. The returned
 // request must be sent; release must be called once its response is done
-// with. onResent is called for every resend the guard permits.
-func guardRequest(req *http.Request, onResent func()) (*http.Request, *resendGuard, func()) {
+// with. Every resend the guard permits is counted, as is every TLS
+// handshake of the dials the request starts, also those that finish after it
+// got another connection.
+func (a *Adapter) guardRequest(req *http.Request) (*http.Request, *resendGuard, func()) {
 	hideIdempotency(req)
 	ctx, cancel := context.WithCancelCause(req.Context())
-	g := &resendGuard{cancel: cancel, onSent: onResent}
+	g := &resendGuard{cancel: cancel, ended: ctx.Done(), onSent: a.noteRetriedUnsent}
+	g.wait.h1 = wantsUpgrade(req.Header)
+	ctx = context.WithValue(ctx, connWaitKey{}, &g.wait)
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		GetConn:              g.getConn,
 		GotConn:              g.gotConn,
+		WroteHeaders:         g.wroteHeaders,
 		GotFirstResponseByte: g.firstByte,
+		TLSHandshakeStart: func() {
+			if !g.wait.isOurs() { // through a proxy
+				a.conns.Handshaking()
+			}
+		},
+		TLSHandshakeDone: func(cs tls.ConnectionState, err error) {
+			if !g.wait.repeated() {
+				a.conns.Handshake(cs, err)
+			}
+		},
 	})
-	return req.WithContext(ctx), g, func() { cancel(nil) }
+	return req.WithContext(ctx), g, func() {
+		g.wait.end()
+		cancel(nil)
+	}
+}
+
+// wantsUpgrade reports a WebSocket upgrade, which net/http sends over
+// HTTP/1.1 only.
+func wantsUpgrade(h http.Header) bool {
+	return strings.EqualFold(h.Get("Upgrade"), "websocket") && strings.Contains(strings.ToLower(h.Get("Connection")), "upgrade")
 }
 
 // getConn starts an attempt. An attempt that follows one without a
@@ -126,7 +155,15 @@ func (g *resendGuard) getConn(string) {
 		g.cancel(errNotResent)
 		return
 	}
-	g.started, g.got, g.answered, g.h2, g.conn, g.snap = true, false, false, false, nil, 0
+	// Over HTTP/2 a request can be given a connection that has no stream
+	// left for it, and look for another before any of it was sent. That is
+	// waiting for a connection, not a resend.
+	if resend && g.h2 && g.got && !g.wrote {
+		g.wait.strike()
+	}
+	resend = resend && g.got && (!g.h2 || g.wrote)
+	g.wait.want()
+	g.started, g.got, g.answered, g.h2, g.wrote, g.conn, g.snap = true, false, false, false, false, nil, 0
 	g.mu.Unlock()
 	if resend && g.onSent != nil {
 		g.onSent()
@@ -134,9 +171,24 @@ func (g *resendGuard) getConn(string) {
 }
 
 func (g *resendGuard) gotConn(info httptrace.GotConnInfo) {
+	g.mu.Lock()
+	// net/http does not report GetConn for the first use of a connection it
+	// just dialled, even for a request that moved on from a full one.
+	moved := g.got && g.h2 && !g.wrote
+	g.mu.Unlock()
+	if moved {
+		g.wait.strike()
+	}
+	g.wait.serve()
 	tc := tracked(info.Conn)
 	h2 := false
-	if c, ok := info.Conn.(*tls.Conn); ok {
+	switch c := info.Conn.(type) {
+	case *h2Conn:
+		h2 = true
+		if !g.wait.turnAway() {
+			c.hold(g.ended)
+		}
+	case *tls.Conn:
 		h2 = c.ConnectionState().NegotiatedProtocol == "h2"
 	}
 	g.mu.Lock()
@@ -155,6 +207,12 @@ func (g *resendGuard) gotConn(info httptrace.GotConnInfo) {
 	if tc != nil {
 		g.snap = tc.written.Load()
 	}
+}
+
+func (g *resendGuard) wroteHeaders() {
+	g.mu.Lock()
+	g.wrote = true
+	g.mu.Unlock()
 }
 
 func (g *resendGuard) firstByte() {

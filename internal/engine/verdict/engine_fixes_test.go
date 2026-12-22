@@ -93,3 +93,35 @@ func TestErrorsThresholdOnZeroOpsFails(t *testing.T) {
 		t.Fatalf("errors lte 0 with 10 clean ops: exit %d", rep.ExitCode)
 	}
 }
+
+// Journeys known to be between requests at the cut do not count; every
+// other interrupted one does, including those no engine classified (a
+// bundle or a worker from before the counter), so an unknown cannot pass a
+// hung target (ADR-038).
+func TestInterruptedGateBetweenRequests(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		c    map[string]uint64
+		rate float64
+		exit int
+	}{
+		{"round 3 R1", map[string]uint64{"started": 3067, "interrupted": 1178, InterruptedBetweenRequests: 1172, StartedFinalWindow: 1361, InterruptedFinalWindow: 0}, 6.0 / 3067, 0},
+		{"hung target", map[string]uint64{"started": 100, "interrupted": 100, InterruptedBetweenRequests: 0}, 1, 2},
+		{"half hung", map[string]uint64{"started": 100, "interrupted": 100, InterruptedBetweenRequests: 50}, 0.5, 2},
+		{"one in flight among many thinking", map[string]uint64{"started": 10, "interrupted": 9, InterruptedBetweenRequests: 8}, 0.1, 0},
+		{"old bundle", map[string]uint64{"started": 100, "interrupted": 50}, 0.5, 2},
+		// A merge of a new worker (20 thinking) and an old one (30 cut).
+		{"mixed fleet", map[string]uint64{"started": 100, "interrupted": 50, InterruptedBetweenRequests: 20}, 0.3, 2},
+		{"more idle than interrupted", map[string]uint64{"started": 100, "interrupted": 5, InterruptedBetweenRequests: 9}, 0, 0},
+		{"the window still judges hung ones", map[string]uint64{"started": 100_000, "interrupted": 5_000, InterruptedBetweenRequests: 4_700, StartedFinalWindow: 2_000, InterruptedFinalWindow: 300}, 0.15, 2},
+	} {
+		gates := map[string]Gate{"interrupted_journey_rate": DefaultGates()["interrupted_journey_rate"]}
+		r := Evaluate(Input{Counters: tc.c, Gates: gates})
+		if got := r.Validity[0].Observed; r.ExitCode != tc.exit || got < tc.rate-1e-9 || got > tc.rate+1e-9 {
+			t.Errorf("%s: exit %d observed %v, want %d and %v", tc.name, r.ExitCode, got, tc.exit, tc.rate)
+		}
+	}
+	if !KnownSignal(InterruptedBetweenRequests) {
+		t.Error("the counter cannot be gated")
+	}
+}

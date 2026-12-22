@@ -21,6 +21,7 @@ var adapterOptionKeys = map[string]map[string]optionSpec{
 		"defaultTimeout":      {key: "default_timeout", kind: optDuration},
 		"maxBody":             {key: "max_body", kind: optInt},
 		"maxConnsPerHost":     {key: "max_conns_per_host", kind: optInt},
+		"maxPendingDials":     {key: "max_pending_dials", kind: optInt},
 		"maxIdleConnsPerHost": {key: "max_idle_per_host", kind: optInt},
 		"transportShards":     {key: "transport_shards", kind: optInt},
 		"idleConnTimeout":     {key: "idle_conn_timeout", kind: optDuration},
@@ -84,6 +85,7 @@ var tlsOptionKeys = map[string]optionSpec{
 	"keyFile":            {key: "key_file", kind: optString},
 	"serverName":         {key: "server_name", kind: optString},
 	"minVersion":         {key: "min_version", kind: optString},
+	"sessionResumption":  {key: "session_resumption", kind: optString, values: map[string]string{"perClient": "per_client", "shared": "shared", "off": "off"}},
 }
 
 // adapterKinds are the kinds a built-in adapter runs. The run routes ops
@@ -237,13 +239,9 @@ func (b *builder) buildAdapters(doc *yNode) {
 					}
 				}
 				if spec.values != nil {
-					mapped, known := spec.values[s]
-					if !known {
-						allowed := slices.Sorted(maps.Keys(spec.values))
-						b.diagf(v, "PF009", field+"."+k, "%s must be one of %s", field+"."+k, strings.Join(allowed, ", "))
+					if s, ok = b.mappedValue(v, spec, s, field+"."+k); !ok {
 						continue
 					}
-					s = mapped
 				}
 				opts[spec.key] = s
 			}
@@ -253,6 +251,15 @@ func (b *builder) buildAdapters(doc *yNode) {
 		}
 		b.setAdapterOptions(name, opts)
 	}
+}
+
+// mappedValue is the config value an option's YAML value s stands for.
+func (b *builder) mappedValue(n *yNode, spec optionSpec, s, field string) (string, bool) {
+	mapped, known := spec.values[s]
+	if !known {
+		b.diagf(n, "PF009", field, "%s must be one of %s", field, strings.Join(slices.Sorted(maps.Keys(spec.values)), ", "))
+	}
+	return mapped, known
 }
 
 func (b *builder) setAdapterOptions(name string, opts map[string]string) {
@@ -345,9 +352,16 @@ func (b *builder) tlsBlock(n *yNode, field, prefix string, opts map[string]strin
 				continue
 			}
 		}
-		if s, ok := b.optionValue(v, spec.kind, field+"."+k); ok {
-			opts[prefix+spec.key] = s
+		s, ok := b.optionValue(v, spec.kind, field+"."+k)
+		if !ok {
+			continue
 		}
+		if spec.values != nil {
+			if s, ok = b.mappedValue(v, spec, s, field+"."+k); !ok {
+				continue
+			}
+		}
+		opts[prefix+spec.key] = s
 	}
 }
 

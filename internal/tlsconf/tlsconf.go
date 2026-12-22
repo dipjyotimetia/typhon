@@ -6,6 +6,7 @@
 //	tls.cert_file, tls.key_file  client certificate for mutual TLS
 //	tls.server_name           name to verify (and send as SNI)
 //	tls.min_version           1.0, 1.1, 1.2 (default) or 1.3
+//	tls.session_resumption    per_client (default), shared or off
 //
 // Any key may also be set for one host as tls.hosts.<host>.<key>; unset
 // keys fall back to the adapter-wide value.
@@ -19,6 +20,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Prefix is the config key prefix of the TLS block.
@@ -27,7 +29,7 @@ const Prefix = "tls."
 const hostsPrefix = Prefix + "hosts."
 
 // Keys are the settings a TLS block accepts.
-var Keys = []string{"insecure_skip_verify", "ca_file", "cert_file", "key_file", "server_name", "min_version"}
+var Keys = []string{"insecure_skip_verify", "ca_file", "cert_file", "key_file", "server_name", "min_version", "session_resumption"}
 
 // Options is one TLS block.
 type Options struct {
@@ -37,7 +39,22 @@ type Options struct {
 	KeyFile            string
 	ServerName         string
 	MinVersion         string
+	Resumption         string
 }
+
+// Values of session_resumption. A TLS session is the memory one client has
+// of a server: a client that connects again resumes it, a new client cannot.
+const (
+	// ResumePerClient resumes sessions within one client (see
+	// Set.Client). Connections made with For belong to no client and
+	// shake hands in full.
+	ResumePerClient = "per_client"
+	// ResumeShared resumes any session any connection of the adapter
+	// had: every user is a returning visitor.
+	ResumeShared = "shared"
+	// ResumeOff makes every handshake a full one.
+	ResumeOff = "off"
+)
 
 // over returns o with every unset field taken from base.
 func (o Options) over(base Options) Options {
@@ -56,6 +73,9 @@ func (o Options) over(base Options) Options {
 	if o.MinVersion == "" {
 		o.MinVersion = base.MinVersion
 	}
+	if o.Resumption == "" {
+		o.Resumption = base.Resumption
+	}
 	return o
 }
 
@@ -65,6 +85,9 @@ type Set struct {
 	Configured bool
 	def        *tls.Config
 	hosts      map[string]*tls.Config
+	// perClient are the hosts ("" for the default) whose sessions resume
+	// within a client.
+	perClient map[string]bool
 }
 
 // Parse reads the tls block from config. With no tls keys it returns the
@@ -109,13 +132,15 @@ func Parse(config map[string]string) (*Set, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Set{Configured: configured, def: def, hosts: map[string]*tls.Config{}}
+	s := &Set{Configured: configured, def: def, hosts: map[string]*tls.Config{}, perClient: map[string]bool{"": base.perClient()}}
 	for host, o := range perHost {
-		cfg, err := Build(o.over(base))
+		full := o.over(base)
+		cfg, err := Build(full)
 		if err != nil {
 			return nil, fmt.Errorf("tls host %s: %w", host, err)
 		}
 		s.hosts[host] = cfg
+		s.perClient[host] = full.perClient()
 	}
 	return s, nil
 }
@@ -141,11 +166,20 @@ func (o *Options) set(key, v string) error {
 			return err
 		}
 		o.MinVersion = v
+	case "session_resumption":
+		switch v {
+		case "", ResumePerClient, ResumeShared, ResumeOff:
+		default:
+			return fmt.Errorf("%q is not %s, %s or %s", v, ResumePerClient, ResumeShared, ResumeOff)
+		}
+		o.Resumption = v
 	default:
 		return fmt.Errorf("unknown setting %q", key)
 	}
 	return nil
 }
+
+func (o Options) perClient() bool { return o.Resumption == "" || o.Resumption == ResumePerClient }
 
 func parseBool(v string) (bool, error) {
 	switch strings.ToLower(v) {
@@ -203,8 +237,19 @@ func Build(o Options) (*tls.Config, error) {
 	case o.CertFile != "" || o.KeyFile != "":
 		return nil, errors.New("cert_file and key_file must be set together")
 	}
+	if o.Resumption == ResumeShared {
+		// Copies made by For keep this cache.
+		cfg.ClientSessionCache = tls.NewLRUClientSessionCache(sharedSessions)
+	}
 	return cfg, nil
 }
+
+// sharedSessions and clientSessions are how many sessions a cache keeps:
+// one per server name.
+const (
+	sharedSessions = 1024
+	clientSessions = 32
+)
 
 // For returns a copy of the TLS config for host (a name or IP, without a
 // port). Callers may change the copy, e.g. its NextProtos.
@@ -216,6 +261,46 @@ func (s *Set) For(host string) *tls.Config {
 		return c.Clone()
 	}
 	return s.def.Clone()
+}
+
+// Client is one TLS client: connections made with its configs resume each
+// other's sessions, unless session_resumption is off.
+type Client struct {
+	set    *Set
+	mu     sync.Mutex
+	caches map[string]tls.ClientSessionCache
+}
+
+// Client returns a new client with no sessions.
+func (s *Set) Client() *Client { return &Client{set: s} }
+
+// For is Set.For with the client's session cache.
+func (c *Client) For(host string) *tls.Config {
+	if c == nil || c.set == nil {
+		return (*Set)(nil).For(host)
+	}
+	cfg := c.set.For(host)
+	// A host with a block of its own may show another certificate or
+	// trust other roots, so its sessions are its own.
+	key := ""
+	if c.set.HostOverride(host) {
+		key = normHost(host)
+	}
+	if !c.set.perClient[key] {
+		return cfg
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cache := c.caches[key]
+	if cache == nil {
+		if c.caches == nil {
+			c.caches = map[string]tls.ClientSessionCache{}
+		}
+		cache = tls.NewLRUClientSessionCache(clientSessions)
+		c.caches[key] = cache
+	}
+	cfg.ClientSessionCache = cache
+	return cfg
 }
 
 // Default returns a copy of the adapter-wide TLS config.

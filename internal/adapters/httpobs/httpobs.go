@@ -199,6 +199,10 @@ func (p *Trace) onTLSDone(now int64) {
 
 func (p *Trace) onGetConn(now int64) {
 	p.closeHop(now)
+	// An attempt without a response that is followed by another ends here.
+	if h := p.cur(); h != nil && h.first == 0 && h.end == 0 {
+		h.end = now
+	}
 	p.hops = append(p.hops, hop{getConn: now, preDNS: p.dnsIdle})
 	p.dnsIdle = nil
 	p.state = stAwaiting
@@ -248,6 +252,8 @@ func (p *Trace) onFirstByte(now int64) {
 //	tls       TLSHandshakeStart -> TLSHandshakeDone (new connection only)
 //	sending   GotConn -> WroteRequest
 //	waiting   WroteRequest -> GotFirstResponseByte
+//	          (an attempt that wrote nothing before net/http tried
+//	          another connection is blocked until then)
 //	receiving first response byte -> body read (last hop) or -> the next
 //	          hop's first event (a redirect response)
 //
@@ -314,6 +320,12 @@ func (p *Trace) Phases(done int64) map[string]int64 {
 			out[PhaseBlocked] += sp(h.getConn, end)
 		}
 		if h.gotConn == 0 {
+			continue
+		}
+		if !last && h.wrote == 0 && h.first == 0 {
+			// The connection could not take the request, which went on
+			// to look for another.
+			out[PhaseBlocked] += sp(h.gotConn, end)
 			continue
 		}
 		// Request and response.

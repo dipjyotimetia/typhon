@@ -138,7 +138,7 @@ func Compute(in Input) []Reason {
 			Kind: KindValidity, Severity: Invalid, Subject: v.GetSignal(),
 			Observed: &obs, Limit: &lim, Comparison: v.GetComparison(),
 			Message: fmt.Sprintf("%s was %s, limit %s %s: %s%s",
-				humanize.SignalLabel(v.GetSignal()), humanize.FormatUnit(u, obs), humanize.CmpSymbol(v.GetComparison()), humanize.FormatUnit(u, lim), signalMeaning(v.GetSignal()), SignalHint(v.GetSignal())),
+				humanize.SignalLabel(v.GetSignal()), humanize.FormatUnit(u, obs), humanize.CmpSymbol(v.GetComparison()), humanize.FormatUnit(u, lim), signalMeaning(v.GetSignal(), in.Counters), SignalHint(v.GetSignal())),
 		})
 	}
 	for _, id := range in.MissingWorkers {
@@ -292,9 +292,9 @@ func lateWorkWarning(c map[string]uint64) *Reason {
 }
 
 // signalMeaning is what a failed validity signal says about the run.
-func signalMeaning(signal string) string {
+func signalMeaning(signal string, c map[string]uint64) string {
 	if signal == "interrupted_journey_rate" {
-		return "the target left requests unanswered until the run ended, so how they would have ended is unknown."
+		return interruptedMeaning(c)
 	}
 	if signal == "p99_wake_delay" {
 		return "the generator was too slow to see responses as they arrived, so its latency tail includes its own delay."
@@ -306,6 +306,27 @@ func signalMeaning(signal string) string {
 	return "the generator did not deliver the load it promised."
 }
 
+// interruptedMeaning says what cut journeys mean for a run they made
+// invalid. It blames the target only for requests it left unanswered
+// through the whole graceful stop (cut_off errors).
+func interruptedMeaning(c map[string]uint64) string {
+	n, known := verdict.InterruptedInFlight(c)
+	msg := "journeys"
+	switch {
+	case !known:
+		msg = "journeys were cut off when the run ended (these results do not record whether they were waiting for the target)"
+	case n > 0:
+		msg = humanize.Plural(n, "journey was", "journeys were") + " cut off with a request in flight or unanswered when the run ended"
+	default:
+		msg += " were cut off with a request in flight or unanswered when the run ended"
+	}
+	msg += ", so how they would have ended is unknown."
+	if k := c["ops.failed.cut_off"]; k > 0 {
+		msg += " The target left " + humanize.Plural(k, "request", "requests") + " unanswered through the whole graceful stop."
+	}
+	return msg
+}
+
 // stopSignals are the validity records of a run stopped before its hard
 // end: whatever it cut off, it cut early.
 var stopSignals = []string{"threshold_abort", "overload_abort", "run_interrupted"}
@@ -314,7 +335,8 @@ var stopSignals = []string{"threshold_abort", "overload_abort", "run_interrupted
 // hard end, or when the run was stopped early) and what became of the
 // requests they had in flight.
 func interruptedMessage(n uint64, in Input) string {
-	when := "at the hard end"
+	const atHardEnd = "at the hard end"
+	when := atHardEnd
 	for i := range in.Validity {
 		if slices.Contains(stopSignals, in.Validity[i].GetSignal()) {
 			when = "when the run was stopped early"
@@ -322,6 +344,16 @@ func interruptedMessage(n uint64, in Input) string {
 		}
 	}
 	msg := humanize.Plural(n, "journey was", "journeys were") + " cut off " + when + " (not counted as failed journeys"
+	if idle := min(in.Counters[verdict.InterruptedBetweenRequests], n); idle > 0 {
+		msg += "; " + humanize.Group(int64(idle)) + " of them between requests, in think time or a pause, which " +
+			"does not count against the run"
+		if when == atHardEnd {
+			msg += ": a gracefulStop longer than the journey lets them finish"
+		}
+		if flying := n - idle; flying > 0 {
+			msg += "; " + humanize.Group(int64(flying)) + " with a request in flight or unanswered"
+		}
+	}
 	if k := in.Counters["ops.failed.cut_off"]; k > 0 {
 		msg += "; " + humanize.Plural(k, "request", "requests") + " left unanswered through the graceful stop count as cut_off errors"
 	}
@@ -363,6 +395,8 @@ var signalHints = map[string]string{
 		"(the summary's done late and unanswered lines, such as a Kafka record already in a request a broker holds back for its quota) keeps its credit until it finishes, " +
 		"because it still occupies the adapter's client; new operations wait behind it and may time out without being sent. " +
 		"Lower the rate to what the target takes, give the target more capacity or quota, or treat the result as the target's limit.",
+	"interrupted_journey_rate": "If the target answers but slowly, give the scenario a gracefulStop longer than its slowest request; " +
+		"if it stopped answering, that is the result to look into.",
 	"generator_resource_faults": "Requests failed because this machine ran out of open files or local ports, not because the target failed. " +
 		"Raise the open-files limit (ulimit -n), widen net.ipv4.ip_local_port_range, set the http adapter's localAddrs, or spread the load over more workers.",
 }

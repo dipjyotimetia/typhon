@@ -375,6 +375,25 @@ func TestCompare(t *testing.T) {
 	}
 }
 
+// Errors the steps expected (expectStatus: [201, 401]) are left out of the
+// server's error count.
+func TestCompareExpectedErrors(t *testing.T) {
+	snap := Snapshot{Endpoints: map[string]EndpointSnapshot{
+		EPCart: {Count: 10, Errors: 4, ErrorsByKind: map[string]int64{"status_401": 3, "status_503": 1}, P50MS: 10, P95MS: 20, P99MS: 30, MeanMS: 12},
+	}}
+	sum := ClientSummary{Metrics: map[string]clientMetric{
+		"s.cart.latency_nano": {Count: 10, Errors: 1, P50MS: 10.5, P95MS: 20.6, P99MS: 31, MeanMS: 12.4},
+	}}
+	m := Mapping{Endpoint: EPCart, Steps: []string{"s.cart"}}
+	if Compare(sum, snap, []Mapping{m}, DefaultTolerance)[0].OK() {
+		t.Fatal("401s the client accepted matched without expected")
+	}
+	m.Expected = []string{"status_401"}
+	if r := Compare(sum, snap, []Mapping{m}, DefaultTolerance)[0]; !r.OK() {
+		t.Fatalf("%v", r.Problems)
+	}
+}
+
 // Two steps that call one endpoint: their percentiles cannot be averaged
 // (here the weighted p99 would be 60ms against a true 100ms), so the
 // comparison uses the merged histograms, or only the mean without them.

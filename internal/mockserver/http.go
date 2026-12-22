@@ -69,6 +69,9 @@ func (s *Server) httpRoutes() http.Handler {
 	})
 
 	mux.HandleFunc("POST /api/login", s.handleLogin)
+	if s.auth != nil {
+		mux.HandleFunc("POST /api/refresh", s.handleRefresh)
+	}
 	mux.HandleFunc("GET /api/products", s.handleProducts)
 	mux.HandleFunc("GET /api/products/{id}", s.handleProduct)
 	mux.HandleFunc("POST /api/cart", s.handleCart)
@@ -81,22 +84,28 @@ func (s *Server) httpRoutes() http.Handler {
 // draw is a scripted error, and records the request. A status of 400 or
 // more is recorded as an error (a 4xx the client caused is one too).
 // entry is when the handler was entered: the request's total time runs
-// from it.
-func (s *Server) reply(w http.ResponseWriter, r *http.Request, entry time.Time, ep string, in int, status int, body any) {
+// from it. It reports whether the answer was status and body (not a
+// scripted error, a rejection or a client that went away). A body that is
+// a func() any is built after the service time, for content that depends
+// on when it is answered (a token's expiry).
+func (s *Server) reply(w http.ResponseWriter, r *http.Request, entry time.Time, ep string, in int, status int, body any) bool {
 	start := time.Now()
 	o, err := s.work(r.Context(), ep)
 	if rejected(err) {
 		s.rejectHTTP(w, entry, start, ep, in, o.queued)
-		return
+		return false
 	}
 	if err != nil {
 		s.cancelled(ep, entry, start, o.queued, in) // client went away
-		return
+		return false
+	}
+	if build, ok := body.(func() any); ok && (o.fail == nil || o.fail.kind != "status") {
+		body = build()
 	}
 	if o.fail != nil && o.fail.kind != "status" {
 		raw, _ := json.Marshal(body)
 		s.failHTTP(w, entry, start, ep, in, o, status, raw)
-		return
+		return false
 	}
 	var raw []byte
 	kind := ""
@@ -112,13 +121,21 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request, entry time.Time, 
 			kind = statusKey(status)
 		}
 	}
-	service := time.Since(start) - o.queued
 	h := w.Header()
+	plain, gz := len(raw), false
+	if s.gzip != nil && len(raw) >= s.gzip.min && acceptsGzip(r) {
+		raw = s.gzip.body(raw, o.fail == nil && (ep == EPProducts || ep == EPProduct))
+		gz = true
+		h.Set("Content-Encoding", "gzip")
+		h.Add("Vary", "Accept-Encoding")
+	}
+	service := time.Since(start) - o.queued
 	h.Set("Content-Type", "application/json")
 	h.Set("Server-Timing", serverTiming(service))
 	w.WriteHeader(status)
 	n, _ := w.Write(raw)
-	s.stats.Observe(ep, Observation{Service: service, Queue: o.queued, Total: time.Since(entry), Failed: status >= 400, Kind: kind, Stall: o.stall, In: in, Out: n})
+	s.stats.Observe(ep, Observation{Service: service, Queue: o.queued, Total: time.Since(entry), Failed: status >= 400, Kind: kind, Stall: o.stall, In: in, Out: n, Compressed: gz, OutPlain: plain})
+	return o.fail == nil
 }
 
 // failHTTP ends a request with a scripted connection-level error, and
@@ -128,6 +145,22 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request, entry time.Time, 
 // then closes.
 func (s *Server) failHTTP(w http.ResponseWriter, entry, start time.Time, ep string, in int, o outcome, status int, raw []byte) {
 	service := time.Since(start) - o.queued
+	if _, ok := w.(http.Hijacker); !ok {
+		// HTTP/2: the connection is shared, so the stream is reset
+		// (RST_STREAM) instead; truncate first sends the headers and half
+		// the body it promised.
+		n := 0
+		if o.fail.kind == "truncate" {
+			h := w.Header()
+			h.Set("Content-Type", "application/json")
+			h.Set("Content-Length", strconv.Itoa(len(raw)))
+			w.WriteHeader(status)
+			n, _ = w.Write(raw[:len(raw)/2])
+			_ = http.NewResponseController(w).Flush()
+		}
+		s.stats.Observe(ep, Observation{Service: service, Queue: o.queued, Total: time.Since(entry), Failed: true, Kind: o.fail.key, Stall: o.stall, In: in, Out: n})
+		panic(http.ErrAbortHandler)
+	}
 	var prefix []byte
 	if o.fail.kind == "truncate" {
 		prefix = truncatedResponse(status, raw)
@@ -179,6 +212,7 @@ func abortConn(w http.ResponseWriter, rst bool, prefix []byte) int {
 
 // setLingerZero makes closing c send a RST instead of a FIN.
 func setLingerZero(c net.Conn) {
+	c = netConn(c)
 	if u, ok := c.(interface{ Unwrap() net.Conn }); ok {
 		c = u.Unwrap()
 	}
@@ -235,6 +269,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, entry, EPLogin, len(raw), http.StatusBadRequest, map[string]string{"error": `body must be {"user": "..."}`})
 		return
 	}
+	if s.auth != nil {
+		if s.reply(w, r, entry, EPLogin, len(raw), http.StatusOK, func() any { return s.auth.pair(req.User) }) {
+			s.auth.issued.Add(1)
+		}
+		return
+	}
 	s.reply(w, r, entry, EPLogin, len(raw), http.StatusOK, map[string]any{
 		"token":      "tok_" + req.User + "_" + strconv.FormatUint(idSeq.Add(1), 36),
 		"user":       req.User,
@@ -277,15 +317,13 @@ func (s *Server) handleProduct(w http.ResponseWriter, r *http.Request) {
 	s.reply(w, r, entry, EPProduct, 0, http.StatusOK, s.product(id))
 }
 
-func authorized(r *http.Request) bool {
-	return strings.HasPrefix(r.Header.Get("Authorization"), "Bearer tok_")
-}
-
 func (s *Server) handleCart(w http.ResponseWriter, r *http.Request) {
 	entry := time.Now()
 	raw, _ := readBody(r)
-	if !authorized(r) {
-		s.reply(w, r, entry, EPCart, len(raw), http.StatusUnauthorized, map[string]string{"error": "missing bearer token"})
+	if body, v := s.authorize(w, r); body != nil {
+		if s.reply(w, r, entry, EPCart, len(raw), http.StatusUnauthorized, body) {
+			s.refused(EPCart, v)
+		}
 		return
 	}
 	var req struct {
@@ -308,8 +346,10 @@ func (s *Server) handleCart(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleCheckout(w http.ResponseWriter, r *http.Request) {
 	entry := time.Now()
 	raw, _ := readBody(r)
-	if !authorized(r) {
-		s.reply(w, r, entry, EPCheckout, len(raw), http.StatusUnauthorized, map[string]string{"error": "missing bearer token"})
+	if body, v := s.authorize(w, r); body != nil {
+		if s.reply(w, r, entry, EPCheckout, len(raw), http.StatusUnauthorized, body) {
+			s.refused(EPCheckout, v)
+		}
 		return
 	}
 	var req struct {

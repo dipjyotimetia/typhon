@@ -70,6 +70,15 @@ func StepMessagesKeys(scenario, step string) (sent, received string) {
 	return "messages." + scenario + "." + step + ".sent", "messages." + scenario + "." + step + ".received"
 }
 
+// StepCutOffKeys are the per-step counts of requests the run's end cut
+// off: uncounted are the step's share of ops.cut_off, which are in no
+// request count, and counted its share of ops.failed.cut_off, which are in
+// the step's total and errors. Neither says whether the server got the
+// request.
+func StepCutOffKeys(scenario, step string) (uncounted, counted string) {
+	return "cut_off." + scenario + "." + step + ".uncounted", "cut_off." + scenario + "." + step + ".counted"
+}
+
 // opKeys are the prebuilt evidence keys of one (scenario, step): its phase
 // series and its scenario's byte counters, so recording an op builds no
 // strings.
@@ -79,6 +88,8 @@ type opKeys struct {
 	sent, received string
 	// msgSent and msgRecv are the step's message counters.
 	msgSent, msgRecv string
+	// cutUncounted and cutCounted are its cut-off requests.
+	cutUncounted, cutCounted string
 
 	mu    sync.Mutex
 	extra map[string][2]string // extra phase name -> run-wide and per-step series
@@ -91,6 +102,7 @@ func newOpKeys(scenario, step string) *opKeys {
 	}
 	k.sent, k.received = ScenarioBytesKeys(scenario)
 	k.msgSent, k.msgRecv = StepMessagesKeys(scenario, step)
+	k.cutUncounted, k.cutCounted = StepCutOffKeys(scenario, step)
 	return k
 }
 
@@ -199,22 +211,32 @@ var (
 	phaseTLS     = opmeta.PhaseIndex(opmeta.PhaseTLS)
 )
 
-// recordPhasesAndBytes adds an op's phase samples and its scenario's
-// bytes inside the op's recorder transaction. Values are nanoseconds; the
-// evidence histograms floor them at 1us.
-func recordPhasesAndBytes(tx record.Tx, k *opKeys, op *interp.OpSample) {
+// countTraffic adds the bytes and messages an op put on and took off the
+// wire, run-wide and for its scenario (bytes) and step (messages).
+func countTraffic(tx record.Tx, k *opKeys, op *interp.OpSample) {
 	if op.BytesSent > 0 {
+		tx.Add("bytes.sent", uint64(op.BytesSent))
 		tx.Add(k.sent, uint64(op.BytesSent))
 	}
 	if op.BytesRecv > 0 {
+		tx.Add("bytes.received", uint64(op.BytesRecv))
 		tx.Add(k.received, uint64(op.BytesRecv))
 	}
 	if op.MsgsSent > 0 {
+		tx.Add(MessagesSentKey, uint64(op.MsgsSent))
 		tx.Add(k.msgSent, uint64(op.MsgsSent))
 	}
 	if op.MsgsRecv > 0 {
+		tx.Add(MessagesReceivedKey, uint64(op.MsgsRecv))
 		tx.Add(k.msgRecv, uint64(op.MsgsRecv))
 	}
+}
+
+// recordPhasesAndBytes adds an op's phase samples and its traffic
+// (countTraffic) inside the op's recorder transaction. Values are nanoseconds; the
+// evidence histograms floor them at 1us.
+func recordPhasesAndBytes(tx record.Tx, k *opKeys, op *interp.OpSample) {
+	countTraffic(tx, k, op)
 	ps := &op.Phases
 	for i := range opmeta.NumPhases {
 		if ps.Has(i) && !skippedPhase(i, ps.Nanos[i]) {

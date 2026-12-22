@@ -17,6 +17,7 @@ import (
 func newMockServer() *cobra.Command {
 	var (
 		configPath string
+		tlsDir     string
 		printCfg   bool
 		listen     mockserver.Listen
 	)
@@ -28,6 +29,7 @@ for demos and for checking what Typhon reports against the truth:
 
   HTTP (--http, default :8080)
     POST /api/login           {"user":"u1"} -> {"token":"tok_..."}
+    POST /api/refresh         with auth: {"refresh_token":"rt_..."} -> a new token pair
     GET  /api/products        a page of products (?page=N&per_page=M&q=category)
     GET  /api/products/{id}   one product (any positive id, else 404)
     POST /api/cart            Bearer token; {"sku":"...","qty":1} -> 201 {"cart_id":...}
@@ -41,9 +43,18 @@ for demos and for checking what Typhon reports against the truth:
     POST /mock/reset          clear the stats and restart the pause, burst and warm-up clock
     GET  /mock/config         the effective configuration
     GET  /metrics             the same as Prometheus metrics (typhon_mock_*)
+  HTTPS (--https, off by default): the same routes over TLS with HTTP/2
+    and http/1.1 (wss:// for the chat); without tls.certFile a CA and a
+    server certificate are generated into --tls-dir (ca.pem, server.pem,
+    server-key.pem, mode 0600; default a temporary directory, printed at
+    start and removed on exit).
+    A tls section or --tls-dir with nothing listening over TLS (--https, or
+    tls.grpc with --grpc) is an error, as are dir and hosts with certFile
+    and maxConcurrentStreams with http2: false
   gRPC (--grpc, default :50051): typhon.refserver.v1.EchoService/Echo (unary,
     with server reflection) and typhon.stream.v1.EchoService/Talk (bidi, the
-    grpcstream adapter's default method)
+    grpcstream adapter's default method) and typhon.stream.v1.EchoService/Feed
+    (server-streaming: a grpcstream step with mode: server)
   Pub/Sub REST (--pubsub, default :8085): the typhon-pubsub sidecar's
     emulator option
   Temporal HTTP API (--temporal, default :7243): the typhon-temporal
@@ -53,8 +64,9 @@ for demos and for checking what Typhon reports against the truth:
 per-endpoint latency (fixed, uniform, lognormal by median and p99, or a
 weighted mixture of those for a multi-modal service), errorRate and
 errorStatus, an optional capacity (workers, queue, overflowStatus,
-queueTimeout: requests past the workers wait, past the queue get 503), Pub/Sub
-subscriptions, and the seed. Each endpoint draws from its own stream of the
+queueTimeout: requests past the workers wait, past the queue get 503;
+contention: service time x (1 + factor x busy share^exponent), factor at
+most 1000), Pub/Sub subscriptions, and the seed. Each endpoint draws from its own stream of the
 seed. An empty listen address turns a protocol off.
 
 To behave like a production service (all off unless set): per endpoint,
@@ -63,21 +75,34 @@ after, reset, hang, truncate, gRPC codes, WebSocket close codes) and
 burst (error rates x factor in recurring windows); and the top-level
 sections pauses (process-wide stalls), warmup (slow start), payload
 (long-tailed description sizes), http (idleTimeout, maxRequestsPerConn,
-maxConns), grpc (maxConcurrentStreams, maxConnectionAge,
-maxConnectionAgeGrace, keepaliveMinTime) and ws (pingInterval,
-idleTimeout, maxSession, push, maxConns). examples/mocks has a config
-that saturates and one that turns all of this on (realistic.yaml).`,
+maxConns, gzip: minBytes, level), grpc (maxConcurrentStreams, maxConnectionAge,
+maxConnectionAgeGrace, keepaliveMinTime, feed: frames, size and every
+of the Feed stream), ws (pingInterval,
+idleTimeout, maxSession, push, maxConns) and tls (certFile, keyFile,
+dir, hosts, http2, maxConcurrentStreams, grpc: gRPC over TLS too) and
+auth (tokenTTL, refreshTTL: tokens expire, 401 token_expired) and
+pubsub (ackDeadline, duplicateRate, maxDeliveryAttempts: at-least-once
+delivery) and temporal (runTime, failRate: workflows finish). examples/mocks has a config
+that saturates, one that turns all of this on (realistic.yaml) and
+the same over TLS with every section above (realistic-tls.yaml).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := mockserver.LoadConfig(configPath)
+			cfg, err := mockserver.LoadConfig(configPath, func(cfg *mockserver.Config) {
+				for flag, dst := range map[string]*string{"http": &cfg.Listen.HTTP, "https": &cfg.Listen.HTTPS, "grpc": &cfg.Listen.GRPC, "pubsub": &cfg.Listen.PubSub, "temporal": &cfg.Listen.Temporal} {
+					if cmd.Flags().Changed(flag) {
+						v, _ := cmd.Flags().GetString(flag)
+						*dst = v
+					}
+				}
+				if cmd.Flags().Changed("tls-dir") {
+					if cfg.TLS == nil {
+						cfg.TLS = &mockserver.TLSConf{}
+					}
+					cfg.TLS.Dir = tlsDir
+				}
+			})
 			if err != nil {
 				return &ExitError{Code: 3, Err: err}
-			}
-			for flag, dst := range map[string]*string{"http": &cfg.Listen.HTTP, "grpc": &cfg.Listen.GRPC, "pubsub": &cfg.Listen.PubSub, "temporal": &cfg.Listen.Temporal} {
-				if cmd.Flags().Changed(flag) {
-					v, _ := cmd.Flags().GetString(flag)
-					*dst = v
-				}
 			}
 			if printCfg {
 				fmt.Fprintln(cmd.OutOrStdout(), string(cfg.JSON()))
@@ -93,8 +118,13 @@ that saturates and one that turns all of this on (realistic.yaml).`,
 				return &ExitError{Code: 3, Err: fmt.Errorf("mock-server: %w", err)}
 			}
 			out := cmd.OutOrStdout()
+			httpsProtos := "h2 and http/1.1"
+			if t := cfg.TLS; t != nil && t.HTTP2 != nil && !*t.HTTP2 {
+				httpsProtos = "http/1.1 only"
+			}
 			for _, l := range []struct{ name, addr string }{
 				{"http (shop API, /ws/chat, /mock/stats, /metrics)", srv.HTTPAddr},
+				{"https (the same over TLS, " + httpsProtos + ")", srv.HTTPSAddr},
 				{"grpc", srv.GRPCAddr},
 				{"pubsub", srv.PubSubAddr},
 				{"temporal", srv.TemporalAddr},
@@ -102,6 +132,9 @@ that saturates and one that turns all of this on (realistic.yaml).`,
 				if l.addr != "" {
 					fmt.Fprintf(out, "mock %s on %s\n", l.name, l.addr)
 				}
+			}
+			if srv.TLSDir != "" {
+				fmt.Fprintf(out, "mock tls CA %s (server.pem, server-key.pem beside it)\n", filepath.Join(srv.TLSDir, "ca.pem"))
 			}
 			<-ctx.Done()
 			return srv.Close()
@@ -111,6 +144,8 @@ that saturates and one that turns all of this on (realistic.yaml).`,
 	f.StringVar(&configPath, "config", "", "YAML or JSON file of endpoint behaviour over the defaults")
 	f.BoolVar(&printCfg, "print-config", false, "print the effective configuration as JSON and exit")
 	f.StringVar(&listen.HTTP, "http", "", "HTTP listen address (default :8080; empty turns it off)")
+	f.StringVar(&listen.HTTPS, "https", "", "HTTPS (TLS, HTTP/2) listen address for the shop API and /ws/chat (default off)")
+	f.StringVar(&tlsDir, "tls-dir", "", "directory for the generated ca.pem, server.pem and server-key.pem (created 0700; default a new temporary directory, removed on exit)")
 	f.StringVar(&listen.GRPC, "grpc", "", "gRPC listen address (default :50051)")
 	f.StringVar(&listen.PubSub, "pubsub", "", "Pub/Sub REST listen address (default :8085)")
 	f.StringVar(&listen.Temporal, "temporal", "", "Temporal HTTP API listen address (default :7243)")
@@ -147,6 +182,23 @@ errors are compared. Typhon sends a request again only when it never
 reached the server, so the server's request and error counts must equal
 the run's: a client that resent a request after a reset or hang fails.
 
+The one exception is a request the run's end cut off, which may or may not
+have reached the server. Those the run left out of its counts let the
+server have that many more, and those it counted as cut_off errors that
+many fewer, per step (cut_off.<step>.uncounted and .counted in
+summary.json); a row that needed this says so. With perOp, a step's own
+message count (messages.<step>.sent) is used when the run has one, since a
+stream that ended early sent fewer. An endpoint with no requests on either
+side is reported as not exercised, not as a mismatch; if that is every
+endpoint, the check fails.
+
+A status the steps accept (expectStatus: [201, 401]) is an error to the
+server but not to the run: list its errorsByKind key under the entry's
+expected (expected: [status_401]) to leave it out of the server's errors.
+Only 4xx keys are allowed, and the row says how many errors were left out.
+A 401 for a missing or invalid token always counts: only an expired token
+is expected, so a plan whose token capture is broken fails.
+
 Reset the server's record before the run (POST /mock/reset) so it holds
 only that run. Exits 1 when anything differs.`,
 		Args: cobra.NoArgs,
@@ -179,6 +231,20 @@ only that run. Exits 1 when anything differs.`,
 				fmt.Fprintf(out, "\n%d mismatches\n", bad)
 				return &ExitError{Code: 1, Err: errors.New("the run's report differs from the server's record")}
 			}
+			idle := 0
+			for _, r := range rows {
+				if r.Idle {
+					idle++
+				}
+			}
+			if idle == len(rows) {
+				fmt.Fprintf(out, "\nnothing to compare: no mapped endpoint had a request on either side\n")
+				return &ExitError{Code: 1, Err: errors.New("nothing was compared: check the step names in --map, and that --stats is the server the run used and was not reset after it")}
+			}
+			if idle > 0 {
+				fmt.Fprintf(out, "\n%d endpoints match the server's record, %d not exercised\n", len(rows)-idle, idle)
+				return nil
+			}
 			fmt.Fprintf(out, "\nall %d endpoints match the server's record\n", len(rows))
 			return nil
 		},
@@ -186,7 +252,7 @@ only that run. Exits 1 when anything differs.`,
 	f := cmd.Flags()
 	f.StringVar(&summaryPath, "summary", "evidence/summary.json", "the run's summary.json")
 	f.StringVar(&statsURL, "stats", "http://localhost:8080/mock/stats", "the mock server's /mock/stats URL")
-	f.StringVar(&mapPath, "map", "truth-map.yaml", "YAML list of {endpoint, steps, perOp, latency}")
+	f.StringVar(&mapPath, "map", "truth-map.yaml", "YAML list of {endpoint, steps, perOp, latency, expected}")
 	f.Float64Var(&tol.OverheadMS, "overhead", tol.OverheadMS, "most a client figure may exceed the server's, in ms")
 	f.Float64Var(&tol.UnderMS, "under", tol.UnderMS, "most a client figure may fall below the server's, in ms")
 	return cmd

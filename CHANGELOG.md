@@ -7,6 +7,131 @@ All notable changes to Typhon are listed here. The format follows
 
 ## Unreleased
 
+### Upgrade notes
+
+- **`interrupted_journey_rate` no longer counts journeys cut in think time
+  or a pause after an answered request**, only those cut with a request in
+  flight, waiting for a reply, or after a last request that got no answer
+  (a timeout, a connection refused or reset) ([ADR-038](docs/adr/ADR-038.md)). A closed-loop run with long
+  think times that was INVALID (exit 2) on this gate can now pass. For the
+  old rule, bound the rest as well with
+  `--gate interrupted.between_requests=lte:N`.
+
+### Changed
+
+- The reason given for a failed `interrupted_journey_rate` says how many
+  journeys were cut with a request in flight, and blames the target only
+  for requests it left unanswered through the whole graceful stop.
+  Journeys cut between requests are reported apart (new counter
+  `interrupted.between_requests`).
+- **`typhon mock-server verify`** allows for the requests the run's end cut
+  off, per step, up to their number and only in the direction they can
+  cause, and says so in the row; compares `perOp` steps on the messages
+  the run counted; and lists endpoints with no requests on either side as
+  not exercised instead of as mismatches (it fails when that is all of
+  them).
+
+### Fixed
+
+- **HTTP/2 on a target with a low stream limit**: requests waiting for a new
+  connection were all sent on it before its SETTINGS arrived. Some failed
+  with `PROTOCOL_ERROR`, reported as the target's errors, and others waited
+  1 s or more in Go's back-off, reported as latency. All but the first now
+  wait (`blocked`) until the limit is known. `http.retried_unsent` no longer
+  counts requests that changed connection before anything was sent, and the
+  phases of a request that did no longer add up to more than its latency.
+
+- `typhon mock-server` with `auth`: a token's `tokenTTL` (and
+  `refreshTTL`) runs from the answer, not from before the login's or
+  refresh's service time, so a slow login no longer hands out a token that
+  has already expired.
+- `typhon mock-server` with `pubsub`: a message due for redelivery (its ack
+  deadline passed, or its ack was lost) now wakes a waiting pull, which
+  used to wait its full second and answer with nothing.
+- `typhon mock-server`: a very large `warmup.factor` overflowed and made
+  every service time zero; it now saturates.
+- Streams and requests cut off at the end of a run lost the messages and
+  bytes they had exchanged: `messages.*` and `bytes.*` now include them up
+  to the cut.
+- An op whose only deadline was the end of the run could be recorded as a
+  `timeout`, and its journey as failed, instead of as cut off, when a gRPC
+  server answered the deadline just before the run ended.
+- A journey that had failed an assertion and was waiting for its forked
+  branches when the run ended counted as interrupted; it counts as failed.
+- The evidence conformance validator rejected every bundle with a non-zero
+  `interrupted_journey_rate` or `generator_resource_faults`: it now
+  recomputes both.
+
+### Added
+
+- Counters `cut_off.<scenario>.<step>.counted` and `.uncounted`: the
+  requests of each step that the run's end cut off.
+- **`typhon mock-server` serves HTTPS, HTTP/2 and gRPC over TLS**:
+  `listen.https` (`--https`) serves the shop API and `/ws/chat` over TLS
+  with h2 and http/1.1 in ALPN; the `tls` section names a certificate or
+  has one generated with its CA in `--tls-dir`, sets h2's
+  `maxConcurrentStreams`, and turns TLS on for gRPC. Scripted `reset`,
+  `hang` and `truncate` reset the stream on h2. `/mock/stats` reports
+  `connections.https` with handshakes, failures, resumptions and requests
+  by protocol. TLS settings that nothing would use (such as `--tls-dir`
+  without `--https`) are refused. The generated key is always written with
+  mode 0600 and a new `--tls-dir` with 0700, and a temporary directory is
+  removed on exit.
+- **`typhon mock-server` capacity `contention`**: the service time grows
+  with the share of workers busy (`1 + factor x u^exponent`), so latency
+  bends before the knee. `factor` is at most 1000. `/mock/stats` adds per endpoint `utilisation`
+  (with any capacity) and `contention`.
+- **`typhon mock-server` `auth` section**: tokens expire after `tokenTTL`
+  (401 `token_expired`), `POST /api/refresh` (endpoint `http.refresh`)
+  exchanges a refresh token for a new pair, and `/mock/stats` reports
+  `auth` (`issued`, `refreshed`, `expired`, `invalid`).
+- **`typhon mock-server` gRPC server-streaming `Feed`**: a target for
+  grpcstream `mode: server`, sending a drawn number of frames of drawn
+  sizes a drawn gap apart (`grpc.feed` section), each with the service
+  time and errors of endpoint `grpc.feed`; `/mock/stats` reports `feeds`.
+- **`typhon mock-server` `http.gzip`**: answers of at least `minBytes` are
+  gzip-compressed for clients that accept it (product pages from a
+  cache); `/mock/stats` adds `compressed` and `outUncompressed` per
+  endpoint, `bytes_out` stays wire bytes.
+- **`typhon mock-server` `pubsub` section**: at-least-once delivery with an
+  ack deadline, redelivery, lost acks (`duplicateRate`) and
+  `maxDeliveryAttempts`; subscriptions in `/mock/stats` add
+  `redelivered`, `duplicates`, `expired`, `deadLettered` and
+  `outstanding`.
+- **`typhon mock-server` `temporal` section**: workflows complete (or
+  fail, `failRate`) after a drawn `runTime`, can then be started again,
+  and refuse signals once finished; `/mock/stats` reports `workflows`.
+- **`typhon mock-server verify` truth-map `expected`**: errorsByKind keys
+  the steps accept (such as `status_401` with `expectStatus: [201, 401]`)
+  are left out of the server's error count, and the row says how many.
+  Only 4xx keys are accepted, each counted once, and a 401 for a missing
+  or invalid token (`tokenInvalid` in `/mock/stats`) is never left out.
+- **Connection counters**: `<adapter>.connections_opened`,
+  `.tls_started`, `.tls_handshakes`, `.tls_resumed`, `.tls_failed` and
+  `.dials_abandoned` (started but not done is shown as `unfinished`)
+  for `http`, `grpc`, `grpcstream` and `websocket`, in the text summary
+  (`connections`), the HTML report and `summary.json`. "tls in N requests"
+  still counts the requests that waited for a handshake of their own.
+- **`adapters.http.maxPendingDials`**: a fixed bound on dials in progress
+  per host, or `0` for none.
+- **`tls.sessionResumption`** (`perClient`, `shared`, `off`) for every
+  adapter's `tls` block and per host.
+
+### Changed
+
+- **The HTTP adapter paces TLS dials**: a load starting at full rate on an
+  empty pool opened a connection per arrival (6,300 at 6,000 requests/s,
+  where a few dozen do) and could stall the generator into an INVALID run.
+  Dials in progress per host now start at one per CPU and grow while that
+  does not get requests a connection, or while connections are not reused
+  (a target without keep-alive). The target sees a gentler cold
+  start; `maxPendingDials: 0` restores the old one. `connectionMode:
+  perUser` and cleartext HTTP are unchanged.
+- **New connections of the shared HTTP pools and of gRPC resume TLS
+  sessions**, as one client's do, so their `tls` phase is shorter and the
+  target does fewer full handshakes. `sessionResumption: off` restores
+  full handshakes. A new `perUser` user still makes a full one.
+
 ## [0.1.0] - 2026-12-21
 
 First public release.

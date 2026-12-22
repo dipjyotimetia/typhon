@@ -7,11 +7,13 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	"github.com/dipjyotimetia/typhon/internal/adapters/connobs"
 	"github.com/dipjyotimetia/typhon/internal/tlsconf/tlstest"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
@@ -133,7 +135,9 @@ func TestTLSAndMutualTLS(t *testing.T) {
 			}
 			return h(ctx, req)
 		}))
-	a := New()
+	var mu sync.Mutex
+	counts := map[string]int{}
+	a := New(WithConnCounter(func(name string) { mu.Lock(); counts[name]++; mu.Unlock() }))
 	if err := a.Prepare(context.Background(), nil, map[string]string{"tls.ca_file": pki.CAFile}); err != nil {
 		t.Fatal(err)
 	}
@@ -150,6 +154,11 @@ func TestTLSAndMutualTLS(t *testing.T) {
 	wantServingStatus(t, execOK(t, a, jsonOp(addr, nil)))
 	if !sawClientCert.Load() {
 		t.Fatal("server saw no client certificate")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if counts[connobs.Opened] < 2 || counts[connobs.Handshakes] < 1 || counts[connobs.Handshakes]+counts[connobs.Failed] > counts[connobs.Opened] {
+		t.Fatalf("connection counts %v", counts)
 	}
 }
 

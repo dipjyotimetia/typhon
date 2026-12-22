@@ -403,14 +403,15 @@ func (r *runner) startAdapters() error {
 	httpAd := httpadapter.New(
 		httpadapter.WithClock(r.clock),
 		httpadapter.WithRetriedUnsent(func() { rec.Add(HTTPRetriedUnsentKey, 1) }),
+		httpadapter.WithConnCounter(connCounter(rec, "http")),
 	)
 	setHTTPDebug(httpAd, cfg, r.secrets)
 	h.RegisterInline("http", httpAd)
-	h.RegisterInline("grpc", grpcadapter.New())
-	h.RegisterInline("grpcstream", grpcstream.New())
+	h.RegisterInline("grpc", grpcadapter.New(grpcadapter.WithConnCounter(connCounter(rec, "grpc"))))
+	h.RegisterInline("grpcstream", grpcstream.New(grpcstream.WithConnCounter(connCounter(rec, "grpcstream"))))
 	// On the run's clock, so a receive completes when its message
 	// arrived rather than being shifted to when the call returned.
-	wsAd := ws.New(ws.WithClock(r.clock))
+	wsAd := ws.New(ws.WithClock(r.clock), ws.WithConnCounter(connCounter(rec, "websocket")))
 	h.RegisterInline("websocket", wsAd)
 	kinds := planKinds(cfg.Plan)
 	if err := refuseMovedKinds(kinds); err != nil {

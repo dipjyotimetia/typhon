@@ -16,6 +16,7 @@ import (
 
 	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	"github.com/dipjyotimetia/typhon/internal/adapters/connobs"
 	"github.com/dipjyotimetia/typhon/internal/adapters/kafka"
 	"github.com/dipjyotimetia/typhon/internal/engine/data"
 	"github.com/dipjyotimetia/typhon/internal/engine/host"
@@ -52,6 +53,12 @@ const (
 	// Each is one request to the target, counted once in the run.
 	HTTPRetriedUnsentKey = "http.retried_unsent"
 )
+
+// connCounter counts an adapter's connection events in the run's counters
+// as <adapter>.<event>, such as http.connections_opened (see connobs).
+func connCounter(rec *record.Recorder, adapter string) connobs.Counter {
+	return func(name string) { rec.Add(adapter+"."+name, 1) }
+}
 
 // lateKeys holds the per-adapter counter names, built once per adapter.
 var lateKeys sync.Map // [2]string{key, adapter} -> key.adapter

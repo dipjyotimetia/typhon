@@ -96,6 +96,9 @@ type HTTPConn struct {
 	// MaxConns, when set, closes at once a connection accepted while this
 	// many are open.
 	MaxConns int `json:"maxConns,omitempty" yaml:"maxConns,omitempty"`
+	// Gzip, when set, compresses answers for clients that accept it (see
+	// Gzip).
+	Gzip *Gzip `json:"gzip,omitempty" yaml:"gzip,omitempty"`
 }
 
 func (h *HTTPConn) validate() error {
@@ -105,7 +108,7 @@ func (h *HTTPConn) validate() error {
 	if h.IdleTimeout < 0 || h.MaxRequestsPerConn < 0 || h.MaxConns < 0 {
 		return errors.New("idleTimeout, maxRequestsPerConn and maxConns must not be negative")
 	}
-	return nil
+	return h.Gzip.validate()
 }
 
 // GRPCConn is the gRPC server's transport limits. Zero keeps the
@@ -117,6 +120,8 @@ type GRPCConn struct {
 	// KeepaliveMinTime is the shortest client keep-alive ping interval
 	// allowed; a client that pings more often is sent GOAWAY.
 	KeepaliveMinTime Duration `json:"keepaliveMinTime,omitempty" yaml:"keepaliveMinTime,omitempty"`
+	// Feed shapes the server-streaming Feed method (see Feed).
+	Feed *Feed `json:"feed,omitempty" yaml:"feed,omitempty"`
 }
 
 func (g *GRPCConn) validate() error {
@@ -126,7 +131,7 @@ func (g *GRPCConn) validate() error {
 	if g.MaxConnectionAge < 0 || g.MaxConnectionAgeGrace < 0 || g.KeepaliveMinTime < 0 {
 		return errors.New("durations must not be negative")
 	}
-	return nil
+	return g.Feed.validate()
 }
 
 // WSConn is the WebSocket chat's session behaviour.
@@ -245,7 +250,7 @@ func errorKinds(ep string) []string {
 		return []string{"status", "close", "reset"}
 	case ep == EPGRPCEcho:
 		return []string{"status", "hang"}
-	case ep == EPGRPCTalk:
+	case ep == EPGRPCTalk, ep == EPGRPCFeed:
 		return []string{"status", "hang", "reset"}
 	case ep == EPWSPush:
 		return nil
@@ -529,7 +534,7 @@ func (t *timeline) warm(d time.Duration, el time.Duration) time.Duration {
 		return d
 	}
 	f := w.Factor - (w.Factor-1)*float64(el)/float64(w.Duration)
-	return time.Duration(float64(d) * f)
+	return scale(d, f)
 }
 
 // burstFactor is ep's error-rate multiplier at el.

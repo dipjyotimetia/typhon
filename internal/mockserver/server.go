@@ -2,10 +2,12 @@ package mockserver
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"maps"
 	"net"
 	"net/http"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,18 +27,35 @@ type Server struct {
 
 	// Bound addresses, set by Start (port 0 resolved).
 	HTTPAddr     string
+	HTTPSAddr    string
 	GRPCAddr     string
 	PubSubAddr   string
 	TemporalAddr string
+	// TLSDir holds the generated ca.pem, server.pem and server-key.pem
+	// (empty when TLS is off or the config names its own certificate).
+	TLSDir string
+	// tmpDir is TLSDir when the server made it, to remove on Close.
+	tmpDir string
 
-	pubsub   *pubsubState
+	pubsub *pubsubState
+	// auth mints and checks expiring tokens (nil without the section).
+	auth     *authState
 	temporal *temporalState
 	// conns counts the shop HTTP listener's connections (nil until Start).
 	conns *connTracker
+	// httpsConns and tlsStats count the HTTPS listener (nil without it).
+	httpsConns *connTracker
+	tlsStats   *tlsStats
+	// grpcTLS is the gRPC listener's TLS config (nil for cleartext).
+	grpcTLS *tls.Config
 	// ws counts WebSocket sessions.
 	ws *wsTracker
 	// grpcConns counts gRPC connections when the grpc section is set.
 	grpcConns *grpcConns
+	// gzip compresses the shop's answers (nil without http.gzip).
+	gzip *gzipper
+	// feeds draws and counts the gRPC Feed streams.
+	feeds *feedState
 	// catalog draws product descriptions; nil keeps the fixed text.
 	catalog *catalog
 	// clock is the timeline pauses, bursts and warm-up run on; reset
@@ -66,15 +85,19 @@ func New(cfg Config) (*Server, error) {
 		cfg.QueueLimit = def.QueueLimit
 	}
 	s := &Server{
-		cfg:      cfg,
-		beh:      newBehaviour(cfg),
-		stats:    newStats(),
-		bodies:   newCannedBodies(),
-		pubsub:   newPubSub(cfg.Subscriptions, cfg.QueueLimit),
-		temporal: newTemporal(),
-		done:     make(chan struct{}),
+		cfg:    cfg,
+		beh:    newBehaviour(cfg),
+		stats:  newStats(),
+		bodies: newCannedBodies(),
+		pubsub: newPubSub(cfg.Subscriptions, cfg.QueueLimit),
+		done:   make(chan struct{}),
 	}
 	s.ws = newWSTracker(cfg.WS, s.beh.seed)
+	s.auth = newAuth(cfg.Auth, s.beh.seed)
+	s.feeds = newFeedState(cfg.GRPC, s.beh.seed)
+	s.gzip = newGzipper(cfg.HTTP)
+	s.pubsub.atLeastOnce(cfg.PubSubDelivery, s.beh.seed)
+	s.temporal = newTemporal(cfg.Workflows, s.beh.seed)
 	if cfg.Payload != nil {
 		s.catalog = newCatalog(s.beh.seed, *cfg.Payload)
 	}
@@ -90,24 +113,42 @@ func (s *Server) Reset() {
 	if s.conns != nil {
 		s.conns.reset()
 	}
+	if s.httpsConns != nil {
+		s.httpsConns.reset()
+		s.tlsStats.reset()
+	}
 	if s.grpcConns != nil {
 		s.grpcConns.reset()
 	}
 	s.ws.reset()
 	s.pubsub.reset()
+	if s.auth != nil {
+		s.auth.reset()
+	}
+	s.feeds.reset()
+	s.temporal.reset()
 }
 
 // Snapshot is the server's record: /mock/stats.
 func (s *Server) Snapshot() Snapshot {
 	snap := s.stats.Snapshot()
 	snap.Events = s.clock.Load().events()
-	if s.HTTPAddr != "" {
+	if s.HTTPAddr != "" || s.HTTPSAddr != "" {
 		snap.WS = s.ws.snapshot()
+	}
+	if s.auth != nil {
+		snap.Auth = s.auth.snapshot()
+	}
+	if s.GRPCAddr != "" {
+		snap.Feeds = s.feeds.snapshot()
+	}
+	if s.TemporalAddr != "" && s.temporal.runs != nil {
+		snap.Workflows = s.temporal.snapshot()
 	}
 	if s.PubSubAddr != "" {
 		snap.Subscriptions = s.pubsub.snapshot()
 	}
-	if s.conns != nil || s.grpcConns != nil {
+	if s.conns != nil || s.grpcConns != nil || s.httpsConns != nil {
 		snap.Connections = &Connections{}
 	}
 	if s.conns != nil {
@@ -115,6 +156,9 @@ func (s *Server) Snapshot() Snapshot {
 	}
 	if s.grpcConns != nil {
 		snap.Connections.GRPC = s.grpcConns.snapshot()
+	}
+	if s.httpsConns != nil {
+		snap.Connections.HTTPS = s.tlsStats.snapshot(s.httpsConns)
 	}
 	return snap
 }
@@ -140,6 +184,7 @@ func (s *Server) Start(ctx context.Context) error {
 		for _, l := range lns {
 			_ = l.Close()
 		}
+		s.removeTmpDir()
 		return err
 	}
 	httpOnes := []listener{
@@ -176,6 +221,40 @@ func (s *Server) Start(ctx context.Context) error {
 		}
 		s.httpSrvs = append(s.httpSrvs, hs)
 		serve = append(serve, func() { _ = hs.Serve(ln) })
+	}
+	var base *tls.Config
+	if s.cfg.Listen.HTTPS != "" || (s.cfg.TLS != nil && s.cfg.TLS.GRPC && s.cfg.Listen.GRPC != "") {
+		var err error
+		if base, s.TLSDir, err = serverTLS(s.cfg.TLS); err != nil {
+			return fail(err)
+		}
+		if s.cfg.TLS == nil || s.cfg.TLS.Dir == "" {
+			s.tmpDir = s.TLSDir
+		}
+		if s.TLSDir != "" {
+			// /mock/config shows where the CA is.
+			t := TLSConf{}
+			if s.cfg.TLS != nil {
+				t = *s.cfg.TLS
+			}
+			t.Dir = s.TLSDir
+			s.cfg.TLS = &t
+		}
+	}
+	if s.cfg.Listen.HTTPS != "" {
+		ln, err := net.Listen("tcp", s.cfg.Listen.HTTPS)
+		if err != nil {
+			return fail(err)
+		}
+		lns = append(lns, ln)
+		s.HTTPSAddr = ln.Addr().String()
+		hs := s.newHTTPSServer(base)
+		tln := &trackedListener{Listener: ln, t: s.httpsConns}
+		s.httpSrvs = append(s.httpSrvs, hs)
+		serve = append(serve, func() { _ = hs.ServeTLS(tln, "", "") })
+	}
+	if s.cfg.TLS != nil && s.cfg.TLS.GRPC {
+		s.grpcTLS = base
 	}
 	if s.cfg.Listen.GRPC != "" {
 		ln, err := net.Listen("tcp", s.cfg.Listen.GRPC)
@@ -218,9 +297,16 @@ func (s *Server) Close() error {
 				s.grpcSrv.Stop()
 			}
 		}
+		s.removeTmpDir()
 	})
 	s.wg.Wait()
 	return nil
+}
+
+func (s *Server) removeTmpDir() {
+	if s.tmpDir != "" {
+		_ = os.RemoveAll(s.tmpDir)
+	}
 }
 
 // outcome is what work decided for one request.
@@ -245,20 +331,22 @@ func (o outcome) kind() string {
 // work sleeps endpoint ep's drawn service time and reports whether the
 // request is a scripted error. When ep has a capacity it first waits for a
 // worker, and holds it while it sleeps. The service time is scaled by the
-// warm-up, replaced by a slow failure's after, and stretched by pauses: a
-// request that starts or would end inside one waits for it to end. A hang
+// warm-up and the capacity's contention, replaced by a slow failure's
+// after, and stretched by pauses: a request that starts or would end inside one waits for it to end. A hang
 // holds the request for its time instead, or until ctx ends, and returns
 // without error: the caller ends it without an answer. err is
 // admission.ErrRejected when the capacity turned the request away, or
 // ctx's error when ctx ended first.
 func (s *Server) work(ctx context.Context, ep string) (o outcome, err error) {
 	lim := s.beh.limits[ep]
+	var util float64
 	if lim != nil {
 		o.queued, err = lim.Acquire(ctx)
 		if err != nil {
 			return o, err
 		}
 		defer lim.Release()
+		util = float64(lim.InService()) / float64(s.beh.eps[ep].Capacity.Workers)
 	}
 	tl := s.clock.Load()
 	el := tl.elapsed()
@@ -276,6 +364,14 @@ func (s *Server) work(ctx context.Context, ep string) (o outcome, err error) {
 		d = fail.after
 	} else {
 		d = tl.warm(d, el)
+	}
+	if lim != nil {
+		var extra time.Duration
+		if k := s.beh.eps[ep].Capacity.Contention; k != nil && d > 0 && (fail == nil || fail.after == 0) {
+			stretched := scale(d, k.stretch(util))
+			extra, d = stretched-d, stretched
+		}
+		s.stats.utilised(ep, util, extra)
 	}
 	if tl.pauses != nil {
 		if p := tl.pausedUntil(el); p > 0 {
