@@ -263,6 +263,9 @@ Pub/Sub subscription `published`, `delivered`, `acked`, `dropped` and
 `backlog` (published = delivered + backlog + dropped). The endpoint
 `ws.push` counts the pushed messages. An endpoint with hung requests
 also gets `except_hung`: its service and total times without them.
+`ws.message` gets `except_error_frames` when it answered any message with
+an error frame (`errorFrames`: scripted ones and rejections): its times
+without them.
 `grpc.talk` and `ws.message` have `unanswered`: messages the server read
 but ended the stream or session on instead of replying.
 `typhon mock-server verify` compares latency on such an endpoint without
@@ -270,6 +273,18 @@ the hung requests (the client's histogram without its slowest that many,
 from the evidence beside summary.json), and requires the server's request
 and error counts to equal the run's: Typhon does not resend a request the
 server may have seen, so an extra server request is a mismatch.
+
+A `ws_receive` with `match` and no `failOn` drops the server's error frame
+and waits on, usually to its timeout, so four such frames can put 7 ms on
+the mean of 3,000 requests that the server answered as fast as ever. Both
+sides are right about different spans, as with a hang. The run counts
+failed receives that had dropped messages and had no `failOn` in
+`messages.<scenario>.<step>.unrecognised`; `verify` leaves that many of the
+client's slowest out, at most as many as the server sent error frames, and
+the error frames out of the server's times. Every other request is compared
+to the same tolerances, and the row says how many were left out. Give the
+step `failOn` (`payload: {match: '"ack"', failOn: '"error"'}`) and it ends on
+the error frame, with nothing to leave out.
 
 ### HTTPS, HTTP/2 and gRPC over TLS
 

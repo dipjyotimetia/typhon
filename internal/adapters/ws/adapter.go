@@ -734,6 +734,9 @@ func (a *Adapter) receive(ctx context.Context, key string, op *adapterv1.Operati
 	measured := func(out *adapterv1.Outcome) *adapterv1.Outcome {
 		opmeta.AddBytes(ctx, 0, recv)
 		opmeta.AddMessages(ctx, 0, taken)
+		if out.Status != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK && len(payload.FailOn) == 0 && taken > int64(len(msgs)) {
+			opmeta.SetUnrecognised(ctx)
+		}
 		s.mu.Lock()
 		sendStart, sentAt := s.lastSend, s.sentAt
 		s.mu.Unlock()

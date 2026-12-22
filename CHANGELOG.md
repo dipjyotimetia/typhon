@@ -38,6 +38,12 @@ All notable changes to Typhon are listed here. The format follows
   `/mock/stats`), and the server may have fewer by at most the difference;
   the row says so. A larger difference, or the server having more, is still
   a mismatch.
+- **`typhon mock-server verify`** no longer fails `ws.message` on its mean
+  when a `ws_receive` without `failOn` waited its timeout out on an error
+  frame the server had sent in milliseconds. Those requests are left out of
+  both sides (`except_error_frames`, new in `/mock/stats`), at most as many
+  as the run's new counter `messages.<scenario>.<step>.unrecognised`; the
+  row says how many and suggests `failOn`. The tolerances are unchanged.
 
 ### Fixed
 

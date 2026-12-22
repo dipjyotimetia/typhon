@@ -42,13 +42,14 @@ type endpointStats struct {
 	queueNS   int64
 	totalNS   int64
 	buckets   []int64 // counts per bucketBounds slot (not cumulative); the last is +Inf
-	// The same service and total times without the requests that hung
-	// (error kind hang), which the client and server time differently,
-	// so the other requests can still be compared (ExceptHung).
+	// The same service and total times without the requests the client
+	// may time differently (timedApart), so the other requests can still
+	// be compared (ExceptHung, ExceptErrorFrames). An endpoint has hangs
+	// or error frames, never both.
 	nhHist      *hdr.Histogram
 	nhTotalHist *hdr.Histogram
-	nhCount     int64 // requests served, not hung
-	nhAll       int64 // requests, not hung
+	nhCount     int64 // requests served, not timed apart
+	nhAll       int64 // requests, not timed apart
 	nhSumNS     int64
 	nhTotalNS   int64
 	// byKind counts errors by kind; it is nil until the first error.
@@ -67,6 +68,8 @@ type endpointStats struct {
 	tokenInvalid int64
 	// unanswered is the messages read but not answered.
 	unanswered int64
+	// apart is the requests timedApart left out of the nh figures.
+	apart int64
 }
 
 func newEndpointStats() *endpointStats {
@@ -94,7 +97,7 @@ func (e *endpointStats) reset() {
 	e.sumNS, e.queueNS, e.totalNS = 0, 0, 0
 	e.byKind, e.stalled, e.stallNS, e.stallMax = nil, 0, 0, 0
 	e.utilN, e.contN, e.utilSum, e.utilMx, e.contNS = 0, 0, 0, 0, 0
-	e.compressed, e.outPlain, e.tokenInvalid, e.unanswered = 0, 0, 0, 0
+	e.compressed, e.outPlain, e.tokenInvalid, e.unanswered, e.apart = 0, 0, 0, 0, 0
 	e.buckets = make([]int64, len(bucketBounds)+1)
 }
 
@@ -204,6 +207,15 @@ func (s *Stats) refusedToken(ep string) {
 	e.mu.Unlock()
 }
 
+// timedApart reports whether the client may time o differently from the
+// server with both right: a hang, which ends when the client gives up or
+// the hold ends, and an error frame on ws.message (a scripted one, or the
+// capacity's), which a receive that does not know it for a failure (no
+// failOn) drops, to wait on until its timeout.
+func timedApart(ep string, o Observation) bool {
+	return o.Kind == "hang" || ep == EPWSMessage && (o.Kind == "error_frame" || o.Rejected)
+}
+
 // Observe adds one handled request. A rejected or cancelled request
 // counts, as an error, in the count, its queue and total times, but not in
 // the service time (histogram, sum and buckets): it was never served (or
@@ -224,7 +236,9 @@ func (s *Stats) Observe(ep string, o Observation) {
 	}
 	_ = e.queueHist.RecordValue(qns)
 	_ = e.totalHist.RecordValue(max(tns, 1_000))
-	if o.Kind != "hang" {
+	if timedApart(ep, o) {
+		e.apart++
+	} else {
 		if !o.Rejected && !o.Cancelled {
 			_ = e.nhHist.RecordValue(max(ns, 1_000))
 			e.nhSumNS += ns
@@ -322,6 +336,10 @@ type EndpointSnapshot struct {
 	// gives up or the hold ends, which the two sides time differently,
 	// so `typhon mock-server verify` compares the other requests.
 	ExceptHung *ExceptHung `json:"except_hung,omitempty"`
+	// ExceptErrorFrames is the same without the messages answered with
+	// an error frame (ws.message only), present when any were: a client
+	// that does not know the frame for a failure waits on to its timeout.
+	ExceptErrorFrames *ExceptErrorFrames `json:"except_error_frames,omitempty"`
 	// Utilisation is the share of the capacity's workers busy (the
 	// request included) each time a request got one: its mean and max.
 	// Present with a capacity.
@@ -355,6 +373,14 @@ type ExceptHung struct {
 	Count   int64  `json:"count"`
 	Service Timing `json:"service"`
 	Total   Timing `json:"total"`
+}
+
+// ExceptErrorFrames is ws.message's times over the messages not answered
+// with an error frame.
+type ExceptErrorFrames struct {
+	// ErrorFrames is how many were: scripted ones and rejections.
+	ErrorFrames int64 `json:"errorFrames"`
+	ExceptHung
 }
 
 // Stalled is how many requests a pause held, and for how long.
@@ -453,12 +479,17 @@ func (s *Stats) Snapshot() Snapshot {
 				snap.TokenInvalid = e.tokenInvalid
 				out.Endpoints[name] = snap
 			}
-			if e.byKind["hang"] > 0 && e.nhAll > 0 {
+			if e.apart > 0 && e.nhAll > 0 {
 				snap := out.Endpoints[name]
-				snap.ExceptHung = &ExceptHung{
+				rest := ExceptHung{
 					Count:   e.nhCount,
 					Service: timing(e.nhHist, e.nhSumNS, max(e.nhCount, 1)),
 					Total:   timing(e.nhTotalHist, e.nhTotalNS, e.nhAll),
+				}
+				if name == EPWSMessage {
+					snap.ExceptErrorFrames = &ExceptErrorFrames{ErrorFrames: e.apart, ExceptHung: rest}
+				} else {
+					snap.ExceptHung = &rest
 				}
 				out.Endpoints[name] = snap
 			}

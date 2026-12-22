@@ -113,3 +113,42 @@ func TestMessageCounts(t *testing.T) {
 		t.Fatalf("receive %d/%d", s, r)
 	}
 }
+
+// A receive that fails after dropping messages it did not match, with no
+// failOn, says so: one of them may have been the server's error reply.
+func TestUnrecognisedReply(t *testing.T) {
+	srv := &sessionServer{}
+	hs := httptest.NewServer(srv.handler())
+	defer hs.Close()
+	ctx := context.Background()
+	a := New()
+	if err := a.Prepare(ctx, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	defer a.Shutdown(ctx)
+	mustOK(t, wsExec(t, a, ctx, "vu", KindConnect, map[string]any{"url": "ws" + strings.TrimPrefix(hs.URL, "http")}))
+	receive := func(payload map[string]any) bool {
+		meta := &opmeta.Op{}
+		tctx, cancel := context.WithTimeout(opmeta.With(ctx, meta), 200*time.Millisecond)
+		defer cancel()
+		wsExec(t, a, tctx, "vu", KindReceive, payload)
+		return meta.Unrecognised()
+	}
+	for _, tc := range []struct {
+		name    string
+		payload map[string]any
+		want    bool
+	}{
+		{"no failOn", map[string]any{"match": "nothing"}, true},
+		{"nothing was dropped", map[string]any{"match": "nothing"}, false},
+		{"failOn matched none", map[string]any{"match": "nothing", "failOn": "no"}, false},
+		{"it matched", map[string]any{"match": "done"}, false},
+	} {
+		if tc.name != "nothing was dropped" {
+			mustOK(t, wsExec(t, a, ctx, "vu", KindSend, map[string]any{"message": "burst"}))
+		}
+		if got := receive(tc.payload); got != tc.want {
+			t.Errorf("%s: %v", tc.name, got)
+		}
+	}
+}

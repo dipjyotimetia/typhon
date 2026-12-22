@@ -29,6 +29,8 @@ type Op struct {
 	// msgUnconfirmed counts messages sent that nothing shows the peer
 	// read; see AddUnconfirmed.
 	msgUnconfirmed atomic.Int64
+	// unrecognised is set by SetUnrecognised.
+	unrecognised atomic.Bool
 
 	// Unbound is set when nothing in the plan reads this op's response
 	// beyond its status, timing and bytes: it has no capture rules and no
@@ -198,6 +200,22 @@ func (o *Op) Unconfirmed() int64 {
 	}
 	return o.msgUnconfirmed.Load()
 }
+
+// SetUnrecognised records that the operation in ctx failed waiting for a
+// message it wants after it dropped others that did not match, and that it
+// has no pattern for a failure (failOn). One of those may have been the
+// peer's answer, such as an error reply: the op's latency is then how long
+// it waited, not how long the peer took. It is a no-op when ctx carries no
+// operation.
+func SetUnrecognised(ctx context.Context) {
+	if op := From(ctx); op != nil {
+		op.unrecognised.Store(true)
+	}
+}
+
+// Unrecognised reports whether SetUnrecognised was called. A nil op
+// reports false.
+func (o *Op) Unrecognised() bool { return o != nil && o.unrecognised.Load() }
 
 // Canonical phase names (k6-aligned) an adapter reports in
 // adapterv1.Outcome.PhasesNano, in wire order. See contracts/TIMING.md.
