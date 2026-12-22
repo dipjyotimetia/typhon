@@ -181,10 +181,11 @@ without its slowest that many; without that histogram only counts and
 errors are compared. The same goes for a WebSocket error frame that a
 ws_receive without failOn did not know for an answer: the server answered at
 once, and the client waited on to its timeout. Those are left out of both
-sides (except_error_frames in /mock/stats), at most as many as the run's
-failed receives that had dropped messages
-(messages.<step>.unrecognised), and the row says how many; give the step
-failOn to end it on the frame. Typhon sends a request again only when it never
+sides (except_error_frames in /mock/stats): of the client's latencies
+exactly the ones the run recorded for failed receives that had dropped
+messages (messages.<step>.unrecognised), at most as many as the server sent
+error frames; the row says how many. Give the step failOn to end it on the
+frame. Typhon sends a request again only when it never
 reached the server, so the server's request and error counts must equal
 the run's: a client that resent a request after a reset or hang fails.
 

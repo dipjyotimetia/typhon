@@ -280,9 +280,12 @@ and waits on, usually to its timeout, so four such frames can put 7 ms on
 the mean of 3,000 requests that the server answered as fast as ever. Both
 sides are right about different spans, as with a hang. The run counts
 failed receives that had dropped messages and had no `failOn` in
-`messages.<scenario>.<step>.unrecognised`; `verify` leaves that many of the
-client's slowest out, at most as many as the server sent error frames, and
-the error frames out of the server's times. Every other request is compared
+`messages.<scenario>.<step>.unrecognised`, their exact latencies summed in
+`.unrecognised_nano` and as a histogram in the evidence
+(`unrecognised_nano:<scenario>.<step>`). `verify` takes exactly those
+latencies out of the client's, at most as many as the server sent error
+frames, and the error frames out of the server's times (unless the client
+knew most of them for answers). Every other request is compared
 to the same tolerances, and the row says how many were left out. Give the
 step `failOn` (`payload: {match: '"ack"', failOn: '"error"'}`) and it ends on
 the error frame, with nothing to leave out.

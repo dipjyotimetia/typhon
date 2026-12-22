@@ -42,9 +42,11 @@ All notable changes to Typhon are listed here. The format follows
 - **`typhon mock-server verify`** no longer fails `ws.message` on its mean
   when a `ws_receive` without `failOn` waited its timeout out on an error
   frame the server had sent in milliseconds. Those requests are left out of
-  both sides (`except_error_frames`, new in `/mock/stats`), at most as many
-  as the run's new counter `messages.<scenario>.<step>.unrecognised`; the
-  row says how many and suggests `failOn`. The tolerances are unchanged.
+  both sides (`except_error_frames`, new in `/mock/stats`): exactly the
+  requests the run recorded as such (new counters
+  `messages.<scenario>.<step>.unrecognised` and `.unrecognised_nano`, and the
+  evidence histogram `unrecognised_nano:<scenario>.<step>`), and at most as
+  many as the server sent error frames; the row says how many and suggests `failOn`. The tolerances are unchanged.
 
 ### Fixed
 

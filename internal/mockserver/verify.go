@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	"github.com/dipjyotimetia/typhon/internal/engine/record"
 	iev "github.com/dipjyotimetia/typhon/internal/evidence"
 
 	"github.com/goccy/go-yaml"
@@ -135,14 +136,18 @@ type ClientSummary struct {
 }
 
 // LoadHistograms reads, from the evidence directory beside summary.json,
-// the latency histogram of every mapped step. A step without one is left
+// the latency histogram of every mapped step, and that of its
+// unrecognised receives. A step without one is left
 // out; Compare then checks only the mean of an endpoint several steps
 // share (the one figure the summary lets it combine exactly), and does not
 // compare latency on an endpoint with hung requests.
 func (s *ClientSummary) LoadHistograms(evidenceDir string, maps []Mapping) error {
 	for _, m := range maps {
+		keys := make([]string, 0, 2*len(m.Steps))
 		for _, step := range m.Steps {
-			key := step + ".latency_nano"
+			keys = append(keys, step+".latency_nano", record.UnrecognisedPrefix+step)
+		}
+		for _, key := range keys {
 			raw, err := os.ReadFile(filepath.Join(evidenceDir, "histograms", key+".pb"))
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
@@ -170,9 +175,13 @@ func (s *ClientSummary) LoadHistograms(evidenceDir string, maps []Mapping) error
 // merged is the steps' combined latency histogram, or nil unless every
 // step has one.
 func (s ClientSummary) merged(steps []string) *hdr.Histogram {
+	return s.mergedSeries(steps, func(step string) string { return step + ".latency_nano" })
+}
+
+func (s ClientSummary) mergedSeries(steps []string, series func(step string) string) *hdr.Histogram {
 	var out *hdr.Histogram
 	for _, step := range steps {
-		h := s.Histograms[step+".latency_nano"]
+		h := s.Histograms[series(step)]
 		if h == nil {
 			return nil
 		}
@@ -183,6 +192,25 @@ func (s ClientSummary) merged(steps []string) *hdr.Histogram {
 		out.Merge(h)
 	}
 	return out
+}
+
+// unrecognised are the steps' receives that failed after dropping messages
+// they did not match, with no failOn to know a failure by: how many, the
+// exact sum of their latencies, and those latencies' histogram, nil unless
+// the evidence has it for all of them.
+func (s ClientSummary) unrecognised(steps []string) (n, nanos int64, h *hdr.Histogram) {
+	var with []string
+	for _, step := range steps {
+		if k := int64(s.Counters["messages."+step+".unrecognised"]); k > 0 {
+			n += k
+			nanos += int64(s.Counters["messages."+step+".unrecognised_nano"])
+			with = append(with, step)
+		}
+	}
+	if h = s.mergedSeries(with, func(step string) string { return record.UnrecognisedPrefix + step }); h != nil && h.TotalCount() != n {
+		h = nil
+	}
+	return n, nanos, h
 }
 
 // ReadClientSummary reads a run's summary.json.
@@ -282,15 +310,11 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 		// unconfirmed are the messages the run wrote to a stream or
 		// connection that ended without a reply to them.
 		var unconfirmed int64
-		// waited are the receives that failed after dropping messages
-		// they did not match, with no failOn to know a failure by.
-		var waited int64
 		// ran are the steps the run measured; the others never ran.
 		var ran, missing []string
 		for _, step := range m.Steps {
 			uncounted, counted := sum.cutOffs(step)
 			unconfirmed += int64(sum.Counters["messages."+step+".unconfirmed"])
-			waited += int64(sum.Counters["messages."+step+".unrecognised"])
 			sent, exact := sum.Counters["messages."+step+".sent"]
 			exact = exact && per > 1
 			switch {
@@ -395,14 +419,14 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 			}
 			return problems
 		}
-		// Error frames the client did not know for answers: at most as
-		// many as the server sent, and as the client's receives that
-		// dropped messages and failed.
+		// waited are the client's receives that may have dropped an error
+		// frame, not knowing it for the answer. Without one from the
+		// server there is nothing they waited past: they are compared.
 		frames := srv.ExceptErrorFrames
+		var waited int64
+		var waits *hdr.Histogram
 		if frames != nil {
-			waited = min(waited, frames.ErrorFrames)
-		} else {
-			waited = 0
+			waited, _, waits = sum.unrecognised(ran)
 		}
 		if row.Latency && total {
 			// Rejected requests are in the total time as in the client's
@@ -452,19 +476,31 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 		if row.Latency && waited > 0 {
 			// The server answered these in milliseconds and the client
 			// waited on, each to its timeout or the session's end: both
-			// are right about different spans. As with hangs, the rest is
-			// compared: the server's times without its error frames, the
-			// client's without its slowest that many, which these are
-			// unless the session ended first.
-			how := fmt.Sprintf("%d of the %d error frames the server answered with matched neither match nor failOn, so the client waited on for a reply (give the step failOn to end it there)", waited, frames.ErrorFrames)
-			if h := sum.merged(ran); h != nil && h.TotalCount() > waited && frames.Total.MaxMS > 0 {
-				row.MeanOnly = false
+			// are right about different spans. The rest is compared: the
+			// client's times without exactly those receives, whose
+			// latencies the run recorded apart, and the server's without
+			// its error frames.
+			left := min(waited, frames.ErrorFrames)
+			how := fmt.Sprintf("%d of the %d error frames the server answered with matched neither match nor failOn, so the client waited on for a reply (give the step failOn to end it there)", left, frames.ErrorFrames)
+			if waits != nil && waited > left {
+				// More than the server's error frames account for, and
+				// nothing says which: the longest stay in the comparison.
+				waits = withoutSlowest(waits, waited-left)
+			}
+			// The client knew the other error frames for answers, so its
+			// figures have them. The server's are taken with all of them
+			// or none, whichever is nearer.
+			if 2*left >= frames.ErrorFrames {
 				t := frames.Service
 				if total {
 					t = frames.Total
 				}
 				row.Server = [4]float64{t.P50MS, t.P95MS, t.P99MS, t.MeanMS}
-				row.Client = figures(withoutSlowest(h, waited))
+			}
+			rest := without(sum.merged(ran), waits)
+			if rest != nil && rest.TotalCount() > 0 {
+				row.MeanOnly = false
+				row.Client = figures(rest)
 				row.Note = joinNote(row.Note, "compared without the error frames: "+how)
 			} else {
 				row.Note = joinNote(row.Note, "latency not compared: "+how+", and the client's histogram is not there to leave them out")
@@ -553,6 +589,22 @@ func withoutSlowest(h *hdr.Histogram, k int64) *hdr.Histogram {
 		keep -= n
 	}
 	return out
+}
+
+// without is h less the values of part, which must be some of h's; it is
+// nil when they are not, or when either is missing.
+func without(h, part *hdr.Histogram) *hdr.Histogram {
+	if h == nil || part == nil || h.LowestTrackableValue() != part.LowestTrackableValue() ||
+		h.HighestTrackableValue() != part.HighestTrackableValue() || h.SignificantFigures() != part.SignificantFigures() {
+		return nil
+	}
+	out, take := h.Export(), part.Export()
+	for i, n := range take.Counts {
+		if out.Counts[i] -= n; out.Counts[i] < 0 {
+			return nil
+		}
+	}
+	return hdr.Import(out)
 }
 
 func joinNote(a, b string) string {
