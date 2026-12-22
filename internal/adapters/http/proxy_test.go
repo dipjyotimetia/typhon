@@ -264,16 +264,17 @@ func TestPlainTargetThroughHTTPSProxy(t *testing.T) {
 }
 
 // The time a proxy takes to open the tunnel is in the connect phase, not
-// lost, and the phases add up to no more than the latency.
+// lost, and the phases add up to no more than the latency. The delay is far
+// longer than the handshakes take on a busy machine under the race detector.
 func TestTunnelIsPartOfConnect(t *testing.T) {
 	for _, scheme := range []string{"http", "https", "socks5"} {
 		srv, ca, _ := h2Target(t, func(nethttp.ResponseWriter, *nethttp.Request) {})
-		p := testProxy{delay: 80 * time.Millisecond}
+		p := testProxy{delay: time.Second}
 		a := prepared(t, &connCounts{}, map[string]string{"tls.ca_file": ca, "proxy": p.start(t, scheme)})
 		out := mustExec(t, a, "s", "get", map[string]any{"url": srv.URL})
 		ph := out.GetPhasesNano()
 		if got := time.Duration(ph[httpobs.PhaseConnect]); got < p.delay || got > p.delay+time.Second {
-			t.Errorf("%s: connect %s for an 80 ms tunnel (%s)", scheme, got, out.GetErrorMessage())
+			t.Errorf("%s: connect %s for a 1 s tunnel (%s)", scheme, got, out.GetErrorMessage())
 		}
 		if got := time.Duration(ph[httpobs.PhaseTLS]); got >= p.delay {
 			t.Errorf("%s: tls %s includes the tunnel", scheme, got)
