@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"time"
 )
@@ -50,10 +51,8 @@ func (t *TLSConf) validate() error {
 	if (t.CertFile == "") != (t.KeyFile == "") {
 		return errors.New("certFile and keyFile go together")
 	}
-	for _, h := range t.Hosts {
-		if h == "" {
-			return errors.New("hosts must not be empty strings")
-		}
+	if slices.Contains(t.Hosts, "") {
+		return errors.New("hosts must not be empty strings")
 	}
 	return nil
 }

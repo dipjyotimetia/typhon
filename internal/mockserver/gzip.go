@@ -65,9 +65,9 @@ func newGzipper(c *HTTPConn) *gzipper {
 	return g
 }
 
-// accepts reports whether the request takes a gzip answer.
+// acceptsGzip reports whether the request takes a gzip answer.
 func acceptsGzip(r *http.Request) bool {
-	for _, part := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
+	for part := range strings.SplitSeq(r.Header.Get("Accept-Encoding"), ",") {
 		name, params, _ := strings.Cut(strings.TrimSpace(part), ";")
 		if !strings.EqualFold(strings.TrimSpace(name), "gzip") {
 			continue
