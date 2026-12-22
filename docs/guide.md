@@ -299,6 +299,12 @@ tls:
   grpc: true                      # gRPC (listen.grpc) over TLS too
 ```
 
+A setting that nothing would use is an error, so a test cannot believe it
+runs over TLS when it does not: a `tls` section (or `--tls-dir`) with
+neither `listen.https` nor `grpc: true` and `listen.grpc`, `http2` or
+`maxConcurrentStreams` without `listen.https`, `maxConcurrentStreams` with
+`http2: false`, and `dir` or `hosts` beside `certFile`.
+
 Point a plan at the CA with `adapters.http.tls.caFile: mock-tls/ca.pem`
 (and the gRPC adapters' TLS settings at the same file). `/mock/stats`
 then has `connections.https`: the `connections.http` counts, plus

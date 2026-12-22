@@ -503,11 +503,23 @@ func DefaultConfig() Config {
 }
 
 // LoadConfig reads a YAML or JSON file over DefaultConfig: fields and
-// endpoints the file leaves out keep their defaults.
-func LoadConfig(path string) (Config, error) {
+// endpoints the file leaves out keep their defaults. Overrides (a
+// command's flags) are applied before the result is validated.
+func LoadConfig(path string, overrides ...func(*Config)) (Config, error) {
+	cfg, err := readConfig(path)
+	if err != nil {
+		return cfg, err
+	}
+	for _, f := range overrides {
+		f(&cfg)
+	}
+	return cfg, cfg.Validate()
+}
+
+func readConfig(path string) (Config, error) {
 	cfg := DefaultConfig()
 	if path == "" {
-		return cfg, cfg.Validate()
+		return cfg, nil
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -562,7 +574,7 @@ func LoadConfig(path string) (Config, error) {
 	if file.Workflows != nil {
 		cfg.Workflows = file.Workflows
 	}
-	return cfg, cfg.Validate()
+	return cfg, nil
 }
 
 // Validate refuses unknown endpoints and impossible distributions.
@@ -608,7 +620,7 @@ func (c Config) Validate() error {
 	for name, err := range map[string]error{
 		"pauses": c.Pauses.validate(), "warmup": c.Warmup.validate(), "payload": c.Payload.validate(),
 		"http": c.HTTP.validate(), "grpc": c.GRPC.validate(), "ws": c.WS.validate(),
-		"tls": c.TLS.validate(), "auth": c.Auth.validate(), "pubsub": c.PubSubDelivery.validate(),
+		"tls": c.TLS.validate(c.Listen), "auth": c.Auth.validate(), "pubsub": c.PubSubDelivery.validate(),
 		"temporal": c.Workflows.validate(),
 	} {
 		if err != nil {

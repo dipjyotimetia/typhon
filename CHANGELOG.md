@@ -64,7 +64,8 @@ All notable changes to Typhon are listed here. The format follows
   `maxConcurrentStreams`, and turns TLS on for gRPC. Scripted `reset`,
   `hang` and `truncate` reset the stream on h2. `/mock/stats` reports
   `connections.https` with handshakes, failures, resumptions and requests
-  by protocol.
+  by protocol. TLS settings that nothing would use (such as `--tls-dir`
+  without `--https`) are refused.
 - **`typhon mock-server` capacity `contention`**: the service time grows
   with the share of workers busy (`1 + factor x u^exponent`), so latency
   bends before the knee. `factor` is at most 1000. `/mock/stats` adds per endpoint `utilisation`

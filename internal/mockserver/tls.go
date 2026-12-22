@@ -44,7 +44,10 @@ type TLSConf struct {
 	GRPC bool `json:"grpc,omitempty" yaml:"grpc,omitempty"`
 }
 
-func (t *TLSConf) validate() error {
+// validate also refuses a setting nothing would use, given the listeners:
+// a test that believes it runs over TLS, or with a stream limit, and does
+// not, measures something else.
+func (t *TLSConf) validate(l Listen) error {
 	if t == nil {
 		return nil
 	}
@@ -53,6 +56,20 @@ func (t *TLSConf) validate() error {
 	}
 	if slices.Contains(t.Hosts, "") {
 		return errors.New("hosts must not be empty strings")
+	}
+	if l.HTTPS == "" {
+		if !t.GRPC || l.GRPC == "" {
+			return errors.New("nothing listens over TLS: set listen.https (--https), or tls.grpc with listen.grpc")
+		}
+		if t.HTTP2 != nil || t.MaxConcurrentStreams > 0 {
+			return errors.New("http2 and maxConcurrentStreams are the HTTPS listener's: set listen.https (--https), or for gRPC grpc.maxConcurrentStreams")
+		}
+	}
+	if t.CertFile != "" && (t.Dir != "" || len(t.Hosts) > 0) {
+		return errors.New("dir (--tls-dir) and hosts are for a generated certificate: leave them out with certFile and keyFile")
+	}
+	if !t.http2() && t.MaxConcurrentStreams > 0 {
+		return errors.New("maxConcurrentStreams is an HTTP/2 limit: leave it out with http2: false")
 	}
 	return nil
 }

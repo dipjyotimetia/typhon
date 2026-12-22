@@ -46,7 +46,10 @@ for demos and for checking what Typhon reports against the truth:
   HTTPS (--https, off by default): the same routes over TLS with HTTP/2
     and http/1.1 (wss:// for the chat); without tls.certFile a CA and a
     server certificate are generated into --tls-dir (ca.pem, server.pem,
-    server-key.pem; default a temporary directory, printed at start)
+    server-key.pem; default a temporary directory, printed at start).
+    A tls section or --tls-dir with nothing listening over TLS (--https, or
+    tls.grpc with --grpc) is an error, as are dir and hosts with certFile
+    and maxConcurrentStreams with http2: false
   gRPC (--grpc, default :50051): typhon.refserver.v1.EchoService/Echo (unary,
     with server reflection) and typhon.stream.v1.EchoService/Talk (bidi, the
     grpcstream adapter's default method) and typhon.stream.v1.EchoService/Feed
@@ -83,21 +86,22 @@ that saturates, one that turns all of this on (realistic.yaml) and
 the same over TLS with every section above (realistic-tls.yaml).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := mockserver.LoadConfig(configPath)
+			cfg, err := mockserver.LoadConfig(configPath, func(cfg *mockserver.Config) {
+				for flag, dst := range map[string]*string{"http": &cfg.Listen.HTTP, "https": &cfg.Listen.HTTPS, "grpc": &cfg.Listen.GRPC, "pubsub": &cfg.Listen.PubSub, "temporal": &cfg.Listen.Temporal} {
+					if cmd.Flags().Changed(flag) {
+						v, _ := cmd.Flags().GetString(flag)
+						*dst = v
+					}
+				}
+				if cmd.Flags().Changed("tls-dir") {
+					if cfg.TLS == nil {
+						cfg.TLS = &mockserver.TLSConf{}
+					}
+					cfg.TLS.Dir = tlsDir
+				}
+			})
 			if err != nil {
 				return &ExitError{Code: 3, Err: err}
-			}
-			for flag, dst := range map[string]*string{"http": &cfg.Listen.HTTP, "https": &cfg.Listen.HTTPS, "grpc": &cfg.Listen.GRPC, "pubsub": &cfg.Listen.PubSub, "temporal": &cfg.Listen.Temporal} {
-				if cmd.Flags().Changed(flag) {
-					v, _ := cmd.Flags().GetString(flag)
-					*dst = v
-				}
-			}
-			if cmd.Flags().Changed("tls-dir") {
-				if cfg.TLS == nil {
-					cfg.TLS = &mockserver.TLSConf{}
-				}
-				cfg.TLS.Dir = tlsDir
 			}
 			if printCfg {
 				fmt.Fprintln(cmd.OutOrStdout(), string(cfg.JSON()))
@@ -113,9 +117,13 @@ the same over TLS with every section above (realistic-tls.yaml).`,
 				return &ExitError{Code: 3, Err: fmt.Errorf("mock-server: %w", err)}
 			}
 			out := cmd.OutOrStdout()
+			httpsProtos := "h2 and http/1.1"
+			if t := cfg.TLS; t != nil && t.HTTP2 != nil && !*t.HTTP2 {
+				httpsProtos = "http/1.1 only"
+			}
 			for _, l := range []struct{ name, addr string }{
 				{"http (shop API, /ws/chat, /mock/stats, /metrics)", srv.HTTPAddr},
-				{"https (the same over TLS, h2 and http/1.1)", srv.HTTPSAddr},
+				{"https (the same over TLS, " + httpsProtos + ")", srv.HTTPSAddr},
 				{"grpc", srv.GRPCAddr},
 				{"pubsub", srv.PubSubAddr},
 				{"temporal", srv.TemporalAddr},

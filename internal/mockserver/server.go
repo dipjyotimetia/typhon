@@ -130,7 +130,7 @@ func (s *Server) Reset() {
 func (s *Server) Snapshot() Snapshot {
 	snap := s.stats.Snapshot()
 	snap.Events = s.clock.Load().events()
-	if s.HTTPAddr != "" {
+	if s.HTTPAddr != "" || s.HTTPSAddr != "" {
 		snap.WS = s.ws.snapshot()
 	}
 	if s.auth != nil {
