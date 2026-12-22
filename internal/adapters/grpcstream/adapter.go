@@ -50,8 +50,10 @@ type Adapter struct {
 	sessions map[string]struct{}
 	shut     bool
 	tls      bool
-	tlsSet   *tlsconf.Set
-	timeout  time.Duration
+	// tlsClient is the adapter as one TLS client: its connections resume
+	// each other's sessions.
+	tlsClient *tlsconf.Client
+	timeout   time.Duration
 	// connsPer is how many connections each target gets (conns_per_target);
 	// sessions are spread over them by a hash of their key.
 	connsPer int
@@ -162,7 +164,7 @@ func (a *Adapter) Prepare(_ context.Context, secrets, config map[string]string) 
 	a.connsPer = connsPer
 	a.allow = allow
 	a.tls = useTLS
-	a.tlsSet = tlsSet
+	a.tlsClient = tlsSet.Client()
 	a.timeout = timeout
 	// Connections carry the TLS settings they were made with.
 	old := a.conns
@@ -369,7 +371,7 @@ func (a *Adapter) connFor(session, target string, useTLS bool, authority string)
 	creds := insecure.NewCredentials()
 	if useTLS {
 		host, _ := hostOf(target)
-		cfg := a.tlsSet.For(host)
+		cfg := a.tlsClient.For(host)
 		if cfg.ServerName == "" && authority != "" {
 			if h, _, err := net.SplitHostPort(authority); err == nil {
 				cfg.ServerName = h

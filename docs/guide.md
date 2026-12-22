@@ -958,6 +958,7 @@ adapters:
       certFile: certs/client.pem   # mutual TLS
       keyFile: certs/client-key.pem
       minVersion: "1.3"      # default 1.2
+      sessionResumption: perClient   # default; or shared, off
       hosts:
         legacy.example.com: {serverName: legacy.internal, insecureSkipVerify: true}
   grpc:
@@ -1064,6 +1065,16 @@ HTTP connections:
   hold their places until they time out (30 s to connect, 10 s to shake
   hands). Cleartext connections, and TLS through a proxy, are not paced
   by default.
+- **`tls.sessionResumption`** says which new connections resume an earlier
+  TLS session (a cheaper handshake) and which make a full one. A session
+  is one client's memory of the server. With `perClient`, the default, the
+  `shared` pools and an adapter's gRPC connections are one client whose
+  later connections resume; with `connectionMode: perUser` each user is a
+  client: its reconnects resume, its first connection never does, because
+  the server has not seen it before. Every WebSocket and Kafka connection
+  makes a full handshake. `shared` lets every connection of the adapter
+  resume any session, which models returning visitors; `off` makes every
+  handshake a full one.
 - **`maxIdleConnsPerHost`** overrides how many idle connections the adapter
   keeps per host, split over the pools (by default, the run's concurrency).
 - **`idleConnTimeout`** closes a connection idle that long (default 10s).

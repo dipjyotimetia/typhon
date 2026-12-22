@@ -544,7 +544,14 @@ func (a *Adapter) Prepare(_ context.Context, secrets, config map[string]string) 
 		return err
 	}
 	gate := newDialGate(dials, a.conns)
+	// The shared pools are one client, whose new connections resume its
+	// TLS sessions; a perUser user is a client of its own.
+	pool := tlsSet.Client()
 	newTransport := func(host string) *http.Transport {
+		client := pool
+		if perUser {
+			client = tlsSet.Client()
+		}
 		tr := &http.Transport{
 			Proxy: proxy,
 			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -555,7 +562,7 @@ func (a *Adapter) Prepare(_ context.Context, secrets, config map[string]string) 
 			MaxConnsPerHost:       shardConns,
 			IdleConnTimeout:       idleTimeout,
 			TLSHandshakeTimeout:   10 * time.Second,
-			TLSClientConfig:       tlsSet.For(host),
+			TLSClientConfig:       client.For(host),
 			ForceAttemptHTTP2:     http2,
 			ExpectContinueTimeout: time.Second,
 			// The adapter asks for gzip itself and inflates after the

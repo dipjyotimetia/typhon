@@ -63,11 +63,14 @@ func (c *connSet) pick() *pooledConn {
 const defaultConnsPerTarget = 4
 
 type policy struct {
-	allow  netguard.Allowlist
-	lab    bool
-	tls    bool
-	conns  int
-	tlsSet *tlsconf.Set
+	allow netguard.Allowlist
+	lab   bool
+	tls   bool
+	conns int
+	// tlsClient has the tls block's settings (CA, client certificate, server
+	// name) and makes the adapter one TLS client: its connections resume
+	// each other's sessions.
+	tlsClient *tlsconf.Client
 	// timeout bounds a call whose op carries no deadline of its own.
 	timeout time.Duration
 	// protoset describes methods for JSON requests; reflection, when on,
@@ -241,7 +244,7 @@ func (a *Adapter) Prepare(_ context.Context, secrets, config map[string]string) 
 		lab:        netguard.Lab(config),
 		tls:        useTLS,
 		conns:      conns,
-		tlsSet:     tlsSet,
+		tlsClient:  tlsSet.Client(),
 		timeout:    timeout,
 		protoset:   ps,
 		reflection: reflection,
@@ -492,7 +495,7 @@ func newConn(target, authority string, useTLS bool, pol policy, conns connobs.Co
 	var creds credentials.TransportCredentials
 	if useTLS {
 		host, _ := hostOf(target)
-		cfg := pol.tlsSet.For(host)
+		cfg := pol.tlsClient.For(host)
 		if cfg.ServerName == "" && authority != "" {
 			if h, _, err := net.SplitHostPort(authority); err == nil {
 				cfg.ServerName = h

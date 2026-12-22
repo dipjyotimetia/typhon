@@ -51,6 +51,8 @@ All notable changes to Typhon are listed here. The format follows
   still counts the requests that waited for a handshake of their own.
 - **`adapters.http.maxPendingDials`**: a fixed bound on dials in progress
   per host, or `0` for none.
+- **`tls.sessionResumption`** (`perClient`, `shared`, `off`) for every
+  adapter's `tls` block and per host.
 
 ### Changed
 
@@ -61,6 +63,10 @@ All notable changes to Typhon are listed here. The format follows
   does not get requests a connection. The target sees a gentler cold
   start; `maxPendingDials: 0` restores the old one. `connectionMode:
   perUser` and cleartext HTTP are unchanged.
+- **New connections of the shared HTTP pools and of gRPC resume TLS
+  sessions**, as one client's do, so their `tls` phase is shorter and the
+  target does fewer full handshakes. `sessionResumption: off` restores
+  full handshakes. A new `perUser` user still makes a full one.
 
 ## [0.1.0] - 2026-12-21
 
