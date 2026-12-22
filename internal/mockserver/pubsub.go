@@ -26,11 +26,13 @@ type subscription struct {
 	ready chan struct{}
 	// Counts since the last reset (see SubscriptionStats).
 	published, delivered, acked, dropped int64
+	// al is the at-least-once state, with the pubsub section.
+	al *alSub
 }
 
 // pubsubState is a Pub/Sub REST API in memory: topics, subscriptions
 // bound to them, and at-most-once delivery (a pulled message is not
-// redelivered).
+// redelivered) unless the pubsub section asks for at-least-once.
 type pubsubState struct {
 	mu     sync.Mutex
 	topics map[string]bool
@@ -38,15 +40,35 @@ type pubsubState struct {
 	outst  map[string]struct{}
 	limit  int
 	seq    uint64
+	// al delivers at least once (nil: at most once).
+	al *atLeastOnce
 }
 
 func newPubSub(subs map[string]string, limit int) *pubsubState {
 	p := &pubsubState{topics: map[string]bool{}, subs: map[string]*subscription{}, outst: map[string]struct{}{}, limit: limit}
 	for sub, topic := range subs {
 		p.topics[topic] = true
-		p.subs[sub] = &subscription{topic: topic, ready: make(chan struct{})}
+		p.subs[sub] = p.newSub(topic)
 	}
 	return p
+}
+
+func (p *pubsubState) newSub(topic string) *subscription {
+	s := &subscription{topic: topic, ready: make(chan struct{})}
+	if p.al != nil {
+		s.al = newALSub()
+	}
+	return s
+}
+
+// atLeastOnce turns on at-least-once delivery; call it before serving.
+func (p *pubsubState) atLeastOnce(d *Delivery, seed uint64) {
+	p.al = newAtLeastOnce(d, seed)
+	if p.al != nil {
+		for _, s := range p.subs {
+			s.al = newALSub()
+		}
+	}
 }
 
 func (p *pubsubState) publish(topic string, msgs []psMessage) []string {
@@ -68,6 +90,11 @@ func (p *pubsubState) publish(topic string, msgs []psMessage) []string {
 		s.queue = append(s.queue, msgs...)
 		s.published += int64(len(msgs))
 		if over := len(s.queue) - p.limit; over > 0 {
+			if s.al != nil {
+				for _, m := range s.queue[:over] {
+					delete(s.al.state, m.MessageID)
+				}
+			}
 			s.queue = append(s.queue[:0:0], s.queue[over:]...)
 			s.dropped += int64(over)
 		}
@@ -86,12 +113,20 @@ func (p *pubsubState) take(sub string, n int) (msgs []psMessage, ackIDs []string
 	if s == nil {
 		return nil, nil, nil, false
 	}
+	var now time.Time
+	if p.al != nil {
+		now = time.Now()
+		p.al.expire(s, now)
+	}
 	if n > len(s.queue) {
 		n = len(s.queue)
 	}
 	msgs = append([]psMessage(nil), s.queue[:n]...)
 	s.queue = s.queue[n:]
 	s.delivered += int64(n)
+	if p.al != nil {
+		return msgs, p.al.deliver(sub, s, msgs, now), s.ready, true
+	}
 	for _, m := range msgs {
 		id := sub + ":" + m.MessageID
 		ackIDs = append(ackIDs, id)
@@ -103,10 +138,19 @@ func (p *pubsubState) take(sub string, n int) (msgs []psMessage, ackIDs []string
 }
 
 // ack forgets acknowledged messages, counting each still outstanding
-// against its subscription.
+// against its subscription. With at-least-once delivery an ack of a
+// delivery whose deadline passed is ignored.
 func (p *pubsubState) ack(ids []string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.al != nil {
+		for _, id := range ids {
+			if s := p.subs[subOf(id)]; s != nil && s.al != nil {
+				p.al.ack(s, id)
+			}
+		}
+		return
+	}
 	for _, id := range ids {
 		if _, ok := p.outst[id]; !ok {
 			continue
@@ -124,8 +168,16 @@ func (p *pubsubState) snapshot() map[string]SubscriptionStats {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	out := make(map[string]SubscriptionStats, len(p.subs))
+	now := time.Now()
 	for name, s := range p.subs {
-		out[name] = SubscriptionStats{Published: s.published, Delivered: s.delivered, Acked: s.acked, Dropped: s.dropped, Backlog: int64(len(s.queue))}
+		st := SubscriptionStats{Published: s.published, Delivered: s.delivered, Acked: s.acked, Dropped: s.dropped}
+		if s.al != nil {
+			p.al.expire(s, now)
+			st.Outstanding = int64(len(s.al.out))
+			st.Redelivered, st.Duplicates, st.Expired, st.DeadLettered = s.al.redelivered, s.al.duplicates, s.al.expired, s.al.deadLettered
+		}
+		st.Backlog = int64(len(s.queue))
+		out[name] = st
 	}
 	return out
 }
@@ -137,6 +189,10 @@ func (p *pubsubState) reset() {
 	defer p.mu.Unlock()
 	for _, s := range p.subs {
 		s.published, s.delivered, s.acked, s.dropped = int64(len(s.queue)), 0, 0, 0
+		if s.al != nil {
+			s.published += int64(len(s.al.out))
+			s.al.redelivered, s.al.duplicates, s.al.expired, s.al.deadLettered = 0, 0, 0, 0
+		}
 	}
 }
 
@@ -228,7 +284,7 @@ func (s *Server) handleSubscription(w http.ResponseWriter, r *http.Request) {
 		}
 		s.pubsub.mu.Lock()
 		if s.pubsub.subs[sub] == nil {
-			s.pubsub.subs[sub] = &subscription{topic: topic, ready: make(chan struct{})}
+			s.pubsub.subs[sub] = s.pubsub.newSub(topic)
 		}
 		s.pubsub.topics[topic] = true
 		s.pubsub.mu.Unlock()

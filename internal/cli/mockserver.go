@@ -76,7 +76,9 @@ maxConnectionAgeGrace, keepaliveMinTime, feed: frames, size and every
 of the Feed stream), ws (pingInterval,
 idleTimeout, maxSession, push, maxConns) and tls (certFile, keyFile,
 dir, hosts, http2, maxConcurrentStreams, grpc: gRPC over TLS too) and
-auth (tokenTTL, refreshTTL: tokens expire, 401 token_expired). examples/mocks has a config
+auth (tokenTTL, refreshTTL: tokens expire, 401 token_expired) and
+pubsub (ackDeadline, duplicateRate, maxDeliveryAttempts: at-least-once
+delivery). examples/mocks has a config
 that saturates and one that turns all of this on (realistic.yaml).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

@@ -406,6 +406,8 @@ type Config struct {
 	TLS *TLSConf `json:"tls,omitempty" yaml:"tls,omitempty"`
 	// Auth makes tokens expire and adds POST /api/refresh (see Auth).
 	Auth *Auth `json:"auth,omitempty" yaml:"auth,omitempty"`
+	// PubSubDelivery makes Pub/Sub deliver at least once (see Delivery).
+	PubSubDelivery *Delivery `json:"pubsub,omitempty" yaml:"pubsub,omitempty"`
 }
 
 // Endpoint names. Stats, /metrics and the config file use these.
@@ -538,6 +540,9 @@ func LoadConfig(path string) (Config, error) {
 	if file.Auth != nil {
 		cfg.Auth = file.Auth
 	}
+	if file.PubSubDelivery != nil {
+		cfg.PubSubDelivery = file.PubSubDelivery
+	}
 	return cfg, cfg.Validate()
 }
 
@@ -584,7 +589,7 @@ func (c Config) Validate() error {
 	for name, err := range map[string]error{
 		"pauses": c.Pauses.validate(), "warmup": c.Warmup.validate(), "payload": c.Payload.validate(),
 		"http": c.HTTP.validate(), "grpc": c.GRPC.validate(), "ws": c.WS.validate(),
-		"tls": c.TLS.validate(), "auth": c.Auth.validate(),
+		"tls": c.TLS.validate(), "auth": c.Auth.validate(), "pubsub": c.PubSubDelivery.validate(),
 	} {
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)

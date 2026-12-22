@@ -33,6 +33,11 @@ All notable changes to Typhon are listed here. The format follows
   gzip-compressed for clients that accept it (product pages from a
   cache); `/mock/stats` adds `compressed` and `outUncompressed` per
   endpoint, `bytes_out` stays wire bytes.
+- **`typhon mock-server` `pubsub` section**: at-least-once delivery with an
+  ack deadline, redelivery, lost acks (`duplicateRate`) and
+  `maxDeliveryAttempts`; subscriptions in `/mock/stats` add
+  `redelivered`, `duplicates`, `expired`, `deadLettered` and
+  `outstanding`.
 
 ## [0.1.0] - 2026-12-21
 

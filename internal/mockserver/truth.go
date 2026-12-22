@@ -50,4 +50,15 @@ type SubscriptionStats struct {
 	Acked     int64 `json:"acked"`
 	Dropped   int64 `json:"dropped"`
 	Backlog   int64 `json:"backlog"`
+	// With at-least-once delivery (the pubsub section): deliveries after
+	// a message's first (Delivered counts them too), acks lost (the
+	// message was delivered again), deliveries whose ack deadline passed,
+	// messages dropped past maxDeliveryAttempts, and deliveries waiting
+	// for their ack now. Then published = acked + backlog + outstanding +
+	// dropped + deadLettered.
+	Redelivered  int64 `json:"redelivered,omitempty"`
+	Duplicates   int64 `json:"duplicates,omitempty"`
+	Expired      int64 `json:"expired,omitempty"`
+	DeadLettered int64 `json:"deadLettered,omitempty"`
+	Outstanding  int64 `json:"outstanding,omitempty"`
 }

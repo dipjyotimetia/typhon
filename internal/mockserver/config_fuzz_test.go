@@ -22,6 +22,7 @@ func FuzzLoadConfig(f *testing.F) {
 	f.Add("auth: {tokenTTL: 45s, refreshTTL: 30m}\n")
 	f.Add("grpc: {feed: {frames: {kind: lognormal, median: 20, p99: 200}, size: {kind: uniform, min: 10, max: 900}, every: {kind: fixed, fixed: 5ms}}}\n")
 	f.Add("http: {gzip: {minBytes: 1024, level: 9}}\n")
+	f.Add("pubsub: {ackDeadline: 10s, duplicateRate: 0.002, maxDeliveryAttempts: 5}\n")
 	f.Fuzz(func(t *testing.T, body string) {
 		path := filepath.Join(t.TempDir(), "mock.yaml")
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {

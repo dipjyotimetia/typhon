@@ -355,6 +355,27 @@ a login), `refreshed`, `expired` and `invalid` (401s answered for each
 reason). Without `auth` any `Bearer tok_...` token passes and there is no
 `/api/refresh`.
 
+### At-least-once Pub/Sub and workflows that finish
+
+The real Pub/Sub delivers at least once. With the `pubsub` section a
+pulled message is outstanding until acknowledged; when its ack deadline
+passes it goes back to the head of the queue and is delivered again (its
+ack ID changes, so a late ack of the old delivery is ignored), an ack is
+now and then lost (the message is delivered once more), and a message
+whose deadline passed `maxDeliveryAttempts` times is dropped
+(dead-lettered).
+
+<!-- fragment -->
+```yaml
+pubsub: {ackDeadline: 10s, duplicateRate: 0.002, maxDeliveryAttempts: 5}
+```
+
+Each subscription in `/mock/stats` then also has `redelivered`
+(deliveries after a message's first; `delivered` counts them too),
+`duplicates` (lost acks), `expired` (deliveries whose deadline passed),
+`deadLettered` and `outstanding` (waiting for their ack), and
+published = acked + backlog + outstanding + dropped + deadLettered.
+
 `typhon init DIR` writes a starter `scenario.yaml` (a shopper journey
 against `mock-server` on 127.0.0.1:8080), a `.typhon/allow` allowlist and a
 `.gitignore` that keeps evidence out of Git. `--target URL` writes a

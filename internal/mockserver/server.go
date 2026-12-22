@@ -94,6 +94,7 @@ func New(cfg Config) (*Server, error) {
 	s.auth = newAuth(cfg.Auth, s.beh.seed)
 	s.feeds = newFeedState(cfg.GRPC, s.beh.seed)
 	s.gzip = newGzipper(cfg.HTTP)
+	s.pubsub.atLeastOnce(cfg.PubSubDelivery, s.beh.seed)
 	if cfg.Payload != nil {
 		s.catalog = newCatalog(s.beh.seed, *cfg.Payload)
 	}
