@@ -852,6 +852,16 @@ intervals) and shown as `kafka quota` in the summary. `--gate
 ops.completed_after_timeout=lte:0` makes a run in which any timed-out
 work was done after all invalid.
 
+The step's `timeout` (60s when it sets none) is the produce's whole
+deadline, retries included: it stands in for a producer's
+`delivery.timeout.ms`, which is 120 s in the Java client. With a short
+timeout, a broker failover or a quota fails records that a producer with
+default settings would have retried and delivered. That is right when the
+application gives up that early, and overstates the failures when it does
+not. To model a default producer, set `timeout: 120s` on the produce step,
+and `gracefulStop: 120s` on the scenario so the last records get the same
+time; use your application's own `delivery.timeout.ms` if it sets one.
+
 A gRPC `json` request needs the
 method's schema: from `adapters.grpc.protoset` (a `FileDescriptorSet` from
 `buf build -o x.binpb` or `protoc --include_imports --descriptor_set_out`)
@@ -1542,7 +1552,7 @@ and `journey.failed` instead.
 | --- | --- |
 | `--duration 2m` | Override the plan's `hardEnd`. |
 | `--gate ci` | Loosen the timing gates for shared CI runners: p99 scheduler lag 10 ms, p99 queue wait 20 ms, p99 wake delay 10 ms, missed arrivals 1%. |
-| `--gate signal=lte:LIMIT` / `--gate signal=off` | Change or drop one validity gate (`missed_arrival_rate`, `p99_scheduler_lag`, `p99_queue_wait` and `p99_wake_delay` in ns, `in_flight_ceiling_hit`, `adapter_backpressure_time_fraction`, `interrupted_journey_rate`, `generator_resource_faults`), or add one on a counter such as `arrivals.truncated`, `arrivals.beyond_end`, `vu_iterations_not_run`, `ops.cut_off`, `ops.failed.cut_off` or `ops.completed_after_timeout`; the others keep their defaults. `no_load_offered` and the fleet records (`missing_worker_evidence`, `worker_failover`, `late_worker_start_seconds` and so on) are not gates and cannot be changed this way. |
+| `--gate signal=lte:LIMIT` / `--gate signal=off` | Change or drop one validity gate (`missed_arrival_rate`, `p99_scheduler_lag`, `p99_queue_wait` and `p99_wake_delay` in ns, `in_flight_ceiling_hit`, `adapter_backpressure_time_fraction`, `interrupted_journey_rate`, `generator_resource_faults`), or add one on a counter such as `arrivals.truncated`, `arrivals.beyond_end`, `vu_iterations_not_run`, `ops.cut_off`, `ops.failed.cut_off`, `interrupted.between_requests` or `ops.completed_after_timeout`; the others keep their defaults. `no_load_offered` and the fleet records (`missing_worker_evidence`, `worker_failover`, `late_worker_start_seconds` and so on) are not gates and cannot be changed this way. |
 | `--executors N` | Fix the executor pool at N journeys instead of the elastic default. |
 | `--allow-high-load` | Run past the 100,000,000-arrival typo guard. |
 | `--allow-low-fd-limit` | Run even when the journeys that each hold a connection do not fit under the open-files limit (see [Running at enterprise scale](#running-at-enterprise-scale)). |
