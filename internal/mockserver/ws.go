@@ -3,6 +3,7 @@ package mockserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"math/rand/v2"
 	"net/http"
@@ -173,20 +174,58 @@ type wsSession struct {
 	out      chan wsFrame
 	lastRead atomic.Int64
 	closing  atomic.Bool
-	closedBy atomic.Pointer[string]
+	closedBy atomic.Pointer[wsClose]
 }
 
-// closeWith closes the session once, with code, and remembers why.
+// wsClose is a close the server asked for: its closesByCode key, the code
+// it sends, and the one close frame the closing handshake read (-1: none,
+// or the session's reader read it).
+type wsClose struct {
+	key      string
+	code     websocket.StatusCode
+	received websocket.StatusCode
+}
+
+// closeWith closes the session once, with code, and remembers why. It
+// returns when the connection is closed.
 func (ss *wsSession) closeWith(code websocket.StatusCode, reason, key string) {
 	if !ss.closing.CompareAndSwap(false, true) {
 		return
 	}
-	ss.closedBy.Store(&key)
+	by := wsClose{key: key, code: code, received: -1}
 	if key == "reset" {
 		_ = ss.c.CloseNow()
-		return
+	} else {
+		by.received = websocket.CloseStatus(ss.c.Close(code, reason))
 	}
-	_ = ss.c.Close(code, reason)
+	ss.closedBy.Store(&by)
+}
+
+// ending is why a session ended whose reader stopped on err: a close code
+// the server sent, "ping_timeout", "reset", "client" when the client
+// closed first, or "dropped". A server close (a ping timeout, an expiry)
+// can come up while the client's close is being answered: it then never
+// went out, and the close frame that arrived carries the client's own
+// code, not the echo of the server's. by is nil when the server asked for
+// no close; it must be read once closeWith returned.
+func ending(by *wsClose, err error) string {
+	received := websocket.CloseStatus(err)
+	if by == nil {
+		if received != -1 {
+			return "client"
+		}
+		return "dropped"
+	}
+	if received == -1 {
+		received = by.received
+	}
+	switch received {
+	case -1, by.code, websocket.StatusNoStatusRcvd:
+		// No frame, or the answer to the server's (which may leave the
+		// code out).
+		return by.key
+	}
+	return "client"
 }
 
 // send answers through the writer (ws section) or directly. It reports
@@ -225,10 +264,17 @@ func (f wsFrame) record(s *Server) {
 func (ss *wsSession) run(parent context.Context) string {
 	ctx, cancel := context.WithCancel(parent)
 	var wg sync.WaitGroup
-	defer func() {
-		cancel()
-		wg.Wait()
-	}()
+	err := ss.serve(ctx, &wg)
+	cancel()
+	// A close that another goroutine began is over once it returned.
+	wg.Wait()
+	return ending(ss.closedBy.Load(), err)
+}
+
+// serve answers the session's messages until it ends, and returns the
+// error that ended it (nil when the server closed it). Its goroutines run
+// in wg until ctx ends.
+func (ss *wsSession) serve(ctx context.Context, wg *sync.WaitGroup) error {
 	ss.c.SetReadLimit(1 << 20)
 	if ss.cfg != nil {
 		ss.out = make(chan wsFrame, 16)
@@ -239,19 +285,10 @@ func (ss *wsSession) run(parent context.Context) string {
 			wg.Go(func() { ss.pinger(ctx) })
 		}
 	}
-	why := func(err error) string {
-		if k := ss.closedBy.Load(); k != nil {
-			return *k
-		}
-		if websocket.CloseStatus(err) != -1 {
-			return "client"
-		}
-		return "dropped"
-	}
 	for {
 		typ, msg, err := ss.c.Read(ctx)
 		if err != nil {
-			return why(err)
+			return err
 		}
 		ss.lastRead.Store(time.Now().UnixNano())
 		start := time.Now()
@@ -264,11 +301,11 @@ func (ss *wsSession) run(parent context.Context) string {
 			kind = "rejected"
 		case err != nil:
 			ss.s.cancelled(EPWSMessage, start, start, o.queued, len(msg))
-			return why(err)
+			return err
 		case o.fail != nil && (o.fail.kind == "close" || o.fail.kind == "reset"):
 			ss.s.stats.Observe(EPWSMessage, Observation{Service: time.Since(start) - o.queued, Queue: o.queued, Total: time.Since(start), Failed: true, Kind: kind, Stall: o.stall, In: len(msg)})
 			ss.closeWith(o.fail.closeCode, "scripted failure", strings.TrimPrefix(o.fail.key, "close_"))
-			return why(nil)
+			return nil
 		case o.fail != nil:
 			out = []byte(`{"type":"error","error":"scripted failure"}`)
 		case strings.Contains(string(msg), "join"):
@@ -285,7 +322,7 @@ func (ss *wsSession) run(parent context.Context) string {
 			Failed: o.fail != nil, Rejected: rejected(err), Kind: kind, Stall: o.stall, In: len(msg), Out: len(out),
 		}}
 		if !ss.send(ctx, f) {
-			return why(nil)
+			return nil
 		}
 	}
 }
@@ -384,7 +421,10 @@ func (ss *wsSession) pinger(ctx context.Context) {
 			err := ss.c.Ping(pctx)
 			cancel()
 			if err != nil {
-				if ctx.Err() == nil {
+				// Only an overdue pong is a timeout. Any other failure
+				// means the connection is closing or gone, and the
+				// session's reader knows why.
+				if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
 					ss.closeWith(websocket.StatusGoingAway, "ping timeout", "ping_timeout")
 				}
 				return
