@@ -9,6 +9,8 @@ import (
 	"net"
 	nethttp "net/http"
 	"net/http/httptest"
+	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -36,6 +38,7 @@ func h2Target(t *testing.T, limit int, h nethttp.HandlerFunc) (*httptest.Server,
 // would read as the target's latency.
 func TestBurstKeepsToTheStreamLimit(t *testing.T) {
 	srv, ca := h2Target(t, 10, func(nethttp.ResponseWriter, *nethttp.Request) { time.Sleep(20 * time.Millisecond) })
+	backedOff := watchBackOff()
 	for _, pending := range []string{"", "0"} {
 		var resent atomic.Int64
 		for range 5 {
@@ -47,16 +50,44 @@ func TestBurstKeepsToTheStreamLimit(t *testing.T) {
 			if err := a.Prepare(t.Context(), nil, cfg); err != nil {
 				t.Fatal(err)
 			}
-			_, took := burst(t, a, srv.URL, 600)
+			burst(t, a, srv.URL, 600)
 			_ = a.Shutdown(context.Background())
-			if pending == "" && took > time.Second {
-				t.Errorf("the burst took %s", took)
-			}
 		}
 		if n := resent.Load(); n != 0 {
 			t.Errorf("maxPendingDials %q: %d requests refused and sent again", pending, n)
 		}
 	}
+	if n := backedOff(); n != 0 {
+		t.Errorf("up to %d requests at once waited in net/http's back-off", n)
+	}
+}
+
+// watchBackOff samples how many requests wait in net/http's HTTP/2 back-off
+// (1 s at least, so no wait is missed); the function it returns stops it and
+// gives the most seen at once. A burst's duration would not tell: it depends
+// on the machine.
+func watchBackOff() (most func() int) {
+	stop, done := make(chan struct{}), make(chan int)
+	go func() {
+		n, buf := 0, make([]byte, 32<<20)
+		for {
+			select {
+			case <-stop:
+				done <- n
+				return
+			case <-time.After(250 * time.Millisecond):
+			}
+			k := 0
+			for g := range strings.SplitSeq(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+				// Its own frame on top: elsewhere it waits in a callee.
+				if l := strings.SplitN(g, "\n", 3); len(l) > 1 && strings.Contains(l[1], ".RoundTripOpt(") {
+					k++
+				}
+			}
+			n = max(n, k)
+		}
+	}()
+	return func() int { close(stop); return <-done }
 }
 
 // Users in a closed loop keep to the limit too, and every request the

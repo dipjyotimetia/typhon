@@ -171,6 +171,14 @@ func (g *resendGuard) getConn(string) {
 }
 
 func (g *resendGuard) gotConn(info httptrace.GotConnInfo) {
+	g.mu.Lock()
+	// net/http does not report GetConn for the first use of a connection it
+	// just dialled, even for a request that moved on from a full one.
+	moved := g.got && g.h2 && !g.wrote
+	g.mu.Unlock()
+	if moved {
+		g.wait.strike()
+	}
 	g.wait.serve()
 	tc := tracked(info.Conn)
 	h2 := false
