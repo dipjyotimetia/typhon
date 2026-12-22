@@ -345,7 +345,7 @@ auth: {tokenTTL: 45s, refreshTTL: 30m}   # refreshTTL defaults to 30m
 ```
 
 `POST /api/login` then answers `token`, `refresh_token`, `expires_in` and
-`refresh_expires_in` (seconds). The cart and checkout answer a token past
+`refresh_expires_in` (seconds, from the moment of the answer). The cart and checkout answer a token past
 its time with 401, `WWW-Authenticate: Bearer error="invalid_token"` and
 `{"error":"token_expired"}`, and one the server did not issue with
 `{"error":"token_invalid"}`. `POST /api/refresh` with

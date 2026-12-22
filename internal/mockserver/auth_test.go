@@ -89,3 +89,24 @@ func TestNoAuthKeepsPrefixCheck(t *testing.T) {
 		t.Fatal("auth stats without the section")
 	}
 }
+
+// A token's time runs from the answer, not from before the service time:
+// after a login (or refresh) slower than tokenTTL the token still works.
+func TestTokenMintedWhenAnswered(t *testing.T) {
+	eps := map[string]Endpoint{EPLogin: {Latency: fixedMS(500)}, EPRefresh: {Latency: fixedMS(500)}, EPCart: {Latency: fixedMS(0)}}
+	s := start(t, Config{Endpoints: eps, Auth: &Auth{TokenTTL: Duration(300 * time.Millisecond), RefreshTTL: Duration(400 * time.Millisecond)}})
+	base := "http://" + s.HTTPAddr
+	cart := map[string]any{"sku": "SKU-1", "qty": 1}
+	_, pair, _ := postJSON(t, base+"/api/login", "", map[string]string{"user": "u"})
+	for _, from := range []string{"login", "refresh"} {
+		tok, _ := pair["token"].(string)
+		if st, body, _ := postJSON(t, base+"/api/cart", tok, cart); st != 201 {
+			t.Fatalf("the token of a 500 ms %s, used at once: %d %v", from, st, body)
+		}
+		rt, _ := pair["refresh_token"].(string)
+		var st int
+		if st, pair, _ = postJSON(t, base+"/api/refresh", "", map[string]string{"refresh_token": rt}); st != 200 {
+			t.Fatalf("the refresh token of a %s, used at once: %d %v", from, st, pair)
+		}
+	}
+}

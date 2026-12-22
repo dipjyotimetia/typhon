@@ -32,6 +32,10 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Fixed
 
+- `typhon mock-server` with `auth`: a token's `tokenTTL` (and
+  `refreshTTL`) runs from the answer, not from before the login's or
+  refresh's service time, so a slow login no longer hands out a token that
+  has already expired.
 - Streams and requests cut off at the end of a run lost the messages and
   bytes they had exchanged: `messages.*` and `bytes.*` now include them up
   to the cut.

@@ -139,7 +139,8 @@ func (a *authState) count(v int) {
 	}
 }
 
-// pair is a login's or a refresh's answer: a new token and refresh token.
+// pair is a login's or a refresh's answer: a new token and refresh token,
+// whose times to live run from now.
 func (a *authState) pair(user string) map[string]any {
 	return map[string]any{
 		"token":              a.mint("tok_", user, a.ttl),
@@ -199,7 +200,7 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if s.reply(w, r, entry, EPRefresh, len(raw), http.StatusOK, s.auth.pair(user)) {
+	if s.reply(w, r, entry, EPRefresh, len(raw), http.StatusOK, func() any { return s.auth.pair(user) }) {
 		s.auth.refreshed.Add(1)
 	}
 }
