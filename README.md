@@ -17,6 +17,13 @@ a test infrastructure problem from a service regression.
 
 [Quickstart](#quickstart) · [Scenario](#anatomy-of-a-journey) · [CI verdicts](#ci-verdicts) · [Distributed runs](#distributed-runs) · [User guide](docs/guide.md) · [Examples](examples/scenarios/README.md) · [Docs site](https://dipjyotimetia.github.io/typhon/) · [How it's built](docs/how-typhon-is-built.md)
 
+![A terminal running typhon validate and typhon run on the shop scenario: the live progress line, then the end-of-run summary with a PASS verdict, thresholds, validity checks, latency per step and generator health](docs/images/terminal-run.gif)
+
+The [quickstart](#quickstart) below, recorded from a real run (the minute of
+load plays at 10x, and the summary scrolls slower than it prints). `--html`
+writes the same run as one self-contained report. This one is from the
+[demo walkthrough](docs/demo-walkthrough.md):
+
 ![Typhon HTML report showing the verdict, latency, throughput and generator health](docs/images/report-overview.png)
 
 ## Why Typhon
@@ -46,7 +53,7 @@ when its own numbers cannot be trusted.
 
 | Built in | Through sidecar adapters |
 | --- | --- |
-| HTTP/1.1 and HTTP/2, gRPC unary and streams, WebSocket, Kafka ([guide](docs/guide.md#other-protocols)) | Google Cloud Pub/Sub, Temporal, and SQL databases through `database/sql` drivers ([adapters](docs/adapters.md#adapters-in-this-repository)); your own in any language ([guide](docs/guide.md#your-own-adapters-databases-cloud-sdks-any-protocol)) |
+| HTTP/1.1 and HTTP/2 (TLS and mutual TLS, and HTTP, HTTPS and SOCKS5 proxies), gRPC unary and streams, WebSocket, Kafka ([guide](docs/guide.md#other-protocols)) | Google Cloud Pub/Sub, Temporal, and SQL databases through `database/sql` drivers ([adapters](docs/adapters.md#adapters-in-this-repository)); your own in any language ([guide](docs/guide.md#your-own-adapters-databases-cloud-sdks-any-protocol)) |
 
 ## Quickstart
 

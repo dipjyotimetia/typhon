@@ -47,3 +47,7 @@ hand. To refresh it, build Typhon, start `./typhon mock-server`, run
 `./typhon run examples/scenarios/rest-journey.yaml --out "$(mktemp -d)"`,
 and paste the lines you keep unchanged, marking each cut with `…`. Keep the
 YAML excerpt in step with `examples/scenarios/rest-journey.yaml`.
+
+`docs/images/terminal-run.gif` is that same run recorded from a terminal;
+`terminal-run.png` is its still, shown to readers who ask for reduced
+motion. Record both again when the output format changes.

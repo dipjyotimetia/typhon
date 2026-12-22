@@ -235,6 +235,7 @@ th { background: var(--surface); }
 .shot img { display: block; width: 100%; }
 .shot figcaption { margin-top: .6rem; font-size: .9rem; color: var(--muted); }
 .shot figcaption strong { color: var(--ink); }
+.shot--run { max-width: 64rem; margin: 0 auto 1.75rem; }
 .shot-lead { display: grid; gap: 1.25rem; align-items: start; margin-bottom: 1.75rem; }
 .shot-side { display: grid; gap: 1.25rem; }
 @media (min-width: 60rem) { .shot-lead { grid-template-columns: 1.6fr 1fr; } }

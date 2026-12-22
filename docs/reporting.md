@@ -35,11 +35,13 @@ in place; otherwise it prints every 5 seconds. `--quiet` turns it off.
   SLOs  2 of 2 met · budget left · burn rate
     ✓  read-fast         SLA  100%  ≥ 99%    100% left  0.00x
 
-  VALIDITY  5 of 5 passed
-  TRAFFIC      requests, errors by class, status codes, data (and per scenario
-               when there are several), concurrency, APDEX
+  VALIDITY  8 of 8 passed
+  TRAFFIC      requests, errors by class, connections (opened, TLS handshakes,
+               dials abandoned), status codes, data (and per scenario when
+               there are several), concurrency, APDEX
   LATENCY      per step: requests, rate, errors, p50 … p99.9, max
-  REQUEST PHASES  per phase: avg, min, med, max, p90, p95 (k6 order), p99
+  REQUEST PHASES  per phase: avg, min, med, max, p90, p95 (k6 order), p99,
+                  and how many requests the phase happened in
   JOURNEYS     per scenario: started, completed, failed, cut off, duration p50/p95/p99
   JOURNEY FAILURES, CHECKS, GENERATOR (arrivals, scheduler lag, queue wait, wake delay), WORKERS
 ```
@@ -57,17 +59,21 @@ requests were in flight at the end but not counted (see the guide's
 `cut off .. N  in flight at the end, not counted as requests`.
 
 When the adapters report request phases, `REQUEST PHASES` has one line per
-phase over every request of the run, in k6's order of figures:
+phase, in k6's order of figures with p99 added. Each figure is over the
+requests that the phase happened in, and a phase that did not happen in
+every request ends with how many it did. From the
+[demo walkthrough](demo-walkthrough.md)'s run, where nothing used TLS, so
+there is no `tls` line:
 
 ```
-  REQUEST PHASES  over all requests; values under 1 µs show as 0
-    blocked ..... avg 0.02 ms   min <0.01 ms   med <0.01 ms   max 0.18 ms   p90 0.01 ms   p95 0.09 ms
-    dns ......... avg 0 ms      min 0 ms       med 0 ms       max 0 ms      p90 0 ms      p95 0 ms
-    connect ..... avg 0.04 ms   min 0 ms       med 0 ms       max 0.7 ms    p90 0 ms      p95 0 ms
-    tls ......... avg 0 ms      min 0 ms       med 0 ms       max 0 ms      p90 0 ms      p95 0 ms
-    sending ..... avg 0.04 ms   min 0.02 ms    med 0.03 ms    max 0.21 ms   p90 0.05 ms   p95 0.06 ms
-    waiting ..... avg 2.56 ms   min 2.44 ms    med 2.57 ms    max 2.66 ms   p90 2.62 ms   p95 2.63 ms
-    receiving ... avg 0.04 ms   min 0.02 ms    med 0.04 ms    max 0.12 ms   p90 0.06 ms   p95 0.07 ms
+  REQUEST PHASES  over the requests each phase happened in; values under 1 µs show as 0
+    blocked ..... avg 0.02 ms   min <0.01 ms   med <0.01 ms   max 10.2 ms   p90 0.03 ms   p95 0.04 ms   p99 0.08 ms   in 376,295 of 394,295
+    dns ......... avg 0.88 ms   min 0.16 ms    med 0.84 ms    max 6.16 ms   p90 1.21 ms   p95 1.35 ms   p99 1.77 ms   in 9,004 of 394,295
+    connect ..... avg 1.03 ms   min 0.1 ms     med 1 ms       max 6.4 ms    p90 1.37 ms   p95 1.53 ms   p99 2.15 ms   in 9,122 of 394,295
+    sending ..... avg 0.03 ms   min <0.01 ms   med 0.03 ms    max 2.77 ms   p90 0.05 ms   p95 0.06 ms   p99 0.1 ms    in 358,295 of 394,295
+    waiting ..... avg 12.9 ms   min 0.37 ms    med 6.45 ms    max 558 ms    p90 28.7 ms   p95 47.3 ms   p99 105 ms
+    receiving ... avg 0.86 ms   min 0 ms       med 0.06 ms    max 17.9 ms   p90 3.61 ms   p95 7.94 ms   p99 10.3 ms   in 358,295 of 394,295
+    rtt ......... avg 6.66 ms   min 3.16 ms    med 6.64 ms    max 11.8 ms   p90 9.09 ms   p95 9.44 ms   p99 9.91 ms   in 18,000 of 394,295
 ```
 
 followed by the same hints as the HTML report when new connections or
@@ -76,8 +82,13 @@ waiting for a connection take a large share of request time.
 The verdict line is followed by its reasons, most severe first: each failed
 validity signal and objective with the observed value and the limit, failed
 journeys with the step that failed most, journeys cut off at the hard end
-and worker failovers (the last two are warnings). The same list is in the
-HTML report and in `summary.json` as `reasons`.
+(how many with a request in flight or unanswered, and how many between
+requests), worker failovers, a wake delay over 2 ms, and TLS dial pacing
+that is 5% or more of a step's latency (`paced_dials`). The last four are
+warnings. When a timing gate failed and new TLS connections took at least
+half of the generator's CPU, that gate's reason says so and names what to
+change. The same list is in the HTML report and in `summary.json` as
+`reasons`.
 
 ## HTML report
 
@@ -126,8 +137,11 @@ It holds:
   one step.
 - **Request timing breakdown** (when the adapters report phases; see
   below).
-- **Connections**: per adapter, connections opened, TLS handshakes
-  completed, resumed and failed, and dials abandoned.
+- **Connections**: per adapter (`http`, `grpc`, `grpcstream`,
+  `websocket`), connections opened, TLS handshakes completed, resumed,
+  failed and unfinished (neither completed nor failed when the run ended),
+  the CPU time the handshakes took (HTTP on Linux) and dials abandoned.
+  They count every connection, whether or not a request waited for it.
 - **Scenarios**: journeys, failure rate, journey duration p50/p90/p95/p99/max,
   and bytes received and sent per scenario when the adapters report them.
   **Steps**: every step's count, rate, errors, min/mean/p50/p90/p95/p99/
@@ -172,11 +186,15 @@ Where each request's time went, phase by phase, from the engine's
 | `sending` | writing the request (headers and body) |
 | `waiting` | request written to first response byte (time to first byte) |
 | `receiving` | first response byte to last byte read |
+| `paced` | HTTP over TLS only: the part of `blocked` a request waited because the adapter paces its TLS dials. Typhon's own time, not the target's |
 
 Protocol-specific phases (any other name an adapter reports) follow the
-canonical ones, alphabetically. Means are over every request, zeros
-included (as in k6), so a step's phase means add up to about its mean
-latency. The histograms resolve 1 µs, so a value in that lowest bucket shows
+canonical ones, alphabetically. Each phase's statistics are over the
+requests it happened in: a reused connection has no `dns`, `connect` or
+`tls`, and the Requests column says how many had one. The chart, the step
+totals and the hints use each phase's share of the mean request time, so
+they still add up to about the mean latency. `retry_after`, `rtt` and
+`paced` are marked "(not in mean)" and are not added. The histograms resolve 1 µs, so a value in that lowest bucket shows
 as 0.
 
 The section has:
@@ -186,14 +204,15 @@ The section has:
   keeps its colour in light and dark themes, and hovering a segment shows
   its mean, share and p95. The chart shows the first 12 steps; the tables
   list every step.
-- a phase table for all requests (avg, med, p90, p95, p99, max), and one per
-  step that expands from a one-line summary (the step's mean and its
+- a phase table for all requests (avg, med, p90, p95, p99, max and the
+  number of requests the phase happened in), and one per step that expands from a one-line summary (the step's mean and its
   largest phase).
 - hints: when new connections (dns + connect + tls) take 20% or more of the
   mean request time, connections are probably not being reused; when
   `blocked` takes 10% or more, requests are queueing for a connection or
-  stream (pool saturation). Run-wide first; failing that, the steps where it
-  happens.
+  stream (pool saturation). Over TLS a cold start also shows some `blocked`
+  time while the HTTP adapter paces its dials; the `paced` phase is that
+  part. Run-wide first; failing that, the steps where it happens.
 
 Evidence without phase histograms (older engines, adapters that report no
 phases) has no timing section.

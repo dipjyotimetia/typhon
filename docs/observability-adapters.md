@@ -39,7 +39,7 @@ connect has its `connect` time.
 
 | Adapter / kind | Phases | Bytes sent | Bytes received |
 | --- | --- | --- | --- |
-| `http` (http/https) | all seven | request line, headers, body (each hop) | status line, headers (each hop), body read |
+| `http` (http/https) | all seven, plus extra `paced` over TLS | request line, headers, body (each hop) | status line, headers (each hop), body read |
 | `http` (file://, lab) | all seven, all 0 | none | none |
 | `grpc` (unary) | `blocked`, `connect`, `sending`, `waiting`, `receiving` | framed request message + header fields | framed response message + header and trailer fields |
 | `grpcstream` | `blocked`, `connect`, `sending`, `waiting`, `receiving` | framed messages + header fields | framed messages + header and trailer fields |
@@ -63,11 +63,26 @@ reports the extra phase `retry_after`: the wait the server asked for, in
 seconds or until its date, not time the request spent. Its count is how
 many refusals carried a hint and its percentiles the waits asked for.
 
+Over TLS the `http` adapter also reports the extra phase `paced`: how long
+the request waited because the adapter bounds the TLS dials in progress per
+host (`maxPendingDials`). It lies inside `blocked`, is reported only by
+requests that waited, and is not added to the other phases.
+
 Built-in adapters report bytes through `internal/engine/opmeta.AddBytes`.
 Out-of-process adapters (the `kafka` sidecar, `echo`) set
 `Outcome.bytes_sent` and `Outcome.bytes_received` instead. Bytes are
 application-level: TLS records, HTTP/2 and WebSocket framing and HPACK
 compression are not counted.
+
+## Connections
+
+The `http`, `grpc`, `grpcstream` and `websocket` adapters also count what
+they did to get connections, whether or not a request waited for it:
+`<adapter>.connections_opened`, `.tls_started`, `.tls_handshakes`
+(completed, resumed ones included), `.tls_resumed`, `.tls_failed` and
+`.dials_abandoned` (`internal/adapters/connobs`). `http.tls_cpu_nanos` is
+the CPU time of the HTTP adapter's handshakes, on Linux only. gRPC reports
+no `tls` phase, so its handshakes show only in these counters.
 
 ## HTTP
 
@@ -77,8 +92,8 @@ Measured with `net/http/httptrace` (`internal/adapters/httpobs`).
 | --- | --- | --- |
 | `blocked` | `GetConn` | first DNS, connect or TLS event of a new connection; `GotConn` when the connection was reused |
 | `dns` | `DNSStart` | `DNSDone` |
-| `connect` | first `ConnectStart` | last `ConnectDone` (several addresses tried count as one connect) |
-| `tls` | `TLSHandshakeStart` | `TLSHandshakeDone` |
+| `connect` | first `ConnectStart` | last `ConnectDone` (several addresses tried count as one connect); through a proxy it includes asking for the tunnel, less any handshake in between |
+| `tls` | `TLSHandshakeStart` | `TLSHandshakeDone`; behind an HTTPS proxy, the proxy's and the target's handshakes added up |
 | `sending` | `GotConn` | `WroteRequest` |
 | `waiting` | `WroteRequest` | `GotFirstResponseByte` |
 | `receiving` | `GotFirstResponseByte` | the body was read (up to `max_body`, then drained) |
@@ -108,10 +123,14 @@ Overlap cases are clamped, so none add up beyond the op:
   `100 Continue` is therefore in `sending`, and the wait for the final
   response after the body is in `receiving`: `httptrace` has no hook for
   the final response's first byte.
-- HTTP/2 needs no special case: a request that gets a connection it did
-  not dial itself reports the wait as `blocked`, and hooks of a dial that
-  lost the race to an idle connection (or fired after `GotConn`) are
-  ignored.
+- HTTP/2: a request that gets a connection it did not dial itself reports
+  the wait as `blocked`, and hooks of a dial that lost the race to an idle
+  connection (or fired after `GotConn`) are ignored. On a new HTTP/2
+  connection only the first request is sent at once. The others wait, as
+  `blocked`, until the server's SETTINGS say how many streams it takes. A
+  request that finds no stream left and moves to another connection before
+  anything was written is `blocked` until then, and is not counted as
+  resent.
 
 `FirstByteTimeUnixNano` is the first response byte of the op's first request,
 as before.

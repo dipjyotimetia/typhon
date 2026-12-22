@@ -88,7 +88,10 @@ The request phases row reads `typhon_request_phase_seconds`: the mean
 of a phase is `rate(_sum) / rate(_count)`, so the stacked means add up to
 about the mean request latency. A thick connect or tls band means
 connections are not being reused; a thick blocked band means requests wait
-for a pool connection or stream.
+for a pool connection or stream. The p95 panel and the step x phase table
+also show protocol-specific phases: `rtt`, `retry_after`, and `paced`, the
+part of `blocked` the HTTP adapter waited for its own bound on TLS dials.
+The stacked means leave them out.
 
 Exemplars: the latency graphs (percentiles, heatmap, p95 and p99 by step,
 latency against load, p99 by worker) request exemplars. With tracing on

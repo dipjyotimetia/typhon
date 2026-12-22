@@ -17,9 +17,10 @@ cp site/*.css "$output/"
 mkdir -p "$output/assets/img/demo"
 for image in report-overview report-dark report-over-time report-distribution \
   report-correctness report-workers grafana-overview demo/jaeger-trace \
-  demo/controller-dashboard; do
+  demo/controller-dashboard terminal-run; do
   cp "docs/images/$image.png" "$output/assets/img/$image.png"
 done
+cp docs/images/terminal-run.gif "$output/assets/img/terminal-run.gif"
 touch "$output/.nojekyll"
 "$python" scripts/test-render-pages-docs.py
 "$python" scripts/render-pages-docs.py "$output"

@@ -98,7 +98,7 @@ waits in a fair-share queue ([ADR-030](adr/ADR-030.md),
 | Interpreter | `internal/engine/interp` | Opcode VM over the Plan's step table, FORK/JOIN, captures |
 | Correlator | `internal/engine/correlator` | Match async events to open `AWAIT` handles via capture keys |
 | Adapter host | `internal/engine/host` | Sessions, credits, Execute/Subscribe framing |
-| Built-in adapters | `internal/adapters/http`, `internal/adapters/grpc`, `internal/adapters/grpcstream`, `internal/adapters/ws`, `internal/adapters/driver` | In-process shims implementing the Adapter contract. Pub/Sub and Temporal are sidecars in `extensions/` |
+| Built-in adapters | `internal/adapters/http`, `internal/adapters/grpc`, `internal/adapters/grpcstream`, `internal/adapters/ws`, `internal/adapters/driver` | In-process shims implementing the Adapter contract; `internal/adapters/connobs` counts their connections and TLS handshakes. Pub/Sub and Temporal are sidecars in `extensions/` |
 | Sidecar adapters | `internal/adapters/kafka`, user binaries | gRPC over a Unix socket ([ADR-003](adr/ADR-003.md)). `run` serves the Kafka adapter in-process on a private socket; `cmd/kafka-adapter` is the same adapter as a separate binary |
 | Recorder | `internal/engine/record` | Timestamps, HDR histograms, validity counters |
 | Live metrics | `internal/engine/export`, `internal/engine/otel` | Prometheus `/metrics` and remote-write, OTLP metrics and traces ([observability.md](observability.md)) |
@@ -379,13 +379,14 @@ typhon/
             export,otel,opmeta,port,report,summary}/
     engine/report/{humanize,phases,reasons}/  # presentation helpers shared with summary
     adapters/{http,grpc,grpcstream,ws,kafka,driver,
-              httpobs,grpcobs}/
+              httpobs,grpcobs,connobs}/
     capacity/ history/ importer/ mcp/ mockserver/ refserver/
     canonical/ cel/ evidence/ logging/ netguard/ tlsconf/ (tlsconf/tlstest/)
     envvar/ execid/ pbtime/ plantoken/ syncmap/ sysres/
     archtest/              # the dependency rules, as a test
   conformance/{plan,adapter,evidence}/   # contract conformance suites
   examples/scenarios/                    # example scenario files
+  examples/mocks/                        # mock-server configs: saturation, realistic, realistic-tls
   examples/echo-adapter/{go,python}/     # reference sidecar adapters
   extensions/sql-adapter/          # database/sql adapter (Spanner, PostgreSQL, MySQL), own module
   extensions/{pubsub,temporal}/    # Pub/Sub and Temporal sidecars (typhon-pubsub, typhon-temporal)

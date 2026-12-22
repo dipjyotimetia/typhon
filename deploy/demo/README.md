@@ -134,7 +134,8 @@ docker compose -f deploy/demo/docker-compose.yaml restart loadgen
   WebSocket, 50051 gRPC, 8085 Pub/Sub, 7243 Temporal) and Kafka listens on
   `localhost:29092`. Build the sidecars (`make adapters`), point a copy of
   the plan at `localhost` (the pubsub `emulator` and temporal `http`
-  options too) and at `bin/typhon-pubsub` and `bin/typhon-temporal`, pin
+  options too), add `localhost` to its `allowHosts`, point its sidecars at
+  `bin/typhon-pubsub` and `bin/typhon-temporal`, pin
   them with `typhon adapters add`, and run with
   `--metrics-listen :9464 --otel-endpoint localhost:4318 --otel-insecure
   --otel-metrics=false`.

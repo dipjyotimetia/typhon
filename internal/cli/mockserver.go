@@ -38,8 +38,10 @@ for demos and for checking what Typhon reports against the truth:
     GET  /mock/stats          server-side count, errors, rejected, cancelled, bytes and
                               p50/p90/p95/p99 per endpoint: service time (requests served),
                               plus queue and total (entry to reply, every request),
-                              errorsByKind and stalled; pause and burst events,
-                              connections, ws sessions and Pub/Sub subscriptions
+                              errorsByKind, stalled, utilisation, contention and
+                              compressed; pause and burst events, connections,
+                              ws sessions, Pub/Sub subscriptions, auth, feeds
+                              and workflows
     POST /mock/reset          clear the stats and restart the pause, burst and warm-up clock
     GET  /mock/config         the effective configuration
     GET  /metrics             the same as Prometheus metrics (typhon_mock_*)

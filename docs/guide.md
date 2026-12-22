@@ -106,10 +106,12 @@ binary on your PATH (or use its full path) for the `typhon` commands below.
 `typhon mock-server` is a local system under test: a small shop over
 several protocols with configured latency and error rates. It serves an
 HTTP API (login, products, cart, checkout) and a WebSocket chat on port
-8080, gRPC unary and bidi echo on 50051, the Pub/Sub REST API on 8085 and
-the Temporal HTTP API on 7243, on all interfaces. `--http`, `--grpc`,
-`--pubsub` and `--temporal` change an address; an empty one turns that
-protocol off. `--config FILE` (YAML or JSON) changes each endpoint's
+8080, gRPC unary and bidi echo and a server-streaming feed on 50051, the
+Pub/Sub REST API on 8085 and the Temporal HTTP API on 7243, on all
+interfaces. `--http`, `--grpc`, `--pubsub` and `--temporal` change an
+address; an empty one turns that protocol off. `--https ADDR` also serves
+the shop over TLS with HTTP/2 (off by default, see
+[HTTPS, HTTP/2 and gRPC over TLS](#https-http2-and-grpc-over-tls)). `--config FILE` (YAML or JSON) changes each endpoint's
 latency and error rate over the defaults that `--print-config` prints.
 
 Latency is `fixed`, `uniform` (min..max), `lognormal` (median and p99) or

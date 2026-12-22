@@ -68,24 +68,24 @@
           <figcaption class="pane__bar"><span class="pane__dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="pane__name">End-of-run summary</span><span class="pane__tag pane__tag--pass">exit 0</span></figcaption>
           <pre tabindex="0" aria-label="Excerpt of the end-of-run summary from a real run against typhon mock-server"><code><span class="p">$</span> ./typhon run examples/scenarios/rest-journey.yaml --out out
 <span class="c">…</span>
-  Typhon · rest-journey · run-1797818500730604199 · 1m + 0.6s drain · 1 process
+  Typhon · rest-journey · run-1797937741090129040 · 1m + 0.6s drain · 1 process
 
   <span class="ok">✓ PASS</span>  The run was valid and every objective passed. (exit 0)
 
   <b>THRESHOLDS</b>
-    <span class="ok">✓</span>  shop / login     p99         85.1 ms  &lt; 500 ms
-    <span class="ok">✓</span>  shop / product   p95         17.3 ms  &lt; 300 ms
+    <span class="ok">✓</span>  shop / login     p99         84.1 ms  &lt; 500 ms
+    <span class="ok">✓</span>  shop / product   p95         16.8 ms  &lt; 300 ms
     <span class="ok">✓</span>  shop / checkout  error rate       1%  &lt; 5%
 
   <b>VALIDITY</b>  8 of 8 passed
 <span class="c">    …</span>
     <span class="ok">✓</span>  Missed arrivals (share of scheduled)                                 0%  ≤ 0.1%
-    <span class="ok">✓</span>  Executor queue wait p99                                         0.19 ms  ≤ 5 ms
-    <span class="ok">✓</span>  Scheduler lag p99                                               0.52 ms  ≤ 2 ms
+    <span class="ok">✓</span>  Executor queue wait p99                                         0.15 ms  ≤ 5 ms
+    <span class="ok">✓</span>  Scheduler lag p99                                                0.3 ms  ≤ 2 ms
 <span class="c">    …</span>
   <b>GENERATOR</b>  latency counts from each request's intended send time
     arrivals ........ 600 scheduled   600 dispatched   0 missed      0 dropped
-    scheduler lag ... p99 0.52 ms     max 2.82 ms      gate 2 ms <span class="ok">✓</span>
+    scheduler lag ... p99 0.3 ms      max 1.28 ms      gate 2 ms <span class="ok">✓</span>
 <span class="c">    …</span></code></pre>
         </figure>
         <p class="pane__note">Pasted from a real run of this scenario against <code>typhon mock-server</code>. Lines marked … are trimmed, and the <code>--out</code> path is shortened.</p>
@@ -206,14 +206,18 @@ cd demo
         <h2 id="reports-title">Read the evidence</h2>
         <p class="section-lede">One self-contained HTML file per run, in light and dark, plus Grafana dashboards, traces and a live controller view. These screenshots come from the demo stack run described in the <a href="reference/docs/demo-walkthrough.html">demo walkthrough</a>.</p>
       </header>
+      <figure class="shot shot--run">
+        <a href="assets/img/terminal-run.gif"><picture><source srcset="assets/img/terminal-run.png" media="(prefers-reduced-motion: reduce)"><img src="assets/img/terminal-run.gif" width="1260" height="742" alt="A terminal running typhon validate and typhon run on the shop scenario: the live progress line, then the end-of-run summary with a PASS verdict, thresholds, validity checks, latency per step and generator health." loading="lazy" decoding="async"></picture></a>
+        <figcaption><strong>A run, start to finish.</strong> The quickstart scenario, recorded from a real run; the minute of load plays at 10x.</figcaption>
+      </figure>
       <div class="shot-lead">
         <figure class="shot shot--main">
-          <a href="assets/img/report-overview.png"><img src="assets/img/report-overview.png" width="2880" height="2664" alt="HTML report overview: a PASS verdict with exit 0 for the mock-shop plan, with the injected checkout failures as a warning, headline tiles for requests, throughput, error rate and latency percentiles, tables of objectives and validity signals that all pass, and the shopper SLO met with half its error budget left." loading="lazy" decoding="async"></a>
+          <a href="assets/img/report-overview.png"><img src="assets/img/report-overview.png" width="2880" height="2659" alt="HTML report overview: a PASS verdict with exit 0 for the mock-shop plan, with the injected checkout failures as a warning, headline tiles for requests, throughput, error rate and latency percentiles, tables of objectives and validity signals that all pass, and the shopper SLO met with half its error budget left." loading="lazy" decoding="async"></a>
           <figcaption>The overview: verdict and reason first, then objectives beside validity signals.</figcaption>
         </figure>
         <div class="shot-side">
         <figure class="shot shot--side">
-          <a href="assets/img/report-dark.png"><img src="assets/img/report-dark.png" width="2880" height="2664" alt="The same HTML report overview in its dark theme." loading="lazy" decoding="async"></a>
+          <a href="assets/img/report-dark.png"><img src="assets/img/report-dark.png" width="2880" height="2659" alt="The same HTML report overview in its dark theme." loading="lazy" decoding="async"></a>
           <figcaption>The same report in its dark theme.</figcaption>
         </figure>
         <figure class="shot shot--side">
@@ -223,9 +227,9 @@ cd demo
         </div>
       </div>
       <ul class="gallery">
-        <li><figure class="shot"><a href="assets/img/report-over-time.png"><img src="assets/img/report-over-time.png" width="2880" height="6192" alt="Report charts over time: throughput, latency percentiles, errors by class and status, journeys and data." loading="lazy" decoding="async"></a><figcaption><strong>Over time.</strong> Throughput, percentiles, errors by class and status.</figcaption></figure></li>
-        <li><figure class="shot"><a href="assets/img/report-correctness.png"><img src="assets/img/report-correctness.png" width="2880" height="2166" alt="Correctness view: latency from the intended send time, arrivals, scheduler lag, queue wait and wake delay." loading="lazy" decoding="async"></a><figcaption><strong>Correctness.</strong> Arrivals, scheduler lag, queue wait, wake delay.</figcaption></figure></li>
-        <li><figure class="shot"><a href="assets/img/report-workers.png"><img src="assets/img/report-workers.png" width="2880" height="1856" alt="Per-worker load balance table and throughput over time for a distributed run." loading="lazy" decoding="async"></a><figcaption><strong>Workers.</strong> Load balance across a distributed run.</figcaption></figure></li>
+        <li><figure class="shot"><a href="assets/img/report-over-time.png"><img src="assets/img/report-over-time.png" width="2880" height="6191" alt="Report charts over time: throughput, latency percentiles, errors by class and status, journeys and data." loading="lazy" decoding="async"></a><figcaption><strong>Over time.</strong> Throughput, percentiles, errors by class and status.</figcaption></figure></li>
+        <li><figure class="shot"><a href="assets/img/report-correctness.png"><img src="assets/img/report-correctness.png" width="2880" height="2004" alt="Correctness view: latency from the intended send time, arrivals, scheduler lag, queue wait and wake delay." loading="lazy" decoding="async"></a><figcaption><strong>Correctness.</strong> Arrivals, scheduler lag, queue wait, wake delay.</figcaption></figure></li>
+        <li><figure class="shot"><a href="assets/img/report-workers.png"><img src="assets/img/report-workers.png" width="2880" height="1677" alt="Per-worker load balance table and throughput over time for a distributed run." loading="lazy" decoding="async"></a><figcaption><strong>Workers.</strong> Load balance across a distributed run.</figcaption></figure></li>
         <li><figure class="shot"><a href="assets/img/demo/controller-dashboard.png"><img src="assets/img/demo/controller-dashboard.png" width="2880" height="2000" alt="The controller dashboard showing a distributed run in progress." loading="lazy" decoding="async"></a><figcaption><strong>Controller.</strong> The live dashboard for distributed runs.</figcaption></figure></li>
         <li class="gallery__wide"><figure class="shot"><a href="assets/img/grafana-overview.png"><img src="assets/img/grafana-overview.png" width="1888" height="340" alt="Grafana run overview row: plan, SLO pass tiles, throughput, error rate, latency, dropped arrivals, scheduler lag and workers." loading="lazy" decoding="async"></a><figcaption><strong>Grafana.</strong> The run dashboard’s overview row.</figcaption></figure></li>
         <li class="gallery__wide"><figure class="shot"><a href="assets/img/demo/jaeger-trace.png"><img src="assets/img/demo/jaeger-trace.png" width="1600" height="430" alt="A Jaeger trace of one journey, with a span per step." loading="lazy" decoding="async"></a><figcaption><strong>Traces.</strong> One journey in Jaeger.</figcaption></figure></li>

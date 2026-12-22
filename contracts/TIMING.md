@@ -54,7 +54,7 @@ Besides the four timestamps, an adapter may report where an operation's time wen
 
 | Phase | Time spent |
 | --- | --- |
-| `blocked` | Waiting for a connection or stream slot before the request could start (HTTP connection-pool wait, gRPC connection ready) |
+| `blocked` | Waiting for a connection or stream slot before the request could start (HTTP connection-pool wait, gRPC connection ready, a new HTTP/2 connection's stream limit not yet known, the HTTP adapter's bound on TLS dials) |
 | `dns` | Resolving the target's name for a new connection; 0 when the connection was reused |
 | `connect` | TCP connect of a new connection; 0 when reused |
 | `tls` | TLS handshake of a new connection; 0 when reused |

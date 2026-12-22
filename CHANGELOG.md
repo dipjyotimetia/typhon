@@ -52,9 +52,36 @@ All notable changes to Typhon are listed here. The format follows
 - **`typhon mock-server verify`** marks an endpoint with hung requests whose
   latency it could not compare (no evidence directory beside `summary.json`)
   as `counts only`, not `ok`.
+- **New TLS connections cost less CPU** in the HTTP adapter: a server's
+  certificate chain is verified in full once and then recognised, byte for
+  byte, for the same name, roots and validity period. Every handshake still
+  proves that the server holds the certificate's key.
+- **Arrivals are sent more punctually when every CPU is busy** (Linux 6.12
+  and later): the timing thread asks the kernel for short turns, so it no
+  longer waits for another thread's. Together with the change above, 1,000
+  new TLS connections/s on two cores, which mostly ended INVALID, are valid.
+- **The HTTP adapter paces TLS dials**: a load starting at full rate on an
+  empty pool opened a connection per arrival (6,300 at 6,000 requests/s,
+  where a few dozen do) and could stall the generator into an INVALID run.
+  Dials in progress per host now start at one per CPU and grow while that
+  does not get requests a connection, or while connections are not reused
+  (a target without keep-alive), up to what keeps a quarter of the CPUs busy
+  with handshakes. So a distant target, whose dials take several round
+  trips, does not get one per arrival either. This holds through a proxy
+  too. Requests that all need a connection of their own (a target that takes
+  long to answer) dial at once while that leaves a quarter of the CPUs free.
+  The target sees a gentler cold start; `maxPendingDials: 0` restores
+  the old one. `connectionMode: perUser` and cleartext HTTP are unchanged.
+- **New connections of the shared HTTP pools and of gRPC resume TLS
+  sessions**, as one client's do, so their `tls` phase is shorter and the
+  target does fewer full handshakes. `sessionResumption: off` restores
+  full handshakes. A new `perUser` user still makes a full one.
 
 ### Fixed
 
+- The HTML report's text above the request phases said their means were over
+  every request. They are over the requests each phase happened in, as the
+  table's Requests column shows; it now says so.
 - **`adapters.http.proxy: secret://env/NAME` is used**: the value was
   dropped, so the run went direct or through the environment's proxy
   without saying so. Use this form for a proxy with a password; `run` warns
@@ -163,7 +190,6 @@ All notable changes to Typhon are listed here. The format follows
   per host, or `0` for none.
 - **`tls.sessionResumption`** (`perClient`, `shared`, `off`) for every
   adapter's `tls` block and per host.
-
 - **`tls.keyExchange`** for every adapter's `tls` block and per host: the
   key exchanges a handshake offers. The default is unchanged (Go's); a
   browser's `[X25519MLKEM768, X25519]` or `X25519` alone costs less CPU.
@@ -177,33 +203,6 @@ All notable changes to Typhon are listed here. The format follows
   warning (reason `paced_dials`) that names `maxPendingDials`.
 - **`http.tls_cpu_nanos`**: the CPU time spent in TLS handshakes (Linux), in
   `summary.json`, the summary's `connections` line and the HTML report.
-
-### Changed
-
-- **New TLS connections cost less CPU** in the HTTP adapter: a server's
-  certificate chain is verified in full once and then recognised, byte for
-  byte, for the same name, roots and validity period. Every handshake still
-  proves that the server holds the certificate's key.
-- **Arrivals are sent more punctually when every CPU is busy** (Linux 6.12
-  and later): the timing thread asks the kernel for short turns, so it no
-  longer waits for another thread's. Together with the change above, 1,000
-  new TLS connections/s on two cores, which mostly ended INVALID, are valid.
-- **The HTTP adapter paces TLS dials**: a load starting at full rate on an
-  empty pool opened a connection per arrival (6,300 at 6,000 requests/s,
-  where a few dozen do) and could stall the generator into an INVALID run.
-  Dials in progress per host now start at one per CPU and grow while that
-  does not get requests a connection, or while connections are not reused
-  (a target without keep-alive), up to what keeps a quarter of the CPUs busy
-  with handshakes. So a distant target, whose dials take several round
-  trips, does not get one per arrival either. This holds through a proxy
-  too. Requests that all need a connection of their own (a target that takes
-  long to answer) dial at once while that leaves a quarter of the CPUs free.
-  The target sees a gentler cold start; `maxPendingDials: 0` restores
-  the old one. `connectionMode: perUser` and cleartext HTTP are unchanged.
-- **New connections of the shared HTTP pools and of gRPC resume TLS
-  sessions**, as one client's do, so their `tls` phase is shorter and the
-  target does fewer full handshakes. `sessionResumption: off` restores
-  full handshakes. A new `perUser` user still makes a full one.
 
 ## [0.1.0] - 2026-12-21
 
