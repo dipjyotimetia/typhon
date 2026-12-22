@@ -584,6 +584,7 @@ func (a *Adapter) dialTLS(ctx context.Context, g *dialGate, cfg *tls.Config, net
 	if trace != nil && trace.TLSHandshakeStart != nil {
 		trace.TLSHandshakeStart()
 	}
+	a.certs.Apply(cfg)
 	c := tls.Client(raw, cfg)
 	hctx, cancel := context.WithTimeout(ctx, tlsHandshakeTimeout)
 	err = c.HandshakeContext(hctx)

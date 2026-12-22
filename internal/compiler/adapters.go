@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	"github.com/dipjyotimetia/typhon/internal/tlsconf"
 )
 
 // adapterOptionKeys maps the YAML keys of an adapters.<name> block to the
@@ -86,6 +88,7 @@ var tlsOptionKeys = map[string]optionSpec{
 	"serverName":         {key: "server_name", kind: optString},
 	"minVersion":         {key: "min_version", kind: optString},
 	"sessionResumption":  {key: "session_resumption", kind: optString, values: map[string]string{"perClient": "per_client", "shared": "shared", "off": "off"}},
+	"keyExchange":        {key: "key_exchange", kind: optList},
 }
 
 // adapterKinds are the kinds a built-in adapter runs. The run routes ops
@@ -358,6 +361,16 @@ func (b *builder) tlsBlock(n *yNode, field, prefix string, opts map[string]strin
 		}
 		if spec.values != nil {
 			if s, ok = b.mappedValue(v, spec, s, field+"."+k); !ok {
+				continue
+			}
+		}
+		if k == "keyExchange" {
+			ids, err := tlsconf.KeyExchanges(s)
+			if err == nil && len(ids) == 0 {
+				err = errors.New("the list is empty")
+			}
+			if err != nil {
+				b.diagf(v, "PF009", field+"."+k, "keyExchange: %s", err)
 				continue
 			}
 		}

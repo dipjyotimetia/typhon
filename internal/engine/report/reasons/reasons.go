@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	"github.com/dipjyotimetia/typhon/internal/adapters/connobs"
 	"github.com/dipjyotimetia/typhon/internal/engine/report/humanize"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 )
@@ -117,6 +119,7 @@ func (in Input) WithWakeDelay(merged float64, perWorker map[string]int64) Input 
 // run may still have warnings (interrupted journeys, failovers).
 func Compute(in Input) []Reason {
 	var out []Reason
+	handshakes := handshakeHint(in.Counters)
 	for i := range in.Validity {
 		v := &in.Validity[i]
 		if v.GetPassed() {
@@ -134,11 +137,16 @@ func Compute(in Input) []Reason {
 			})
 			continue
 		}
+		hint := SignalHint(v.GetSignal())
+		if handshakes != "" && cpuSignal(v.GetSignal()) {
+			// Once: the signals that follow have the same cause.
+			hint, handshakes = " "+handshakes+hint, ""
+		}
 		out = append(out, Reason{
 			Kind: KindValidity, Severity: Invalid, Subject: v.GetSignal(),
 			Observed: &obs, Limit: &lim, Comparison: v.GetComparison(),
 			Message: fmt.Sprintf("%s was %s, limit %s %s: %s%s",
-				humanize.SignalLabel(v.GetSignal()), humanize.FormatUnit(u, obs), humanize.CmpSymbol(v.GetComparison()), humanize.FormatUnit(u, lim), signalMeaning(v.GetSignal(), in.Counters), SignalHint(v.GetSignal())),
+				humanize.SignalLabel(v.GetSignal()), humanize.FormatUnit(u, obs), humanize.CmpSymbol(v.GetComparison()), humanize.FormatUnit(u, lim), signalMeaning(v.GetSignal(), in.Counters), hint),
 		})
 	}
 	for _, id := range in.MissingWorkers {
@@ -399,6 +407,47 @@ var signalHints = map[string]string{
 		"if it stopped answering, that is the result to look into.",
 	"generator_resource_faults": "Requests failed because this machine ran out of open files or local ports, not because the target failed. " +
 		"Raise the open-files limit (ulimit -n), widen net.ipv4.ip_local_port_range, set the http adapter's localAddrs, or spread the load over more workers.",
+}
+
+// cpuSignal reports whether a validity signal (a worker's own too) fails
+// when the generator is short of CPU.
+func cpuSignal(sig string) bool {
+	for _, s := range []string{"p99_scheduler_lag", "p99_queue_wait", "p99_wake_delay"} {
+		if sig == s || strings.HasSuffix(sig, ":"+s) {
+			return true
+		}
+	}
+	return false
+}
+
+// handshakeCPU is about what a full TLS handshake costs the client: 0.9 to
+// 1.1 ms on a 2.1 GHz Xeon core with Go's default key exchange and a
+// two-certificate ECDSA chain.
+const handshakeCPU = time.Millisecond
+
+// handshakeHint says that new TLS connections are what the generator's CPU
+// went to, and what to do about it; "" when they took less than half of it.
+func handshakeHint(c map[string]uint64) string {
+	var full uint64
+	for k, n := range c {
+		if a, ok := strings.CutSuffix(k, "."+connobs.Handshakes); ok {
+			full += n - min(n, c[a+"."+connobs.Resumed])
+		}
+	}
+	cpu := c["cpu_nanos"]
+	spent := full * uint64(handshakeCPU)
+	if cpu == 0 || 2*spent < cpu {
+		return ""
+	}
+	each := ""
+	if ops := c["ops.total"]; ops > 0 {
+		each = fmt.Sprintf(" for %s", humanize.Plural(ops, "request", "requests"))
+	}
+	return fmt.Sprintf("New TLS connections took most of this generator's CPU: it made %s%s, at about 1 ms of CPU each, "+
+		"of %.1f s of CPU in all. If real clients keep their connections, reuse them "+
+		"(connectionMode: shared, several requests per journey) or resume sessions (tls.sessionResumption: shared); "+
+		"if every visitor is new, plan about two cores per 900 new connections/s, or see tls.keyExchange for a cheaper handshake.",
+		humanize.Plural(full, "full handshake", "full handshakes"), each, time.Duration(cpu).Seconds())
 }
 
 // SignalHint is the fix for a failed validity signal, with a leading

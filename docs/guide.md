@@ -987,6 +987,7 @@ adapters:
       keyFile: certs/client-key.pem
       minVersion: "1.3"      # default 1.2
       sessionResumption: perClient   # default; or shared, off
+      keyExchange: [X25519MLKEM768, X25519]   # what the handshake offers (default: Go's choice)
       hosts:
         legacy.example.com: {serverName: legacy.internal, insecureSkipVerify: true}
   grpc:
@@ -1106,6 +1107,16 @@ HTTP connections:
   makes a full handshake. `shared` lets every connection of the adapter
   resume any session, which models returning visitors; `off` makes every
   handshake a full one.
+- **`tls.keyExchange`** is what a handshake offers the server, one name or
+  a list: `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`,
+  `X25519`, `P-256`, `P-384`, `P-521` (the order does not matter). By default
+  Go's current choice applies, which sends a key share for the post-quantum
+  `X25519MLKEM768` and one for `P-384`; making them is a large part of a
+  handshake's cost. **This changes what the target sees and does**, so set it
+  to match your real clients: `[X25519MLKEM768, X25519]` sends the key
+  shares Chrome does and is cheaper than the default; `X25519` alone, as
+  clients without post-quantum support send, costs the least. A server that
+  supports none of the names refuses the handshake.
 - **`maxIdleConnsPerHost`** overrides how many idle connections the adapter
   keeps per host, split over the pools (by default, the run's concurrency).
 - **`idleConnTimeout`** closes a connection idle that long (default 10s).
@@ -2285,14 +2296,24 @@ against `typhon mock-server` before a big test.
   users against a 100 ms endpoint sent about 18,000 requests/s with about
   1.4 cores busy). When `p99_scheduler_lag` or `p99_queue_wait` trips at a
   high rate, the generator is out of CPU: add processes or workers.
+- **New TLS connections.** A full handshake costs the generator about 1 ms
+  of CPU (on a 2.1 GHz Xeon; about 1.4 ms with the connection and its
+  request), as much as ten plain requests. With `connectionMode: perUser`,
+  or a target that closes connections, plan on two cores per 900 new
+  connections/s with the default `tls.keyExchange`, or per 1,200 with
+  `[X25519MLKEM768, X25519]` or `X25519`. A bare Go client that does nothing
+  else already sends late at 1,200/s on two cores with the default. When
+  handshakes take most of an INVALID run's CPU, the reason says so.
 - **The timing thread's P.** While an open-loop scheduler runs, Typhon
   raises `GOMAXPROCS` by one (on top of the default, a value you set, or
   the share `typhon local` gives a worker) and puts it back when the load
   ends. The timing thread gives its P up while it sleeps between arrivals;
   without a spare one it waited on waking for an executor to yield, and
   runs went invalid on scheduler lag with a third of the CPU still idle
-  (1 core at 6,500 req/s is now valid). On 2 cores at 10,000 req/s it
-  halves queue wait and costs about 10% more CPU.
+  (1 core at 6,500 req/s is now valid). On 2 cores at 10,000 req/s the spare
+  P halves queue wait and costs about 10% more CPU. On Linux 6.12 and later
+  the thread also asks for short CPU turns, so that a busy core runs it soon
+  after it wakes.
 - **Memory.** About 25 KiB per closed-loop user or journey in flight, plus
   data rows and histograms (sparse: a series costs what its buckets hold).
   In a container with a memory limit, Typhon sets the Go memory limit to

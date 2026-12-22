@@ -77,6 +77,8 @@ type Adapter struct {
 
 	// conns counts connections and handshakes; set at construction.
 	conns connobs.Counter
+	// certs checks server certificates (dialTLS); set at construction.
+	certs *tlsconf.Verifier
 	// dialTCP makes one TCP connection; tests replace it to delay or hang
 	// the connect. Nil is net.Dialer.
 	dialTCP func(ctx context.Context, d *net.Dialer, network, addr string) (net.Conn, error)
@@ -386,7 +388,7 @@ func (e *policyError) Unwrap() error { return e.err }
 
 // New returns an HTTP adapter. Prepare must run before Execute.
 func New(opts ...Option) *Adapter {
-	a := &Adapter{}
+	a := &Adapter{certs: tlsconf.NewVerifier()}
 	a.pol.Store(&policy{
 		allow:         netguard.Allowlist{},
 		synthetic:     true,

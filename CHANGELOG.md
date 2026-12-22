@@ -117,8 +117,22 @@ All notable changes to Typhon are listed here. The format follows
 - **`tls.sessionResumption`** (`perClient`, `shared`, `off`) for every
   adapter's `tls` block and per host.
 
+- **`tls.keyExchange`** for every adapter's `tls` block and per host: the
+  key exchanges a handshake offers. The default is unchanged (Go's); a
+  browser's `[X25519MLKEM768, X25519]` or `X25519` alone costs less CPU.
+- An INVALID run whose CPU went to new TLS connections says so in the
+  reason, with the number of handshakes and what to change.
+
 ### Changed
 
+- **New TLS connections cost less CPU** in the HTTP adapter: a server's
+  certificate chain is verified in full once and then recognised, byte for
+  byte, for the same name, roots and validity period. Every handshake still
+  proves that the server holds the certificate's key.
+- **Arrivals are sent more punctually when every CPU is busy** (Linux 6.12
+  and later): the timing thread asks the kernel for short turns, so it no
+  longer waits for another thread's. Together with the change above, 1,000
+  new TLS connections/s on two cores, which mostly ended INVALID, are valid.
 - **The HTTP adapter paces TLS dials**: a load starting at full rate on an
   empty pool opened a connection per arrival (6,300 at 6,000 requests/s,
   where a few dozen do) and could stall the generator into an INVALID run.
