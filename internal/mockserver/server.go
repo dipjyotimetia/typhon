@@ -354,8 +354,8 @@ func (s *Server) work(ctx context.Context, ep string) (o outcome, err error) {
 	if lim != nil {
 		var extra time.Duration
 		if k := s.beh.eps[ep].Capacity.Contention; k != nil && d > 0 && (fail == nil || fail.after == 0) {
-			extra = time.Duration(float64(d) * (k.stretch(util) - 1))
-			d += extra
+			stretched := scale(d, k.stretch(util))
+			extra, d = stretched-d, stretched
 		}
 		s.stats.utilised(ep, util, extra)
 	}

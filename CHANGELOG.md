@@ -36,6 +36,8 @@ All notable changes to Typhon are listed here. The format follows
   `refreshTTL`) runs from the answer, not from before the login's or
   refresh's service time, so a slow login no longer hands out a token that
   has already expired.
+- `typhon mock-server`: a very large `warmup.factor` overflowed and made
+  every service time zero; it now saturates.
 - Streams and requests cut off at the end of a run lost the messages and
   bytes they had exchanged: `messages.*` and `bytes.*` now include them up
   to the cut.
@@ -62,7 +64,7 @@ All notable changes to Typhon are listed here. The format follows
   by protocol.
 - **`typhon mock-server` capacity `contention`**: the service time grows
   with the share of workers busy (`1 + factor x u^exponent`), so latency
-  bends before the knee. `/mock/stats` adds per endpoint `utilisation`
+  bends before the knee. `factor` is at most 1000. `/mock/stats` adds per endpoint `utilisation`
   (with any capacity) and `contention`.
 - **`typhon mock-server` `auth` section**: tokens expire after `tokenTTL`
   (401 `token_expired`), `POST /api/refresh` (endpoint `http.refresh`)

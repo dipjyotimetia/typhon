@@ -92,6 +92,20 @@ type Contention struct {
 	Exponent float64 `json:"exponent" yaml:"exponent"`
 }
 
+// maxContentionFactor bounds Contention.Factor: with every worker busy a
+// request then takes 1001 times as long, past any service worth mocking.
+const maxContentionFactor = 1000
+
+// scale is d x f, at most the longest Duration: past it the conversion
+// would wrap round to a negative time.
+func scale(d time.Duration, f float64) time.Duration {
+	v := float64(d) * f
+	if v >= math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return time.Duration(v)
+}
+
 // stretch is the multiplier at utilisation u.
 func (c *Contention) stretch(u float64) float64 {
 	return 1 + c.Factor*math.Pow(u, c.Exponent)
@@ -114,8 +128,8 @@ func (c *Capacity) validate() error {
 		return errors.New("queueTimeout must not be negative")
 	}
 	if k := c.Contention; k != nil {
-		if !(k.Factor >= 0) || math.IsInf(k.Factor, 0) {
-			return errors.New("contention.factor must be at least 0")
+		if !(k.Factor >= 0) || k.Factor > maxContentionFactor {
+			return fmt.Errorf("contention.factor must be within 0..%d", maxContentionFactor)
 		}
 		if !(k.Exponent >= 1) || k.Exponent > 16 {
 			return errors.New("contention.exponent must be within 1..16")

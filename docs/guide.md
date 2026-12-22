@@ -139,6 +139,7 @@ requests away: `contention` stretches each service time by
 (this request included) when the request gets one. With factor 1 and
 exponent 2 a request takes 25% longer at half the workers, 64% at 80% and
 twice as long with all of them busy, so latency bends before the knee.
+`factor` is 0 to 1000 and `exponent` 1 to 16.
 
 <!-- fragment -->
 ```yaml

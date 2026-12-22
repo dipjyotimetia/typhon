@@ -534,7 +534,7 @@ func (t *timeline) warm(d time.Duration, el time.Duration) time.Duration {
 		return d
 	}
 	f := w.Factor - (w.Factor-1)*float64(el)/float64(w.Duration)
-	return time.Duration(float64(d) * f)
+	return scale(d, f)
 }
 
 // burstFactor is ep's error-rate multiplier at el.
