@@ -188,8 +188,9 @@ warmup: {duration: 30s, factor: 3}
 payload: {descriptionMedian: 180, descriptionP99: 2500}
 # The shop listener (--http): close connections idle 5s, answer every
 # 100th request on a connection with Connection: close, accept at most
-# 2000 connections (more are closed at once).
-http: {idleTimeout: 5s, maxRequestsPerConn: 100, maxConns: 2000}
+# 2000 connections (more are closed at once). gzip compresses an answer
+# of at least minBytes for a client that sends Accept-Encoding: gzip.
+http: {idleTimeout: 5s, maxRequestsPerConn: 100, maxConns: 2000, gzip: {minBytes: 1024, level: 5}}
 # gRPC transport limits: streams per connection, GOAWAY after a
 # connection's age, the shortest keep-alive ping interval allowed.
 grpc: {maxConcurrentStreams: 100, maxConnectionAge: 30s, maxConnectionAgeGrace: 5s, keepaliveMinTime: 10s}
@@ -245,7 +246,9 @@ errors by kind (`status_503`, `code_UNAVAILABLE`, `reset`, `hang`,
 `truncate`, `close_1013`, `error_frame`, `refused`, `rejected`,
 `cancelled`; they sum to `errors`), and `stalled` (`count`, `totalMs`,
 `maxMs` of requests a pause held; the stall is in their service time);
-with a capacity, `utilisation` (`mean` and `max` share of the workers
+with `http.gzip`, `compressed` (answers sent gzip-compressed; `bytes_out`
+counts their compressed bytes) and `outUncompressed` (what `bytes_out`
+would be without compression); with a capacity, `utilisation` (`mean` and `max` share of the workers
 busy when a request got one) and, with `contention`, `contention`
 (`count` and `totalMs` it added; in the service time).
 At the top: `events`, the pause and burst windows begun since the reset

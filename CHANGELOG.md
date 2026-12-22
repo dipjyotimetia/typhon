@@ -29,6 +29,10 @@ All notable changes to Typhon are listed here. The format follows
   grpcstream `mode: server`, sending a drawn number of frames of drawn
   sizes a drawn gap apart (`grpc.feed` section), each with the service
   time and errors of endpoint `grpc.feed`; `/mock/stats` reports `feeds`.
+- **`typhon mock-server` `http.gzip`**: answers of at least `minBytes` are
+  gzip-compressed for clients that accept it (product pages from a
+  cache); `/mock/stats` adds `compressed` and `outUncompressed` per
+  endpoint, `bytes_out` stays wire bytes.
 
 ## [0.1.0] - 2026-12-21
 

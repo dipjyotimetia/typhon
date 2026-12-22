@@ -49,6 +49,8 @@ type Server struct {
 	ws *wsTracker
 	// grpcConns counts gRPC connections when the grpc section is set.
 	grpcConns *grpcConns
+	// gzip compresses the shop's answers (nil without http.gzip).
+	gzip *gzipper
 	// feeds draws and counts the gRPC Feed streams.
 	feeds *feedState
 	// catalog draws product descriptions; nil keeps the fixed text.
@@ -91,6 +93,7 @@ func New(cfg Config) (*Server, error) {
 	s.ws = newWSTracker(cfg.WS, s.beh.seed)
 	s.auth = newAuth(cfg.Auth, s.beh.seed)
 	s.feeds = newFeedState(cfg.GRPC, s.beh.seed)
+	s.gzip = newGzipper(cfg.HTTP)
 	if cfg.Payload != nil {
 		s.catalog = newCatalog(s.beh.seed, *cfg.Payload)
 	}

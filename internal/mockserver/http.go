@@ -116,13 +116,20 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request, entry time.Time, 
 			kind = statusKey(status)
 		}
 	}
-	service := time.Since(start) - o.queued
 	h := w.Header()
+	plain, gz := len(raw), false
+	if s.gzip != nil && len(raw) >= s.gzip.min && acceptsGzip(r) {
+		raw = s.gzip.body(raw, o.fail == nil && (ep == EPProducts || ep == EPProduct))
+		gz = true
+		h.Set("Content-Encoding", "gzip")
+		h.Add("Vary", "Accept-Encoding")
+	}
+	service := time.Since(start) - o.queued
 	h.Set("Content-Type", "application/json")
 	h.Set("Server-Timing", serverTiming(service))
 	w.WriteHeader(status)
 	n, _ := w.Write(raw)
-	s.stats.Observe(ep, Observation{Service: service, Queue: o.queued, Total: time.Since(entry), Failed: status >= 400, Kind: kind, Stall: o.stall, In: in, Out: n})
+	s.stats.Observe(ep, Observation{Service: service, Queue: o.queued, Total: time.Since(entry), Failed: status >= 400, Kind: kind, Stall: o.stall, In: in, Out: n, Compressed: gz, OutPlain: plain})
 	return o.fail == nil
 }
 

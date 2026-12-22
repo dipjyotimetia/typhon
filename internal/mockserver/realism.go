@@ -96,6 +96,9 @@ type HTTPConn struct {
 	// MaxConns, when set, closes at once a connection accepted while this
 	// many are open.
 	MaxConns int `json:"maxConns,omitempty" yaml:"maxConns,omitempty"`
+	// Gzip, when set, compresses answers for clients that accept it (see
+	// Gzip).
+	Gzip *Gzip `json:"gzip,omitempty" yaml:"gzip,omitempty"`
 }
 
 func (h *HTTPConn) validate() error {
@@ -105,7 +108,7 @@ func (h *HTTPConn) validate() error {
 	if h.IdleTimeout < 0 || h.MaxRequestsPerConn < 0 || h.MaxConns < 0 {
 		return errors.New("idleTimeout, maxRequestsPerConn and maxConns must not be negative")
 	}
-	return nil
+	return h.Gzip.validate()
 }
 
 // GRPCConn is the gRPC server's transport limits. Zero keeps the

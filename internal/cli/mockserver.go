@@ -71,7 +71,7 @@ after, reset, hang, truncate, gRPC codes, WebSocket close codes) and
 burst (error rates x factor in recurring windows); and the top-level
 sections pauses (process-wide stalls), warmup (slow start), payload
 (long-tailed description sizes), http (idleTimeout, maxRequestsPerConn,
-maxConns), grpc (maxConcurrentStreams, maxConnectionAge,
+maxConns, gzip: minBytes, level), grpc (maxConcurrentStreams, maxConnectionAge,
 maxConnectionAgeGrace, keepaliveMinTime, feed: frames, size and every
 of the Feed stream), ws (pingInterval,
 idleTimeout, maxSession, push, maxConns) and tls (certFile, keyFile,

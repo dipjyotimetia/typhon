@@ -61,6 +61,8 @@ type endpointStats struct {
 	utilN, contN    int64
 	utilSum, utilMx float64
 	contNS          int64
+	// Answers sent gzip-compressed, and every answer's plain size.
+	compressed, outPlain int64
 }
 
 func newEndpointStats() *endpointStats {
@@ -88,6 +90,7 @@ func (e *endpointStats) reset() {
 	e.sumNS, e.queueNS, e.totalNS = 0, 0, 0
 	e.byKind, e.stalled, e.stallNS, e.stallMax = nil, 0, 0, 0
 	e.utilN, e.contN, e.utilSum, e.utilMx, e.contNS = 0, 0, 0, 0, 0
+	e.compressed, e.outPlain = 0, 0
 	e.buckets = make([]int64, len(bucketBounds)+1)
 }
 
@@ -141,6 +144,10 @@ type Observation struct {
 	Kind string
 	// Stall is how much of Service the request spent waiting out a pause.
 	Stall time.Duration
+	// Compressed marks a gzip answer; OutPlain is then its body's size
+	// before compression (Out is the bytes sent).
+	Compressed bool
+	OutPlain   int
 }
 
 // Record adds one handled request that did not queue: its total is its
@@ -241,6 +248,12 @@ func (s *Stats) Observe(ep string, o Observation) {
 	}
 	e.bytesIn += int64(o.In)
 	e.bytesOut += int64(o.Out)
+	if o.Compressed {
+		e.compressed++
+		e.outPlain += int64(o.OutPlain)
+	} else {
+		e.outPlain += int64(o.Out)
+	}
 	e.queueNS += qns
 	e.totalNS += tns
 }
@@ -287,6 +300,11 @@ type EndpointSnapshot struct {
 	// Contention is the requests whose service time the capacity's
 	// contention stretched, and the time it added (in their service time).
 	Contention *ContentionStats `json:"contention,omitempty"`
+	// Compressed is the answers sent gzip-compressed, present when any
+	// were; OutUncompressed is then bytes_out as it would have been
+	// without compression.
+	Compressed      int64 `json:"compressed,omitempty"`
+	OutUncompressed int64 `json:"outUncompressed,omitempty"`
 }
 
 // Utilisation is a capacity's busy share, 0..1.
@@ -405,6 +423,11 @@ func (s *Stats) Snapshot() Snapshot {
 					Service: timing(e.nhHist, e.nhSumNS, max(e.nhCount, 1)),
 					Total:   timing(e.nhTotalHist, e.nhTotalNS, e.nhAll),
 				}
+				out.Endpoints[name] = snap
+			}
+			if e.compressed > 0 {
+				snap := out.Endpoints[name]
+				snap.Compressed, snap.OutUncompressed = e.compressed, e.outPlain
 				out.Endpoints[name] = snap
 			}
 			if e.utilN > 0 {
