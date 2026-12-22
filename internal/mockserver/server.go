@@ -49,6 +49,8 @@ type Server struct {
 	ws *wsTracker
 	// grpcConns counts gRPC connections when the grpc section is set.
 	grpcConns *grpcConns
+	// feeds draws and counts the gRPC Feed streams.
+	feeds *feedState
 	// catalog draws product descriptions; nil keeps the fixed text.
 	catalog *catalog
 	// clock is the timeline pauses, bursts and warm-up run on; reset
@@ -88,6 +90,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	s.ws = newWSTracker(cfg.WS, s.beh.seed)
 	s.auth = newAuth(cfg.Auth, s.beh.seed)
+	s.feeds = newFeedState(cfg.GRPC, s.beh.seed)
 	if cfg.Payload != nil {
 		s.catalog = newCatalog(s.beh.seed, *cfg.Payload)
 	}
@@ -115,6 +118,7 @@ func (s *Server) Reset() {
 	if s.auth != nil {
 		s.auth.reset()
 	}
+	s.feeds.reset()
 }
 
 // Snapshot is the server's record: /mock/stats.
@@ -126,6 +130,9 @@ func (s *Server) Snapshot() Snapshot {
 	}
 	if s.auth != nil {
 		snap.Auth = s.auth.snapshot()
+	}
+	if s.GRPCAddr != "" {
+		snap.Feeds = s.feeds.snapshot()
 	}
 	if s.PubSubAddr != "" {
 		snap.Subscriptions = s.pubsub.snapshot()

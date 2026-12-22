@@ -25,6 +25,10 @@ All notable changes to Typhon are listed here. The format follows
   (401 `token_expired`), `POST /api/refresh` (endpoint `http.refresh`)
   exchanges a refresh token for a new pair, and `/mock/stats` reports
   `auth` (`issued`, `refreshed`, `expired`, `invalid`).
+- **`typhon mock-server` gRPC server-streaming `Feed`**: a target for
+  grpcstream `mode: server`, sending a drawn number of frames of drawn
+  sizes a drawn gap apart (`grpc.feed` section), each with the service
+  time and errors of endpoint `grpc.feed`; `/mock/stats` reports `feeds`.
 
 ## [0.1.0] - 2026-12-21
 

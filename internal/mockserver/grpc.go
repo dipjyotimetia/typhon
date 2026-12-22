@@ -68,10 +68,14 @@ func grpcFailure(ctx context.Context, f *failure) error {
 }
 
 // talkDesc mirrors rawstream.EchoServiceDesc with a service time per
-// frame. Frames use the grpcstream adapter's raw codec.
+// frame, and adds the server-streaming Feed. Frames use the grpcstream adapter's raw codec.
 func (s *Server) talkDesc() *grpc.ServiceDesc {
 	d := rawstream.EchoServiceDesc
 	d.Streams = []grpc.StreamDesc{{
+		StreamName:    "Feed",
+		ServerStreams: true,
+		Handler:       s.feedStream,
+	}, {
 		StreamName:    "Talk",
 		ServerStreams: true,
 		ClientStreams: true,

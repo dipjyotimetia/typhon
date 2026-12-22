@@ -299,6 +299,33 @@ request), `handshakeFailures` (such as a client that does not trust the
 CA), `resumed` (handshakes that resumed a session) and `requestsByProto`
 (`h2`, `http/1.1`).
 
+### A gRPC server-streaming feed
+
+Beside the bidi `Talk`, the gRPC listener serves
+`/typhon.stream.v1.EchoService/Feed`, a server-streaming method on the
+grpcstream adapter's raw codec: a step with `mode: server` and that
+`method` reads it. It reads one request frame (JSON `{"frames": N}`
+asks for N frames), then sends a drawn number of frames of drawn sizes
+(`{"seq":N,"pad":"..."}`), a drawn gap apart. Each frame takes the
+service time of endpoint `grpc.feed`, whose capacity, pauses and errors
+(`status`, `hang`, `reset`: the stream ends UNAVAILABLE) apply per frame.
+
+<!-- fragment -->
+```yaml
+grpc:
+  feed:
+    frames: {kind: lognormal, median: 20, p99: 200}    # per stream, at least 1 (plain numbers)
+    size: {kind: lognormal, median: 300, p99: 8000}    # bytes per frame, at most 4 MiB
+    every: {kind: uniform, min: 20ms, max: 200ms}      # the gap between frames
+```
+
+Without `feed` a stream sends 10 frames of 256 bytes back to back.
+`/mock/stats` counts each frame in `grpc.feed` (bytes out are the
+frame's), and has `feeds`: streams `opened`, `completed` (every frame
+sent), `cancelled` (the client went away), `failed` (a scripted error or
+a rejection) and `frames` sent. For completed streams Typhon's messages
+received equal the frames sent.
+
 ### Expiring tokens
 
 `auth` makes the shop's tokens expire, so a long test exercises the

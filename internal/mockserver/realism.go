@@ -117,6 +117,8 @@ type GRPCConn struct {
 	// KeepaliveMinTime is the shortest client keep-alive ping interval
 	// allowed; a client that pings more often is sent GOAWAY.
 	KeepaliveMinTime Duration `json:"keepaliveMinTime,omitempty" yaml:"keepaliveMinTime,omitempty"`
+	// Feed shapes the server-streaming Feed method (see Feed).
+	Feed *Feed `json:"feed,omitempty" yaml:"feed,omitempty"`
 }
 
 func (g *GRPCConn) validate() error {
@@ -126,7 +128,7 @@ func (g *GRPCConn) validate() error {
 	if g.MaxConnectionAge < 0 || g.MaxConnectionAgeGrace < 0 || g.KeepaliveMinTime < 0 {
 		return errors.New("durations must not be negative")
 	}
-	return nil
+	return g.Feed.validate()
 }
 
 // WSConn is the WebSocket chat's session behaviour.
@@ -245,7 +247,7 @@ func errorKinds(ep string) []string {
 		return []string{"status", "close", "reset"}
 	case ep == EPGRPCEcho:
 		return []string{"status", "hang"}
-	case ep == EPGRPCTalk:
+	case ep == EPGRPCTalk, ep == EPGRPCFeed:
 		return []string{"status", "hang", "reset"}
 	case ep == EPWSPush:
 		return nil

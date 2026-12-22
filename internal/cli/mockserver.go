@@ -49,7 +49,8 @@ for demos and for checking what Typhon reports against the truth:
     server-key.pem; default a temporary directory, printed at start)
   gRPC (--grpc, default :50051): typhon.refserver.v1.EchoService/Echo (unary,
     with server reflection) and typhon.stream.v1.EchoService/Talk (bidi, the
-    grpcstream adapter's default method)
+    grpcstream adapter's default method) and typhon.stream.v1.EchoService/Feed
+    (server-streaming: a grpcstream step with mode: server)
   Pub/Sub REST (--pubsub, default :8085): the typhon-pubsub sidecar's
     emulator option
   Temporal HTTP API (--temporal, default :7243): the typhon-temporal
@@ -71,7 +72,8 @@ burst (error rates x factor in recurring windows); and the top-level
 sections pauses (process-wide stalls), warmup (slow start), payload
 (long-tailed description sizes), http (idleTimeout, maxRequestsPerConn,
 maxConns), grpc (maxConcurrentStreams, maxConnectionAge,
-maxConnectionAgeGrace, keepaliveMinTime), ws (pingInterval,
+maxConnectionAgeGrace, keepaliveMinTime, feed: frames, size and every
+of the Feed stream), ws (pingInterval,
 idleTimeout, maxSession, push, maxConns) and tls (certFile, keyFile,
 dir, hosts, http2, maxConcurrentStreams, grpc: gRPC over TLS too) and
 auth (tokenTTL, refreshTTL: tokens expire, 401 token_expired). examples/mocks has a config

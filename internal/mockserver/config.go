@@ -421,9 +421,11 @@ const (
 	EPWSMessage = "ws.message"
 	// EPWSPush counts the messages the server pushed unasked (ws.push in
 	// the config); it has no latency, errors or capacity.
-	EPWSPush         = "ws.push"
-	EPGRPCEcho       = "grpc.echo"
-	EPGRPCTalk       = "grpc.talk"
+	EPWSPush   = "ws.push"
+	EPGRPCEcho = "grpc.echo"
+	EPGRPCTalk = "grpc.talk"
+	// EPGRPCFeed is one frame of the server-streaming Feed.
+	EPGRPCFeed       = "grpc.feed"
 	EPPubSubPublish  = "pubsub.publish"
 	EPPubSubPull     = "pubsub.pull"
 	EPTemporalStart  = "temporal.start"
@@ -435,7 +437,7 @@ const (
 var EndpointNames = []string{
 	EPLogin, EPRefresh, EPProducts, EPProduct, EPCart, EPCheckout,
 	EPWSConnect, EPWSMessage, EPWSPush,
-	EPGRPCEcho, EPGRPCTalk,
+	EPGRPCEcho, EPGRPCTalk, EPGRPCFeed,
 	EPPubSubPublish, EPPubSubPull,
 	EPTemporalStart, EPTemporalSignal, EPTemporalQuery,
 }
@@ -467,6 +469,7 @@ func DefaultConfig() Config {
 			EPWSMessage:      {Latency: Latency{Kind: "uniform", Min: Duration(3 * ms), Max: Duration(9 * ms)}},
 			EPGRPCEcho:       {Latency: lognormal(4*ms, 15*ms)},
 			EPGRPCTalk:       {Latency: Latency{Kind: "uniform", Min: Duration(1 * ms), Max: Duration(5 * ms)}},
+			EPGRPCFeed:       {Latency: Latency{Kind: "uniform", Min: Duration(1 * ms), Max: Duration(3 * ms)}},
 			EPPubSubPublish:  {Latency: lognormal(3*ms, 12*ms)},
 			EPPubSubPull:     {Latency: lognormal(4*ms, 15*ms)},
 			EPTemporalStart:  {Latency: lognormal(15*ms, 50*ms)},
