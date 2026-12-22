@@ -98,12 +98,12 @@ func TestTalkFramesUnreadAtAReset(t *testing.T) {
 			})
 			ep := settle(t, s).Endpoints[mockserver.EPGRPCTalk]
 			lost := sent.Load() - ep.Count
-			t.Logf("client sent %d, server read %d: %d unread; %d unconfirmed, %d read and not answered", sent.Load(), ep.Count, lost, unconfirmed.Load(), ep.Unanswered)
-			if answered := ep.Count - ep.Unanswered; answered != recv.Load() {
+			t.Logf("client sent %d, server read %d: %d unread; %d unconfirmed, %d read and not answered", sent.Load(), ep.Count, lost, unconfirmed.Load(), *ep.Unanswered)
+			if answered := ep.Count - *ep.Unanswered; answered != recv.Load() {
 				t.Errorf("the server answered %d frames, the client read %d", answered, recv.Load())
 			}
-			if lost != unconfirmed.Load()-ep.Unanswered {
-				t.Errorf("%d frames unread, %d unconfirmed less %d unanswered", lost, unconfirmed.Load(), ep.Unanswered)
+			if lost != unconfirmed.Load()-*ep.Unanswered {
+				t.Errorf("%d frames unread, %d unconfirmed less %d unanswered", lost, unconfirmed.Load(), *ep.Unanswered)
 			}
 			if lost <= 0 {
 				t.Error("no frame crossed a reset: the test shows nothing")
@@ -168,9 +168,9 @@ func TestChatMessagesUnreadAtAClose(t *testing.T) {
 	})
 	ep := settle(t, s).Endpoints[mockserver.EPWSMessage]
 	lost := asked.Load() - ep.Count
-	t.Logf("client waited on %d messages, server read %d: %d unread; %d unconfirmed, %d read and not answered", asked.Load(), ep.Count, lost, unconfirmed.Load(), ep.Unanswered)
-	if lost < 0 || lost > unconfirmed.Load()-ep.Unanswered {
-		t.Errorf("%d messages unread, %d unconfirmed less %d unanswered", lost, unconfirmed.Load(), ep.Unanswered)
+	t.Logf("client waited on %d messages, server read %d: %d unread; %d unconfirmed, %d read and not answered", asked.Load(), ep.Count, lost, unconfirmed.Load(), *ep.Unanswered)
+	if lost < 0 || lost > unconfirmed.Load()-*ep.Unanswered {
+		t.Errorf("%d messages unread, %d unconfirmed less %d unanswered", lost, unconfirmed.Load(), *ep.Unanswered)
 	}
 	if lost == 0 {
 		t.Error("no message crossed a close: the test shows nothing")

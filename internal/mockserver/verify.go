@@ -347,7 +347,13 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 		// Of the unconfirmed messages the server read the ones it recorded
 		// as unanswered; the others are those it never read (or whose
 		// answer the client gave up on). Only they can be missing here.
-		unread := max(unconfirmed-srv.Unanswered, 0)
+		// A server that does not say how many it read (another endpoint,
+		// an older mock) leaves nothing to tell the two apart by, so
+		// nothing is allowed for.
+		var unread int64
+		if srv.Unanswered != nil && (m.Endpoint == EPGRPCTalk || m.Endpoint == EPWSMessage) {
+			unread = max(unconfirmed-*srv.Unanswered, 0)
+		}
 		cut := countRange{under: under + unread, over: over, unread: unread}
 		counts := cut.check("requests", row.ClientCount, row.ServerCount)
 		if counts != "" {

@@ -267,7 +267,8 @@ also gets `except_hung`: its service and total times without them.
 an error frame (`errorFrames`: scripted ones and rejections): its times
 without them.
 `grpc.talk` and `ws.message` have `unanswered`: messages the server read
-but ended the stream or session on instead of replying.
+but ended the stream or session on instead of replying (always present,
+0 included; `verify` allows for unread messages only where it is).
 `typhon mock-server verify` compares latency on such an endpoint without
 the hung requests (the client's histogram without its slowest that many,
 from the evidence beside summary.json), and requires the server's request

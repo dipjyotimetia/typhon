@@ -192,7 +192,8 @@ A message written to a gRPC stream or WebSocket session just as the server
 ends it is dropped before the server reads it. The run counts the messages
 of a stream that failed with no reply to them
 (messages.<step>.unconfirmed); the server counts the ones it read and did
-not answer (unanswered in /mock/stats). The server may have fewer messages
+not answer (unanswered in /mock/stats, on grpc.talk and ws.message; without
+it nothing is allowed for). The server may have fewer messages
 by up to the difference, never more, and fewer errors by up to the messages
 it is missing; a row that needed this says so.
 
