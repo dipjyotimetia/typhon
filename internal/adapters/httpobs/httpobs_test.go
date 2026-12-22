@@ -94,6 +94,16 @@ func TestPhaseTraceSequences(t *testing.T) {
 		done: 310,
 		want: map[string]int64{PhaseBlocked: 30, PhaseSending: 20, PhaseWaiting: 150, PhaseReceiving: 10},
 	}, {
+		// Over HTTP/2 a connection may have no stream left: the request
+		// moves on having written nothing. Phases still add up to 400.
+		name: "moved on from a full HTTP/2 connection",
+		drive: func(f *fakeTrace) {
+			f.getConn(100).gotConn(150, false)
+			f.getConn(200).gotConn(230, true).wrote(250).first(480)
+		},
+		done: 500,
+		want: map[string]int64{PhaseBlocked: 130, PhaseSending: 20, PhaseWaiting: 230, PhaseReceiving: 20},
+	}, {
 		// The authorization lookup (cache expired) before a reused
 		// connection: not dns, which is 0 on reuse, but blocked.
 		name: "lookup before reused connection",

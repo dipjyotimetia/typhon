@@ -554,6 +554,8 @@ server closed the connection on (FIN) without acknowledging any of it
 happens when a server closes a keep-alive connection just as Typhon
 reuses it; each such resend is one request to the target and is counted
 in `http.retried_unsent` (shown as `resent unsent` in the summary). A
+request that moves on from an HTTP/2 connection with no stream left before
+any of it was sent is waiting (`blocked`), not resent. A
 request written before such a close can still fail with a reset, which
 looks the same on the wire as a server that read it, so it stays an
 error. Over HTTP/1.1 the idempotency headers go out with lower-case

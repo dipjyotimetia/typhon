@@ -33,6 +33,13 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Fixed
 
+- **HTTP/2 on a target with a low stream limit**: requests waiting for a new
+  connection were all sent on it before its SETTINGS arrived. Some failed
+  with `PROTOCOL_ERROR`, reported as the target's errors, and others waited
+  1 s or more in Go's back-off, reported as latency. All but the first now
+  wait (`blocked`) until the limit is known. `http.retried_unsent` no longer
+  counts requests that changed connection before anything was sent, and the
+  phases of a request that did no longer add up to more than its latency.
 - Streams and requests cut off at the end of a run lost the messages and
   bytes they had exchanged: `messages.*` and `bytes.*` now include them up
   to the cut.

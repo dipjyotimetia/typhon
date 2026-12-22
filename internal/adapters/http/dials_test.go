@@ -61,11 +61,17 @@ func tlsTarget(t *testing.T, h nethttp.HandlerFunc) (*httptest.Server, *atomic.I
 	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
+	return srv, &conns, caFile(t, srv)
+}
+
+// caFile writes srv's certificate to a file.
+func caFile(t *testing.T, srv *httptest.Server) string {
+	t.Helper()
 	ca := filepath.Join(t.TempDir(), "ca.pem")
 	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return srv, &conns, ca
+	return ca
 }
 
 func prepared(t *testing.T, c *connCounts, config map[string]string) *Adapter {

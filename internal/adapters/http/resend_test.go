@@ -323,6 +323,9 @@ func TestResendGuardPermitsOnlyUnsent(t *testing.T) {
 			g.h2 = tc.h2
 			c.written.Store(tc.written)
 			c.finAcked.Store(tc.finAcked)
+			if tc.written > tc.before {
+				g.wroteHeaders() // as net/http reports it
+			}
 			g.getConn("h") // net/http resends
 			if tc.resend != (cause == nil) || tc.resend != (counted == 1) || g.refused() == tc.resend {
 				t.Fatalf("resend %v: cancel %v, counted %d", tc.resend, cause, counted)
@@ -337,6 +340,17 @@ func TestResendGuardPermitsOnlyUnsent(t *testing.T) {
 				}
 			}
 		})
+	}
+	// Over HTTP/2, a connection with no stream left for the request sends it
+	// to another before anything went out: permitted, and no resend.
+	var counted int
+	unsent := &resendGuard{onSent: func() { counted++ }, cancel: func(error) {}}
+	unsent.getConn("h")
+	unsent.gotConn(httptrace.GotConnInfo{Conn: conn(0, -1)})
+	unsent.h2 = true
+	unsent.getConn("h")
+	if unsent.refused() || counted != 0 {
+		t.Fatalf("moved on unsent: refused %v, counted %d", unsent.refused(), counted)
 	}
 	// A redirect hop follows a response: not a resend.
 	var cause error

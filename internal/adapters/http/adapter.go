@@ -576,7 +576,7 @@ func (a *Adapter) Prepare(_ context.Context, secrets, config map[string]string) 
 		}
 		return tr
 	}
-	trs := &transports{hosts: map[string][]*http.Transport{}, tls: tlsSet, mk: newTransport, perUser: perUser, gate: gate}
+	trs := &transports{hosts: map[string][]*http.Transport{}, tls: tlsSet, mk: newTransport, perUser: perUser, gate: gate, http2: http2}
 	for range shards {
 		trs.shards = append(trs.shards, newTransport(""))
 	}
@@ -625,6 +625,7 @@ type transports struct {
 	hosts    map[string][]*http.Transport
 	// perUser gives each connection group its own transports.
 	perUser bool
+	http2   bool      // the adapter negotiates HTTP/2 over TLS
 	gate    *dialGate // the bound on dials in progress (dials.go)
 	users   sync.Map  // group -> *userTransports
 }
@@ -651,7 +652,11 @@ func (r route) RoundTrip(req *http.Request) (*http.Response, error) {
 		r.t.grow(r.t.inflight.Add(1))
 		defer r.t.inflight.Add(-1)
 	}
-	return r.t.pick(req.URL.Hostname(), r).RoundTrip(req)
+	tr := r.t.pick(req.URL.Hostname(), r)
+	if r.t.http2 && req.URL.Scheme == "https" {
+		return roundTripH2(tr, req)
+	}
+	return tr.RoundTrip(req)
 }
 
 // defaultIdleConnTimeout is how long an idle connection is kept.

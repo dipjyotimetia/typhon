@@ -28,6 +28,9 @@ import (
 // before it opened anything. The wait is in the request's blocked phase and
 // its latency.
 //
+// Over HTTP/2 this leaves many requests waiting for each new connection;
+// h2conn.go keeps them within the streams the server takes.
+//
 // This is a bound on dials in progress, never on connections: a target that
 // needs many gets them. The bound starts at one per CPU (a handshake is
 // mostly CPU, so more would only take turns on it). While the oldest waiting dial has seen no connection come free for a dialTick, it
@@ -352,6 +355,11 @@ type connWait struct {
 	// skip is how many TLSHandshakeDone calls net/http will make for
 	// handshakes dialTLS already reported.
 	skip int
+	// turn ends the current attempt so that the request starts afresh
+	// (roundTripH2). In that attempt, given is that it had a connection and
+	// struck that one had no stream left for it.
+	turn          context.CancelCauseFunc
+	given, struck bool
 }
 
 type connWaitKey struct{}
@@ -384,6 +392,32 @@ func (w *connWait) gone() (served, ended <-chan struct{}) {
 	return w.served, w.ended
 }
 
+// attempt starts a fresh pass through net/http, which turn ends.
+func (w *connWait) attempt(turn context.CancelCauseFunc) {
+	w.mu.Lock()
+	w.turn, w.given, w.struck = turn, false, false
+	w.mu.Unlock()
+}
+
+// strike notes that the request was given a connection with no stream left.
+func (w *connWait) strike() {
+	w.mu.Lock()
+	w.struck = w.struck || w.given
+	w.mu.Unlock()
+}
+
+// turnAway ends the attempt if it was struck before. The caller calls it
+// before anything of the attempt is sent.
+func (w *connWait) turnAway() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.struck || w.turn == nil {
+		return false
+	}
+	w.turn(errTurnedAway)
+	return true
+}
+
 // want starts an attempt: the request asks for a connection.
 func (w *connWait) want() {
 	w.mu.Lock()
@@ -396,6 +430,7 @@ func (w *connWait) want() {
 // serve notes that the attempt has a connection.
 func (w *connWait) serve() {
 	w.mu.Lock()
+	w.given = true
 	if !w.got {
 		w.got = true
 		if w.served != nil {
@@ -508,6 +543,9 @@ func (a *Adapter) dialTLS(ctx context.Context, g *dialGate, cfg *tls.Config, net
 		waitOf(ctx).reported()
 	}
 	ok = true
+	if c.ConnectionState().NegotiatedProtocol == "h2" {
+		return newH2Conn(c), nil
+	}
 	return c, nil
 }
 
