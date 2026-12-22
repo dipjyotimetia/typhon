@@ -375,7 +375,8 @@ passes it goes back to the head of the queue and is delivered again (its
 ack ID changes, so a late ack of the old delivery is ignored), an ack is
 now and then lost (the message is delivered once more), and a message
 whose deadline passed `maxDeliveryAttempts` times is dropped
-(dead-lettered).
+(dead-lettered). A pull waiting on an empty queue (up to 1 s) answers as
+soon as a message comes back.
 
 <!-- fragment -->
 ```yaml

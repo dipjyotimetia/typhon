@@ -98,10 +98,35 @@ func (p *pubsubState) publish(topic string, msgs []psMessage) []string {
 			s.queue = append(s.queue[:0:0], s.queue[over:]...)
 			s.dropped += int64(over)
 		}
-		close(s.ready)
-		s.ready = make(chan struct{})
+		s.wake()
 	}
 	return ids
+}
+
+// wake tells every waiting pull that s's queue has messages.
+func (s *subscription) wake() {
+	close(s.ready)
+	s.ready = make(chan struct{})
+}
+
+// nextDue is how long until sub's earliest ack deadline returns a
+// message to its queue; ok is false when no delivery is outstanding.
+func (p *pubsubState) nextDue(sub string) (d time.Duration, ok bool) {
+	if p.al == nil {
+		return 0, false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if s := p.subs[sub]; s != nil {
+		// Deadlines are in delivery order; an acknowledged one is gone
+		// from out.
+		for _, id := range s.al.order {
+			if f := s.al.out[id]; f != nil {
+				return time.Until(f.deadline), true
+			}
+		}
+	}
+	return 0, false
 }
 
 // take removes up to n messages from sub; ok is false for an unknown
@@ -349,8 +374,16 @@ func (s *Server) handlePull(w http.ResponseWriter, r *http.Request, entry time.T
 		if len(got) > 0 {
 			break
 		}
+		// A delivery whose ack deadline passes comes back to the queue
+		// with nothing to announce it: look again then.
+		var due <-chan time.Time
+		if d, ok := s.pubsub.nextDue(sub); ok {
+			due = time.After(d)
+		}
 		select {
 		case <-ready:
+			continue
+		case <-due:
 			continue
 		case <-deadline.C:
 		case <-r.Context().Done():

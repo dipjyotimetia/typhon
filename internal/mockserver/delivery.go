@@ -159,6 +159,7 @@ func (a *atLeastOnce) ack(s *subscription, id string) {
 		st.duped = true
 		al.duplicates++
 		s.queue = append([]psMessage{f.msg}, s.queue...)
+		s.wake()
 		return
 	}
 	s.acked++

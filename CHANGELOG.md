@@ -36,6 +36,9 @@ All notable changes to Typhon are listed here. The format follows
   `refreshTTL`) runs from the answer, not from before the login's or
   refresh's service time, so a slow login no longer hands out a token that
   has already expired.
+- `typhon mock-server` with `pubsub`: a message due for redelivery (its ack
+  deadline passed, or its ack was lost) now wakes a waiting pull, which
+  used to wait its full second and answer with nothing.
 - `typhon mock-server`: a very large `warmup.factor` overflowed and made
   every service time zero; it now saturates.
 - Streams and requests cut off at the end of a run lost the messages and
