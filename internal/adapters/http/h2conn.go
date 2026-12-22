@@ -36,8 +36,8 @@ import (
 // connections in a row wait a second, as if the server had refused it. Such
 // a request is turned away instead and starts afresh (roundTripH2).
 //
-// It does not cover HTTP/2 through a proxy, whose TLS net/http sets up
-// itself.
+// Through a proxy it is the same: dialTLS makes those connections too
+// (proxy.go).
 
 // h2Conn is a client TLS connection that negotiated HTTP/2. It tells when
 // net/http has processed the server's first frame, which must be SETTINGS.

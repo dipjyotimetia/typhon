@@ -1095,8 +1095,17 @@ HTTP connections:
   or `maxPendingDials: 0`, which turns pacing off. A number is a fixed
   bound, for cleartext connections and `perUser` too: dials that hang then
   hold their places until they time out (30 s to connect, 10 s to shake
-  hands). Cleartext connections, and TLS through a proxy, are not paced
-  by default.
+  hands). Cleartext connections are not paced by default. TLS through a
+  proxy is, per target: the handshakes cost the same there, and an HTTPS
+  proxy's own come on top.
+- **`proxy`** is an `http`, `https`, `socks5` or `socks5h` URL, with
+  `user:password@` if the proxy wants them (without it, the usual
+  `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables apply). An `https://`
+  target gets a tunnel, over which HTTP/2 works as without a proxy; the time
+  the proxy takes to open it is in the `connect` phase. An HTTPS proxy is
+  verified by its own name with the target's `tls` settings; its handshake
+  is in the `tls` phase and is counted, so such a connection counts one
+  opened and two handshakes.
 - **`tls.sessionResumption`** says which new connections resume an earlier
   TLS session (a cheaper handshake) and which make a full one. A session
   is one client's memory of the server. With `perClient`, the default, the

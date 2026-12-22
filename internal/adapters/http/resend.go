@@ -121,11 +121,6 @@ func (a *Adapter) guardRequest(req *http.Request) (*http.Request, *resendGuard, 
 		GotConn:              g.gotConn,
 		WroteHeaders:         g.wroteHeaders,
 		GotFirstResponseByte: g.firstByte,
-		TLSHandshakeStart: func() {
-			if !g.wait.isOurs() { // through a proxy
-				a.conns.Handshaking()
-			}
-		},
 		TLSHandshakeDone: func(cs tls.ConnectionState, err error) {
 			if !g.wait.repeated() {
 				a.conns.Handshake(cs, err)
@@ -284,7 +279,7 @@ func (c *trackedConn) NetConn() net.Conn { return c.Conn }
 
 // tracked finds the trackedConn under c (a TLS connection wraps it).
 func tracked(c net.Conn) *trackedConn {
-	for range 4 {
+	for range 6 { // h2Conn, TLS and timedConn, twice behind an HTTPS proxy
 		switch v := c.(type) {
 		case *trackedConn:
 			return v

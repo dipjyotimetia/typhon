@@ -188,6 +188,24 @@ func TestPhaseTraceSequences(t *testing.T) {
 		done: 300,
 		want: map[string]int64{PhaseBlocked: 10, PhaseConnect: 10, PhaseTLS: 179},
 	}, {
+		// An HTTPS proxy: its connect and handshake, the tunnel, the
+		// target's handshake. No time is counted twice.
+		name: "through an HTTPS proxy",
+		drive: func(f *fakeTrace) {
+			f.getConn(100).connStart(110).connDone(120).tlsStart(121).tlsDone(141)
+			f.connStart(142).connDone(200).tlsStart(201).tlsDone(231).tlsStart(231).tlsDone(231).gotConn(232, false)
+			f.wrote(240).first(300)
+		},
+		done: 310,
+		want: map[string]int64{PhaseBlocked: 10, PhaseConnect: 70, PhaseTLS: 50, PhaseSending: 8, PhaseWaiting: 60, PhaseReceiving: 10},
+	}, {
+		name: "timeout in an HTTPS proxy's tunnel",
+		drive: func(f *fakeTrace) {
+			f.getConn(100).connStart(110).connDone(120).tlsStart(121).tlsDone(141).connStart(142)
+		},
+		done: 300,
+		want: map[string]int64{PhaseBlocked: 10, PhaseConnect: 170, PhaseTLS: 20},
+	}, {
 		name: "timeout in pool",
 		drive: func(f *fakeTrace) {
 			f.getConn(100)

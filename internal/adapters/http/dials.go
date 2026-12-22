@@ -33,8 +33,9 @@ import (
 //
 // This is a bound on dials in progress, never on connections: a target that
 // needs many gets them. The bound starts at one per CPU (a handshake is
-// mostly CPU, so more would only take turns on it). While the oldest waiting dial has seen no connection come free for a dialTick, it
-// doubles each tick if more dials at once would help:
+// mostly CPU, so more would only take turns on it). While the oldest waiting
+// dial has seen no connection come free for a dialTick, it doubles each tick
+// if more dials at once would help:
 //
 //   - the dials wait for the network: they take no longer than a few of the
 //     host's round trips (its fastest TCP connect), or none has connected
@@ -55,10 +56,16 @@ import (
 //
 // It does not apply where waiting cannot pay off: with connectionMode
 // perUser no user can take another's connection, so each dial starts at
-// once. Nor to cleartext, whose connects are cheap, nor to TLS through a
-// proxy, which net/http sets up itself. An explicit max_pending_dials is the
-// plan's own number: it covers every dial (through a proxy, only the connect
-// to it) and never grows; 0 turns all of this off.
+// once. Nor to cleartext, whose connects are cheap. An explicit
+// max_pending_dials is the plan's own number: it covers every dial and never
+// grows; 0 turns all of this off.
+//
+// It applies through a proxy as well (proxy.go), per target: a connection
+// costs this process and the target the same handshake there, an HTTPS proxy
+// one more and any proxy a connection of its own to the target, and a
+// request takes a connection another one freed just the same. The tunnel
+// counts as part of the TCP connect, so the round trips a dial is measured
+// against are those to the target, not to a proxy next door.
 const (
 	minDials     = 2
 	dialTick     = 20 * time.Millisecond
@@ -397,8 +404,6 @@ type connWait struct {
 	// skip is how many TLSHandshakeDone calls net/http will make for
 	// handshakes dialTLS already reported.
 	skip int
-	// own is that dialTLS made the op's handshakes, and counted their start.
-	own bool
 	// turn ends the current attempt so that the request starts afresh
 	// (roundTripH2). In that attempt, given is that it had a connection and
 	// struck that one had no stream left for it.
@@ -496,21 +501,6 @@ func (w *connWait) end() {
 	w.mu.Unlock()
 }
 
-// ours notes that dialTLS counts the op's handshakes as they start.
-func (w *connWait) ours() {
-	if w != nil {
-		w.mu.Lock()
-		w.own = true
-		w.mu.Unlock()
-	}
-}
-
-func (w *connWait) isOurs() bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.own
-}
-
 // reported notes a handshake dialTLS reported that net/http will report
 // again.
 func (w *connWait) reported() {
@@ -549,12 +539,15 @@ func (errTLSTimeout) Error() string   { return "TLS handshake timeout" }
 func (errTLSTimeout) Timeout() bool   { return true }
 func (errTLSTimeout) Temporary() bool { return true }
 
-// dialTLS connects and shakes hands with addr behind the gate, for
-// Transport.DialTLSContext (which net/http does not use through a proxy).
-// The handshake is done here, not left to net/http, so that it is part of
-// the bounded dial.
-func (a *Adapter) dialTLS(ctx context.Context, g *dialGate, cfg *tls.Config, network, addr string) (net.Conn, error) {
+// dialTLS connects and shakes hands with addr behind the gate, through a
+// proxy if there is one, for Transport.DialTLSContext. The handshake is done
+// here, not left to net/http, so that it is part of the bounded dial.
+func (a *Adapter) dialTLS(ctx context.Context, g *dialGate, cfg *tls.Config, via proxyFunc, network, addr string) (net.Conn, error) {
 	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	hop, err := via.forTLS(ctx, addr)
 	if err != nil {
 		return nil, err
 	}
@@ -566,47 +559,69 @@ func (a *Adapter) dialTLS(ctx context.Context, g *dialGate, cfg *tls.Config, net
 	}
 	ok := false
 	defer func() { slot.leave(ok) }()
-	raw, err := a.dialContext(ctx, network, addr)
+	var raw net.Conn
+	if hop != nil {
+		raw, err = a.dialTunnel(ctx, hop, cfg, network, addr)
+	} else {
+		raw, err = a.dialContext(ctx, network, addr)
+	}
 	if err != nil {
 		return nil, err
 	}
 	slot.connected()
 	cfg = cfg.Clone()
-	if cfg.ServerName == "" {
+	switch {
+	case ctx.Value(plainTargetKey{}) != nil: // an HTTPS proxy, for an http target
+		cfg.ServerName, cfg.NextProtos = host, nil
+	case cfg.ServerName == "":
 		cfg.ServerName = host
 	}
-	if w := waitOf(ctx); w != nil && w.h1 {
+	w := waitOf(ctx)
+	if w != nil && w.h1 {
 		cfg.NextProtos = nil
 	}
-	trace := httptrace.ContextClientTrace(ctx)
-	waitOf(ctx).ours()
-	a.conns.Handshaking()
-	if trace != nil && trace.TLSHandshakeStart != nil {
-		trace.TLSHandshakeStart()
-	}
-	a.certs.Apply(cfg)
-	c := tls.Client(raw, cfg)
-	hctx, cancel := context.WithTimeout(ctx, tlsHandshakeTimeout)
-	err = c.HandshakeContext(hctx)
-	if err != nil && hctx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
-		err = errTLSTimeout{}
-	}
-	cancel()
+	c, err := a.shake(ctx, raw, cfg)
 	if err != nil {
-		_ = raw.Close()
-		if trace != nil && trace.TLSHandshakeDone != nil {
-			trace.TLSHandshakeDone(tls.ConnectionState{}, err)
-		}
 		return nil, err
 	}
-	if trace != nil && trace.TLSHandshakeDone != nil {
-		trace.TLSHandshakeDone(c.ConnectionState(), nil)
+	if trace := httptrace.ContextClientTrace(ctx); trace != nil && trace.TLSHandshakeDone != nil {
 		// net/http reports the finished handshake to the trace again.
-		waitOf(ctx).reported()
+		w.reported()
 	}
 	ok = true
 	if c.ConnectionState().NegotiatedProtocol == "h2" {
 		return newH2Conn(c), nil
+	}
+	return c, nil
+}
+
+// shake makes the TLS handshake over raw, which it closes on failure, and
+// reports it to the request's trace. cfg is the caller's to give away.
+func (a *Adapter) shake(ctx context.Context, raw net.Conn, cfg *tls.Config) (*tls.Conn, error) {
+	a.certs.Apply(cfg)
+	trace := httptrace.ContextClientTrace(ctx)
+	a.conns.Handshaking()
+	if trace != nil && trace.TLSHandshakeStart != nil {
+		trace.TLSHandshakeStart()
+	}
+	c := tls.Client(raw, cfg)
+	hctx, cancel := context.WithTimeout(ctx, tlsHandshakeTimeout)
+	defer cancel()
+	err := c.HandshakeContext(hctx)
+	if err != nil && hctx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+		err = errTLSTimeout{}
+	}
+	var cs tls.ConnectionState
+	if err == nil {
+		cs = c.ConnectionState()
+	} else {
+		_ = raw.Close()
+	}
+	if trace != nil && trace.TLSHandshakeDone != nil {
+		trace.TLSHandshakeDone(cs, err)
+	}
+	if err != nil {
+		return nil, err
 	}
 	return c, nil
 }

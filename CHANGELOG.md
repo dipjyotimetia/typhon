@@ -40,7 +40,12 @@ All notable changes to Typhon are listed here. The format follows
   wait (`blocked`) until the limit is known. `http.retried_unsent` no longer
   counts requests that changed connection before anything was sent, and the
   phases of a request that did no longer add up to more than its latency.
-
+- **HTTPS targets through a proxy**: the fix above holds there too; `connect`
+  includes the time the proxy takes to open the tunnel and, behind an HTTPS
+  proxy, `tls` includes the target's handshake (both were missing); an HTTPS
+  proxy that speaks HTTP/2 no longer breaks the run; a proxy that refuses a
+  tunnel is named in the error; and an unknown proxy scheme fails at the
+  start.
 - `typhon mock-server` with `auth`: a token's `tokenTTL` (and
   `refreshTTL`) runs from the answer, not from before the login's or
   refresh's service time, so a slow login no longer hands out a token that

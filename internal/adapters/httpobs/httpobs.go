@@ -47,8 +47,11 @@ type hop struct {
 	preDNS, dns         []ival
 	connStart, connDone int64 // first connect start, last connect done
 	connOpen            int
-	tlsStart, tlsDone   int64
-	wrote, first        int64
+	// tls is the handshakes: two for a target behind an HTTPS proxy. The
+	// last one is open while tlsOpen.
+	tls          []ival
+	tlsOpen      bool
+	wrote, first int64
 	// end closes an intermediate hop's receiving phase: the first event
 	// of the next hop (its authorization lookup or its GetConn).
 	end int64
@@ -180,21 +183,23 @@ func (p *Trace) onConnectDone(now int64) {
 
 func (p *Trace) onTLSStart(now int64) {
 	h := p.cur()
-	if p.state != stAwaiting || h == nil || h.tlsStart != 0 {
+	if p.state != stAwaiting || h == nil || h.tlsOpen {
 		return
 	}
 	if h.setup == 0 {
 		h.setup = now
 	}
-	h.tlsStart = now
+	h.tls = append(h.tls, ival{start: now})
+	h.tlsOpen = true
 }
 
 func (p *Trace) onTLSDone(now int64) {
 	h := p.cur()
-	if p.state != stAwaiting || h == nil || h.tlsStart == 0 || h.tlsDone != 0 {
+	if p.state != stAwaiting || h == nil || !h.tlsOpen {
 		return
 	}
-	h.tlsDone = now
+	h.tls[len(h.tls)-1].end = now
+	h.tlsOpen = false
 }
 
 func (p *Trace) onGetConn(now int64) {
@@ -248,8 +253,12 @@ func (p *Trace) onFirstByte(now int64) {
 //	          resolves and vets each hop's host itself). Before a reused
 //	          connection such a lookup (its cache expired) counts as
 //	          blocked instead, so dns stays 0 on reuse.
-//	connect   first ConnectStart -> last ConnectDone (new connection only)
-//	tls       TLSHandshakeStart -> TLSHandshakeDone (new connection only)
+//	connect   first ConnectStart -> last ConnectDone (new connection only),
+//	          less a handshake in between: through a proxy, connecting
+//	          includes asking it for a tunnel, after an HTTPS proxy's own
+//	          handshake
+//	tls       TLSHandshakeStart -> TLSHandshakeDone (new connection only),
+//	          the proxy's and the target's added up
 //	sending   GotConn -> WroteRequest
 //	waiting   WroteRequest -> GotFirstResponseByte
 //	          (an attempt that wrote nothing before net/http tried
@@ -295,8 +304,10 @@ func (p *Trace) Phases(done int64) map[string]int64 {
 		case h.setup > 0:
 			out[PhaseBlocked] += sp(h.getConn, h.setup)
 			out[PhaseDNS] += sum(h.preDNS) + sum(h.dns)
-			out[PhaseConnect] += sp(h.connStart, h.connDone)
-			out[PhaseTLS] += sp(h.tlsStart, h.tlsDone)
+			connDone, tls := h.connDone, h.tls
+			if h.tlsOpen {
+				tls = tls[:len(tls)-1]
+			}
 			if last && h.gotConn == 0 {
 				// Failed or cut off while connecting: charge the
 				// step in progress up to done.
@@ -304,12 +315,16 @@ func (p *Trace) Phases(done int64) map[string]int64 {
 				case p.dnsDepth > 0 && p.dnsInHop:
 					out[PhaseDNS] += sp(p.dnsStart, done)
 				case h.connOpen > 0:
-					// An attempt is still open: from the last
-					// finished attempt (or the first start) to done.
-					out[PhaseConnect] += sp(max(h.connStart, h.connDone), done)
-				case h.tlsStart > 0 && h.tlsDone == 0:
-					out[PhaseTLS] += sp(h.tlsStart, done)
+					// An attempt is still open.
+					connDone = done
+				case h.tlsOpen:
+					out[PhaseTLS] += sp(h.tls[len(tls)].start, done)
 				}
+			}
+			out[PhaseTLS] += sum(tls)
+			out[PhaseConnect] += sp(h.connStart, connDone)
+			for _, iv := range tls {
+				out[PhaseConnect] -= sp(max(iv.start, h.connStart), min(iv.end, connDone))
 			}
 		case h.gotConn > 0:
 			// A new connection another request dialled.

@@ -435,13 +435,12 @@ func (a *Adapter) Prepare(_ context.Context, secrets, config map[string]string) 
 		}
 		maxBody = n
 	}
-	proxy := http.ProxyFromEnvironment
+	proxy := proxyFunc(http.ProxyFromEnvironment)
 	if raw := strings.TrimSpace(config["proxy"]); raw != "" {
-		u, err := url.Parse(raw)
-		if err != nil || u.Scheme == "" || u.Host == "" {
-			return errors.New("proxy: invalid url")
+		var err error
+		if proxy, err = parseProxy(raw); err != nil {
+			return err
 		}
-		proxy = http.ProxyURL(u)
 	}
 	// HTTP/2 is negotiated over TLS unless the plan turns it off, as
 	// browsers and k6 do; plain http:// stays HTTP/1.1.
@@ -555,7 +554,7 @@ func (a *Adapter) Prepare(_ context.Context, secrets, config map[string]string) 
 			client = tlsSet.Client()
 		}
 		tr := &http.Transport{
-			Proxy: proxy,
+			Proxy: proxy.plainOnly, // dialTLS has the proxy of an https target
 			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 				return a.dialPlain(ctx, gate, network, addr)
 			},
@@ -574,11 +573,11 @@ func (a *Adapter) Prepare(_ context.Context, secrets, config map[string]string) 
 		}
 		// net/http adds h2 to this config's NextProtos before it dials.
 		tr.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return a.dialTLS(ctx, gate, tr.TLSClientConfig, network, addr)
+			return a.dialTLS(ctx, gate, tr.TLSClientConfig, proxy, network, addr)
 		}
 		return tr
 	}
-	trs := &transports{hosts: map[string][]*http.Transport{}, tls: tlsSet, mk: newTransport, perUser: perUser, gate: gate, http2: http2}
+	trs := &transports{hosts: map[string][]*http.Transport{}, tls: tlsSet, mk: newTransport, perUser: perUser, gate: gate, http2: http2, proxy: proxy}
 	for range shards {
 		trs.shards = append(trs.shards, newTransport(""))
 	}
@@ -629,6 +628,7 @@ type transports struct {
 	perUser bool
 	http2   bool      // the adapter negotiates HTTP/2 over TLS
 	gate    *dialGate // the bound on dials in progress (dials.go)
+	proxy   proxyFunc // the proxy of a request, if any
 	users   sync.Map  // group -> *userTransports
 }
 
@@ -657,6 +657,13 @@ func (r route) RoundTrip(req *http.Request) (*http.Response, error) {
 	tr := r.t.pick(req.URL.Hostname(), r)
 	if r.t.http2 && req.URL.Scheme == "https" {
 		return roundTripH2(tr, req)
+	}
+	if u, _ := r.t.proxy(req); u != nil && u.Scheme == "https" && req.URL.Scheme == "http" {
+		resp, err := tr.RoundTrip(req.WithContext(context.WithValue(req.Context(), plainTargetKey{}, true)))
+		if resp != nil {
+			resp.Request = req
+		}
+		return resp, err
 	}
 	return tr.RoundTrip(req)
 }
