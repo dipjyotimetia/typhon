@@ -78,17 +78,18 @@ type plainTargetKey struct{}
 const tunnelTimeout = time.Minute
 
 // dialTunnel connects to addr through the proxy at u. The connection it
-// returns is the one to the proxy, wrapped in TLS for an HTTPS proxy.
-func (a *Adapter) dialTunnel(ctx context.Context, u *url.URL, cfg *tls.Config, network, addr string) (net.Conn, error) {
+// returns is the one to the proxy, wrapped in TLS for an HTTPS proxy; compute
+// is this process's own time in that handshake.
+func (a *Adapter) dialTunnel(ctx context.Context, u *url.URL, cfg *tls.Config, network, addr string) (_ net.Conn, compute time.Duration, _ error) {
 	at := proxyAddr(u)
 	raw, err := a.dialContext(ctx, network, at)
 	if err != nil {
-		return nil, proxyError(err)
+		return nil, 0, proxyError(err)
 	}
 	conn := raw
 	if u.Scheme == "https" {
-		if conn, _, err = a.shake(ctx, raw, forProxy(cfg, u)); err != nil {
-			return nil, proxyError(err)
+		if conn, compute, err = a.shake(ctx, raw, forProxy(cfg, u)); err != nil {
+			return nil, compute, proxyError(err)
 		}
 	}
 	// The tunnel is part of connecting: the proxy connects to the target.
@@ -108,9 +109,9 @@ func (a *Adapter) dialTunnel(ctx context.Context, u *url.URL, cfg *tls.Config, n
 	}
 	if err != nil {
 		_ = raw.Close()
-		return nil, err
+		return nil, compute, err
 	}
-	return conn, nil
+	return conn, compute, nil
 }
 
 // forProxy is the TLS config for an HTTPS proxy: the target's trust

@@ -1118,11 +1118,19 @@ HTTP connections:
   slowly, whatever the reason. It also doubles every 100 ms (or two round
   trips) while hardly any waiting request gets a connection another one
   freed: a target that closes each connection after its response is soon
-  not paced at all. The wait is in the request's `blocked` phase and its
-  latency, as the pool's always was. **A distant target** still gets every
-  connection it needs, a little later: at 1,000 requests/s on 2 cores with a
-  round trip of 50 ms the first half second was about 100 ms slower than
-  unpaced (150 to 200 ms with 150 ms), and the same from then on. At 6,000/s,
+  not paced at all. And while no waiting request has been served that way,
+  all of them dial at once as long as their handshakes leave a quarter of the
+  CPUs free. **The wait is Typhon's, not the target's**, and it is in the
+  request's `blocked` phase and its latency. The `paced` phase says how much
+  of it there was and in how many requests, run-wide and per step, in the
+  summary, the report and `summary.json` (like `retry_after` it is not added
+  to the phase total). When it comes to 5% or more of a step's p99 or mean
+  latency, and a millisecond, the run gets a warning. **A distant target** still gets every
+  connection it needs: at 1,000 requests/s on 2 cores with a round trip of
+  50 ms, or 900/s to a target that takes 600 ms, the p99 of a short run is
+  about 10 ms above the unpaced one. A rate whose handshakes do not fit waits
+  longer: 2,000/s to a target that takes 200 ms, 20 ms away, waited 130 ms on
+  average for 1,700 of its first requests, and was warned about. At 6,000/s,
   where the unpaced start missed a quarter of the arrivals, the paced one
   missed none (6% with 150 ms), though either overran the 2 cores for a
   moment. An SLO's `window: "2s.."` leaves the start out.

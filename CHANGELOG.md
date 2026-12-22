@@ -156,6 +156,10 @@ All notable changes to Typhon are listed here. The format follows
   reason, with the number of handshakes, the CPU time they were measured to
   take and what to change that the scenario does not do already. Where
   there is no measurement (gRPC, WebSocket) it gives an estimate as one.
+- **The `paced` phase**: how long requests waited because the HTTP adapter
+  paces its TLS dials, run-wide and per step, in the summary, the report and
+  `summary.json`. From 5% (and 1 ms) of a step's p99 or mean latency on, the run gets a
+  warning (reason `paced_dials`) that names `maxPendingDials`.
 - **`http.tls_cpu_nanos`**: the CPU time spent in TLS handshakes (Linux), in
   `summary.json`, the summary's `connections` line and the HTML report.
 
@@ -177,7 +181,9 @@ All notable changes to Typhon are listed here. The format follows
   (a target without keep-alive), up to what keeps a quarter of the CPUs busy
   with handshakes. So a distant target, whose dials take several round
   trips, does not get one per arrival either. This holds through a proxy
-  too. The target sees a gentler cold start; `maxPendingDials: 0` restores
+  too. Requests that all need a connection of their own (a target that takes
+  long to answer) dial at once while that leaves a quarter of the CPUs free.
+  The target sees a gentler cold start; `maxPendingDials: 0` restores
   the old one. `connectionMode: perUser` and cleartext HTTP are unchanged.
 - **New connections of the shared HTTP pools and of gRPC resume TLS
   sessions**, as one client's do, so their `tls` phase is shorter and the

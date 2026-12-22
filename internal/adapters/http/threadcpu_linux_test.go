@@ -44,3 +44,24 @@ func TestHandshakeCPUIsMeasured(t *testing.T) {
 		t.Errorf("handshakes took %s of the process's %s of CPU, which has the server's side too", got, used)
 	}
 }
+
+// The CPU an HTTPS proxy's handshake takes is part of what a dial computes, not
+// of what it waits for the network: that sets how many dials may run at once.
+func TestProxyHandshakeIsComputeOfTheDial(t *testing.T) {
+	srv, ca, _ := h2Target(t, func(nethttp.ResponseWriter, *nethttp.Request) {})
+	var p testProxy
+	var cpu atomic.Int64
+	a := New(WithConnNanos(func(_ string, d time.Duration) { cpu.Add(int64(d)) }))
+	if err := a.Prepare(t.Context(), nil, map[string]string{"allow_hosts": "127.0.0.1", "tls.ca_file": ca, "proxy": p.start(t, "https")}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Shutdown(t.Context()) })
+	burst(t, a, srv.URL, 1)
+	h := a.transport().gate.host(srv.Listener.Addr().String())
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	// The CPU has a few microseconds around the handshakes too.
+	if h.compute < time.Duration(cpu.Load())*3/4 {
+		t.Errorf("the dial computed for %s, its two handshakes used %s of CPU", h.compute, time.Duration(cpu.Load()))
+	}
+}

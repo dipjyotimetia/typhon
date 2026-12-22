@@ -309,10 +309,16 @@ func Build(in Input) *Summary {
 		}
 		s.Metrics[k] = m
 	}
+	var paced reasons.Paced
+	if len(in.Phases) > 0 {
+		paced = reasons.PacingOf(in.Phases, in.Histograms)
+	} else {
+		paced = reasons.PacingOf(in.Histograms, in.Histograms)
+	}
 	s.Reasons = reasons.Compute(reasons.Input{
 		ExitCode: in.ExitCode, Validity: in.Validity, Objectives: in.Objectives, Counters: in.Counters,
 		JourneysStarted: in.JourneysStarted, JourneysFailed: in.JourneysFailed, JourneysInterrupted: in.JourneysInterrupted,
-		Failovers: in.Failovers, MissingWorkers: in.MissingWorkers, Plan: in.Plan,
+		Failovers: in.Failovers, MissingWorkers: in.MissingWorkers, Plan: in.Plan, Paced: paced,
 	}.WithWakeDelay(wakeDelayP99(in.Histograms), in.WorkerWakeDelayP99))
 	if s.Reasons == nil {
 		s.Reasons = []reasons.Reason{}

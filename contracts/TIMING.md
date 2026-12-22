@@ -71,7 +71,9 @@ Rules:
   read as connect 0.001 ms. Its evidence histogram covers the requests that opened a connection, and its count says
   how many.
 - Protocol-specific extra names are allowed when they match `^[a-z][a-z0-9_]{0,31}$` (for example WebSocket
-  `handshake`). Other names are dropped. A negative duration is recorded as 0.
+  `handshake`). Other names are dropped. The HTTP adapter's `paced` is the part of `blocked` that a request waited
+  because the adapter bounds the TLS dials in progress: the generator's own time, reported only where it is not 0,
+  and never added to the other phases. A negative duration is recorded as 0.
 - The engine keeps at most **16 distinct phase names per run** (`opmeta.MaxPhaseNames`): the 7 canonical names
   always, plus the first 9 extra names it sees. Later extra names are ignored everywhere (evidence, metrics, OTLP).
   The cap is per process: a fleet whose workers see different extras can merge more.

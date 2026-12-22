@@ -1008,7 +1008,9 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 			_ = resp.Body.Close()
 		}
 		dbg.report(req, payload.Body, nil, nil, false, err)
-		return a.finish(ctx, op, nil, err, pt, dispatched, nil), nil
+		out := a.finish(ctx, op, nil, err, pt, dispatched, nil)
+		guard.wait.notePaced(out.GetPhasesNano())
+		return out, nil
 	}
 	defer resp.Body.Close()
 	counted := countBody(resp)
@@ -1037,6 +1039,7 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 	}
 	done := a.now()
 	phases := pt.Phases(done)
+	guard.wait.notePaced(phases)
 	if c := resp.StatusCode; c == http.StatusTooManyRequests || c == http.StatusServiceUnavailable {
 		// The server's Retry-After hint, as the extra phase retry_after:
 		// the wait it asked for, not time this request spent.

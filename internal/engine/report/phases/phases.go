@@ -31,6 +31,10 @@ import (
 // Prefix starts every phase histogram key.
 const Prefix = "phase_nano:"
 
+// Paced is the extra phase of the time requests waited because the HTTP
+// adapter paces its TLS dials (httpobs.PhasePaced).
+const Paced = "paced"
+
 // Key is the evidence key of a run-wide phase histogram, or of one step's
 // when scenario or step is set.
 func Key(phase, scenario, step string) string {
@@ -54,14 +58,15 @@ type Stat struct {
 }
 
 // Additive reports whether a phase is part of the request's own time, so
-// that phases add up to about the mean latency. Two extras are not:
+// that phases add up to about the mean latency. Some extras are not:
 // retry_after is the wait a server asked for in Retry-After (time the
 // request did not spend), and rtt is a WebSocket round trip that can start
-// before the op and overlaps its waiting and receiving. They are reported
+// before the op and overlaps its waiting and receiving. Nor is paced, the
+// part of blocked that is the generator's own pacing. They are reported
 // beside the other phases, never summed with them.
 func Additive(phase string) bool {
 	switch phase {
-	case "retry_after", "rtt":
+	case "retry_after", "rtt", Paced:
 		return false
 	}
 	return true

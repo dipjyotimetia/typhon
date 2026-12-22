@@ -149,7 +149,7 @@ func phaseTable(id string, stats []phases.Stat, slots map[string]int) table {
 	for _, s := range stats {
 		name := `<span class="key sq ` + slotClass(slots[s.Phase]) + `"></span> <span class="mono">` + html.EscapeString(s.Phase) + `</span>`
 		if !phases.Additive(s.Phase) {
-			name += ` <span class="muted" title="not time the request spent: shown beside the phases, not added to the mean or the bars">(not in mean)</span>`
+			name += ` <span class="muted" title="no time of its own: a wait asked for, or part of the other phases; not added to the mean or the bars">(not in mean)</span>`
 		}
 		r := row{Cells: []cell{
 			{HTML: template.HTML(name), Sort: s.Phase, Left: true},
@@ -208,7 +208,7 @@ const (
 		"the target answered more slowly than the rate allows (set inFlight to about rate x latency, which raises the cap with it), or closed connections that then had to be opened again. " +
 		"A plan with a fork has no such default (its branches send at once), so there the wait is a cap the plan set. " +
 		"If the plan sets adapters.http maxConnsPerHost or adapters.grpc connsPerTarget, raise it (maxConnsPerHost: 0 removes the HTTP cap). " +
-		"Over TLS the HTTP adapter also bounds the dials in progress, so a cold start shows some blocked time while the pool fills (maxPendingDials: 0 turns that off)."
+		"Over TLS the HTTP adapter also bounds the dials in progress, so a cold start shows some blocked time while the pool fills: the paced phase is that part (maxPendingDials: 0 turns it off)."
 )
 
 // phaseHints explain phase mixes that point at the client side: new

@@ -368,6 +368,11 @@ func reasonInput(ev *Evidence) reasons.Input {
 			perWorker[w.ID] = int64(w.WakeDelayP99)
 		}
 	}
+	if len(ev.Phases) > 0 {
+		in.Paced = reasons.PacingOf(ev.Phases, ev.Histograms)
+	} else {
+		in.Paced = reasons.PacingOf(ev.Histograms, ev.Histograms)
+	}
 	return in.WithWakeDelay(merged, perWorker)
 }
 

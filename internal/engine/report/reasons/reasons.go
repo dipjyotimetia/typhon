@@ -49,6 +49,7 @@ const (
 	KindWorker      = "missing_worker"
 	KindWakeDelay   = "wake_delay"
 	KindLateWork    = "completed_after_timeout"
+	KindPaced       = "paced_dials"
 	KindUnexplained = "unexplained"
 )
 
@@ -90,6 +91,8 @@ type Input struct {
 	// Plan is the run's plan, when the evidence has it: a reason does not
 	// suggest what the plan already does.
 	Plan *planv1.Plan
+	// Paced is the pacing of dials within the reported latency (PacingOf).
+	Paced Paced
 }
 
 // WithWakeDelay sets the wake delay the warning reads: the merged p99, or
@@ -213,6 +216,9 @@ func Compute(in Input) []Reason {
 			Message: interruptedMessage(j.interrupted, in)})
 	}
 	if w := wakeDelayWarning(in); w != nil {
+		out = append(out, *w)
+	}
+	if w := pacingWarning(in.Paced); w != nil {
 		out = append(out, *w)
 	}
 	if w := lateWorkWarning(in.Counters); w != nil {

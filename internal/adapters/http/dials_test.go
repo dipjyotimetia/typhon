@@ -21,6 +21,7 @@ import (
 
 	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/adapters/connobs"
+	"github.com/dipjyotimetia/typhon/internal/adapters/httpobs"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 )
 
@@ -789,5 +790,110 @@ func TestQueuedDialAbandoned(t *testing.T) {
 	slot.leave(true)
 	if n := g.host("h:443").active.Len(); n != 0 {
 		t.Errorf("%d dials still count as in progress", n)
+	}
+}
+
+// A steady load on a distant, slow target needs a connection per request at
+// first. All that wait start while they leave the CPUs room; a storm, or a
+// target whose connections come free, gets no more than the bound.
+func TestDialsThatFitStartAtOnce(t *testing.T) {
+	distant := func(waiting int) *tickHost {
+		h := newTickHost(2)
+		h.rtt, h.fastest, h.wait, h.compute = 20*time.Millisecond, 41*time.Millisecond, 40*time.Millisecond, time.Millisecond
+		h.last, h.review = h.now, h.now
+		for range waiting {
+			h.join()
+		}
+		return h
+	}
+	// Each computes 1.3 ms of the 41.3 it takes: 63 keep two CPUs busy.
+	if h := distant(47); h.active.Len() != 47 || h.limit != 2 {
+		t.Errorf("%d of 47 dials started, bound %d; want all, and a bound of 2", h.active.Len(), h.limit)
+	}
+	if h := distant(300); h.active.Len() > 47 || h.queue.Len() < 253 {
+		t.Errorf("%d of a storm of 300 dials started, want at most the 47 that fit", h.active.Len())
+	}
+	h := distant(0)
+	h.served, h.own = 5, 10
+	for range 10 {
+		h.join()
+	}
+	if h.active.Len() != 2 {
+		t.Errorf("%d dials started though waiting pays off, want 2", h.active.Len())
+	}
+	// A target next door whose handshakes are slow for want of a CPU is not a
+	// distant one, whether one has finished or none has yet.
+	for _, done := range []time.Duration{0, 200 * time.Millisecond} {
+		h = newTickHost(2)
+		h.rtt, h.fastest, h.wait, h.review = 100*time.Microsecond, done, done, h.now
+		h.joinAt(h.now)
+		for range 10 {
+			h.joinAt(h.now.Add(200 * time.Millisecond))
+		}
+		if h.active.Len() != 2 {
+			t.Errorf("%d dials started on a starved target next door, want 2", h.active.Len())
+		}
+	}
+	// A plan's own number holds.
+	h = newTickHost(2)
+	h.mode.fixed, h.fastest, h.wait = true, time.Second, time.Second
+	for range 10 {
+		h.join()
+	}
+	if h.active.Len() != 2 {
+		t.Errorf("%d dials started with maxPendingDials 2", h.active.Len())
+	}
+}
+
+// What a request waited because of the bound is reported as its paced phase,
+// within the blocked one: all of the wait for a dial of its own, and for a
+// connection another request freed only what a dial would not have taken. With
+// no bound there is none.
+func TestPacedPhase(t *testing.T) {
+	const service, n = 60 * time.Millisecond, 4
+	srv, _, ca := tlsTarget(t, func(nethttp.ResponseWriter, *nethttp.Request) { time.Sleep(service) })
+	for pending, want := range map[string]int{"1": n - 1, "0": 0, "8": 0} {
+		// Dials take 100 ms and one is made at a time, so the others wait.
+		a := prepared(t, &connCounts{}, map[string]string{"tls.ca_file": ca, "http2": "false", "transport_shards": "1", "max_pending_dials": pending})
+		delayConnects(a, 100*time.Millisecond, 0)
+		var mu sync.Mutex
+		var paced int
+		var wg sync.WaitGroup
+		for i := range n {
+			wg.Go(func() {
+				ph := mustExec(t, a, fmt.Sprintf("s-%d", i), "get", map[string]any{"url": srv.URL}).GetPhasesNano()
+				mu.Lock()
+				defer mu.Unlock()
+				p, ok := ph[httpobs.PhasePaced]
+				if ok {
+					paced++
+				}
+				if p > ph[httpobs.PhaseBlocked] || ok && p < int64(20*time.Millisecond) {
+					t.Errorf("max_pending_dials %s: paced %s, blocked %s", pending, time.Duration(p), time.Duration(ph[httpobs.PhaseBlocked]))
+				}
+			})
+		}
+		wg.Wait()
+		if paced != want {
+			t.Errorf("max_pending_dials %s: %d of %d requests paced, want %d", pending, paced, n, want)
+		}
+	}
+	// One that gives up while its dial waits was paced too.
+	a := prepared(t, &connCounts{}, map[string]string{"tls.ca_file": ca, "max_pending_dials": "1"})
+	delayConnects(a, 0, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	var wg sync.WaitGroup
+	var given atomic.Int64
+	for i := range 2 {
+		wg.Go(func() {
+			if execCtxSession(t, a, ctx, fmt.Sprintf("s-%d", i), srv.URL).GetPhasesNano()[httpobs.PhasePaced] > 0 {
+				given.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if given.Load() != 1 {
+		t.Errorf("%d of 2 requests that timed out were paced, want the one whose dial waited", given.Load())
 	}
 }
