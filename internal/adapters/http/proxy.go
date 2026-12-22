@@ -32,14 +32,15 @@ import (
 // proxyFunc is the proxy for a request; nil is none.
 type proxyFunc func(*http.Request) (*url.URL, error)
 
-// parseProxy reads the plan's proxy.
+// parseProxy reads the plan's proxy. Its errors do not repeat any of it: it
+// may hold a password, in the wrong place too.
 func parseProxy(raw string) (proxyFunc, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return nil, errors.New("proxy: invalid url")
 	}
 	if proxyPort[u.Scheme] == "" {
-		return nil, fmt.Errorf("proxy: scheme %q is not http, https, socks5 or socks5h", u.Scheme)
+		return nil, errors.New("proxy: the url's scheme is not http, https, socks5 or socks5h")
 	}
 	return http.ProxyURL(u), nil
 }

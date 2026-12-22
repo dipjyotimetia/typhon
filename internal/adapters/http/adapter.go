@@ -420,9 +420,9 @@ func (a *Adapter) Descriptor() *adapterv1.AdapterDescriptor {
 }
 
 // Prepare applies allow lists, lab mode, and transport limits.
-// secrets are accepted for the adapter contract and are not logged or stored.
+// secrets may hold the proxy (its URL can carry a password), which then
+// comes before config's; it is not logged, and no error repeats it.
 func (a *Adapter) Prepare(_ context.Context, secrets, config map[string]string) error {
-	_ = secrets
 	if config == nil {
 		config = map[string]string{}
 	}
@@ -436,7 +436,14 @@ func (a *Adapter) Prepare(_ context.Context, secrets, config map[string]string) 
 		maxBody = n
 	}
 	proxy := proxyFunc(http.ProxyFromEnvironment)
-	if raw := strings.TrimSpace(config["proxy"]); raw != "" {
+	raw := strings.TrimSpace(config["proxy"])
+	if v, ok := secrets["proxy"]; ok {
+		if raw = strings.TrimSpace(v); raw == "" {
+			// Not "no proxy": the run would go another way than the plan says.
+			return errors.New("proxy: the secret is empty")
+		}
+	}
+	if raw != "" {
 		var err error
 		if proxy, err = parseProxy(raw); err != nil {
 			return err

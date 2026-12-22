@@ -47,6 +47,13 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Fixed
 
+- **`adapters.http.proxy: secret://env/NAME` is used**: the value was
+  dropped, so the run went direct or through the environment's proxy
+  without saying so. Use this form for a proxy with a password; `run` warns
+  about one written into the scenario, which the evidence keeps. An empty
+  or malformed secret stops the run (exit 3), and a `secret://` reference
+  for an option that does not take one (all but `http.proxy` and
+  `kafka.sasl.password`) is refused instead of being dropped.
 - **HTTP/2 on a target with a low stream limit**: requests waiting for a new
   connection were all sent on it before its SETTINGS arrived. Some failed
   with `PROTOCOL_ERROR`, reported as the target's errors, and others waited

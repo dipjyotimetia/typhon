@@ -997,7 +997,7 @@ block (for `http`, `grpc`, `grpcstream`, `websocket`, `kafka`), and
 adapters:
   http:
     http2: true              # default; false keeps HTTP/1.1 over TLS
-    proxy: http://proxy.internal:3128
+    proxy: http://proxy.internal:3128   # with a password: secret://env/NAME
     defaultTimeout: 30s      # for steps without a timeout (default 60s)
     maxBody: 10485760        # bytes kept for captures (default 1 MiB)
     maxConnsPerHost: 200     # default: the run's concurrency; 0: no limit
@@ -1038,6 +1038,11 @@ adapters:
     tls: {caFile: certs/kafka-ca.pem}
     sasl: {mechanism: SCRAM-SHA-512, username: loadtest, password: secret://env/KAFKA_PASSWORD}
 ```
+
+Of these options only `http.proxy` and `kafka.sasl.password` take a
+`secret://` reference (the password must be one); it is refused for any
+other, which the adapter would not see. A sidecar's `options` take one
+anywhere.
 
 The run already gives every HTTP and WebSocket request an `Idempotency-Key`
 unique to the run and operation, unless the step sets its own.
@@ -1131,9 +1136,16 @@ HTTP connections:
   hands). Cleartext connections are not paced by default. TLS through a
   proxy is, per target: the handshakes cost the same there, and an HTTPS
   proxy's own come on top.
-- **`proxy`** is an `http`, `https`, `socks5` or `socks5h` URL, with
-  `user:password@` if the proxy wants them (without it, the usual
-  `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables apply). An `https://`
+- **`proxy`** is an `http`, `https`, `socks5` or `socks5h` URL (without the
+  option, the usual `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables
+  apply). If the proxy wants a user name and password, give the whole URL
+  as a secret: `proxy: secret://env/LOAD_PROXY`, with
+  `LOAD_PROXY=http://user:password@proxy.internal:3128` in the environment
+  of every worker (`secret://file/NAME` works too, see "Secrets"). A password
+  written into the scenario is stored in the plan and in the evidence
+  bundle, and `run` warns about it; a secret's value is in neither, nor in
+  errors or `--http-debug`. An empty or malformed secret stops the run
+  (exit 3) rather than sending the load past the proxy. An `https://`
   target gets a tunnel, over which HTTP/2 works as without a proxy; the time
   the proxy takes to open it is in the `connect` phase. An HTTPS proxy is
   verified by its own name with the target's `tls` settings; its handshake

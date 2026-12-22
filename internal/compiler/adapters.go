@@ -11,6 +11,7 @@ import (
 	"time"
 
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	"github.com/dipjyotimetia/typhon/internal/engine/data"
 	"github.com/dipjyotimetia/typhon/internal/tlsconf"
 )
 
@@ -19,7 +20,7 @@ import (
 var adapterOptionKeys = map[string]map[string]optionSpec{
 	"http": {
 		"http2":               {key: "http2", kind: optBool},
-		"proxy":               {key: "proxy", kind: optString},
+		"proxy":               {key: "proxy", kind: optString, secret: true},
 		"defaultTimeout":      {key: "default_timeout", kind: optDuration},
 		"maxBody":             {key: "max_body", kind: optInt},
 		"maxConnsPerHost":     {key: "max_conns_per_host", kind: optInt},
@@ -78,6 +79,32 @@ type optionSpec struct {
 	values map[string]string
 	// min and max, when max is set, bound an integer option.
 	min, max uint64
+	// secret is that the adapter takes the option as a secret:// reference
+	// too (run's secretOptions).
+	secret bool
+}
+
+// secretRef checks an option's value s for secret:// references: one
+// an adapter does not resolve would not do what the plan says.
+func (b *builder) secretRef(n *yNode, spec optionSpec, s, field string) bool {
+	for part := range strings.SplitSeq(s, ",") {
+		if part = strings.TrimSpace(part); !strings.HasPrefix(part, "secret://") {
+			continue
+		}
+		if !spec.secret {
+			b.diagf(n, "PF009", field, "%s cannot be a secret:// reference", field)
+			return false
+		}
+		provider, _, err := data.ParseSecretURI(part)
+		if err == nil && provider != "env" && provider != "file" {
+			err = fmt.Errorf("unknown secret provider %q (want env or file)", provider)
+		}
+		if err != nil {
+			b.diagf(n, "PF011", field, "%v", err)
+			return false
+		}
+	}
+	return true
 }
 
 var tlsOptionKeys = map[string]optionSpec{
@@ -232,7 +259,7 @@ func (b *builder) buildAdapters(doc *yNode) {
 					continue
 				}
 				s, ok := b.optionValue(v, spec.kind, field+"."+k)
-				if !ok {
+				if !ok || !b.secretRef(v, spec, s, field+"."+k) {
 					continue
 				}
 				if spec.max > 0 {
@@ -356,7 +383,7 @@ func (b *builder) tlsBlock(n *yNode, field, prefix string, opts map[string]strin
 			}
 		}
 		s, ok := b.optionValue(v, spec.kind, field+"."+k)
-		if !ok {
+		if !ok || !b.secretRef(v, spec, s, field+"."+k) {
 			continue
 		}
 		if spec.values != nil {
@@ -397,6 +424,9 @@ func (b *builder) saslOptions(n *yNode, field string, opts map[string]string) {
 	user, ok := n.get("username").str()
 	if !ok || user == "" {
 		b.diagf(n, "PF009", field+".username", "sasl.username is required")
+		return
+	}
+	if !b.secretRef(n.get("username"), optionSpec{}, user, field+".username") {
 		return
 	}
 	pass, _ := n.get("password").str()

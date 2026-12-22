@@ -114,6 +114,10 @@ func TestAdaptersBlockErrors(t *testing.T) {
 		{"bad tls version", "adapters:\n  http: {tls: {minVersion: '2.0'}}\n"},
 		{"plain password", "adapters:\n  kafka: {sasl: {mechanism: PLAIN, username: u, password: hunter2}}\n"},
 		{"bad mechanism", "adapters:\n  kafka: {sasl: {mechanism: GSSAPI, username: u, password: secret://env/X}}\n"},
+		{"secret for an option that is none", "adapters:\n  websocket: {tls: {caFile: 'secret://env/X'}}\n"},
+		{"secret in a list", "adapters:\n  kafka: {brokers: ['b1:9092', 'secret://env/X']}\n"},
+		{"secret user name", "adapters:\n  kafka: {sasl: {mechanism: PLAIN, username: 'secret://env/U', password: 'secret://env/X'}}\n"},
+		{"unknown secret provider", "adapters:\n  http: {proxy: 'secret://vault/X'}\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, diags := compileSrc(t, adaptersHead+tc.block+httpSteps)
@@ -242,6 +246,26 @@ func TestGRPCStreamPauseChecked(t *testing.T) {
 	for _, bad := range []string{`{pause: fast}`, `{pause: 50ms-10ms}`, `{pause: 3}`, `{pause: 2h}`} {
 		if _, diags := compileSrc(t, head+bad+"\n"); len(diags) == 0 {
 			t.Fatalf("%s: no diagnostic", bad)
+		}
+	}
+}
+
+// The proxy may be a secret, and one with its password in the plan is
+// warned about: the plan is part of the evidence.
+func TestProxySecret(t *testing.T) {
+	for proxy, warned := range map[string]bool{
+		"secret://env/PROXY": false, "http://proxy:3128": false, "http://u@proxy:3128": false, "http://u:hunter2@proxy:3128": true,
+	} {
+		plan, diags := compileSrc(t, adaptersHead+"adapters:\n  http: {proxy: '"+proxy+"'}\n"+httpSteps)
+		if len(diags) > 0 {
+			t.Fatal(diags)
+		}
+		if got := plan.GetCapabilities()[0].GetOptions()["proxy"]; got != proxy {
+			t.Errorf("proxy %q, want %q", got, proxy)
+		}
+		warns := strings.Join(Warnings(plan), "\n")
+		if strings.Contains(warns, "secret://") != warned || strings.Contains(warns, "hunter2") {
+			t.Errorf("%s: warnings %q", proxy, warns)
 		}
 	}
 }

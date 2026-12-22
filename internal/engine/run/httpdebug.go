@@ -3,7 +3,9 @@ package run
 import (
 	"bytes"
 	"cmp"
+	"encoding/base64"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -18,12 +20,26 @@ import (
 // setHTTPDebug prints the first cfg.HTTPDebugN HTTP exchanges to
 // cfg.HTTPDebug: method, URL, status, headers and the start of each body.
 // Credentials are redacted: the values of resolved secrets wherever they
-// appear, sensitive headers, query parameters and JSON or form fields.
-func setHTTPDebug(a *httpadapter.Adapter, cfg Config, secrets map[string]string) {
+// appear, those of the adapter's own options too (options), sensitive
+// headers, query parameters and JSON or form fields.
+func setHTTPDebug(a *httpadapter.Adapter, cfg Config, secrets, options map[string]string) {
 	if cfg.HTTPDebug == nil || cfg.HTTPDebugN <= 0 {
 		return
 	}
-	r := newRedactor(secrets)
+	all := maps.Clone(secrets)
+	if all == nil {
+		all = map[string]string{}
+	}
+	for k, v := range options {
+		all["option "+k] = v
+		// A proxy that answers for the target may repeat its credentials.
+		if u, err := url.Parse(strings.TrimSpace(v)); err == nil && u.User != nil {
+			pass, _ := u.User.Password()
+			all["password of "+k] = pass
+			all["credentials of "+k] = base64.StdEncoding.EncodeToString([]byte(u.User.Username() + ":" + pass))
+		}
+	}
+	r := newRedactor(all)
 	var (
 		mu sync.Mutex
 		n  int
