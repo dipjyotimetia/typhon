@@ -867,7 +867,8 @@ and the report, so frame counts can be checked against the server's. A
 message counts as sent once it is handed to the connection. When the stream
 or session then ends with no reply to it, the server may never have read
 it: `messages.<scenario>.<step>.unconfirmed` counts those (for WebSocket,
-on the `ws_receive` that was waiting for the reply). Only steps that had
+on the `ws_receive` that was waiting for the reply, and only when it got no
+message at all, since one it dropped may have been the reply). Only steps that had
 any have the counter.
 
 `consume` captures the first record's `topic`, `partition`, `offset`, `key`
