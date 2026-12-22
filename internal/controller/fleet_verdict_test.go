@@ -2,6 +2,7 @@ package controller
 
 import (
 	"fmt"
+	"maps"
 	"testing"
 	"time"
 
@@ -237,5 +238,32 @@ func TestFleetJudgesEachWorkersWakeDelay(t *testing.T) {
 	}
 	if run.report.ExitCode != 2 || !hasFailed(run.report.Validity, "worker:w49:p99_wake_delay") {
 		t.Fatalf("exit %d, validity %v: want invalid naming unmeasured worker w49", run.report.ExitCode, run.report.Validity)
+	}
+}
+
+// A fleet's journeys cut in think time do not count, summed over workers;
+// those of a worker whose evidence does not say (an older version) do.
+func TestFleetInterruptedBetweenRequests(t *testing.T) {
+	worker := func(extra map[string]uint64) storedEvidence {
+		b := healthyWorker(t, 1000, time.Microsecond)
+		maps.Copy(b.counters, map[string]uint64{"started": 1000, "completed": 800, "interrupted": 200})
+		maps.Copy(b.counters, extra)
+		return b
+	}
+	thinking := worker(map[string]uint64{verdict.InterruptedBetweenRequests: 200})
+	hung := worker(map[string]uint64{verdict.InterruptedBetweenRequests: 0})
+	old := worker(nil)
+	for _, tc := range []struct {
+		name  string
+		a, b  storedEvidence
+		valid bool
+	}{{"both thinking", thinking, thinking, true}, {"one hung", thinking, hung, false}, {"one unclassified", thinking, old, false}} {
+		run, err := mergeFleet(fleetInput(tc.a, tc.b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if failed := hasFailed(run.report.Validity, "interrupted_journey_rate"); failed == tc.valid || run.report.Invalid == tc.valid {
+			t.Errorf("%s: invalid %v, validity %v", tc.name, run.report.Invalid, run.report.Validity)
+		}
 	}
 }

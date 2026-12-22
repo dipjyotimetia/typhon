@@ -2,6 +2,8 @@ package evidence_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -190,6 +192,64 @@ func resealManifest(t *testing.T, dir string) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, out, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The validator recomputes interrupted_journey_rate from the counters, for
+// bundles with and without the between-requests counter (ADR-038).
+func TestInterruptedJourneyRateRederived(t *testing.T) {
+	rec := func(observed string, passed bool) string {
+		return fmt.Sprintf(`{"signal":"interrupted_journey_rate","observed":%s,"limit":0.05,"comparison":"lte","passed":%v}`, observed, passed)
+	}
+	for _, tc := range []struct {
+		name     string
+		counters map[string]uint64
+		record   string
+		ok       bool
+	}{
+		{"thinking", map[string]uint64{"started": 100, "interrupted": 40, "interrupted.between_requests": 40}, rec("0", true), true},
+		{"in flight", map[string]uint64{"started": 100, "interrupted": 40, "interrupted.between_requests": 30}, rec("0.1", false), true},
+		{"in flight, claimed passed", map[string]uint64{"started": 100, "interrupted": 40, "interrupted.between_requests": 30}, rec("0", true), false},
+		{"old bundle", map[string]uint64{"started": 100, "interrupted": 40}, rec("0.4", false), true},
+		{"one journey", map[string]uint64{"started": 10, "interrupted": 1, "interrupted.between_requests": 0}, rec("0.1", true), true},
+		{"final window", map[string]uint64{"started": 1000, "interrupted": 10, "interrupted.between_requests": 0, "started.final_window": 20, "interrupted.final_window": 10}, rec("0.5", false), true},
+	} {
+		dst := t.TempDir()
+		copyDir(t, "sample_bundle", dst)
+		editCounters(t, dst, tc.counters)
+		raw, err := os.ReadFile(filepath.Join(dst, "validity.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		edited := strings.Replace(string(raw), "[", "["+tc.record+",", 1)
+		if err := os.WriteFile(filepath.Join(dst, "validity.json"), []byte(edited), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		resealManifest(t, dst)
+		if err := ce.ValidateBundleDir(dst); (err == nil) != tc.ok {
+			t.Errorf("%s: err %v", tc.name, err)
+		}
+	}
+}
+
+// editCounters adds values to a bundle's counters.pb.
+func editCounters(t *testing.T, dir string, values map[string]uint64) {
+	t.Helper()
+	path := filepath.Join(dir, "counters.pb")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c evidencev1.Counters
+	if err := proto.Unmarshal(data, &c); err != nil {
+		t.Fatal(err)
+	}
+	maps.Copy(c.Values, values)
+	if data, err = proto.Marshal(&c); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
 }

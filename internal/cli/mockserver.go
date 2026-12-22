@@ -173,6 +173,16 @@ errors are compared. Typhon sends a request again only when it never
 reached the server, so the server's request and error counts must equal
 the run's: a client that resent a request after a reset or hang fails.
 
+The one exception is a request the run's end cut off, which may or may not
+have reached the server. Those the run left out of its counts let the
+server have that many more, and those it counted as cut_off errors that
+many fewer, per step (cut_off.<step>.uncounted and .counted in
+summary.json); a row that needed this says so. With perOp, a step's own
+message count (messages.<step>.sent) is used when the run has one, since a
+stream that ended early sent fewer. An endpoint with no requests on either
+side is reported as not exercised, not as a mismatch; if that is every
+endpoint, the check fails.
+
 A status the steps accept (expectStatus: [201, 401]) is an error to the
 server but not to the run: list its errorsByKind key under the entry's
 expected (expected: [status_401]) to leave it out of the server's errors.
@@ -208,6 +218,20 @@ only that run. Exits 1 when anything differs.`,
 			if bad := mockserver.WriteRows(out, rows); bad > 0 {
 				fmt.Fprintf(out, "\n%d mismatches\n", bad)
 				return &ExitError{Code: 1, Err: errors.New("the run's report differs from the server's record")}
+			}
+			idle := 0
+			for _, r := range rows {
+				if r.Idle {
+					idle++
+				}
+			}
+			if idle == len(rows) {
+				fmt.Fprintf(out, "\nnothing to compare: no mapped endpoint had a request on either side\n")
+				return &ExitError{Code: 1, Err: errors.New("nothing was compared: check the step names in --map, and that --stats is the server the run used and was not reset after it")}
+			}
+			if idle > 0 {
+				fmt.Fprintf(out, "\n%d endpoints match the server's record, %d not exercised\n", len(rows)-idle, idle)
+				return nil
 			}
 			fmt.Fprintf(out, "\nall %d endpoints match the server's record\n", len(rows))
 			return nil

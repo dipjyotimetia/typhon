@@ -417,7 +417,10 @@ read the validity reasons (a busy laptop can fail `p99_scheduler_lag` or
 `p99_wake_delay`; `--gate ci` loosens the timing gates). The mock server records every
 request's service time (`/mock/stats`, `/metrics`), and
 `typhon mock-server verify` checks a run's `summary.json` against that
-record. [deploy/demo](../deploy/demo/README.md) runs it in Docker with a
+record. Counts must be equal, except for the requests the run's end cut
+off: each step's `cut_off.<scenario>.<step>` counters bound how far the
+server may differ, and in which direction, and the row says when it used
+them. Endpoints no step reached are listed as not exercised. [deploy/demo](../deploy/demo/README.md) runs it in Docker with a
 Kafka broker, a mixed-protocol scenario, Prometheus, Grafana and Jaeger.
 
 Every HTTP request Typhon sends carries the header `X-Typhon-Synthetic: 1`,
@@ -849,6 +852,16 @@ intervals) and shown as `kafka quota` in the summary. `--gate
 ops.completed_after_timeout=lte:0` makes a run in which any timed-out
 work was done after all invalid.
 
+The step's `timeout` (60s when it sets none) is the produce's whole
+deadline, retries included: it stands in for a producer's
+`delivery.timeout.ms`, which is 120 s in the Java client. With a short
+timeout, a broker failover or a quota fails records that a producer with
+default settings would have retried and delivered. That is right when the
+application gives up that early, and overstates the failures when it does
+not. To model a default producer, set `timeout: 120s` on the produce step,
+and `gracefulStop: 120s` on the scenario so the last records get the same
+time; use your application's own `delivery.timeout.ms` if it sets one.
+
 A gRPC `json` request needs the
 method's schema: from `adapters.grpc.protoset` (a `FileDescriptorSet` from
 `buf build -o x.binpb` or `protoc --include_imports --descriptor_set_out`)
@@ -1227,6 +1240,15 @@ run with `run --graceful-stop 10s` (`0s` cancels at once). When it expires,
 journeys still running are counted as `interrupted` and queued arrivals that
 never started as missed (`missed_arrival.hard_end`).
 
+An interrupted journey was cut either while it waited for the target (a
+request in flight, or an `await` for a reply) or between requests, in think
+time or a pause. Only the first kind counts towards
+`interrupted_journey_rate`; the second is counted in
+`interrupted.between_requests` and shown in the reasons. Closed-loop
+sessions with long think times usually end with many of the second kind.
+To let sessions finish instead, set `gracefulStop` above the journey's p95
+duration.
+
 A request still waiting for its answer when the graceful stop expires
 (sent before the hard end, unanswered through the whole graceful stop) is
 a failed request of error class `cut_off`: it counts in `ops.total`,
@@ -1238,7 +1260,9 @@ in it, or when the run was stopped early by `abortOnFail`, an overload
 abort or a signal) is counted only in `ops.cut_off`, outside the request
 totals and latency, and shown in the summary as `cut off .. N in flight at
 the end, not counted as requests`. `--gate ops.failed.cut_off=lte:N`
-bounds the first kind. A distributed run
+bounds the first kind. Per step, `cut_off.<scenario>.<step>.counted` and
+`.uncounted` count the two kinds. The bytes and messages a cut request or
+stream had exchanged count in `bytes.*` and `messages.*` in both. A distributed run
 (`controller`, `worker`, `local`) behaves the same: workers stop new arrivals
 at the fleet's hard end, journeys in flight get the plan's graceful stop, and
 the controller waits that long after the hard end before it expects uploads.
@@ -1306,7 +1330,7 @@ summary, so a short run never passes for a full one.
 | --- | --- |
 | 0 | Valid run, every objective passed |
 | 1 | Valid run, an objective (threshold, enforced SLO) failed, or journeys that no SLO covers failed |
-| 2 | Invalid run: the generator could not keep its promises (missed arrivals over 0.1%, p99 scheduler lag over 2 ms, p99 executor queue wait over 5 ms, requests that failed for lack of open files or local ports, more than 5% of journeys interrupted at the hard end, no load offered, a worker lost, and so on) |
+| 2 | Invalid run: the generator could not keep its promises (missed arrivals over 0.1%, p99 scheduler lag over 2 ms, p99 executor queue wait over 5 ms, requests that failed for lack of open files or local ports, more than 5% of journeys cut off at the end with a request in flight, no load offered, a worker lost, and so on) |
 | 3 | Tool or configuration error, or a setup or teardown hook failed |
 
 The default validity gates are:
@@ -1319,7 +1343,7 @@ The default validity gates are:
 | `p99_wake_delay` | 5 ms (`--gate ci`: 10 ms) | the generator was too short of CPU to see responses when they arrived (below) |
 | `in_flight_ceiling_hit` | 0 | an arrival met a scenario's `inFlight` ceiling |
 | `adapter_backpressure_time_fraction` | 1% | arrivals waited because an adapter (Kafka, a sidecar) had its whole credit window of operations in flight and unanswered, usually because the target answered more slowly than the plan sends (a broker quota, a saturated service) |
-| `interrupted_journey_rate` | 5% | journeys were cut off at the hard end with a request the target left unanswered |
+| `interrupted_journey_rate` | 5% | journeys were cut off at the end with a request in flight (journeys cut in think time or a pause do not count) |
 | `generator_resource_faults` | 0 | a request failed because this machine ran out of open files or local ports (error class `generator_fault`) |
 
 Beyond the gates there is
@@ -1334,11 +1358,14 @@ separate series, `queue_wait_nano`. With fewer than 100 samples the p99 is
 just the largest one, so the lag and queue-wait gates then tolerate a
 single sample over the limit (two or more still fail); the reported value
 is always the true p99. `interrupted_journey_rate` ignores a single
-interrupted journey, and makes a run against a target that never answers
-invalid instead of passing. It is the larger of two rates: interrupted over
-started journeys for the whole run, and, with a graceful stop, journeys cut
-with a hanging request over those started in the last op timeout plus
-graceful stop, so a long run's early journeys do not dilute it.
+journey cut with a request in flight, and makes a run against a target
+that never answers invalid instead of passing. It is the larger of two
+rates: journeys cut with a request in flight over started journeys for the
+whole run, and, with a graceful stop, journeys cut with a request
+unanswered through all of it over those started in the last op timeout plus
+graceful stop, so a long run's early journeys do not dilute it. Evidence
+from before `interrupted.between_requests` existed counts every interrupted
+journey ([ADR-038](adr/ADR-038.md)).
 
 **Adapter backpressure.** Kafka and sidecar adapters take at most a credit
 window of operations at once. An operation the run timed out is answered
@@ -1381,6 +1408,16 @@ valid runs invalid, while a saturated generator reads 37 ms and more. In
 a fleet the gate is judged per worker like scheduler lag, and the warning
 reads each worker's own p99 and names the worst worker, since one
 saturated worker is diluted in the merged series.
+
+The probe runs in the Typhon process, so it covers the HTTP, gRPC,
+WebSocket and Kafka adapters built into it, and not the separate processes
+of sidecar adapters (Pub/Sub, Temporal, SQL and your own). A sidecar short
+of CPU adds its delay to the latency of its operations while
+`p99_wake_delay` stays low: at 1,000 to 1,500 operations a second on two
+cores, the reported p99 of Pub/Sub and Temporal was 5 to 6 ms above the
+server's own with a wake delay p99 of 1.2 ms. For such steps watch the
+sidecar's CPU, leave it spare cores, and compare with the target's own
+timing where you can.
 
 It is Linux only: elsewhere (or where the probe's kernel timer cannot be
 created) the series is absent. The default gate then passes and the
@@ -1558,7 +1595,7 @@ and `journey.failed` instead.
 | --- | --- |
 | `--duration 2m` | Override the plan's `hardEnd`. |
 | `--gate ci` | Loosen the timing gates for shared CI runners: p99 scheduler lag 10 ms, p99 queue wait 20 ms, p99 wake delay 10 ms, missed arrivals 1%. |
-| `--gate signal=lte:LIMIT` / `--gate signal=off` | Change or drop one validity gate (`missed_arrival_rate`, `p99_scheduler_lag`, `p99_queue_wait` and `p99_wake_delay` in ns, `in_flight_ceiling_hit`, `adapter_backpressure_time_fraction`, `interrupted_journey_rate`, `generator_resource_faults`), or add one on a counter such as `arrivals.truncated`, `arrivals.beyond_end`, `vu_iterations_not_run`, `ops.cut_off`, `ops.failed.cut_off` or `ops.completed_after_timeout`; the others keep their defaults. `no_load_offered` and the fleet records (`missing_worker_evidence`, `worker_failover`, `late_worker_start_seconds` and so on) are not gates and cannot be changed this way. |
+| `--gate signal=lte:LIMIT` / `--gate signal=off` | Change or drop one validity gate (`missed_arrival_rate`, `p99_scheduler_lag`, `p99_queue_wait` and `p99_wake_delay` in ns, `in_flight_ceiling_hit`, `adapter_backpressure_time_fraction`, `interrupted_journey_rate`, `generator_resource_faults`), or add one on a counter such as `arrivals.truncated`, `arrivals.beyond_end`, `vu_iterations_not_run`, `ops.cut_off`, `ops.failed.cut_off`, `interrupted.between_requests` or `ops.completed_after_timeout`; the others keep their defaults. `no_load_offered` and the fleet records (`missing_worker_evidence`, `worker_failover`, `late_worker_start_seconds` and so on) are not gates and cannot be changed this way. |
 | `--executors N` | Fix the executor pool at N journeys instead of the elastic default. |
 | `--allow-high-load` | Run past the 100,000,000-arrival typo guard. |
 | `--allow-low-fd-limit` | Run even when the journeys that each hold a connection do not fit under the open-files limit (see [Running at enterprise scale](#running-at-enterprise-scale)). |

@@ -95,7 +95,9 @@ The per-step key joins scenario and step with `.`, like plan metric keys: a run-
 **Bytes.** Built-in adapters report application-level bytes (payload plus the protocol headers they can see)
 through `opmeta.AddBytes`; out-of-process adapters set `Outcome.bytes_sent` / `bytes_received`. For each direction
 the engine uses the Outcome field only when `opmeta` reported 0. Counters: `bytes.sent` and `bytes.received`
-(run-wide) and `bytes.<scenario>.sent` / `bytes.<scenario>.received`, recorded for the same population as phases.
+(run-wide) and `bytes.<scenario>.sent` / `bytes.<scenario>.received`. They, and the message counters
+(`messages.sent`, `messages.<scenario>.<step>.sent` and the `received` ones), also include what an operation cut
+off by the end of the run had exchanged up to the cut, whether or not it counts in `ops.total`: it crossed the wire.
 
 ## Objective accounting (ADR-010)
 
@@ -152,12 +154,25 @@ A run is **valid** only if every validity gate is within its limit. The gates ar
 | `p99_wake_delay` | **5 ms** | 10 ms | p99 of `wake_delay_nano` (how late a goroutine ran after a kernel timer in the network poller expired, as a response waits for its executor; Linux only, ADR-036, ADR-037) |
 | `in_flight_ceiling_hit` | **0** | 0 | Count of arrivals that met a scenario's `inFlight` ceiling: refused under Drop or Abort, or made to wait under Queue |
 | `adapter_backpressure_time_fraction` | **1%** | 1% | Time the generator waited for sidecar adapter credits, over the worker's run time (`credit_wait_nano / credit_window_nano`) |
-| `interrupted_journey_rate` | **5%** | 5% | The larger of interrupted over started journeys for the whole run and, with a graceful stop, journeys cut with a request left unanswered over those started in the final window |
+| `interrupted_journey_rate` | **5%** | 5% | The larger of journeys cut with a request in flight over started journeys for the whole run and, with a graceful stop, journeys cut with a request left unanswered through all of it over those started in the final window (see [Interrupted journeys](#interrupted-journeys)) |
 | `generator_resource_faults` | **0** | 0 | Count of operations that failed with error class `generator_fault` (the generator ran out of open files or local ports) |
 
 `p99_wake_delay` became a default gate in ADR-037 (ADR-036 made it opt-in). A p99 between 2 ms and the gate is a warning in the verdict's reasons, not a validity failure. Where the run (or, in a fleet, a worker) recorded no `wake_delay_nano` samples (not Linux, or the probe's timerfd could not be created), its record has observed **-1**, "not measured": the default gate passes on it, as a default gate passes where a run has no data, while a gate set with `--gate p99_wake_delay=...` fails, since there is nothing to judge, and the reason says it was not measured.
 
-Small samples: with fewer than 100 samples the p99 gates pass when at most one sample is over the limit, and `interrupted_journey_rate` ignores a single interrupted journey. The reported value is always the true statistic.
+Small samples: with fewer than 100 samples the p99 gates pass when at most one sample is over the limit, and `interrupted_journey_rate` ignores a single journey cut with a request in flight. The reported value is always the true statistic.
+
+### Interrupted journeys
+
+A journey the end of the run cuts is `interrupted`. The cut found it in one of two states (ADR-038):
+
+- **Waiting for the target**: an operation had been handed to an adapter and had no final outcome, in the journey or in any of its fork branches, or the journey was waiting for a correlated reply (`await`). An operation still waiting for a connection, a stream slot or a sidecar's credit counts: it was due and unanswered.
+- **Between requests**: nothing was outstanding. It was in think time, a pause or pacing, or between two steps. The counter `interrupted.between_requests` counts these; every interrupted journey writes it, as 0 or 1.
+
+`interrupted_journey_rate` counts `interrupted - interrupted.between_requests`. The subtraction makes an unknown count against the run: evidence without the counter, and the share of a fleet worker that did not write it, is judged as if every interrupted journey had a request in flight, as it was before the counter existed.
+
+A journey with an operation that failed before the cut (and was not tolerated), or that had failed an assertion or a capture and was only waiting for its branches, is a failed journey, not an interrupted one. An arrival still waiting for an executor never started: it is missed.
+
+An operation that inherits the run's end as its deadline and is answered with a timeout within 50 ms of it is cut off, not timed out: a gRPC server that was sent the deadline can answer just before the generator's own context ends.
 
 Besides the gates, a run is also invalid with `no_load_offered`, and a distributed run with the fleet records (`missing_worker_evidence`, `worker_failover`, `worker_lost` and others). These are not gates and `--gate` cannot change them. The user-facing description is in [docs/guide.md](../docs/guide.md).
 

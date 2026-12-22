@@ -12,6 +12,7 @@ import (
 	"github.com/dipjyotimetia/typhon/internal/engine/report"
 	"github.com/dipjyotimetia/typhon/internal/engine/run"
 	"github.com/dipjyotimetia/typhon/internal/engine/summary"
+	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 	"github.com/dipjyotimetia/typhon/internal/history"
 )
 
@@ -34,8 +35,12 @@ func writeHuman(w io.Writer, s run.Summary) {
 	fmt.Fprintln(w, "")
 	verdictWord := map[int]string{0: "PASS", 1: "FAIL (objective or journeys)", 2: "INVALID (the evidence cannot vouch for the load; see the invalid lines)", 3: "ERROR"}[s.ExitCode]
 	fmt.Fprintf(w, "verdict      %s\n", verdictWord)
-	fmt.Fprintf(w, "journeys     %d started, %d completed, %d failed, %d interrupted\n",
+	fmt.Fprintf(w, "journeys     %d started, %d completed, %d failed, %d interrupted",
 		s.Dispatched, s.Completed, s.Failed, s.Interrupted)
+	if idle := min(c[verdict.InterruptedBetweenRequests], s.Interrupted); idle > 0 {
+		fmt.Fprintf(w, " (%d with a request in flight, %d between requests)", s.Interrupted-idle, idle)
+	}
+	fmt.Fprintln(w)
 	total, failed := c["ops.total"], c["ops.failed"]
 	rate := 0.0
 	if s.Duration > 0 {

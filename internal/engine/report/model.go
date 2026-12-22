@@ -449,6 +449,9 @@ func kpis(ev *Evidence, tl *timeline, all *hdr.Histogram, steps []stepStat, apde
 		k := kpi{Label: "Journeys done", Value: fmtCount(j.Completed), Note: fmtCount(j.Failed) + " failed"}
 		if j.Interrupted > 0 {
 			k.Note += " · " + fmtCount(j.Interrupted) + " cut off"
+			if idle := min(c[verdict.InterruptedBetweenRequests], j.Interrupted); idle > 0 {
+				k.Note += " (" + fmtCount(idle) + " between requests)"
+			}
 		}
 		jr := tl.sumRate(func(k string) bool {
 			return strings.HasPrefix(k, "journeys.") && (strings.HasSuffix(k, ".completed") || strings.HasSuffix(k, ".failed"))

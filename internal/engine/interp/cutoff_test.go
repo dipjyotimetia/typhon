@@ -3,9 +3,11 @@ package interp
 import (
 	"context"
 	"testing"
+	"time"
 
 	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
+	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
 )
 
@@ -55,6 +57,53 @@ func TestCompletedOutcomeAtTheCutIsRecorded(t *testing.T) {
 			}
 			if tc.ok && (op.Completed != 20 || op.NativeCode != 200 || !op.FirstOfJourney) {
 				t.Fatalf("complete op recorded as %+v", op)
+			}
+		})
+	}
+}
+
+// timeoutAdapter answers TIMEOUT at once, as a gRPC server that was sent
+// the call's deadline can just before the client's own context ends.
+type timeoutAdapter struct{ nopAdapter }
+
+func (timeoutAdapter) Execute(ctx context.Context, _ port.ExecuteRequest) (*adapterv1.Outcome, error) {
+	opmeta.AddMessages(ctx, 1, 7)
+	opmeta.AddBytes(ctx, 10, 70)
+	now := time.Now().UnixNano()
+	return &adapterv1.Outcome{Status: adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT, ErrorClass: "timeout", DispatchTimeUnixNano: now, CompleteTimeUnixNano: now}, nil
+}
+
+// An op that timed out on the run's own deadline was cut off, with what it
+// had exchanged; one that timed out on its own, or long before the end,
+// timed out.
+func TestTimeoutAtTheRunsEndIsACutOff(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		left      time.Duration
+		opTimeout time.Duration
+		class     string
+	}{
+		{"the run's deadline", 20 * time.Millisecond, time.Minute, CutOffClass},
+		{"the op's own", 40 * time.Millisecond, time.Millisecond, "timeout"},
+		{"long before the end", time.Minute, 2 * time.Minute, "timeout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), tc.left)
+			defer cancel()
+			plan := basePlan(
+				&planv1.Step{Opcode: planv1.Opcode_OPCODE_OP, Kind: "bidi", FailureClass: 1},
+				&planv1.Step{Opcode: planv1.Opcode_OPCODE_END},
+			)
+			res, err := Execute(ctx, Request{Plan: plan, Adapter: timeoutAdapter{}, OpTimeout: tc.opTimeout})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(res.Ops) != 1 || res.Ops[0].ErrorClass != tc.class {
+				t.Fatalf("ops %+v, want class %q", res.Ops, tc.class)
+			}
+			op := res.Ops[0]
+			if op.MsgsSent != 1 || op.MsgsRecv != 7 || op.BytesSent != 10 || op.BytesRecv != 70 {
+				t.Fatalf("messages %d/%d bytes %d/%d", op.MsgsSent, op.MsgsRecv, op.BytesSent, op.BytesRecv)
 			}
 		})
 	}

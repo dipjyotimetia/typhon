@@ -226,3 +226,38 @@ func TestWakeDelayWarningWorstWorker(t *testing.T) {
 		t.Fatalf("standalone: %+v", in)
 	}
 }
+
+// The gate's reason says what was cut and blames the target only for what
+// it left unanswered; journeys cut in think time are reported apart.
+func TestInterruptedReasons(t *testing.T) {
+	failed := []evidencev1.ValidityRecord{{Signal: "interrupted_journey_rate", Observed: 0.4, Limit: 0.05, Comparison: "lte"}}
+	for _, tc := range []struct {
+		name      string
+		in        Input
+		want, not []string
+	}{
+		{"think time only", Input{Counters: map[string]uint64{"started": 3067, "interrupted": 1178, "interrupted.between_requests": 1172, "ops.cut_off": 6}},
+			[]string{"1,178 journeys were cut off at the hard end", "1,172 of them between requests", "gracefulStop longer than the journey", "6 with a request in flight"}, []string{"left unanswered"}},
+		{"in flight, target answering", Input{ExitCode: 2, Validity: failed, Counters: map[string]uint64{"started": 100, "interrupted": 40, "interrupted.between_requests": 0, "ops.cut_off": 40}},
+			[]string{"40 journeys were cut off with a request in flight"}, []string{"The target left", "between requests"}},
+		{"hung target", Input{ExitCode: 2, Validity: failed, Counters: map[string]uint64{"started": 100, "interrupted": 40, "interrupted.between_requests": 0, "ops.failed.cut_off": 40}},
+			[]string{"The target left 40 requests unanswered through the whole graceful stop"}, nil},
+		{"old evidence", Input{ExitCode: 2, Validity: failed, Counters: map[string]uint64{"started": 100, "interrupted": 40}},
+			[]string{"do not record whether they were waiting"}, []string{"with a request in flight", "The target left"}},
+	} {
+		var all string
+		for _, r := range Compute(tc.in) {
+			all += r.Message + "\n"
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(all, w) {
+				t.Errorf("%s: no %q in\n%s", tc.name, w, all)
+			}
+		}
+		for _, w := range tc.not {
+			if strings.Contains(all, w) {
+				t.Errorf("%s: %q in\n%s", tc.name, w, all)
+			}
+		}
+	}
+}
