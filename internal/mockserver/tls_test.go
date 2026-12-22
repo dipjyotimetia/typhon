@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -173,5 +174,155 @@ func TestWSSAndGRPCOverTLS(t *testing.T) {
 	resp, err := refserverv1.NewEchoServiceClient(conn).Echo(ctx, &refserverv1.EchoRequest{Body: []byte("hi")})
 	if err != nil || string(resp.GetBody()) != "hi" {
 		t.Fatalf("%v %v", resp, err)
+	}
+}
+
+// Every TLS setting that nothing would use is refused; gRPC over TLS uses
+// the section without an HTTPS listener.
+func TestTLSValidateUnusedSettings(t *testing.T) {
+	off, on := false, true
+	https, grpcOnly := Listen{HTTPS: "127.0.0.1:0"}, Listen{GRPC: "127.0.0.1:0"}
+	for _, tc := range []struct {
+		name   string
+		listen Listen
+		tls    TLSConf
+		want   string // "" is valid
+	}{
+		{"section without a TLS listener", Listen{HTTP: "127.0.0.1:0"}, TLSConf{}, "listen.https"},
+		{"cleartext gRPC", grpcOnly, TLSConf{Dir: "x"}, "listen.https"},
+		{"tls.grpc without a gRPC listener", Listen{HTTP: "127.0.0.1:0"}, TLSConf{GRPC: true}, "listen.https"},
+		{"dir with certFile", https, TLSConf{CertFile: "c", KeyFile: "k", Dir: "x"}, "certFile"},
+		{"hosts with certFile", https, TLSConf{CertFile: "c", KeyFile: "k", Hosts: []string{"a"}}, "certFile"},
+		{"streams without h2", https, TLSConf{HTTP2: &off, MaxConcurrentStreams: 5}, "maxConcurrentStreams"},
+		{"streams on gRPC alone", grpcOnly, TLSConf{GRPC: true, MaxConcurrentStreams: 5}, "listen.https"},
+		{"http2 on gRPC alone", grpcOnly, TLSConf{GRPC: true, HTTP2: &off}, "listen.https"},
+		{"gRPC over TLS alone", grpcOnly, TLSConf{GRPC: true, Dir: "x", Hosts: []string{"localhost"}}, ""},
+		{"https", https, TLSConf{HTTP2: &on, MaxConcurrentStreams: 5}, ""},
+		{"https without h2", https, TLSConf{HTTP2: &off}, ""},
+		{"own certificate", https, TLSConf{CertFile: "c", KeyFile: "k"}, ""},
+	} {
+		err := Config{Listen: tc.listen, TLS: &tc.tls}.Validate()
+		if (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+}
+
+// gRPC over TLS starts and serves with no HTTPS listener.
+func TestGRPCOverTLSWithoutHTTPS(t *testing.T) {
+	dir := t.TempDir()
+	s := start(t, Config{Listen: Listen{GRPC: "127.0.0.1:0"}, TLS: &TLSConf{GRPC: true, Dir: dir}})
+	pem, err := os.ReadFile(filepath.Join(dir, "ca.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(pem)
+	conn, err := grpc.NewClient(s.GRPCAddr, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{RootCAs: pool, ServerName: "127.0.0.1"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if resp, err := refserverv1.NewEchoServiceClient(conn).Echo(ctx, &refserverv1.EchoRequest{Body: []byte("hi")}); err != nil || string(resp.GetBody()) != "hi" {
+		t.Fatalf("%v %v", resp, err)
+	}
+}
+
+// The chat is served over HTTPS too, so its sessions are in the stats
+// when only HTTPS listens.
+func TestWSStatsWithOnlyHTTPS(t *testing.T) {
+	s := start(t, Config{Listen: Listen{HTTPS: "127.0.0.1:0"}, TLS: &TLSConf{Dir: t.TempDir()}})
+	if s.Snapshot().WS == nil {
+		t.Fatal("no ws block")
+	}
+}
+
+func fileMode(t *testing.T, path string) os.FileMode {
+	t.Helper()
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st.Mode().Perm()
+}
+
+// The key is private whatever was there before, the directory is created
+// private, and it is still there after Close: the user named it.
+func TestTLSFilesArePrivate(t *testing.T) {
+	https := Listen{HTTPS: "127.0.0.1:0"}
+	dir := filepath.Join(t.TempDir(), "certs")
+	s := start(t, Config{Listen: https, TLS: &TLSConf{Dir: dir}})
+	if m := fileMode(t, dir); m != 0o700 {
+		t.Errorf("directory %o", m)
+	}
+	key := filepath.Join(dir, "server-key.pem")
+	if m := fileMode(t, key); m != 0o600 {
+		t.Errorf("new key %o", m)
+	}
+	_ = s.Close()
+	if err := os.WriteFile(key, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(key, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Whoever opened the old file must not see the new key through it.
+	old, err := os.Open(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	start(t, Config{Listen: https, TLS: &TLSConf{Dir: dir}})
+	if m := fileMode(t, key); m != 0o600 {
+		t.Errorf("replaced key %o", m)
+	}
+	if b, _ := io.ReadAll(old); string(b) != "old" {
+		t.Error("the new key was written into the old, readable file")
+	}
+	if m := fileMode(t, filepath.Join(dir, "ca.pem")); m != 0o644 {
+		t.Errorf("ca.pem %o", m)
+	}
+	files, _ := os.ReadDir(dir)
+	if len(files) != 3 {
+		t.Errorf("left behind: %v", files)
+	}
+}
+
+// A temporary directory the server made goes with it, on Close and when
+// Start fails.
+func TestTLSTempDirRemoved(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	left := func() int {
+		files, err := os.ReadDir(tmp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(files)
+	}
+	s := start(t, Config{Listen: Listen{HTTPS: "127.0.0.1:0"}})
+	if left() != 1 {
+		t.Fatalf("%d temporary directories while serving", left())
+	}
+	_ = s.Close()
+	if left() != 0 {
+		t.Error("the temporary directory outlived Close")
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	bad, err := New(Config{Listen: Listen{HTTPS: "127.0.0.1:0", GRPC: ln.Addr().String()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bad.Start(context.Background()); err == nil {
+		t.Fatal("started on a port in use")
+	}
+	if left() != 0 {
+		t.Error("the temporary directory outlived a failed Start")
 	}
 }

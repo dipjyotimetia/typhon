@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -33,6 +34,8 @@ type Server struct {
 	// TLSDir holds the generated ca.pem, server.pem and server-key.pem
 	// (empty when TLS is off or the config names its own certificate).
 	TLSDir string
+	// tmpDir is TLSDir when the server made it, to remove on Close.
+	tmpDir string
 
 	pubsub *pubsubState
 	// auth mints and checks expiring tokens (nil without the section).
@@ -130,7 +133,7 @@ func (s *Server) Reset() {
 func (s *Server) Snapshot() Snapshot {
 	snap := s.stats.Snapshot()
 	snap.Events = s.clock.Load().events()
-	if s.HTTPAddr != "" {
+	if s.HTTPAddr != "" || s.HTTPSAddr != "" {
 		snap.WS = s.ws.snapshot()
 	}
 	if s.auth != nil {
@@ -181,6 +184,7 @@ func (s *Server) Start(ctx context.Context) error {
 		for _, l := range lns {
 			_ = l.Close()
 		}
+		s.removeTmpDir()
 		return err
 	}
 	httpOnes := []listener{
@@ -223,6 +227,9 @@ func (s *Server) Start(ctx context.Context) error {
 		var err error
 		if base, s.TLSDir, err = serverTLS(s.cfg.TLS); err != nil {
 			return fail(err)
+		}
+		if s.cfg.TLS == nil || s.cfg.TLS.Dir == "" {
+			s.tmpDir = s.TLSDir
 		}
 		if s.TLSDir != "" {
 			// /mock/config shows where the CA is.
@@ -290,9 +297,16 @@ func (s *Server) Close() error {
 				s.grpcSrv.Stop()
 			}
 		}
+		s.removeTmpDir()
 	})
 	s.wg.Wait()
 	return nil
+}
+
+func (s *Server) removeTmpDir() {
+	if s.tmpDir != "" {
+		_ = os.RemoveAll(s.tmpDir)
+	}
 }
 
 // outcome is what work decided for one request.
@@ -354,8 +368,8 @@ func (s *Server) work(ctx context.Context, ep string) (o outcome, err error) {
 	if lim != nil {
 		var extra time.Duration
 		if k := s.beh.eps[ep].Capacity.Contention; k != nil && d > 0 && (fail == nil || fail.after == 0) {
-			extra = time.Duration(float64(d) * (k.stretch(util) - 1))
-			d += extra
+			stretched := scale(d, k.stretch(util))
+			extra, d = stretched-d, stretched
 		}
 		s.stats.utilised(ep, util, extra)
 	}

@@ -85,7 +85,9 @@ func (s *Server) httpRoutes() http.Handler {
 // more is recorded as an error (a 4xx the client caused is one too).
 // entry is when the handler was entered: the request's total time runs
 // from it. It reports whether the answer was status and body (not a
-// scripted error, a rejection or a client that went away).
+// scripted error, a rejection or a client that went away). A body that is
+// a func() any is built after the service time, for content that depends
+// on when it is answered (a token's expiry).
 func (s *Server) reply(w http.ResponseWriter, r *http.Request, entry time.Time, ep string, in int, status int, body any) bool {
 	start := time.Now()
 	o, err := s.work(r.Context(), ep)
@@ -96,6 +98,9 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request, entry time.Time, 
 	if err != nil {
 		s.cancelled(ep, entry, start, o.queued, in) // client went away
 		return false
+	}
+	if build, ok := body.(func() any); ok && (o.fail == nil || o.fail.kind != "status") {
+		body = build()
 	}
 	if o.fail != nil && o.fail.kind != "status" {
 		raw, _ := json.Marshal(body)
@@ -265,7 +270,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.auth != nil {
-		if s.reply(w, r, entry, EPLogin, len(raw), http.StatusOK, s.auth.pair(req.User)) {
+		if s.reply(w, r, entry, EPLogin, len(raw), http.StatusOK, func() any { return s.auth.pair(req.User) }) {
 			s.auth.issued.Add(1)
 		}
 		return
@@ -316,8 +321,8 @@ func (s *Server) handleCart(w http.ResponseWriter, r *http.Request) {
 	entry := time.Now()
 	raw, _ := readBody(r)
 	if body, v := s.authorize(w, r); body != nil {
-		if s.reply(w, r, entry, EPCart, len(raw), http.StatusUnauthorized, body) && s.auth != nil {
-			s.auth.count(v)
+		if s.reply(w, r, entry, EPCart, len(raw), http.StatusUnauthorized, body) {
+			s.refused(EPCart, v)
 		}
 		return
 	}
@@ -342,8 +347,8 @@ func (s *Server) handleCheckout(w http.ResponseWriter, r *http.Request) {
 	entry := time.Now()
 	raw, _ := readBody(r)
 	if body, v := s.authorize(w, r); body != nil {
-		if s.reply(w, r, entry, EPCheckout, len(raw), http.StatusUnauthorized, body) && s.auth != nil {
-			s.auth.count(v)
+		if s.reply(w, r, entry, EPCheckout, len(raw), http.StatusUnauthorized, body) {
+			s.refused(EPCheckout, v)
 		}
 		return
 	}

@@ -2,6 +2,7 @@ package mockserver
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 )
@@ -50,5 +51,30 @@ func TestContentionValidate(t *testing.T) {
 		if err := c.Validate(); err == nil {
 			t.Fatalf("%+v accepted", k)
 		}
+	}
+}
+
+// A huge factor is refused, and a stretch past what a Duration holds
+// saturates: it must not wrap round to no service time at all.
+func TestContentionDoesNotOverflow(t *testing.T) {
+	c := Config{Endpoints: map[string]Endpoint{EPCart: {Latency: fixedMS(10), Capacity: &Capacity{Workers: 1, Contention: &Contention{Factor: 1e15, Exponent: 1}}}}}
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "contention.factor") {
+		t.Errorf("factor 1e15: %v", err)
+	}
+	// The largest factor allowed on a service time of two years.
+	long := Latency{Kind: "fixed", Fixed: Duration(2 * 365 * 24 * time.Hour)}
+	s := start(t, Config{Endpoints: map[string]Endpoint{EPGRPCEcho: {Latency: long, Capacity: &Capacity{Workers: 1, Contention: &Contention{Factor: 1000, Exponent: 1}}}}})
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := s.work(ctx, EPGRPCEcho); err == nil {
+		t.Error("a two-year service time stretched 1001 times took none")
+	}
+}
+
+// The warm-up's factor scales the same way.
+func TestWarmupDoesNotOverflow(t *testing.T) {
+	tl := &timeline{warmup: &Warmup{Factor: 1e15, Duration: Duration(time.Minute)}}
+	if d := tl.warm(10*time.Second, 0); d < 10*time.Second {
+		t.Errorf("warmed service time %v", d)
 	}
 }

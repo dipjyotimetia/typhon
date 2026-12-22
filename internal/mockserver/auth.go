@@ -139,7 +139,8 @@ func (a *authState) count(v int) {
 	}
 }
 
-// pair is a login's or a refresh's answer: a new token and refresh token.
+// pair is a login's or a refresh's answer: a new token and refresh token,
+// whose times to live run from now.
 func (a *authState) pair(user string) map[string]any {
 	return map[string]any{
 		"token":              a.mint("tok_", user, a.ttl),
@@ -158,6 +159,16 @@ func unauthorized(w http.ResponseWriter, v int) map[string]string {
 	}
 	w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 	return map[string]string{"error": "token_invalid"}
+}
+
+// refused records a 401 ep answered for verdict v.
+func (s *Server) refused(ep string, v int) {
+	if s.auth != nil {
+		s.auth.count(v)
+	}
+	if v == tokenInvalid {
+		s.stats.refusedToken(ep)
+	}
 }
 
 // authorize checks a request's bearer token. Without the auth section
@@ -195,11 +206,11 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	user, v := s.auth.check(req.RefreshToken, "rt_")
 	if v != tokenOK {
 		if s.reply(w, r, entry, EPRefresh, len(raw), http.StatusUnauthorized, unauthorized(w, v)) {
-			s.auth.count(v)
+			s.refused(EPRefresh, v)
 		}
 		return
 	}
-	if s.reply(w, r, entry, EPRefresh, len(raw), http.StatusOK, s.auth.pair(user)) {
+	if s.reply(w, r, entry, EPRefresh, len(raw), http.StatusOK, func() any { return s.auth.pair(user) }) {
 		s.auth.refreshed.Add(1)
 	}
 }

@@ -139,6 +139,7 @@ requests away: `contention` stretches each service time by
 (this request included) when the request gets one. With factor 1 and
 exponent 2 a request takes 25% longer at half the workers, 64% at 80% and
 twice as long with all of them busy, so latency bends before the knee.
+`factor` is 0 to 1000 and `exponent` 1 to 16.
 
 <!-- fragment -->
 ```yaml
@@ -289,14 +290,21 @@ listen: {http: 127.0.0.1:8080, https: 127.0.0.1:8443, grpc: 127.0.0.1:50051}
 tls:
   # Without certFile and keyFile, a CA and a server certificate it signs
   # (ECDSA P-256, valid 10 days) are generated at start and written to
-  # dir (or --tls-dir; default a new temporary directory, printed) as
-  # ca.pem, server.pem and server-key.pem.
+  # dir (or --tls-dir; default a new temporary directory, printed, and
+  # removed on exit) as ca.pem, server.pem and server-key.pem (0600). A
+  # dir that does not exist is created for this user only (0700).
   dir: ./mock-tls
   hosts: [localhost, 127.0.0.1]   # the certificate's names (default these and ::1)
   http2: true                     # default; false offers only http/1.1
   maxConcurrentStreams: 100       # h2 streams per connection (default 250)
   grpc: true                      # gRPC (listen.grpc) over TLS too
 ```
+
+A setting that nothing would use is an error, so a test cannot believe it
+runs over TLS when it does not: a `tls` section (or `--tls-dir`) with
+neither `listen.https` nor `grpc: true` and `listen.grpc`, `http2` or
+`maxConcurrentStreams` without `listen.https`, `maxConcurrentStreams` with
+`http2: false`, and `dir` or `hosts` beside `certFile`.
 
 Point a plan at the CA with `adapters.http.tls.caFile: mock-tls/ca.pem`
 (and the gRPC adapters' TLS settings at the same file). `/mock/stats`
@@ -345,7 +353,7 @@ auth: {tokenTTL: 45s, refreshTTL: 30m}   # refreshTTL defaults to 30m
 ```
 
 `POST /api/login` then answers `token`, `refresh_token`, `expires_in` and
-`refresh_expires_in` (seconds). The cart and checkout answer a token past
+`refresh_expires_in` (seconds, from the moment of the answer). The cart and checkout answer a token past
 its time with 401, `WWW-Authenticate: Bearer error="invalid_token"` and
 `{"error":"token_expired"}`, and one the server did not issue with
 `{"error":"token_invalid"}`. `POST /api/refresh` with
@@ -357,7 +365,11 @@ it is `token_expired` refreshes and sends the request again in an `if`
 step. `/mock/stats` counts the 401s in
 the endpoint's `errorsByKind` (`status_401`), which the run, having
 expected them, does not count as errors: give the truth map's entry
-`expected: [status_401]` for `mock-server verify`. It also has `auth`: `issued` (by
+`expected: [status_401]` for `mock-server verify`. Only 4xx statuses can be
+expected, and the row says how many errors were left out. 401s for a token
+that is missing or that the server did not issue are never left out, so a
+plan whose token capture is broken fails the check; the endpoint counts
+them in `tokenInvalid`. `/mock/stats` also has `auth`: `issued` (by
 a login), `refreshed`, `expired` and `invalid` (401s answered for each
 reason). Without `auth` any `Bearer tok_...` token passes and there is no
 `/api/refresh`.
@@ -370,7 +382,8 @@ passes it goes back to the head of the queue and is delivered again (its
 ack ID changes, so a late ack of the old delivery is ignored), an ack is
 now and then lost (the message is delivered once more), and a message
 whose deadline passed `maxDeliveryAttempts` times is dropped
-(dead-lettered).
+(dead-lettered). A pull waiting on an empty queue (up to 1 s) answers as
+soon as a message comes back.
 
 <!-- fragment -->
 ```yaml

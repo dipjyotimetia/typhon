@@ -40,6 +40,16 @@ All notable changes to Typhon are listed here. The format follows
   wait (`blocked`) until the limit is known. `http.retried_unsent` no longer
   counts requests that changed connection before anything was sent, and the
   phases of a request that did no longer add up to more than its latency.
+
+- `typhon mock-server` with `auth`: a token's `tokenTTL` (and
+  `refreshTTL`) runs from the answer, not from before the login's or
+  refresh's service time, so a slow login no longer hands out a token that
+  has already expired.
+- `typhon mock-server` with `pubsub`: a message due for redelivery (its ack
+  deadline passed, or its ack was lost) now wakes a waiting pull, which
+  used to wait its full second and answer with nothing.
+- `typhon mock-server`: a very large `warmup.factor` overflowed and made
+  every service time zero; it now saturates.
 - Streams and requests cut off at the end of a run lost the messages and
   bytes they had exchanged: `messages.*` and `bytes.*` now include them up
   to the cut.
@@ -63,10 +73,13 @@ All notable changes to Typhon are listed here. The format follows
   `maxConcurrentStreams`, and turns TLS on for gRPC. Scripted `reset`,
   `hang` and `truncate` reset the stream on h2. `/mock/stats` reports
   `connections.https` with handshakes, failures, resumptions and requests
-  by protocol.
+  by protocol. TLS settings that nothing would use (such as `--tls-dir`
+  without `--https`) are refused. The generated key is always written with
+  mode 0600 and a new `--tls-dir` with 0700, and a temporary directory is
+  removed on exit.
 - **`typhon mock-server` capacity `contention`**: the service time grows
   with the share of workers busy (`1 + factor x u^exponent`), so latency
-  bends before the knee. `/mock/stats` adds per endpoint `utilisation`
+  bends before the knee. `factor` is at most 1000. `/mock/stats` adds per endpoint `utilisation`
   (with any capacity) and `contention`.
 - **`typhon mock-server` `auth` section**: tokens expire after `tokenTTL`
   (401 `token_expired`), `POST /api/refresh` (endpoint `http.refresh`)
@@ -90,7 +103,9 @@ All notable changes to Typhon are listed here. The format follows
   and refuse signals once finished; `/mock/stats` reports `workflows`.
 - **`typhon mock-server verify` truth-map `expected`**: errorsByKind keys
   the steps accept (such as `status_401` with `expectStatus: [201, 401]`)
-  are left out of the server's error count.
+  are left out of the server's error count, and the row says how many.
+  Only 4xx keys are accepted, each counted once, and a 401 for a missing
+  or invalid token (`tokenInvalid` in `/mock/stats`) is never left out.
 - **Connection counters**: `<adapter>.connections_opened`,
   `.tls_started`, `.tls_handshakes`, `.tls_resumed`, `.tls_failed` and
   `.dials_abandoned` (started but not done is shown as `unfinished`)

@@ -92,6 +92,20 @@ type Contention struct {
 	Exponent float64 `json:"exponent" yaml:"exponent"`
 }
 
+// maxContentionFactor bounds Contention.Factor: with every worker busy a
+// request then takes 1001 times as long, past any service worth mocking.
+const maxContentionFactor = 1000
+
+// scale is d x f, at most the longest Duration: past it the conversion
+// would wrap round to a negative time.
+func scale(d time.Duration, f float64) time.Duration {
+	v := float64(d) * f
+	if v >= math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return time.Duration(v)
+}
+
 // stretch is the multiplier at utilisation u.
 func (c *Contention) stretch(u float64) float64 {
 	return 1 + c.Factor*math.Pow(u, c.Exponent)
@@ -114,8 +128,8 @@ func (c *Capacity) validate() error {
 		return errors.New("queueTimeout must not be negative")
 	}
 	if k := c.Contention; k != nil {
-		if !(k.Factor >= 0) || math.IsInf(k.Factor, 0) {
-			return errors.New("contention.factor must be at least 0")
+		if !(k.Factor >= 0) || k.Factor > maxContentionFactor {
+			return fmt.Errorf("contention.factor must be within 0..%d", maxContentionFactor)
 		}
 		if !(k.Exponent >= 1) || k.Exponent > 16 {
 			return errors.New("contention.exponent must be within 1..16")
@@ -489,11 +503,23 @@ func DefaultConfig() Config {
 }
 
 // LoadConfig reads a YAML or JSON file over DefaultConfig: fields and
-// endpoints the file leaves out keep their defaults.
-func LoadConfig(path string) (Config, error) {
+// endpoints the file leaves out keep their defaults. Overrides (a
+// command's flags) are applied before the result is validated.
+func LoadConfig(path string, overrides ...func(*Config)) (Config, error) {
+	cfg, err := readConfig(path)
+	if err != nil {
+		return cfg, err
+	}
+	for _, f := range overrides {
+		f(&cfg)
+	}
+	return cfg, cfg.Validate()
+}
+
+func readConfig(path string) (Config, error) {
 	cfg := DefaultConfig()
 	if path == "" {
-		return cfg, cfg.Validate()
+		return cfg, nil
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -548,7 +574,7 @@ func LoadConfig(path string) (Config, error) {
 	if file.Workflows != nil {
 		cfg.Workflows = file.Workflows
 	}
-	return cfg, cfg.Validate()
+	return cfg, nil
 }
 
 // Validate refuses unknown endpoints and impossible distributions.
@@ -594,7 +620,7 @@ func (c Config) Validate() error {
 	for name, err := range map[string]error{
 		"pauses": c.Pauses.validate(), "warmup": c.Warmup.validate(), "payload": c.Payload.validate(),
 		"http": c.HTTP.validate(), "grpc": c.GRPC.validate(), "ws": c.WS.validate(),
-		"tls": c.TLS.validate(), "auth": c.Auth.validate(), "pubsub": c.PubSubDelivery.validate(),
+		"tls": c.TLS.validate(c.Listen), "auth": c.Auth.validate(), "pubsub": c.PubSubDelivery.validate(),
 		"temporal": c.Workflows.validate(),
 	} {
 		if err != nil {

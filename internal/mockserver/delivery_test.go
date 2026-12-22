@@ -88,3 +88,51 @@ func TestAtMostOnceByDefault(t *testing.T) {
 		t.Fatalf("%+v", st)
 	}
 }
+
+// pullOne pulls one message over HTTP: its ID ("" for none), ack ID and
+// how long the pull took.
+func pullOne(t *testing.T, s *Server) (id, ack string, took time.Duration) {
+	t.Helper()
+	begin := time.Now()
+	st, out, _ := postJSON(t, "http://"+s.PubSubAddr+"/v1/projects/p/subscriptions/s:pull", "", map[string]int{"maxMessages": 1})
+	took = time.Since(begin)
+	if st != 200 {
+		t.Fatalf("pull %d %v", st, out)
+	}
+	got, _ := out["receivedMessages"].([]any)
+	if len(got) == 0 {
+		return "", "", took
+	}
+	m := got[0].(map[string]any)
+	return m["message"].(map[string]any)["messageId"].(string), m["ackId"].(string), took
+}
+
+// A pull waiting on an empty queue gets a message as soon as its ack
+// deadline passes, not nothing after the full second.
+func TestPullWakesAtAckDeadline(t *testing.T) {
+	s := start(t, Config{Subscriptions: map[string]string{"s": "t"}, Endpoints: map[string]Endpoint{EPPubSubPull: {Latency: fixedMS(0)}},
+		PubSubDelivery: &Delivery{AckDeadline: Duration(500 * time.Millisecond)}})
+	s.pubsub.publish("t", []psMessage{{Data: "a"}, {Data: "b"}})
+	first, _, _ := pullOne(t, s)
+	// b is acknowledged after a second pull starts waiting: only a's
+	// deadline is left to wake it.
+	_, ackB, _ := pullOne(t, s)
+	time.AfterFunc(100*time.Millisecond, func() { s.pubsub.ack([]string{ackB}) })
+	id, _, took := pullOne(t, s)
+	if id != first || took < 400*time.Millisecond || took > 800*time.Millisecond {
+		t.Fatalf("waited %v for message %q, want %q after 500 ms", took, id, first)
+	}
+	invariant(t, s.pubsub.snapshot()["s"])
+}
+
+// A lost ack queues the message again, which wakes a waiting pull too.
+func TestPullWakesOnLostAck(t *testing.T) {
+	s := start(t, Config{Subscriptions: map[string]string{"s": "t"}, Endpoints: map[string]Endpoint{EPPubSubPull: {Latency: fixedMS(0)}},
+		PubSubDelivery: &Delivery{DuplicateRate: 1}})
+	s.pubsub.publish("t", []psMessage{{Data: "a"}})
+	first, ack, _ := pullOne(t, s)
+	time.AfterFunc(100*time.Millisecond, func() { s.pubsub.ack([]string{ack}) })
+	if id, _, took := pullOne(t, s); id != first || took > 800*time.Millisecond {
+		t.Fatalf("waited %v for message %q, want %q after 100 ms", took, id, first)
+	}
+}

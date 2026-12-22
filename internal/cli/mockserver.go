@@ -46,7 +46,11 @@ for demos and for checking what Typhon reports against the truth:
   HTTPS (--https, off by default): the same routes over TLS with HTTP/2
     and http/1.1 (wss:// for the chat); without tls.certFile a CA and a
     server certificate are generated into --tls-dir (ca.pem, server.pem,
-    server-key.pem; default a temporary directory, printed at start)
+    server-key.pem, mode 0600; default a temporary directory, printed at
+    start and removed on exit).
+    A tls section or --tls-dir with nothing listening over TLS (--https, or
+    tls.grpc with --grpc) is an error, as are dir and hosts with certFile
+    and maxConcurrentStreams with http2: false
   gRPC (--grpc, default :50051): typhon.refserver.v1.EchoService/Echo (unary,
     with server reflection) and typhon.stream.v1.EchoService/Talk (bidi, the
     grpcstream adapter's default method) and typhon.stream.v1.EchoService/Feed
@@ -61,8 +65,8 @@ per-endpoint latency (fixed, uniform, lognormal by median and p99, or a
 weighted mixture of those for a multi-modal service), errorRate and
 errorStatus, an optional capacity (workers, queue, overflowStatus,
 queueTimeout: requests past the workers wait, past the queue get 503;
-contention: service time x (1 + factor x busy share^exponent)), Pub/Sub
-subscriptions, and the seed. Each endpoint draws from its own stream of the
+contention: service time x (1 + factor x busy share^exponent), factor at
+most 1000), Pub/Sub subscriptions, and the seed. Each endpoint draws from its own stream of the
 seed. An empty listen address turns a protocol off.
 
 To behave like a production service (all off unless set): per endpoint,
@@ -83,21 +87,22 @@ that saturates, one that turns all of this on (realistic.yaml) and
 the same over TLS with every section above (realistic-tls.yaml).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := mockserver.LoadConfig(configPath)
+			cfg, err := mockserver.LoadConfig(configPath, func(cfg *mockserver.Config) {
+				for flag, dst := range map[string]*string{"http": &cfg.Listen.HTTP, "https": &cfg.Listen.HTTPS, "grpc": &cfg.Listen.GRPC, "pubsub": &cfg.Listen.PubSub, "temporal": &cfg.Listen.Temporal} {
+					if cmd.Flags().Changed(flag) {
+						v, _ := cmd.Flags().GetString(flag)
+						*dst = v
+					}
+				}
+				if cmd.Flags().Changed("tls-dir") {
+					if cfg.TLS == nil {
+						cfg.TLS = &mockserver.TLSConf{}
+					}
+					cfg.TLS.Dir = tlsDir
+				}
+			})
 			if err != nil {
 				return &ExitError{Code: 3, Err: err}
-			}
-			for flag, dst := range map[string]*string{"http": &cfg.Listen.HTTP, "https": &cfg.Listen.HTTPS, "grpc": &cfg.Listen.GRPC, "pubsub": &cfg.Listen.PubSub, "temporal": &cfg.Listen.Temporal} {
-				if cmd.Flags().Changed(flag) {
-					v, _ := cmd.Flags().GetString(flag)
-					*dst = v
-				}
-			}
-			if cmd.Flags().Changed("tls-dir") {
-				if cfg.TLS == nil {
-					cfg.TLS = &mockserver.TLSConf{}
-				}
-				cfg.TLS.Dir = tlsDir
 			}
 			if printCfg {
 				fmt.Fprintln(cmd.OutOrStdout(), string(cfg.JSON()))
@@ -113,9 +118,13 @@ the same over TLS with every section above (realistic-tls.yaml).`,
 				return &ExitError{Code: 3, Err: fmt.Errorf("mock-server: %w", err)}
 			}
 			out := cmd.OutOrStdout()
+			httpsProtos := "h2 and http/1.1"
+			if t := cfg.TLS; t != nil && t.HTTP2 != nil && !*t.HTTP2 {
+				httpsProtos = "http/1.1 only"
+			}
 			for _, l := range []struct{ name, addr string }{
 				{"http (shop API, /ws/chat, /mock/stats, /metrics)", srv.HTTPAddr},
-				{"https (the same over TLS, h2 and http/1.1)", srv.HTTPSAddr},
+				{"https (the same over TLS, " + httpsProtos + ")", srv.HTTPSAddr},
 				{"grpc", srv.GRPCAddr},
 				{"pubsub", srv.PubSubAddr},
 				{"temporal", srv.TemporalAddr},
@@ -136,7 +145,7 @@ the same over TLS with every section above (realistic-tls.yaml).`,
 	f.BoolVar(&printCfg, "print-config", false, "print the effective configuration as JSON and exit")
 	f.StringVar(&listen.HTTP, "http", "", "HTTP listen address (default :8080; empty turns it off)")
 	f.StringVar(&listen.HTTPS, "https", "", "HTTPS (TLS, HTTP/2) listen address for the shop API and /ws/chat (default off)")
-	f.StringVar(&tlsDir, "tls-dir", "", "directory for the generated ca.pem, server.pem and server-key.pem (default a new temporary directory)")
+	f.StringVar(&tlsDir, "tls-dir", "", "directory for the generated ca.pem, server.pem and server-key.pem (created 0700; default a new temporary directory, removed on exit)")
 	f.StringVar(&listen.GRPC, "grpc", "", "gRPC listen address (default :50051)")
 	f.StringVar(&listen.PubSub, "pubsub", "", "Pub/Sub REST listen address (default :8085)")
 	f.StringVar(&listen.Temporal, "temporal", "", "Temporal HTTP API listen address (default :7243)")
@@ -186,6 +195,9 @@ endpoint, the check fails.
 A status the steps accept (expectStatus: [201, 401]) is an error to the
 server but not to the run: list its errorsByKind key under the entry's
 expected (expected: [status_401]) to leave it out of the server's errors.
+Only 4xx keys are allowed, and the row says how many errors were left out.
+A 401 for a missing or invalid token always counts: only an expired token
+is expected, so a plan whose token capture is broken fails.
 
 Reset the server's record before the run (POST /mock/reset) so it holds
 only that run. Exits 1 when anything differs.`,

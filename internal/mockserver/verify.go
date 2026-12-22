@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
@@ -35,9 +36,11 @@ type Mapping struct {
 	// Latency false skips the latency comparison, for ops that are not one
 	// server request (a stream of several frames).
 	Latency *bool `json:"latency,omitempty" yaml:"latency,omitempty"`
-	// Expected are errorsByKind keys the steps accept (expectStatus:
-	// [201, 401] makes status_401 one), which the server counts as errors
-	// and the client does not: they are left out of the server's errors.
+	// Expected are the 4xx errorsByKind keys the steps accept
+	// (expectStatus: [201, 401] makes status_401 one), which the server
+	// counts as errors and the client does not: they are left out of the
+	// server's errors. A 401 for a token that is missing or that the
+	// server did not issue is never left out: only expiry is expected.
 	Expected []string `json:"expected,omitempty" yaml:"expected,omitempty"`
 }
 
@@ -55,8 +58,55 @@ func LoadMappings(path string) ([]Mapping, error) {
 		if x.Endpoint == "" || len(x.Steps) == 0 {
 			return nil, fmt.Errorf("%s: entry %d needs endpoint and steps", path, i)
 		}
+		for _, k := range x.Expected {
+			if !expectable(k) {
+				return nil, fmt.Errorf("%s: entry %d (%s): %s", path, i, x.Endpoint, notExpectable(k))
+			}
+		}
 	}
 	return m, nil
+}
+
+// expectable reports whether k is a status_4xx key. A step can expect the
+// answer to its own mistake or an expired token; a 5xx, a reset or a
+// rejection is a failure the run must report.
+func expectable(k string) bool {
+	code, ok := strings.CutPrefix(k, "status_4")
+	return ok && len(code) == 2 && strings.Trim(code, "0123456789") == ""
+}
+
+func notExpectable(k string) string {
+	return fmt.Sprintf("expected %q: only 4xx statuses can be expected (status_401, status_404, ...)", k)
+}
+
+// leaveOut takes the errors of the expected kinds, each kind once, off
+// row's server errors and says how many.
+func (row *Row) leaveOut(srv EndpointSnapshot, expected []string) {
+	var total, invalid int64
+	var kinds []string
+	for i, k := range expected {
+		if slices.Contains(expected[:i], k) {
+			continue
+		}
+		if !expectable(k) {
+			row.Problems = append(row.Problems, notExpectable(k))
+			continue
+		}
+		n := srv.ErrorsByKind[k]
+		if k == statusKey(http.StatusUnauthorized) {
+			invalid = srv.TokenInvalid
+			n = max(n-invalid, 0)
+		}
+		total += n
+		kinds = append(kinds, fmt.Sprintf("%s: %d", k, n))
+	}
+	row.ServerErrs -= total
+	if len(kinds) > 0 && srv.Count > 0 {
+		row.Note = joinNote(row.Note, fmt.Sprintf("%d expected errors left out (%s)", total, strings.Join(kinds, ", ")))
+	}
+	if invalid > 0 {
+		row.Note = joinNote(row.Note, fmt.Sprintf("%d of the status_401 were for a missing or invalid token, not an expired one, and count as errors: check the plan's token capture", invalid))
+	}
 }
 
 // clientMetric is the part of a summary.json metric the check reads.
@@ -210,9 +260,7 @@ func Compare(sum ClientSummary, snap Snapshot, maps []Mapping, tol Tolerance) []
 		row := Row{Endpoint: m.Endpoint, Steps: m.Steps, Latency: m.Latency == nil || *m.Latency}
 		srv, ok := snap.Endpoints[m.Endpoint]
 		row.ServerCount, row.ServerErrs = srv.Count, srv.Errors
-		for _, k := range m.Expected {
-			row.ServerErrs -= srv.ErrorsByKind[k]
-		}
+		row.leaveOut(srv, m.Expected)
 		row.Server = [4]float64{srv.P50MS, srv.P95MS, srv.P99MS, srv.MeanMS}
 		// An endpoint with a capacity makes requests wait for a worker,
 		// and the client times that wait too: it sees queue and service.
