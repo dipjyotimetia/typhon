@@ -24,8 +24,8 @@ distributed run, `local` for a standalone run).
 | --- | --- | --- | --- |
 | `typhon_requests_total` | counter | `scenario`, `step`, `status`, `error_class` | Operations sent. `status` is the protocol status (`200`, `503`, a gRPC code) or `ok`/`error` when the protocol has none. `error_class` is empty for a successful op, otherwise the adapter's class (`http_status`, `timeout`, `transport`, `cut_off`, `generator_fault`, ...). Each op step's error series exist from the start at 0: `status="error"` for every engine error class, and for an HTTP step `status` 401, 403, 404, 429, 500, 502, 503 and 504 with `error_class="http_status"`, so `rate()` and alerts see the first errors. Classes and codes a sidecar reports are bounded per run (64 classes, 32 codes outside HTTP and gRPC); the rest count as `other`. |
 | `typhon_request_duration_seconds` | histogram | `scenario`, `step` | Intended-to-completed latency (coordinated-omission corrected: measured from when the request was due, not when it was sent). Buckets: 48 bounds from 250µs to 300s, at most about 1.33x apart up to 5s (0.25, 0.5, 0.75, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 7.5, 10, 12.5, 15, 20, 25, 30, 40, 50, 60, 75, 100, 125, 150, 200, 250, 300, 400, 500, 600 and 750ms, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 7.5, 10, 15, 20, 30, 60, 120 and 300s), +Inf. Ops that never completed (a transport error before a response) are counted in `requests_total` but have no duration. A `cut_off` request (unanswered through the whole graceful stop) is observed at the time until the cut, a lower bound. |
-| `typhon_request_phase_seconds` | histogram | `scenario`, `step`, `phase` | Time each operation spent in each phase the adapter reported: `blocked`, `dns`, `connect`, `tls`, `sending`, `waiting`, `receiving` (see [contracts/TIMING.md](../contracts/TIMING.md#phases-per-operation-breakdown)), or a protocol-specific name. Its buckets start at 10µs (then the request-duration buckets), so sub-millisecond phases get real quantiles. Connection phases (`dns`, `connect`, `tls`) are 0 for a reused connection and are counted, so their mean is over all requests. At most 16 phase names per process. |
-| `typhon_journeys_total` | counter | `scenario`, `outcome` | Journeys by outcome: `completed`, `failed`, `interrupted` (cut off by the hard end), `missed` (due inside the window but never started), `paused` (skipped while the run was paused). All five are exported from the start, at 0. |
+| `typhon_request_phase_seconds` | histogram | `scenario`, `step`, `phase` | Time each operation spent in each phase the adapter reported: `blocked`, `dns`, `connect`, `tls`, `sending`, `waiting`, `receiving` (see [contracts/TIMING.md](../contracts/TIMING.md#phases-per-operation-breakdown)), or a protocol-specific name (`retry_after`, WebSocket `rtt`, and the HTTP adapter's `paced`, the part of `blocked` spent waiting for its own bound on TLS dials; do not add these three to the others). Its buckets start at 10µs (then the request-duration buckets), so sub-millisecond phases get real quantiles. Connection phases (`dns`, `connect`, `tls`) are 0 for a reused connection and are counted, so their mean is over all requests. At most 16 phase names per process. |
+| `typhon_journeys_total` | counter | `scenario`, `outcome` | Journeys by outcome: `completed`, `failed`, `interrupted` (cut off by the hard end), `missed` (due inside the window but never started), `paused` (skipped while the run was paused). All five are exported from the start, at 0. `interrupted` counts every journey the end cut; the `interrupted_journey_rate` gate counts only those cut with a request in flight or unanswered. |
 | `typhon_vus` | gauge | `scenario` | Journeys executing now (open and closed loop). |
 | `typhon_users` | gauge | `scenario` | Closed-loop virtual users active now: started and within the scenario's user target, think time included. The summary's and report's "VUs". 0 for open-loop scenarios. |
 | `typhon_in_flight` | gauge | | Operations sent and awaiting a response. |
@@ -264,10 +264,21 @@ the byte counters `bytes.sent` / `bytes.received` plus
 `bytes.<scenario>.sent` / `bytes.<scenario>.received`, and, for gRPC
 streams and WebSocket ops, the message counters `messages.sent` /
 `messages.received` plus `messages.<scenario>.<step>.sent` /
-`.received` (built-in adapters only). `<adapter>.connections_opened`,
+`.received` / `.unconfirmed` (built-in adapters only; unconfirmed messages
+were written to a stream or session that ended with no reply to them) and
+`.unrecognised` (failed `ws_receive` ops without `failOn` that had dropped
+messages; `.unrecognised_nano` sums their latency and the histogram
+`unrecognised_nano:<scenario>.<step>` holds it). `<adapter>.connections_opened`,
 `.tls_started`, `.tls_handshakes`, `.tls_resumed`, `.tls_failed` and `.dials_abandoned`
 (`http`, `grpc`, `grpcstream`, `websocket`) count connections, whether or
-not a request waited for them. They merge across a
+not a request waited for them; `http.tls_cpu_nanos` is the CPU time the
+HTTP adapter spent in TLS handshakes (Linux). `interrupted.between_requests`
+counts the interrupted journeys that were cut in think time or in a pause
+after an answered request, which the `interrupted_journey_rate` gate leaves
+out ([ADR-038](adr/ADR-038.md)). `cut_off.<scenario>.<step>.counted` and
+`.uncounted` are the requests of each step that the run's end cut off:
+those counted as `cut_off` errors, and those in no request count. They all
+merge across a
 fleet like the other series and appear in `summary.json` (`metrics` and
 `counters`). The rules (canonical names, zeros, the 16-name cap, the 1 µs HDR
 floor) are in [contracts/TIMING.md](../contracts/TIMING.md#phases-per-operation-breakdown).
@@ -364,7 +375,9 @@ happened in: a reused connection has no `dns`, `connect` or `tls`
 sample, so for those phases `count` can be less than `requests` (the
 step's or run's requests) and `avg_ms` is the mean new-connection time.
 `per_request_ms` is the phase's part of the mean request time, `avg_ms`
-times `count` over `requests`. Bundles from earlier versions recorded a
+times `count` over `requests`. `paced` (HTTP over TLS), like `retry_after`
+and `rtt`, has no `per_request_ms`: it is part of `blocked`, not time of
+its own, and its `count` is the requests that waited. Bundles from earlier versions recorded a
 skipped phase at the 1 µs floor, so it read as about 0.001 ms over every
 request.
 For example, `jq '.phases.run.waiting.p95_ms' summary.json` is the run's

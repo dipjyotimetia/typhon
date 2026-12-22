@@ -38,8 +38,10 @@ for demos and for checking what Typhon reports against the truth:
     GET  /mock/stats          server-side count, errors, rejected, cancelled, bytes and
                               p50/p90/p95/p99 per endpoint: service time (requests served),
                               plus queue and total (entry to reply, every request),
-                              errorsByKind and stalled; pause and burst events,
-                              connections, ws sessions and Pub/Sub subscriptions
+                              errorsByKind, stalled, utilisation, contention and
+                              compressed; pause and burst events, connections,
+                              ws sessions, Pub/Sub subscriptions, auth, feeds
+                              and workflows
     POST /mock/reset          clear the stats and restart the pause, burst and warm-up clock
     GET  /mock/config         the effective configuration
     GET  /metrics             the same as Prometheus metrics (typhon_mock_*)
@@ -178,11 +180,28 @@ which the client times to its own timeout and the server to its hold,
 latency is compared without them: the server's times without the hung
 requests (except_hung in /mock/stats) against the client's histogram
 without its slowest that many; without that histogram only counts and
-errors are compared. Typhon sends a request again only when it never
+errors are compared, and the row says "counts only" instead of "ok". The same goes for a WebSocket error frame that a
+ws_receive without failOn did not know for an answer: the server answered at
+once, and the client waited on to its timeout. Those are left out of both
+sides (except_error_frames in /mock/stats): of the client's latencies
+exactly the ones the run recorded for failed receives that had dropped
+messages (messages.<step>.unrecognised), at most as many as the server sent
+error frames; the row says how many. Without the evidence directory only the
+mean is compared, and if that cannot be done either the row fails. Give the step failOn to end it on the
+frame. Typhon sends a request again only when it never
 reached the server, so the server's request and error counts must equal
 the run's: a client that resent a request after a reset or hang fails.
 
-The one exception is a request the run's end cut off, which may or may not
+A message written to a gRPC stream or WebSocket session just as the server
+ends it is dropped before the server reads it. The run counts the messages
+of a stream that failed with no reply to them
+(messages.<step>.unconfirmed); the server counts the ones it read and did
+not answer (unanswered in /mock/stats, on grpc.talk and ws.message; without
+it nothing is allowed for). The server may have fewer messages
+by up to the difference, never more, and fewer errors by up to the messages
+it is missing; a row that needed this says so.
+
+The other exception is a request the run's end cut off, which may or may not
 have reached the server. Those the run left out of its counts let the
 server have that many more, and those it counted as cut_off errors that
 many fewer, per step (cut_off.<step>.uncounted and .counted in

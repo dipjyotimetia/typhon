@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -20,6 +21,7 @@ import (
 
 	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
 	"github.com/dipjyotimetia/typhon/internal/adapters/connobs"
+	"github.com/dipjyotimetia/typhon/internal/adapters/httpobs"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 )
 
@@ -90,14 +92,27 @@ func prepared(t *testing.T, c *connCounts, config map[string]string) *Adapter {
 // the time they all took. Every one must succeed.
 func burst(t *testing.T, a *Adapter, url string, n int) (blocked, took time.Duration) {
 	t.Helper()
+	blocked, took, failed := tryBurst(t, a, url, n)
+	for _, f := range failed {
+		t.Error(f)
+	}
+	return blocked, took
+}
+
+// tryBurst is burst, but returns the requests that failed.
+func tryBurst(t *testing.T, a *Adapter, url string, n int) (blocked, took time.Duration, failed []string) {
+	t.Helper()
 	var longest atomic.Int64
+	var mu sync.Mutex
 	var wg sync.WaitGroup
 	start := time.Now()
 	for i := range n {
 		wg.Go(func() {
 			out := mustExec(t, a, fmt.Sprintf("s-%d", i), "get", map[string]any{"url": url})
 			if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
-				t.Errorf("status %s (%s)", out.GetStatus(), out.GetErrorMessage())
+				mu.Lock()
+				failed = append(failed, fmt.Sprintf("status %s (%s)", out.GetStatus(), out.GetErrorMessage()))
+				mu.Unlock()
 			}
 			b := out.GetPhasesNano()["blocked"]
 			for cur := longest.Load(); b > cur && !longest.CompareAndSwap(cur, b); cur = longest.Load() {
@@ -105,7 +120,7 @@ func burst(t *testing.T, a *Adapter, url string, n int) (blocked, took time.Dura
 		})
 	}
 	wg.Wait()
-	return time.Duration(longest.Load()), time.Since(start)
+	return time.Duration(longest.Load()), time.Since(start), failed
 }
 
 // A burst on an empty pool of a fast TLS target reuses the first few
@@ -307,6 +322,128 @@ func TestDistantTarget(t *testing.T) {
 	}
 }
 
+// distance is a relay to target that holds everything back for half of rtt
+// in each direction, however much of it is on its way: what a network does,
+// but for the connect, which delayConnects adds.
+func distance(t *testing.T, target string, rtt time.Duration) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	type chunk struct {
+		due  time.Time
+		data []byte
+	}
+	carry := func(dst, src net.Conn) {
+		way := make(chan chunk, 1024)
+		go func() {
+			defer close(way)
+			for {
+				b := make([]byte, 16<<10)
+				n, err := src.Read(b)
+				if err != nil {
+					return
+				}
+				way <- chunk{time.Now().Add(rtt / 2), b[:n]}
+			}
+		}()
+		for c := range way {
+			time.Sleep(time.Until(c.due))
+			_, _ = dst.Write(c.data) // on an error the reader ends as well
+		}
+		_ = dst.Close()
+	}
+	go func() {
+		for {
+			in, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				out, err := net.Dial("tcp", target)
+				if err != nil {
+					_ = in.Close()
+					return
+				}
+				go carry(out, in)
+				carry(in, out)
+			}()
+		}
+	}()
+	return "https://" + l.Addr().String()
+}
+
+// An open-loop load on a target a real round trip away, which answers at
+// once: with the bound it opens about as many connections as without, soon
+// has all it needs, and from then on reports the round trip and nothing else.
+func TestLoadOnADistantTarget(t *testing.T) {
+	const rtt, settle = 50 * time.Millisecond, 1200 * time.Millisecond
+	rate := 600
+	if raceEnabled {
+		rate = 100 // what the detector leaves of two CPUs
+	}
+	n := 2 * rate // 2 s
+	srv, conns, ca := tlsTarget(t, func(nethttp.ResponseWriter, *nethttp.Request) {})
+	url := distance(t, srv.Listener.Addr().String(), rtt)
+	// slow is what one measurement holds against the bound. The machine may
+	// be busy with something else, so only one that every attempt finds counts.
+	measure := func(http2 string) (slow []string) {
+		opened := map[string]int64{}
+		for _, pending := range []string{"", "0"} {
+			cfg := map[string]string{"tls.ca_file": ca, "http2": http2}
+			if pending != "" {
+				cfg["max_pending_dials"] = pending
+			}
+			a := prepared(t, &connCounts{}, cfg)
+			delayConnects(a, rtt, 0)
+			before := conns.Load()
+			took := make([]time.Duration, n)
+			var wg sync.WaitGroup
+			start := time.Now()
+			for i := range n {
+				time.Sleep(time.Until(start.Add(time.Duration(i) * time.Second / time.Duration(rate))))
+				wg.Go(func() {
+					out := mustExec(t, a, fmt.Sprintf("s-%d", i), "get", map[string]any{"url": url})
+					if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
+						t.Errorf("status %s (%s)", out.GetStatus(), out.GetErrorMessage())
+					}
+					took[i] = time.Duration(out.GetCompleteTimeUnixNano() - out.GetDispatchTimeUnixNano())
+				})
+			}
+			wg.Wait()
+			opened[pending] = conns.Load() - before
+			late := took[int(settle.Seconds()*float64(rate)):]
+			slices.Sort(late)
+			p50 := late[len(late)/2]
+			t.Logf("http2 %s, bound %q: %d connections; after %s p50 %s, p90 %s", http2, pending, opened[pending], settle, p50, late[len(late)*9/10])
+			if p50 < rtt {
+				t.Errorf("p50 %s is less than the round trip: the relay does not delay", p50)
+			}
+			if pending == "" && p50 > rtt+rtt/2 {
+				slow = append(slow, fmt.Sprintf("p50 %s still %s after the start, want about the round trip of %s", p50, settle, rtt))
+			}
+		}
+		if on, off := opened[""], opened["0"]; on > off+off/2+4 {
+			slow = append(slow, fmt.Sprintf("%d connections with a bound, %d without", on, off))
+		}
+		return slow
+	}
+	for _, http2 := range []string{"false", "true"} {
+		var slow []string
+		for range 5 {
+			if slow = measure(http2); len(slow) == 0 {
+				break
+			}
+			t.Logf("http2 %s: %v, measuring again", http2, slow)
+		}
+		if len(slow) != 0 {
+			t.Errorf("http2 %s, in every attempt: %v", http2, slow)
+		}
+	}
+}
+
 // Connects nobody answers do not block the others: none has connected, so
 // the bound grows at once.
 func TestHungConnectsDoNotBlockOthers(t *testing.T) {
@@ -402,10 +539,17 @@ func TestHungHandshakesAreCounted(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
+		// Held: the garbage collector closes a connection nobody has.
+		var held []net.Conn
 		for {
-			if _, err := ln.Accept(); err != nil {
+			conn, err := ln.Accept()
+			if err != nil {
+				for _, conn := range held {
+					_ = conn.Close()
+				}
 				return
 			}
+			held = append(held, conn)
 		}
 	}()
 	c := &connCounts{}
@@ -583,6 +727,46 @@ func TestDialBoundGrowth(t *testing.T) {
 	}
 }
 
+// Dials that wait for the network show nothing until they are back, so the
+// bound stops where they would keep a quarter of the CPUs busy.
+func TestDialBoundStopsAtItsCPUShare(t *testing.T) {
+	distant := func(last time.Duration) *tickHost {
+		h := newTickHost(2)
+		h.rtt, h.fastest = 50*time.Millisecond, 101*time.Millisecond
+		h.wait, h.compute = 100*time.Millisecond, time.Millisecond-dialCPU
+		for range 1000 {
+			h.join()
+		}
+		h.last = h.now.Add(last)
+		return h
+	}
+	// Each keeps a CPU for 1 ms of the 101 it takes.
+	const want = 2 * 101 / dialCPUShare
+	h := distant(0)
+	for range 10 {
+		h.after(dialTick)
+	}
+	if h.limit != want {
+		t.Errorf("bound %d for a target 50 ms away, want %d", h.limit, want)
+	}
+	// Dials that contend, so that the oldest is old while others finish, do
+	// not make room for more; a long wait does, a few at a time.
+	h.last = h.now.Add(dialMaxWait)
+	h.after(dialMaxWait)
+	h.after(dialForceGap)
+	if h.limit > want+3*h.mode.base {
+		t.Errorf("bound %d while dials contend, want at most %d", h.limit, want+3*h.mode.base)
+	}
+	// When none finishes any more they hang, and the bound goes on.
+	h = distant(-time.Minute)
+	for range 40 {
+		h.after(dialForceGap)
+	}
+	if h.limit < 8*want {
+		t.Errorf("bound %d after two seconds of dials that hang, want at least %d", h.limit, 8*want)
+	}
+}
+
 // A dial whose request got a connection or ended is given up, and its slot
 // passes on.
 func TestQueuedDialAbandoned(t *testing.T) {
@@ -621,5 +805,110 @@ func TestQueuedDialAbandoned(t *testing.T) {
 	slot.leave(true)
 	if n := g.host("h:443").active.Len(); n != 0 {
 		t.Errorf("%d dials still count as in progress", n)
+	}
+}
+
+// A steady load on a distant, slow target needs a connection per request at
+// first. All that wait start while they leave the CPUs room; a storm, or a
+// target whose connections come free, gets no more than the bound.
+func TestDialsThatFitStartAtOnce(t *testing.T) {
+	distant := func(waiting int) *tickHost {
+		h := newTickHost(2)
+		h.rtt, h.fastest, h.wait, h.compute = 20*time.Millisecond, 41*time.Millisecond, 40*time.Millisecond, time.Millisecond
+		h.last, h.review = h.now, h.now
+		for range waiting {
+			h.join()
+		}
+		return h
+	}
+	// Each computes 1.3 ms of the 41.3 it takes: 63 keep two CPUs busy.
+	if h := distant(47); h.active.Len() != 47 || h.limit != 2 {
+		t.Errorf("%d of 47 dials started, bound %d; want all, and a bound of 2", h.active.Len(), h.limit)
+	}
+	if h := distant(300); h.active.Len() > 47 || h.queue.Len() < 253 {
+		t.Errorf("%d of a storm of 300 dials started, want at most the 47 that fit", h.active.Len())
+	}
+	h := distant(0)
+	h.served, h.own = 5, 10
+	for range 10 {
+		h.join()
+	}
+	if h.active.Len() != 2 {
+		t.Errorf("%d dials started though waiting pays off, want 2", h.active.Len())
+	}
+	// A target next door whose handshakes are slow for want of a CPU is not a
+	// distant one, whether one has finished or none has yet.
+	for _, done := range []time.Duration{0, 200 * time.Millisecond} {
+		h = newTickHost(2)
+		h.rtt, h.fastest, h.wait, h.review = 100*time.Microsecond, done, done, h.now
+		h.joinAt(h.now)
+		for range 10 {
+			h.joinAt(h.now.Add(200 * time.Millisecond))
+		}
+		if h.active.Len() != 2 {
+			t.Errorf("%d dials started on a starved target next door, want 2", h.active.Len())
+		}
+	}
+	// A plan's own number holds.
+	h = newTickHost(2)
+	h.mode.fixed, h.fastest, h.wait = true, time.Second, time.Second
+	for range 10 {
+		h.join()
+	}
+	if h.active.Len() != 2 {
+		t.Errorf("%d dials started with maxPendingDials 2", h.active.Len())
+	}
+}
+
+// What a request waited because of the bound is reported as its paced phase,
+// within the blocked one: all of the wait for a dial of its own, and for a
+// connection another request freed only what a dial would not have taken. With
+// no bound there is none.
+func TestPacedPhase(t *testing.T) {
+	const service, n = 60 * time.Millisecond, 4
+	srv, _, ca := tlsTarget(t, func(nethttp.ResponseWriter, *nethttp.Request) { time.Sleep(service) })
+	for pending, want := range map[string]int{"1": n - 1, "0": 0, "8": 0} {
+		// Dials take 100 ms and one is made at a time, so the others wait.
+		a := prepared(t, &connCounts{}, map[string]string{"tls.ca_file": ca, "http2": "false", "transport_shards": "1", "max_pending_dials": pending})
+		delayConnects(a, 100*time.Millisecond, 0)
+		var mu sync.Mutex
+		var paced int
+		var wg sync.WaitGroup
+		for i := range n {
+			wg.Go(func() {
+				ph := mustExec(t, a, fmt.Sprintf("s-%d", i), "get", map[string]any{"url": srv.URL}).GetPhasesNano()
+				mu.Lock()
+				defer mu.Unlock()
+				p, ok := ph[httpobs.PhasePaced]
+				if ok {
+					paced++
+				}
+				if p > ph[httpobs.PhaseBlocked] || ok && p < int64(20*time.Millisecond) {
+					t.Errorf("max_pending_dials %s: paced %s, blocked %s", pending, time.Duration(p), time.Duration(ph[httpobs.PhaseBlocked]))
+				}
+			})
+		}
+		wg.Wait()
+		if paced != want {
+			t.Errorf("max_pending_dials %s: %d of %d requests paced, want %d", pending, paced, n, want)
+		}
+	}
+	// One that gives up while its dial waits was paced too.
+	a := prepared(t, &connCounts{}, map[string]string{"tls.ca_file": ca, "max_pending_dials": "1"})
+	delayConnects(a, 0, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	var wg sync.WaitGroup
+	var given atomic.Int64
+	for i := range 2 {
+		wg.Go(func() {
+			if execCtxSession(t, a, ctx, fmt.Sprintf("s-%d", i), srv.URL).GetPhasesNano()[httpobs.PhasePaced] > 0 {
+				given.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if given.Load() != 1 {
+		t.Errorf("%d of 2 requests that timed out were paced, want the one whose dial waited", given.Load())
 	}
 }

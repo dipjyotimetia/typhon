@@ -31,11 +31,11 @@ func TestConnectionsShown(t *testing.T) {
 		t.Error("connections shown without counters")
 	}
 	maps.Copy(ev.Counters, map[string]uint64{
-		"http.connections_opened": 41, "http.tls_started": 44, "http.tls_handshakes": 40, "http.tls_resumed": 12, "http.tls_failed": 1, "http.dials_abandoned": 3075,
+		"http.connections_opened": 41, "http.tls_started": 44, "http.tls_handshakes": 40, "http.tls_resumed": 12, "http.tls_failed": 1, "http.dials_abandoned": 3075, "http.tls_cpu_nanos": 39_400_000,
 		"grpc.connections_opened": 4,
 	})
 	text, html = render()
-	for _, want := range []string{"http 41 opened", "40 TLS handshakes (12 resumed), 1 failed, 3 unfinished", "3,075 dials abandoned", "grpc 4 opened"} {
+	for _, want := range []string{"http 41 opened", "40 TLS handshakes (12 resumed), 1 failed, 3 unfinished, 0.04 s of CPU", "3,075 dials abandoned", "grpc 4 opened"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text lacks %q:\n%s", want, text)
 		}
@@ -47,7 +47,7 @@ func TestConnectionsShown(t *testing.T) {
 		}
 		ids[m[1]] = true
 	}
-	for _, want := range []string{`id="connections"`, "Dials abandoned", "TLS unfinished", "3,075", ">grpcstream<"} {
+	for _, want := range []string{`id="connections"`, "Dials abandoned", "TLS unfinished", "3,075", "TLS CPU", "39.4 ms", ">grpcstream<"} {
 		if got := strings.Contains(html, want); got != (want != ">grpcstream<") {
 			t.Errorf("html contains %q: %v", want, got)
 		}

@@ -129,7 +129,7 @@ const pageHTML = `<!DOCTYPE html>
 </section>{{end}}{{end}}
 
 {{with .Timing}}<h2 id="timing">Request timing breakdown</h2>
-<p class="desc">Where each request's time went, phase by phase: waiting for a connection (blocked), opening one (dns, connect, tls; 0 when a connection was reused), sending the request, waiting for the first byte, and receiving the response. Means are over every request, zeros included, so the phases of a step add up to about its mean latency. Values below 1 µs show as 0.</p>
+<p class="desc">Where each request's time went, phase by phase: waiting for a connection (blocked), opening one (dns, connect, tls; none when a connection was reused), sending the request, waiting for the first byte, and receiving the response. The tables give each phase over the requests it happened in; the chart spreads it over all of a step's requests, so its segments add up to about the mean latency. Values below 1 µs show as 0.</p>
 {{range .Hints}}<p class="hint" role="note"><span class="hint-icon" aria-hidden="true">!</span> {{.}}</p>{{end}}
 <figure class="card chart-card" id="phase-breakdown"><figcaption><h3>Mean time per phase</h3><p class="desc">Each bar is one step's mean request, split into phases on a shared scale; hover a segment for its value.{{if .ChartNote}} {{.ChartNote}}{{end}}</p></figcaption>{{.Chart}}
 <ul class="legend">{{range .Legend}}<li><span class="key sq {{.Class}}"></span>{{.Name}}</li>{{end}}</ul></figure>

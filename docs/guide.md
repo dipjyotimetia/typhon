@@ -106,10 +106,12 @@ binary on your PATH (or use its full path) for the `typhon` commands below.
 `typhon mock-server` is a local system under test: a small shop over
 several protocols with configured latency and error rates. It serves an
 HTTP API (login, products, cart, checkout) and a WebSocket chat on port
-8080, gRPC unary and bidi echo on 50051, the Pub/Sub REST API on 8085 and
-the Temporal HTTP API on 7243, on all interfaces. `--http`, `--grpc`,
-`--pubsub` and `--temporal` change an address; an empty one turns that
-protocol off. `--config FILE` (YAML or JSON) changes each endpoint's
+8080, gRPC unary and bidi echo and a server-streaming feed on 50051, the
+Pub/Sub REST API on 8085 and the Temporal HTTP API on 7243, on all
+interfaces. `--http`, `--grpc`, `--pubsub` and `--temporal` change an
+address; an empty one turns that protocol off. `--https ADDR` also serves
+the shop over TLS with HTTP/2 (off by default, see
+[HTTPS, HTTP/2 and gRPC over TLS](#https-http2-and-grpc-over-tls)). `--config FILE` (YAML or JSON) changes each endpoint's
 latency and error rate over the defaults that `--print-config` prints.
 
 Latency is `fixed`, `uniform` (min..max), `lognormal` (median and p99) or
@@ -258,16 +260,41 @@ At the top: `events`, the pause and burst windows begun since the reset
 `closedMaxRequests`, `refused`) and, with the grpc section,
 `connections.grpc` (`accepted`, `active`, `peak`, `closed`); `ws`
 (`active`, `peak`, `refused`, `closesByCode`: 1001, 1008, 1011-1013,
-`ping_timeout`, `reset`, `client`, `dropped`); and `subscriptions`, per
+`ping_timeout`, `reset`, `client`, `dropped`: the side whose close came
+first, whatever code the other answered with, the server's when the two
+crossed on the network); and `subscriptions`, per
 Pub/Sub subscription `published`, `delivered`, `acked`, `dropped` and
 `backlog` (published = delivered + backlog + dropped). The endpoint
 `ws.push` counts the pushed messages. An endpoint with hung requests
 also gets `except_hung`: its service and total times without them.
+`ws.message` gets `except_error_frames` when it answered any message with
+an error frame (`errorFrames`: scripted ones and rejections): its times
+without them.
+`grpc.talk` and `ws.message` have `unanswered`: messages the server read
+but ended the stream or session on instead of replying (always present,
+0 included; `verify` allows for unread messages only where it is).
 `typhon mock-server verify` compares latency on such an endpoint without
 the hung requests (the client's histogram without its slowest that many,
 from the evidence beside summary.json), and requires the server's request
 and error counts to equal the run's: Typhon does not resend a request the
 server may have seen, so an extra server request is a mismatch.
+
+A `ws_receive` with `match` and no `failOn` drops the server's error frame
+and waits on, usually to its timeout, so four such frames can put 7 ms on
+the mean of 3,000 requests that the server answered as fast as ever. Both
+sides are right about different spans, as with a hang. The run counts
+failed receives that had dropped messages and had no `failOn` in
+`messages.<scenario>.<step>.unrecognised`, their exact latencies summed in
+`.unrecognised_nano` and as a histogram in the evidence
+(`unrecognised_nano:<scenario>.<step>`). `verify` takes exactly those
+latencies out of the client's, at most as many as the server sent error
+frames, and the error frames out of the server's times (unless the client
+knew most of them for answers). Without the evidence directory beside
+summary.json it compares the mean alone, and when it cannot tell what to
+leave out the row is a mismatch. Every other request is compared
+to the same tolerances, and the row says how many were left out. Give the
+step `failOn` (`payload: {match: '"ack"', failOn: '"error"'}`) and it ends on
+the error frame, with nothing to leave out.
 
 ### HTTPS, HTTP/2 and gRPC over TLS
 
@@ -433,7 +460,12 @@ request's service time (`/mock/stats`, `/metrics`), and
 record. Counts must be equal, except for the requests the run's end cut
 off: each step's `cut_off.<scenario>.<step>` counters bound how far the
 server may differ, and in which direction, and the row says when it used
-them. Endpoints no step reached are listed as not exercised. [deploy/demo](../deploy/demo/README.md) runs it in Docker with a
+them. So do the messages a run wrote to a stream or session that the server
+was ending: the server drops what arrives after that without reading it.
+The run counts them in `messages.<scenario>.<step>.unconfirmed`, together
+with those the server read and did not answer (`unanswered` in
+`/mock/stats`), and the server may have fewer messages by at most the
+difference, and fewer errors by at most the messages it is missing. Endpoints no step reached are listed as not exercised. [deploy/demo](../deploy/demo/README.md) runs it in Docker with a
 Kafka broker, a mixed-protocol scenario, Prometheus, Grafana and Jaeger.
 
 Every HTTP request Typhon sends carries the header `X-Typhon-Synthetic: 1`,
@@ -841,7 +873,13 @@ telemetry feed instead of one burst; the pauses are part of the stream's
 latency. Streams and WebSocket ops count their messages: the
 `messages.sent` and `messages.received` counters (per step as
 `messages.<scenario>.<step>.sent` and `.received`) are in `summary.json`
-and the report, so frame counts can be checked against the server's.
+and the report, so frame counts can be checked against the server's. A
+message counts as sent once it is handed to the connection. When the stream
+or session then ends with no reply to it, the server may never have read
+it: `messages.<scenario>.<step>.unconfirmed` counts those (for WebSocket,
+on the `ws_receive` that was waiting for the reply, and only when it got no
+message at all, since one it dropped may have been the reply). Only steps that had
+any have the counter.
 
 `consume` captures the first record's `topic`, `partition`, `offset`, `key`
 and `value`, plus `messages` and `count`. Consume ops on one topic and
@@ -970,7 +1008,7 @@ block (for `http`, `grpc`, `grpcstream`, `websocket`, `kafka`), and
 adapters:
   http:
     http2: true              # default; false keeps HTTP/1.1 over TLS
-    proxy: http://proxy.internal:3128
+    proxy: http://proxy.internal:3128   # with a password: secret://env/NAME
     defaultTimeout: 30s      # for steps without a timeout (default 60s)
     maxBody: 10485760        # bytes kept for captures (default 1 MiB)
     maxConnsPerHost: 200     # default: the run's concurrency; 0: no limit
@@ -987,6 +1025,7 @@ adapters:
       keyFile: certs/client-key.pem
       minVersion: "1.3"      # default 1.2
       sessionResumption: perClient   # default; or shared, off
+      keyExchange: [X25519MLKEM768, X25519]   # what the handshake offers (default: Go's choice)
       hosts:
         legacy.example.com: {serverName: legacy.internal, insecureSkipVerify: true}
   grpc:
@@ -1010,6 +1049,11 @@ adapters:
     tls: {caFile: certs/kafka-ca.pem}
     sasl: {mechanism: SCRAM-SHA-512, username: loadtest, password: secret://env/KAFKA_PASSWORD}
 ```
+
+Of these options only `http.proxy` and `kafka.sasl.password` take a
+`secret://` reference (the password must be one); it is refused for any
+other, which the adapter would not see. A sidecar's `options` take one
+anywhere.
 
 The run already gives every HTTP and WebSocket request an `Idempotency-Key`
 unique to the run and operation, unless the step sets its own.
@@ -1080,13 +1124,27 @@ HTTP connections:
   request whose dial waits takes the first connection another request
   frees, in which case its dial is given up (`dials abandoned`). The bound
   doubles every 20 ms while requests keep waiting and the dials are held
-  up by the network rather than a CPU, and in any case once a dial has
-  waited 250 ms, so a slow or distant target still gets every connection
-  it needs, a fraction of a second later at the start. It also doubles every
-  100 ms while hardly any waiting request gets a connection another one
+  up by the network rather than a CPU, up to what keeps a quarter of the
+  CPUs busy with handshakes; once a dial has waited 250 ms it keeps growing,
+  slowly, whatever the reason. It also doubles every 100 ms (or two round
+  trips) while hardly any waiting request gets a connection another one
   freed: a target that closes each connection after its response is soon
-  not paced at all. The wait is in the
-  request's `blocked` phase and its latency, as the pool's always was.
+  not paced at all. And while no waiting request has been served that way,
+  all of them dial at once as long as their handshakes leave a quarter of the
+  CPUs free. **The wait is Typhon's, not the target's**, and it is in the
+  request's `blocked` phase and its latency. The `paced` phase says how much
+  of it there was and in how many requests, run-wide and per step, in the
+  summary, the report and `summary.json` (like `retry_after` it is not added
+  to the phase total). When it comes to 5% or more of a step's p99 or mean
+  latency, and a millisecond, the run gets a warning. **A distant target** still gets every
+  connection it needs: at 1,000 requests/s on 2 cores with a round trip of
+  50 ms, or 900/s to a target that takes 600 ms, the p99 of a short run is
+  about 10 ms above the unpaced one. A rate whose handshakes do not fit waits
+  longer: 2,000/s to a target that takes 200 ms, 20 ms away, waited 130 ms on
+  average for 1,700 of its first requests, and was warned about. At 6,000/s,
+  where the unpaced start missed a quarter of the arrivals, the paced one
+  missed none (6% with 150 ms), though either overran the 2 cores for a
+  moment. An SLO's `window: "2s.."` leaves the start out.
   **This changes what the target sees**: a cold start opens fewer
   connections, more gradually, than a crowd of new clients would. To test
   the target's own handshake capacity, use `connectionMode: perUser`
@@ -1094,8 +1152,24 @@ HTTP connections:
   or `maxPendingDials: 0`, which turns pacing off. A number is a fixed
   bound, for cleartext connections and `perUser` too: dials that hang then
   hold their places until they time out (30 s to connect, 10 s to shake
-  hands). Cleartext connections, and TLS through a proxy, are not paced
-  by default.
+  hands). Cleartext connections are not paced by default. TLS through a
+  proxy is, per target: the handshakes cost the same there, and an HTTPS
+  proxy's own come on top.
+- **`proxy`** is an `http`, `https`, `socks5` or `socks5h` URL (without the
+  option, the usual `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables
+  apply). If the proxy wants a user name and password, give the whole URL
+  as a secret: `proxy: secret://env/LOAD_PROXY`, with
+  `LOAD_PROXY=http://user:password@proxy.internal:3128` in the environment
+  of every worker (`secret://file/NAME` works too, see "Secrets"). A password
+  written into the scenario is stored in the plan and in the evidence
+  bundle, and `run` warns about it; a secret's value is in neither, nor in
+  errors or `--http-debug`. An empty or malformed secret stops the run
+  (exit 3) rather than sending the load past the proxy. An `https://`
+  target gets a tunnel, over which HTTP/2 works as without a proxy; the time
+  the proxy takes to open it is in the `connect` phase. An HTTPS proxy is
+  verified by its own name with the target's `tls` settings; its handshake
+  is in the `tls` phase and is counted, so such a connection counts one
+  opened and two handshakes.
 - **`tls.sessionResumption`** says which new connections resume an earlier
   TLS session (a cheaper handshake) and which make a full one. A session
   is one client's memory of the server. With `perClient`, the default, the
@@ -1106,6 +1180,16 @@ HTTP connections:
   makes a full handshake. `shared` lets every connection of the adapter
   resume any session, which models returning visitors; `off` makes every
   handshake a full one.
+- **`tls.keyExchange`** is what a handshake offers the server, one name or
+  a list: `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`,
+  `X25519`, `P-256`, `P-384`, `P-521` (the order does not matter). By default
+  Go's current choice applies, which sends a key share for the post-quantum
+  `X25519MLKEM768` and one for `P-384`; making them is a large part of a
+  handshake's cost. **This changes what the target sees and does**, so set it
+  to match your real clients: `[X25519MLKEM768, X25519]` sends the key
+  shares Chrome does and is cheaper than the default; `X25519` alone, as
+  clients without post-quantum support send, costs the least. A server that
+  supports none of the names refuses the handshake.
 - **`maxIdleConnsPerHost`** overrides how many idle connections the adapter
   keeps per host, split over the pools (by default, the run's concurrency).
 - **`idleConnTimeout`** closes a connection idle that long (default 10s).
@@ -1124,7 +1208,12 @@ but neither completed nor failed is shown as `unfinished`: the target had
 not finished it when the run ended (a handshake fails only after 10 s), or
 it was given up with its request. A few are normal; as many as connections
 opened means the target accepts connections and does not answer. They count every connection, used or
-not. The `connect` and `tls` phases count something else: the requests that
+not. `http.tls_cpu_nanos` (Linux; "s of CPU" in the summary) is the CPU time
+the generator spent in handshakes, without the time they waited for the
+target or for a free CPU. When it is at least half of the CPU the run used
+and a CPU gate failed, the reason says so and names what the scenario can
+still change. Other adapters, and evidence from before this counter, have no
+measurement: the reason then gives a range and calls it an estimate. The `connect` and `tls` phases count something else: the requests that
 waited for a dial of their own ("tls ... in 332 requests"), which can be far
 fewer.
 
@@ -2285,14 +2374,24 @@ against `typhon mock-server` before a big test.
   users against a 100 ms endpoint sent about 18,000 requests/s with about
   1.4 cores busy). When `p99_scheduler_lag` or `p99_queue_wait` trips at a
   high rate, the generator is out of CPU: add processes or workers.
+- **New TLS connections.** A full handshake costs the generator about 1 ms
+  of CPU (on a 2.1 GHz Xeon; about 1.4 ms with the connection and its
+  request), as much as ten plain requests. With `connectionMode: perUser`,
+  or a target that closes connections, plan on two cores per 900 new
+  connections/s with the default `tls.keyExchange`, or per 1,200 with
+  `[X25519MLKEM768, X25519]` or `X25519`. A bare Go client that does nothing
+  else already sends late at 1,200/s on two cores with the default. When
+  handshakes take most of an INVALID run's CPU, the reason says so.
 - **The timing thread's P.** While an open-loop scheduler runs, Typhon
   raises `GOMAXPROCS` by one (on top of the default, a value you set, or
   the share `typhon local` gives a worker) and puts it back when the load
   ends. The timing thread gives its P up while it sleeps between arrivals;
   without a spare one it waited on waking for an executor to yield, and
   runs went invalid on scheduler lag with a third of the CPU still idle
-  (1 core at 6,500 req/s is now valid). On 2 cores at 10,000 req/s it
-  halves queue wait and costs about 10% more CPU.
+  (1 core at 6,500 req/s is now valid). On 2 cores at 10,000 req/s the spare
+  P halves queue wait and costs about 10% more CPU. On Linux 6.12 and later
+  the thread also asks for short CPU turns, so that a busy core runs it soon
+  after it wakes.
 - **Memory.** About 25 KiB per closed-loop user or journey in flight, plus
   data rows and histograms (sparse: a series costs what its buckets hold).
   In a container with a memory limit, Typhon sets the Go memory limit to

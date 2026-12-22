@@ -1,5 +1,7 @@
 package record
 
+import "strings"
+
 // Tx applies several updates under one acquisition of the recorder's lock.
 // It is only valid inside the Update callback that received it.
 type Tx struct {
@@ -47,3 +49,15 @@ func (t Tx) NoteMiss(cause string) {
 // it for APDEX, where a failed request must count as frustrated however
 // fast it failed. Code that lists series skips it.
 const OKPrefix = "ok:"
+
+// UnrecognisedPrefix starts the copy of a step's latencies that holds only
+// its unrecognised ops (opmeta.SetUnrecognised): "unrecognised_nano:"
+// + "<scenario>.<step>". `typhon mock-server verify` takes exactly these
+// out of the step's latencies. Like the OKPrefix series it is a part of
+// another series: code that lists series skips it.
+const UnrecognisedPrefix = "unrecognised_nano:"
+
+// CopySeries reports whether series only repeats part of another one.
+func CopySeries(series string) bool {
+	return strings.HasPrefix(series, OKPrefix) || strings.HasPrefix(series, UnrecognisedPrefix)
+}

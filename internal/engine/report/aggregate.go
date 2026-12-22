@@ -71,7 +71,7 @@ func stepKeys(ev *Evidence) []stepSeries {
 	}
 	keys := make([]string, 0, len(ev.Histograms))
 	for k := range ev.Histograms {
-		if strings.HasPrefix(k, record.OKPrefix) {
+		if record.CopySeries(k) {
 			continue
 		}
 		keys = append(keys, k)
@@ -348,7 +348,7 @@ func reasonInput(ev *Evidence) reasons.Input {
 	in := reasons.Input{
 		ExitCode: ev.Report.ExitCode, Validity: ev.Report.Validity, Objectives: ev.Report.Objectives,
 		Counters: ev.Counters, JourneysStarted: j.Started, JourneysFailed: j.Failed, JourneysInterrupted: j.Interrupted,
-		Failovers: ev.Failovers,
+		Failovers: ev.Failovers, Plan: ev.Plan,
 	}
 	for _, w := range ev.Workers {
 		if !w.Uploaded && !w.Evicted {
@@ -367,6 +367,11 @@ func reasonInput(ev *Evidence) reasons.Input {
 			}
 			perWorker[w.ID] = int64(w.WakeDelayP99)
 		}
+	}
+	if len(ev.Phases) > 0 {
+		in.Paced = reasons.PacingOf(ev.Phases, ev.Histograms)
+	} else {
+		in.Paced = reasons.PacingOf(ev.Histograms, ev.Histograms)
 	}
 	return in.WithWakeDelay(merged, perWorker)
 }

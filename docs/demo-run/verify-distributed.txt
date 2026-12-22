@@ -1,0 +1,24 @@
+endpoint          server n  client n  errors  server p50/p95/p99 ms      client p50/p95/p99 ms      p95 gap
+http.login            3715      3715   0/0    26.18 / 58.39 / 81.53      26.82 / 59.05 / 82.12      +0.66 ms   ok
+    compared on the server's total time, queue and service (queue mean 0.63 ms, max 58.16 ms)
+http.products         3715      3715   0/0    12.71 / 30.52 / 43.84      13.21 / 31.06 / 44.27      +0.54 ms   ok
+    compared on the server's total time, queue and service (queue mean 0.04 ms, max 24.23 ms)
+http.product         15715     15715   0/0    6.59 / 17.17 / 26.02       7.35 / 17.86 / 26.90       +0.69 ms   ok
+    compared on the server's total time, queue and service (queue mean 0.04 ms, max 12.36 ms)
+http.cart             3715      3715   0/0    18.51 / 43.74 / 62.42      19.20 / 44.40 / 63.24      +0.66 ms   ok
+    compared on the server's total time, queue and service (queue mean 0.16 ms, max 29.44 ms)
+http.checkout         3715      3715  33/33   59.64 / 146.28 / 209.45    60.13 / 146.93 / 209.98    +0.66 ms   ok
+    compared on the server's total time, queue and service (queue mean 0.97 ms, max 94.24 ms)
+ws.connect            1500      1500   0/0    2.51 / 3.22 / 3.50         4.47 / 6.19 / 9.21         +2.97 ms   MISMATCH
+    p99: client 9.21 ms, server 3.50 ms (+5.71 ms)
+ws.message            3000      3000   0/0    6.51 / 9.26 / 9.70         6.80 / 9.55 / 10.00        +0.29 ms   ok
+grpc.echo             6000      6000   0/0    4.58 / 10.75 / 15.70       5.67 / 11.89 / 16.81       +1.14 ms   ok
+grpc.talk            18000     18000   0/0    3.51 / 5.50 / 5.76         (not one request per op)   -          ok
+pubsub.publish        3000      3000   0/0    3.51 / 8.62 / 12.41        5.38 / 10.56 / 14.18       +1.94 ms   ok
+pubsub.pull           3000      3000   0/0    4.57 / 10.92 / 15.96       5.99 / 12.38 / 17.61       +1.46 ms   ok
+temporal.start        1500      1500   0/0    15.30 / 36.21 / 54.43      17.55 / 38.11 / 57.21      +1.90 ms   ok
+temporal.signal       3000      3000   0/0    8.56 / 21.02 / 29.15       9.55 / 21.97 / 30.29       +0.95 ms   ok
+temporal.query        1500      1500   0/0    5.63 / 14.29 / 19.19       6.62 / 15.39 / 20.59       +1.11 ms   ok
+
+1 mismatches
+the run's report differs from the server's record

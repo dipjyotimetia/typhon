@@ -42,13 +42,14 @@ type endpointStats struct {
 	queueNS   int64
 	totalNS   int64
 	buckets   []int64 // counts per bucketBounds slot (not cumulative); the last is +Inf
-	// The same service and total times without the requests that hung
-	// (error kind hang), which the client and server time differently,
-	// so the other requests can still be compared (ExceptHung).
+	// The same service and total times without the requests the client
+	// may time differently (timedApart), so the other requests can still
+	// be compared (ExceptHung, ExceptErrorFrames). An endpoint has hangs
+	// or error frames, never both.
 	nhHist      *hdr.Histogram
 	nhTotalHist *hdr.Histogram
-	nhCount     int64 // requests served, not hung
-	nhAll       int64 // requests, not hung
+	nhCount     int64 // requests served, not timed apart
+	nhAll       int64 // requests, not timed apart
 	nhSumNS     int64
 	nhTotalNS   int64
 	// byKind counts errors by kind; it is nil until the first error.
@@ -65,6 +66,10 @@ type endpointStats struct {
 	compressed, outPlain int64
 	// tokenInvalid is the 401s for a missing or invalid token.
 	tokenInvalid int64
+	// unanswered is the messages read but not answered.
+	unanswered int64
+	// apart is the requests timedApart left out of the nh figures.
+	apart int64
 }
 
 func newEndpointStats() *endpointStats {
@@ -92,7 +97,7 @@ func (e *endpointStats) reset() {
 	e.sumNS, e.queueNS, e.totalNS = 0, 0, 0
 	e.byKind, e.stalled, e.stallNS, e.stallMax = nil, 0, 0, 0
 	e.utilN, e.contN, e.utilSum, e.utilMx, e.contNS = 0, 0, 0, 0, 0
-	e.compressed, e.outPlain, e.tokenInvalid = 0, 0, 0
+	e.compressed, e.outPlain, e.tokenInvalid, e.unanswered, e.apart = 0, 0, 0, 0, 0
 	e.buckets = make([]int64, len(bucketBounds)+1)
 }
 
@@ -139,7 +144,11 @@ type Observation struct {
 	// while it waited for a worker or was being served, which got no
 	// answer (an error too).
 	Failed, Rejected, Cancelled bool
-	In, Out                     int
+	// Unanswered marks a stream's message (grpc.talk, ws.message) that got
+	// no reply of its own: the stream ended instead. A Cancelled one is
+	// unanswered without it.
+	Unanswered bool
+	In, Out    int
 	// Kind is the error's errorsByKind key (status_503, reset, hang, ...).
 	// Left empty, a rejected request counts as rejected, a cancelled one
 	// as cancelled and any other error as failed.
@@ -198,6 +207,15 @@ func (s *Stats) refusedToken(ep string) {
 	e.mu.Unlock()
 }
 
+// timedApart reports whether the client may time o differently from the
+// server with both right: a hang, which ends when the client gives up or
+// the hold ends, and an error frame on ws.message (a scripted one, or the
+// capacity's), which a receive that does not know it for a failure (no
+// failOn) drops, to wait on until its timeout.
+func timedApart(ep string, o Observation) bool {
+	return o.Kind == "hang" || ep == EPWSMessage && (o.Kind == "error_frame" || o.Rejected)
+}
+
 // Observe adds one handled request. A rejected or cancelled request
 // counts, as an error, in the count, its queue and total times, but not in
 // the service time (histogram, sum and buckets): it was never served (or
@@ -218,7 +236,9 @@ func (s *Stats) Observe(ep string, o Observation) {
 	}
 	_ = e.queueHist.RecordValue(qns)
 	_ = e.totalHist.RecordValue(max(tns, 1_000))
-	if o.Kind != "hang" {
+	if timedApart(ep, o) {
+		e.apart++
+	} else {
 		if !o.Rejected && !o.Cancelled {
 			_ = e.nhHist.RecordValue(max(ns, 1_000))
 			e.nhSumNS += ns
@@ -251,6 +271,9 @@ func (s *Stats) Observe(ep string, o Observation) {
 		e.stallNS += o.Stall.Nanoseconds()
 		e.stallMax = max(e.stallMax, o.Stall.Nanoseconds())
 	}
+	if o.Unanswered || o.Cancelled {
+		e.unanswered++
+	}
 	if o.Rejected {
 		e.rejected++
 	}
@@ -281,18 +304,25 @@ type EndpointSnapshot struct {
 	Rejected int64 `json:"rejected"`
 	// Cancelled is how many of Errors the client gave up on (it went
 	// away) while they waited for a worker or were served.
-	Cancelled int64   `json:"cancelled"`
-	BytesIn   int64   `json:"bytes_in"`
-	BytesOut  int64   `json:"bytes_out"`
-	RatePerS  float64 `json:"rate_per_s"`
-	MeanMS    float64 `json:"mean_ms"`
-	P50MS     float64 `json:"p50_ms"`
-	P90MS     float64 `json:"p90_ms"`
-	P95MS     float64 `json:"p95_ms"`
-	P99MS     float64 `json:"p99_ms"`
-	MaxMS     float64 `json:"max_ms"`
-	Queue     Timing  `json:"queue"`
-	Total     Timing  `json:"total"`
+	Cancelled int64 `json:"cancelled"`
+	// Unanswered is, on a stream endpoint (grpc.talk, ws.message), how
+	// many of Errors the server read but sent no reply to, because the
+	// stream or session ended instead: scripted statuses and closes, and
+	// rejected (grpc.talk) and cancelled messages. Those two endpoints
+	// always have it, 0 included; without it (another endpoint, an older
+	// server) the number is not known.
+	Unanswered *int64  `json:"unanswered,omitempty"`
+	BytesIn    int64   `json:"bytes_in"`
+	BytesOut   int64   `json:"bytes_out"`
+	RatePerS   float64 `json:"rate_per_s"`
+	MeanMS     float64 `json:"mean_ms"`
+	P50MS      float64 `json:"p50_ms"`
+	P90MS      float64 `json:"p90_ms"`
+	P95MS      float64 `json:"p95_ms"`
+	P99MS      float64 `json:"p99_ms"`
+	MaxMS      float64 `json:"max_ms"`
+	Queue      Timing  `json:"queue"`
+	Total      Timing  `json:"total"`
 	// ErrorsByKind splits Errors by kind: status_<code>, code_<gRPC code>,
 	// reset, hang, truncate, close_<code>, error_frame, refused,
 	// rejected, cancelled, failed. Its values sum to Errors.
@@ -308,6 +338,10 @@ type EndpointSnapshot struct {
 	// gives up or the hold ends, which the two sides time differently,
 	// so `typhon mock-server verify` compares the other requests.
 	ExceptHung *ExceptHung `json:"except_hung,omitempty"`
+	// ExceptErrorFrames is the same without the messages answered with
+	// an error frame (ws.message only), present when any were: a client
+	// that does not know the frame for a failure waits on to its timeout.
+	ExceptErrorFrames *ExceptErrorFrames `json:"except_error_frames,omitempty"`
 	// Utilisation is the share of the capacity's workers busy (the
 	// request included) each time a request got one: its mean and max.
 	// Present with a capacity.
@@ -341,6 +375,14 @@ type ExceptHung struct {
 	Count   int64  `json:"count"`
 	Service Timing `json:"service"`
 	Total   Timing `json:"total"`
+}
+
+// ExceptErrorFrames is ws.message's times over the messages not answered
+// with an error frame.
+type ExceptErrorFrames struct {
+	// ErrorFrames is how many were: scripted ones and rejections.
+	ErrorFrames int64 `json:"errorFrames"`
+	ExceptHung
 }
 
 // Stalled is how many requests a pause held, and for how long.
@@ -428,18 +470,28 @@ func (s *Stats) Snapshot() Snapshot {
 				Queue:     timing(e.queueHist, e.queueNS, e.count),
 				Total:     timing(e.totalHist, e.totalNS, e.count),
 			}
+			if name == EPGRPCTalk || name == EPWSMessage {
+				snap := out.Endpoints[name]
+				snap.Unanswered = new(e.unanswered)
+				out.Endpoints[name] = snap
+			}
 			if e.byKind != nil {
 				snap := out.Endpoints[name]
 				snap.ErrorsByKind = maps.Clone(e.byKind)
 				snap.TokenInvalid = e.tokenInvalid
 				out.Endpoints[name] = snap
 			}
-			if e.byKind["hang"] > 0 && e.nhAll > 0 {
+			if e.apart > 0 && e.nhAll > 0 {
 				snap := out.Endpoints[name]
-				snap.ExceptHung = &ExceptHung{
+				rest := ExceptHung{
 					Count:   e.nhCount,
 					Service: timing(e.nhHist, e.nhSumNS, max(e.nhCount, 1)),
 					Total:   timing(e.nhTotalHist, e.nhTotalNS, e.nhAll),
+				}
+				if name == EPWSMessage {
+					snap.ExceptErrorFrames = &ExceptErrorFrames{ErrorFrames: e.apart, ExceptHung: rest}
+				} else {
+					snap.ExceptHung = &rest
 				}
 				out.Endpoints[name] = snap
 			}

@@ -241,6 +241,8 @@ type Input struct {
 	WorkerWakeDelayP99 map[string]int64
 	// Intervals are the run's time series, for SLO burn rates over time.
 	Intervals []iev.Interval
+	// Plan is the run's plan, when the evidence has it.
+	Plan *planv1.Plan
 }
 
 // Build computes a summary from in-memory run results.
@@ -278,7 +280,7 @@ func Build(in Input) *Summary {
 	}
 	maps.Copy(s.Metrics, in.Digests)
 	for k, h := range in.Histograms {
-		if h == nil || strings.HasPrefix(k, record.OKPrefix) {
+		if h == nil || record.CopySeries(k) {
 			continue
 		}
 		s.Metrics[k] = digest(h)
@@ -307,10 +309,16 @@ func Build(in Input) *Summary {
 		}
 		s.Metrics[k] = m
 	}
+	var paced reasons.Paced
+	if len(in.Phases) > 0 {
+		paced = reasons.PacingOf(in.Phases, in.Histograms)
+	} else {
+		paced = reasons.PacingOf(in.Histograms, in.Histograms)
+	}
 	s.Reasons = reasons.Compute(reasons.Input{
 		ExitCode: in.ExitCode, Validity: in.Validity, Objectives: in.Objectives, Counters: in.Counters,
 		JourneysStarted: in.JourneysStarted, JourneysFailed: in.JourneysFailed, JourneysInterrupted: in.JourneysInterrupted,
-		Failovers: in.Failovers, MissingWorkers: in.MissingWorkers,
+		Failovers: in.Failovers, MissingWorkers: in.MissingWorkers, Plan: in.Plan, Paced: paced,
 	}.WithWakeDelay(wakeDelayP99(in.Histograms), in.WorkerWakeDelayP99))
 	if s.Reasons == nil {
 		s.Reasons = []reasons.Reason{}
@@ -686,6 +694,7 @@ func FromEvidenceDir(dir string) (*Summary, error) {
 		}
 	}
 
+	in.Plan = readPlan(dir)
 	return Build(in), nil
 }
 
@@ -816,15 +825,24 @@ func readMetadata(dir string, in *Input) error {
 	return nil
 }
 
-// uncoveredFailures is slo.UncoveredFailures over the bundle's plan and
-// counters. Without them every failed journey counts (fail closed).
-func uncoveredFailures(dir string, failed uint64) uint64 {
+// readPlan is the bundle's plan; nil when it has none that can be read.
+func readPlan(dir string) *planv1.Plan {
 	raw, err := os.ReadFile(filepath.Join(dir, "plan.pb"))
 	if err != nil {
-		return failed
+		return nil
 	}
 	var plan planv1.Plan
 	if proto.Unmarshal(raw, &plan) != nil || plantoken.CheckPlan(&plan) != nil {
+		return nil
+	}
+	return &plan
+}
+
+// uncoveredFailures is slo.UncoveredFailures over the bundle's plan and
+// counters. Without them every failed journey counts (fail closed).
+func uncoveredFailures(dir string, failed uint64) uint64 {
+	plan := readPlan(dir)
+	if plan == nil {
 		return failed
 	}
 	counters := map[string]uint64{}
@@ -841,7 +859,7 @@ func uncoveredFailures(dir string, failed uint64) uint64 {
 	} else {
 		return failed
 	}
-	return slo.UncoveredFailures(&plan, counters, failed)
+	return slo.UncoveredFailures(plan, counters, failed)
 }
 
 func exitFromRecords(val []evidencev1.ValidityRecord, obj []evidencev1.ObjectiveRecord, have bool) int {

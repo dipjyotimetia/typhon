@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	evidencev1 "github.com/dipjyotimetia/typhon/gen/go/typhon/evidence/v1"
+	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/report/humanize"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
 )
@@ -48,6 +49,7 @@ const (
 	KindWorker      = "missing_worker"
 	KindWakeDelay   = "wake_delay"
 	KindLateWork    = "completed_after_timeout"
+	KindPaced       = "paced_dials"
 	KindUnexplained = "unexplained"
 )
 
@@ -86,6 +88,11 @@ type Input struct {
 	// the worst worker's, and WakeDelayWorker names that worker.
 	WakeDelayP99    float64
 	WakeDelayWorker string
+	// Plan is the run's plan, when the evidence has it: a reason does not
+	// suggest what the plan already does.
+	Plan *planv1.Plan
+	// Paced is the pacing of dials within the reported latency (PacingOf).
+	Paced Paced
 }
 
 // WithWakeDelay sets the wake delay the warning reads: the merged p99, or
@@ -117,6 +124,7 @@ func (in Input) WithWakeDelay(merged float64, perWorker map[string]int64) Input 
 // run may still have warnings (interrupted journeys, failovers).
 func Compute(in Input) []Reason {
 	var out []Reason
+	handshakes := handshakeHint(in.Counters, in.Plan)
 	for i := range in.Validity {
 		v := &in.Validity[i]
 		if v.GetPassed() {
@@ -134,11 +142,16 @@ func Compute(in Input) []Reason {
 			})
 			continue
 		}
+		hint := SignalHint(v.GetSignal())
+		if handshakes != "" && cpuSignal(v.GetSignal()) {
+			// Once: the signals that follow have the same cause.
+			hint, handshakes = " "+handshakes+hint, ""
+		}
 		out = append(out, Reason{
 			Kind: KindValidity, Severity: Invalid, Subject: v.GetSignal(),
 			Observed: &obs, Limit: &lim, Comparison: v.GetComparison(),
 			Message: fmt.Sprintf("%s was %s, limit %s %s: %s%s",
-				humanize.SignalLabel(v.GetSignal()), humanize.FormatUnit(u, obs), humanize.CmpSymbol(v.GetComparison()), humanize.FormatUnit(u, lim), signalMeaning(v.GetSignal(), in.Counters), SignalHint(v.GetSignal())),
+				humanize.SignalLabel(v.GetSignal()), humanize.FormatUnit(u, obs), humanize.CmpSymbol(v.GetComparison()), humanize.FormatUnit(u, lim), signalMeaning(v.GetSignal(), in.Counters), hint),
 		})
 	}
 	for _, id := range in.MissingWorkers {
@@ -203,6 +216,9 @@ func Compute(in Input) []Reason {
 			Message: interruptedMessage(j.interrupted, in)})
 	}
 	if w := wakeDelayWarning(in); w != nil {
+		out = append(out, *w)
+	}
+	if w := pacingWarning(in.Paced); w != nil {
 		out = append(out, *w)
 	}
 	if w := lateWorkWarning(in.Counters); w != nil {
@@ -399,6 +415,17 @@ var signalHints = map[string]string{
 		"if it stopped answering, that is the result to look into.",
 	"generator_resource_faults": "Requests failed because this machine ran out of open files or local ports, not because the target failed. " +
 		"Raise the open-files limit (ulimit -n), widen net.ipv4.ip_local_port_range, set the http adapter's localAddrs, or spread the load over more workers.",
+}
+
+// cpuSignal reports whether a validity signal (a worker's own too) fails
+// when the generator is short of CPU.
+func cpuSignal(sig string) bool {
+	for _, s := range []string{"p99_scheduler_lag", "p99_queue_wait", "p99_wake_delay"} {
+		if sig == s || strings.HasSuffix(sig, ":"+s) {
+			return true
+		}
+	}
+	return false
 }
 
 // SignalHint is the fix for a failed validity signal, with a leading

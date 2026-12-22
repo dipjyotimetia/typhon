@@ -58,8 +58,9 @@ func TestAdaptersBlockLowersToOptions(t *testing.T) {
       caFile: ca.pem
       minVersion: "1.3"
       sessionResumption: perClient
+      keyExchange: [X25519MLKEM768, X25519]
       hosts:
-        API.example.com: {sessionResumption: off, serverName: internal.example, certFile: c.pem, keyFile: k.pem}
+        API.example.com: {sessionResumption: off, keyExchange: P-256, serverName: internal.example, certFile: c.pem, keyFile: k.pem}
   grpc:
     connsPerTarget: 8
     defaultTimeout: 5s
@@ -82,7 +83,7 @@ func TestAdaptersBlockLowersToOptions(t *testing.T) {
 	}
 	want := map[string]map[string]string{
 		"http": {"http2": "false", "proxy": "http://proxy.internal:3128", "default_timeout": "30s", "max_body": "10485760",
-			"max_conns_per_host": "64", "max_pending_dials": "0", "tls.session_resumption": "per_client", "tls.hosts.api.example.com.session_resumption": "off", "idle_conn_timeout": "30s", "tls.ca_file": "ca.pem", "tls.min_version": "1.3",
+			"max_conns_per_host": "64", "max_pending_dials": "0", "tls.session_resumption": "per_client", "tls.key_exchange": "X25519MLKEM768,X25519", "tls.hosts.api.example.com.key_exchange": "P-256", "tls.hosts.api.example.com.session_resumption": "off", "idle_conn_timeout": "30s", "tls.ca_file": "ca.pem", "tls.min_version": "1.3",
 			"tls.hosts.api.example.com.server_name": "internal.example", "tls.hosts.api.example.com.cert_file": "c.pem", "tls.hosts.api.example.com.key_file": "k.pem"},
 		"grpc":  {"conns_per_target": "8", "default_timeout": "5s", "protoset": "a.binpb,b.binpb", "tls": "true"},
 		"kafka": {"brokers": "b1:9092,b2:9092", "sasl.mechanism": "SCRAM-SHA-512", "sasl.username": "load", "sasl.password": "secret://env/KAFKA_PASSWORD"},
@@ -107,10 +108,16 @@ func TestAdaptersBlockErrors(t *testing.T) {
 		{"bad duration", "adapters:\n  grpc: {defaultTimeout: soon}\n"},
 		{"bad tls key", "adapters:\n  http: {tls: {caFiles: x}}\n"},
 		{"bad session resumption", "adapters:\n  http: {tls: {sessionResumption: sometimes}}\n"},
+		{"bad key exchange", "adapters:\n  http: {tls: {keyExchange: [X25519, X448]}}\n"},
+		{"empty key exchange", "adapters:\n  http: {tls: {keyExchange: []}}\n"},
 		{"bad pending dials", "adapters:\n  http: {maxPendingDials: -1}\n"},
 		{"bad tls version", "adapters:\n  http: {tls: {minVersion: '2.0'}}\n"},
 		{"plain password", "adapters:\n  kafka: {sasl: {mechanism: PLAIN, username: u, password: hunter2}}\n"},
 		{"bad mechanism", "adapters:\n  kafka: {sasl: {mechanism: GSSAPI, username: u, password: secret://env/X}}\n"},
+		{"secret for an option that is none", "adapters:\n  websocket: {tls: {caFile: 'secret://env/X'}}\n"},
+		{"secret in a list", "adapters:\n  kafka: {brokers: ['b1:9092', 'secret://env/X']}\n"},
+		{"secret user name", "adapters:\n  kafka: {sasl: {mechanism: PLAIN, username: 'secret://env/U', password: 'secret://env/X'}}\n"},
+		{"unknown secret provider", "adapters:\n  http: {proxy: 'secret://vault/X'}\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, diags := compileSrc(t, adaptersHead+tc.block+httpSteps)
@@ -239,6 +246,26 @@ func TestGRPCStreamPauseChecked(t *testing.T) {
 	for _, bad := range []string{`{pause: fast}`, `{pause: 50ms-10ms}`, `{pause: 3}`, `{pause: 2h}`} {
 		if _, diags := compileSrc(t, head+bad+"\n"); len(diags) == 0 {
 			t.Fatalf("%s: no diagnostic", bad)
+		}
+	}
+}
+
+// The proxy may be a secret, and one with its password in the plan is
+// warned about: the plan is part of the evidence.
+func TestProxySecret(t *testing.T) {
+	for proxy, warned := range map[string]bool{
+		"secret://env/PROXY": false, "http://proxy:3128": false, "http://u@proxy:3128": false, "http://u:hunter2@proxy:3128": true,
+	} {
+		plan, diags := compileSrc(t, adaptersHead+"adapters:\n  http: {proxy: '"+proxy+"'}\n"+httpSteps)
+		if len(diags) > 0 {
+			t.Fatal(diags)
+		}
+		if got := plan.GetCapabilities()[0].GetOptions()["proxy"]; got != proxy {
+			t.Errorf("proxy %q, want %q", got, proxy)
+		}
+		warns := strings.Join(Warnings(plan), "\n")
+		if strings.Contains(warns, "secret://") != warned || strings.Contains(warns, "hunter2") {
+			t.Errorf("%s: warnings %q", proxy, warns)
 		}
 	}
 }

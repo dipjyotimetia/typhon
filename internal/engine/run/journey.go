@@ -403,6 +403,9 @@ func (r *runner) recordOp(rec *record.Recorder, sctx context.Context, scenario u
 		if !timed {
 			return
 		}
+		if op.Unrecognised {
+			recordUnrecognised(tx, r.opKeys.forOp(scenario, op.PlanStep), op.Completed-op.Intended)
+		}
 		for _, m := range ms {
 			v, ok := m.value(op)
 			if !ok {

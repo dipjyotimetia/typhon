@@ -189,6 +189,9 @@ func WriteText(ev *Evidence, w io.Writer, opts TextOptions) error {
 			if r.Unfinished > 0 {
 				h += ", " + fmtCount(r.Unfinished) + " unfinished"
 			}
+			if r.TLSCPU > 0 {
+				h += fmt.Sprintf(", %.2f s of CPU", float64(r.TLSCPU)/1e9)
+			}
 			line = append(line, h)
 		}
 		if r.Abandoned > 0 {

@@ -30,6 +30,18 @@ To use an adapter in a run, declare it in the scenario under
 SQL databases (Spanner, PostgreSQL, MySQL and their managed versions) is in
 [`extensions/sql-adapter`](../extensions/sql-adapter/README.md).
 
+## Mock server configs
+
+[`mocks/`](mocks/) holds configs for `typhon mock-server --config`:
+
+- [saturation.yaml](mocks/saturation.yaml): workers, a queue and a
+  multi-modal latency.
+- [realistic.yaml](mocks/realistic.yaml): pauses, warm-up, error kinds and
+  bursts, connection limits.
+- [realistic-tls.yaml](mocks/realistic-tls.yaml): the same over HTTPS and
+  HTTP/2, with response times that grow with load, expiring tokens, a gRPC
+  feed, gzip, at-least-once Pub/Sub and workflows that finish.
+
 ## Scenarios
 
 `typhon init` writes a starter scenario. The demo stack's mixed-protocol

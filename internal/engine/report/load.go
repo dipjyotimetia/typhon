@@ -272,7 +272,7 @@ func IntervalSeries(objectives []evidencev1.ObjectiveRecord) func(string) bool {
 		if isSLO(k) {
 			return true
 		}
-		return !strings.HasPrefix(k, phases.Prefix) && !strings.HasPrefix(k, record.OKPrefix) && !strings.HasPrefix(k, journeyHist)
+		return !strings.HasPrefix(k, phases.Prefix) && !record.CopySeries(k) && !strings.HasPrefix(k, journeyHist)
 	}
 }
 

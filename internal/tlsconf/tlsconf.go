@@ -7,6 +7,7 @@
 //	tls.server_name           name to verify (and send as SNI)
 //	tls.min_version           1.0, 1.1, 1.2 (default) or 1.3
 //	tls.session_resumption    per_client (default), shared or off
+//	tls.key_exchange          comma-separated KeyExchanges to offer
 //
 // Any key may also be set for one host as tls.hosts.<host>.<key>; unset
 // keys fall back to the adapter-wide value.
@@ -17,6 +18,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -29,7 +31,7 @@ const Prefix = "tls."
 const hostsPrefix = Prefix + "hosts."
 
 // Keys are the settings a TLS block accepts.
-var Keys = []string{"insecure_skip_verify", "ca_file", "cert_file", "key_file", "server_name", "min_version", "session_resumption"}
+var Keys = []string{"insecure_skip_verify", "ca_file", "cert_file", "key_file", "server_name", "min_version", "session_resumption", "key_exchange"}
 
 // Options is one TLS block.
 type Options struct {
@@ -40,6 +42,36 @@ type Options struct {
 	ServerName         string
 	MinVersion         string
 	Resumption         string
+	KeyExchange        string
+}
+
+// keyExchanges are the key exchanges key_exchange can name.
+var keyExchanges = map[string]tls.CurveID{
+	"X25519MLKEM768":     tls.X25519MLKEM768,
+	"SecP256r1MLKEM768":  tls.SecP256r1MLKEM768,
+	"SecP384r1MLKEM1024": tls.SecP384r1MLKEM1024,
+	"X25519":             tls.X25519,
+	"P-256":              tls.CurveP256,
+	"P-384":              tls.CurveP384,
+	"P-521":              tls.CurveP521,
+}
+
+// KeyExchanges reads a comma-separated list of key exchange names; an empty
+// one is nil, Go's own choice.
+func KeyExchanges(list string) ([]tls.CurveID, error) {
+	if strings.TrimSpace(list) == "" {
+		return nil, nil
+	}
+	var out []tls.CurveID
+	for name := range strings.SplitSeq(list, ",") {
+		id, ok := keyExchanges[strings.TrimSpace(name)]
+		if !ok {
+			return nil, fmt.Errorf("unknown key exchange %q (want %s)", strings.TrimSpace(name),
+				strings.Join(slices.Sorted(maps.Keys(keyExchanges)), ", "))
+		}
+		out = append(out, id)
+	}
+	return out, nil
 }
 
 // Values of session_resumption. A TLS session is the memory one client has
@@ -75,6 +107,9 @@ func (o Options) over(base Options) Options {
 	}
 	if o.Resumption == "" {
 		o.Resumption = base.Resumption
+	}
+	if o.KeyExchange == "" {
+		o.KeyExchange = base.KeyExchange
 	}
 	return o
 }
@@ -173,6 +208,11 @@ func (o *Options) set(key, v string) error {
 			return fmt.Errorf("%q is not %s, %s or %s", v, ResumePerClient, ResumeShared, ResumeOff)
 		}
 		o.Resumption = v
+	case "key_exchange":
+		if _, err := KeyExchanges(v); err != nil {
+			return err
+		}
+		o.KeyExchange = v
 	default:
 		return fmt.Errorf("unknown setting %q", key)
 	}
@@ -212,7 +252,11 @@ func Build(o Options) (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg := &tls.Config{MinVersion: minV, ServerName: o.ServerName}
+	kex, err := KeyExchanges(o.KeyExchange)
+	if err != nil {
+		return nil, err
+	}
+	cfg := &tls.Config{MinVersion: minV, ServerName: o.ServerName, CurvePreferences: kex}
 	if o.InsecureSkipVerify != nil && *o.InsecureSkipVerify {
 		cfg.InsecureSkipVerify = true
 	}

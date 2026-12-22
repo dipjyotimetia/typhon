@@ -7,16 +7,16 @@ like with real data and what to read in it.
 
 | | |
 | --- | --- |
-| When | 21 December 2026, 03:11 to 03:41 UTC |
+| When | 22 December 2026, 10:23 to 10:53 UTC |
 | What | [plans/shop.yaml](../deploy/demo/plans/shop.yaml) for 30 minutes (`--duration=30m`), one process |
 | Against | `typhon mock-server` (HTTP, WebSocket, gRPC, Pub/Sub and Temporal mocks) and a real Kafka 4.4 broker |
 | Watching | Prometheus 3.17, Grafana 13.4, Jaeger 2.20 |
-| Where | one 4-vCPU Linux machine, everything in Docker |
+| Where | one 4-vCPU Linux machine; the stack in Docker, the 3-worker run's workers on the host |
 | Plus | a 5-minute run of the same plan with `typhon local --processes 3`, for the views that only a distributed run has |
 
 The raw outputs are in [demo-run/](demo-run/): the end-of-run summaries of
-both runs, the `mock-server verify` table and the 30-minute run's
-`summary.json`. [Run it yourself](#run-it-yourself) shows how to repeat it.
+both runs, the `mock-server verify` table of each and the 30-minute
+run's `summary.json`. [Run it yourself](#run-it-yourself) shows how to repeat it.
 
 ## What ran
 
@@ -45,16 +45,16 @@ run.
 | --- | --- | --- |
 | Verdict | PASS, exit 0: every objective and the shopper SLO met | PASS, exit 0: every objective and the shopper SLO met |
 | Valid | yes, 8 of 8 validity gates | yes, 9 of 9 validity gates |
-| Requests | 421,310 at 234.1/s (peak 238.3/s) | 69,580 at 231.9/s (peak 246.5/s) |
+| Requests | 421,295 at 234.1/s (peak 238.9/s) | 69,575 at 231.9/s (peak 245.9/s) |
 | Errors | 230 (0.05%), all `503` at checkout | 33 (0.05%), all `503` at checkout |
-| Latency, all requests | p50 7.64 ms, p95 45.5 ms, p99 103 ms | p50 7.79 ms, p95 44.8 ms, p99 98.8 ms |
-| Journeys | 203,062 started, 202,832 completed | 33,716 started, 33,683 completed |
+| Latency, all requests | p50 7.71 ms, p95 45.4 ms, p99 103 ms | p50 7.91 ms, p95 44.7 ms, p99 99.1 ms |
+| Journeys | 203,059 started, 202,829 completed | 33,715 started, 33,682 completed |
 | Shopper SLO (98% of journeys succeed) | 99.0% attained, 50.1% of the error budget left | 99.1% attained, 55.6% left |
 | Open-loop arrivals | 180,000 scheduled, 180,000 sent, 0 missed | 30,000 scheduled, 30,000 sent, 0 missed |
-| Scheduler lag p99 | 0.34 ms (gate 2 ms) | 0.61 ms |
-| Wake delay p99 | 0.34 ms (gate 5 ms) | 0.38 ms |
-| Client against server | all 14 endpoints match the mock server's own record | not checked |
-| Prometheus against the summary | 421,310 requests and 203,062 journeys in both | not checked |
+| Scheduler lag p99 | 0.29 ms (gate 2 ms) | 0.38 ms |
+| Wake delay p99 | 0.32 ms (gate 5 ms) | 0.34 ms |
+| Client against server | all 14 endpoints match the mock server's own record | every count matches; 13 of 14 endpoints match on latency ([below](#the-3-worker-run-against-the-server)) |
+| Prometheus against the summary | 421,295 requests and 203,059 journeys in both | 69,157 of 69,575 requests ([why](#distributed-fleet)) |
 
 The injected 503s fail about 1% of shopper journeys. Without an SLO a
 single failed journey fails a run whose thresholds all pass (exit 1);
@@ -77,16 +77,16 @@ While the run goes, `typhon run` prints one line every 5 seconds (in
 place, on a terminal):
 
 ```
-[ 0:05 / 30:00 ] 178.6 req/s | errors 0 (0.0%) | p95 21.1 ms | in-flight 7 | VUs 4 | missed 0
-[ 0:20 / 30:00 ] 210.2 req/s | errors 1 (0.0%) | p95 35.4 ms | in-flight 11 | VUs 14 | missed 0
-[ 0:30 / 30:00 ] 233.8 req/s | errors 1 (0.0%) | p95 43.1 ms | in-flight 18 | VUs 20 | missed 0
-[ 0:40 / 30:00 ] 234.6 req/s | errors 4 (0.0%) | p95 46.3 ms | in-flight 10 | VUs 20 | missed 0
+[ 0:05 / 30:00 ] 178.5 req/s | errors 0 (0.0%) | p95 20.6 ms | in-flight 7 | VUs 4 | missed 0
+[ 0:20 / 30:00 ] 211.1 req/s | errors 1 (0.0%) | p95 34.8 ms | in-flight 8 | VUs 14 | missed 0
+[ 0:30 / 30:00 ] 235.8 req/s | errors 1 (0.0%) | p95 43.7 ms | in-flight 12 | VUs 20 | missed 0
+[ 0:40 / 30:00 ] 234.0 req/s | errors 4 (0.0%) | p95 44.4 ms | in-flight 13 | VUs 20 | missed 0
 ...
 [ 30:00 / 30:00 ] 234.1 req/s mean | errors 230 (0.1%) | p95 - | in-flight 0 | missed 0
 ```
 
 The first 30 seconds show the shopper ramp: VUs climb from 4 to 20 and
-throughput from 179 to 234 requests a second, then both hold. Rate and p95
+throughput from 179 to about 235 requests a second, then both hold. Rate and p95
 cover the last interval; the error count is cumulative. The final line
 gives the whole run's mean rate instead, with no interval p95. Watch
 `missed`: any value above 0 means open-loop arrivals could not leave on
@@ -98,14 +98,14 @@ When the run ends it prints the grouped summary
 ([full text](demo-run/summary-30m.txt)). Read it top down:
 
 ```
-  Typhon · mock-shop · run-1797822682885867897 · 30m + 0.6s drain · 1 process
+  Typhon · mock-shop · run-1797935005478516727 · 30m + 0.6s drain · 1 process
 
   ✓ PASS  The run was valid and every objective passed. (exit 0)
-      ! 230 journeys failed (0.11% of 203,062); most often op_failed at checkout (shop.yaml:78) (230).
+      ! 230 journeys failed (0.11% of 203,059); most often op_failed at checkout (shop.yaml:78) (230).
 
   THRESHOLDS
-    ✓  shopper / checkout  p95    152 ms  ≤ 500 ms
-    ✓  catalog / product   p99   26.2 ms  ≤ 200 ms
+    ✓  shopper / checkout  p95    153 ms  ≤ 500 ms
+    ✓  catalog / product   p99   25.8 ms  ≤ 200 ms
     ✓  checks              rate     100%  ≥ 99%
 
   SLOs  1 of 1 met · budget left · burn rate
@@ -118,7 +118,7 @@ When the run ends it prints the grouped summary
   plan line (`shop.yaml:78` is the checkout step), so a failure points
   straight at the YAML. The failed journeys are a warning (`!`), not a
   failure: the shopper SLO covers them.
-- **SLOs**: `shopper-journeys` attained 99% (22,832 of 23,062 journeys)
+- **SLOs**: `shopper-journeys` attained 99% (22,829 of 23,059 journeys)
   against its 98% objective. The budget was 2% of the journeys, 461; the
   230 failures used 49.9% of it, a burn rate of 0.50x (1x would spend the
   whole budget over the run).
@@ -126,23 +126,25 @@ When the run ends it prints the grouped summary
   judges the generator. A failed validity gate makes the run invalid (exit
   2), whatever the thresholds say.
 - **Traffic**: totals, status codes (`101` is the WebSocket upgrade),
-  data per scenario and APDEX.
+  connections opened per adapter, data per scenario and APDEX. HTTP made
+  its 187,295 requests over 126 connections; each chat journey opened its
+  own WebSocket, 9,000 in all.
 - **Latency** per step, with a `└ succeeded only` row under a step that
-  had errors. Here checkout's p95 is 152 ms either way, because a 503 from
+  had errors. Here checkout's p95 is 153 ms either way, because a 503 from
   the mock takes as long as a success.
 - **Request phases** split each request into blocked, dns, connect, tls,
   sending, waiting and receiving, with p99 and, at the end of each line,
   how many requests the phase happened in: `dns` and `connect` count only
-  the requests that opened a connection (about 9,000 of 394,310), so their
+  the requests that opened a connection (about 9,000 of 394,295), so their
   figures are the cost of a new connection, about 1 ms, not a mean
   diluted by reused ones. `tls` has no line because nothing used TLS.
   This run spends its time in `waiting` (the server), and the summary
-  adds one hint: new connections are 39.4% of `chat / connect`'s time,
+  adds one hint: new connections are 40.1% of `chat / connect`'s time,
   which is expected, since each chat journey opens a new WebSocket.
 - **Journeys**, **journey failures** and **checks**: 230 `op_failed` at
   checkout, every check at 100%.
 - **Generator**: 180,000 arrivals scheduled and 180,000 sent, scheduler
-  lag p99 0.34 ms against its 2 ms gate, and wake delay p99 0.34 ms against
+  lag p99 0.29 ms against its 2 ms gate, and wake delay p99 0.32 ms against
   its 5 ms gate: how
   late the generator ran after a wake-up was due, such as a response
   waiting to be timed. It is the floor under the latency tail, so here
@@ -157,33 +159,49 @@ run's `summary.json` with the server's `/mock/stats`
 
 ```
 endpoint          server n  client n  errors  server p50/p95/p99 ms      client p50/p95/p99 ms      p95 gap
-http.login           23062     23062   0/0    26.12 / 59.11 / 82.77      26.56 / 59.57 / 83.23      +0.46 ms   ok
-http.product         95062     95062   0/0    6.52 / 17.22 / 25.59       7.05 / 17.74 / 26.08       +0.52 ms   ok
-http.checkout        23062     23062 230/230  61.64 / 151.65 / 224.00    62.03 / 152.04 / 224.40    +0.39 ms   ok
-ws.connect            9000      9000   0/0    2.42 / 3.15 / 3.28         4.28 / 5.28 / 6.28         +2.14 ms   ok
-grpc.echo            36000     36000   0/0    4.51 / 10.71 / 15.64       5.30 / 11.53 / 16.42       +0.82 ms   ok
-pubsub.publish       18000     18000   0/0    3.44 / 8.47 / 12.39        4.88 / 10.00 / 13.87       +1.53 ms   ok
-temporal.start        9000      9000   0/0    15.67 / 36.01 / 51.67      17.30 / 37.65 / 53.48      +1.64 ms   ok
+http.login           23059     23059   0/0    26.07 / 58.59 / 81.99      26.54 / 59.08 / 82.44      +0.49 ms   ok
+http.product         95059     95059   0/0    6.54 / 17.25 / 25.67       7.12 / 17.83 / 26.21       +0.57 ms   ok
+http.checkout        23059     23059 230/230  61.54 / 152.18 / 223.48    61.96 / 152.57 / 223.74    +0.39 ms   ok
+ws.connect            9000      9000   0/0    2.44 / 3.17 / 3.32         4.39 / 5.42 / 7.20         +2.24 ms   ok
+grpc.echo            36000     36000   0/0    4.53 / 10.71 / 15.68       5.42 / 11.62 / 16.63       +0.92 ms   ok
+pubsub.publish       18000     18000   0/0    3.46 / 8.47 / 12.35        5.02 / 10.06 / 14.03       +1.59 ms   ok
+temporal.start        9000      9000   0/0    15.69 / 35.98 / 51.61      17.43 / 37.85 / 53.28      +1.87 ms   ok
 ...
 all 14 endpoints match the server's record
 ```
 
-Every request and error count is equal, and every client percentile sits
-0.13 to 2.14 ms above the server's (p95): the network and the two protocol stacks.
+Every request and error count is equal, and every client p95 sits
+0.13 to 2.24 ms above the server's: the network and the two protocol stacks.
 The widest gaps are where the client does more than the server measures:
 the WebSocket handshake and the sidecar adapters' extra hop.
 
 The same totals were also in Prometheus, which is what Grafana draws:
-`sum(max_over_time(typhon_requests_total{run="run-1797822682885867897"}[1h]))`
-returned 421,310, and the journeys query returned 203,062, the summary's
+`sum(max_over_time(typhon_requests_total{run="run-1797935005478516727"}[1h]))`
+returned 421,295, and the journeys query returned 203,059, the summary's
 own figures.
+
+### The 3-worker run against the server
+
+The mock's record was reset before the 3-worker run, and the merged summary
+checked the same way ([output](demo-run/verify-distributed.txt)). Every
+request and error count matches there too, and so does every percentile
+but one: the client's `chat / connect` p99 is 9.21 ms against the server's
+3.50 ms, a gap of 5.71 ms where `verify` allows 5. The client's figure
+covers name lookup, the TCP connect and the handshake, and the server's
+only the handshake; a browser was also taking the
+[controller picture](#8-the-controller-dashboard) on the same four cores
+during that run, which is the likely reason that the gap is wider than in
+the 30-minute run (3.88 ms).
 
 ## 4. The HTML report
 
 `--html report.html` writes one self-contained file (no network, every
 chart inline SVG). It has a section per question.
-The pictures here are of the reports the runs wrote, by the build that
-made them (the footer's version, `955f685`).
+The runs were made by the build of commit `8dd8e97`. The pictures are of
+the reports `typhon report` rebuilt from their evidence with this page's
+version, which only rewords the text above the request phases.
+
+![A tour of the 30-minute run's report: overview, objectives and SLO, charts over time, latency distribution, request phases, scenario tables and correctness](images/report-tour.gif)
 
 ### Overview: did it pass, and can I trust it?
 
@@ -210,15 +228,15 @@ The page follows the system theme; here is the same section in dark:
 
 Each point is 10 seconds. Throughput holds at about 234/s for 30
 minutes; p50, p90 and p95 hold flat and p99 moves around 100 ms, mostly
-from checkout. The 503s arrive as scattered single errors, never as a
-burst. **Load vs response** puts concurrency, throughput and p95 on one
+from checkout. The 503s are scattered, at most 5 in any 10 seconds, never
+a burst. **Load vs response** puts concurrency, throughput and p95 on one
 time axis: if latency rose while throughput stayed flat and concurrency
 grew, the target would be saturating; here all three stay level. The
 small multiples at the bottom put every step on one scale with its
 objectives as dashed lines, so `shopper / checkout` stands out as the
 slowest step and still sits well under its 500 ms p95 limit. The one
-spike, at the start of `orders / produce` (its 334 ms maximum), is most
-likely the Kafka producer's first send, which waits for the broker's
+spike, a p99 of about 260 ms in the first interval of `orders / produce`
+(whose maximum is 362 ms), is most likely the Kafka producer's first send, which waits for the broker's
 metadata.
 
 ### Latency distribution: what does the tail look like?
@@ -231,26 +249,32 @@ any one step (the selector). The tail from p99 (103 ms) to the maximum
 
 ### Request timing breakdown: where did each request's time go?
 
-![Mean time per phase by step, the run's phase table and a step's phases](images/report-timing.png)
+![Mean time per phase by step, the run's phase table, a one-line summary per step and the connections table](images/report-timing.png)
 
 One bar per step, split into phases on a shared scale. Nearly every bar is
 `waiting`: time to first byte, so the server. `chat / connect` is the one
 step with a visible `connect` segment, because each chat journey opens a
 new WebSocket; the hint above the chart says so. The chat receive steps
-(`joined`, `ack`) also report `rtt`, the WebSocket round trip, in grey.
+(`joined`, `ack`) also report `rtt`, the WebSocket round trip, listed in
+the tables and left out of the bars because it overlaps `waiting`.
 The phase table under the chart has p99 and a Requests column: `dns` and
-`connect` happened in about 9,000 of 394,310 requests, so their averages
-(0.84 and 0.99 ms) are what a new connection costs. The bars average over
+`connect` happened in about 9,000 of 394,295 requests, so their averages
+(0.88 and 1.03 ms) are what a new connection costs. The bars average over
 every request of a step, zeros included, which is why a `connect` segment
 shows only on `chat / connect`.
 Under the table, every step's phases open on a click.
+
+**Connections** counts what each adapter opened, whether or not a request
+waited for it: 126 for HTTP, 4 each for gRPC and gRPC streams, and 9,000
+WebSockets. With TLS it also shows handshakes, how many were resumed or
+failed, and the CPU they took.
 
 ### Scenarios, steps and errors
 
 ![Scenario and step tables, errors by class, status and step, journey failures and checks](images/report-tables-errors.png)
 
 The scenario table gives journey counts, failure rate and journey
-duration per scenario: a shopper journey takes 547 ms at the median,
+duration per scenario: a shopper journey takes 548 ms at the median,
 mostly the planned 200 to 600 ms pause before add to cart. The step table has every
 percentile up to p99.9, `p95 ok` and `p99 ok` over successful requests,
 APDEX and a trend; click a column to sort or type in the filter. Data is
@@ -272,23 +296,22 @@ latency figures describe the target and not the generator. Latency is
 measured from each request's intended send time, so a stalled target
 cannot hide behind a stalled generator.
 
-Generator health has three measurements. Scheduler lag (p99 0.34 ms of
-a 2 ms gate) and queue wait (p99 0.35 ms of 5 ms) are about arrivals
-leaving on time. Wake delay (p50 0.08 ms, p99 0.34 ms, max 11.9 ms, of a
+Generator health has three measurements. Scheduler lag (p99 0.29 ms of
+a 2 ms gate) and queue wait (p99 0.38 ms of 5 ms) are about arrivals
+leaving on time. Wake delay (p50 0.1 ms, p99 0.32 ms, max 17.9 ms, of a
 5 ms gate) is about timing them: how late the generator ran after a
 wake-up was due, such as a response that had arrived and waited to be
-timed. Read it as the floor of the latency tail: a p99 of 0.34 ms against
+timed. Read it as the floor of the latency tail: a p99 of 0.32 ms against
 a request p99 of 103 ms means the tail is the target's.
 
 The generator delays chart, which draws all three per interval, is worth
-reading even on a valid run. Near 9 minutes a few 10-second intervals'
-scheduler lag and wake delay p99 rose to about 1.8 ms, just under the
-2 ms lag gate, and from about 22 minutes on single intervals reached 1 to
-1.5 ms. Nothing else ran on the 4-vCPU machine then, so this is the
-noise of a shared machine (the whole stack, Kafka included, shares those
-cores). The gates are judged on the whole run's p99 (0.34 ms), so a few
-noisy intervals do not invalidate 30 minutes; a lag that stayed high
-would.
+reading even on a valid run. Near 11 and 14 minutes single 10-second
+intervals' scheduler lag p99 rose to about 1.5 and 1.7 ms, just under the
+2 ms lag gate, while queue wait and wake delay barely moved. No other test
+ran on the 4-vCPU machine then, so the likely cause is the noise of a
+shared machine (the whole stack, Kafka included, shares those cores). The
+gates are judged on the whole run's p99 (0.29 ms), so a few noisy
+intervals do not invalidate 30 minutes; a lag that stayed high would.
 
 ### Workers: did the fleet share the load?
 
@@ -299,7 +322,7 @@ This section exists only in distributed runs. From the 3-worker run:
 Each worker's share, errors, p99, clock offset and round trip to the
 controller, and throughput over time. The three workers' lines hold
 steady with no gaps or drops, so none stalled or failed over. Their shares
-are uneven (38%, 27%, 35%) because of how the plan was split: the 20
+are uneven (27%, 35%, 38%) because of how the plan was split: the 20
 shopper users divide evenly, but the six open-loop scenarios are more than
 the three workers, so each runs whole on one worker, balanced by arrival
 rate. A chat journey makes six requests and a catalog journey one, so equal
@@ -325,8 +348,9 @@ differ from the run's verdict. The tiles agree with the summary: 0.05%
 errors, 230 failed journeys (red because any failed journey is worth a
 look, even within an SLO's budget), 100% checks, no dropped arrivals.
 Grafana's percentiles come from Prometheus histogram buckets, so they are
-estimates: p95 46.0 ms and p99 103.5 ms here, against the exact 45.5 ms
-and 103 ms in the summary, and scheduler lag p99 437 µs against 0.34 ms. The HTML report and the verdict use the exact merged histograms.
+estimates: p95 46.0 ms and p99 103.6 ms here, against the exact 45.4 ms
+and 103 ms in the summary, and scheduler lag p99 342 µs against 0.29 ms.
+The HTML report and the verdict use the exact merged histograms.
 
 ### Throughput and errors
 
@@ -354,9 +378,9 @@ report's own over-time chart shows no change in its last interval.
 ![Scheduler lag p99 against the 2 ms gate, dropped arrivals, bytes sent and received, lag distribution, in flight and VUs](images/grafana-generator-health.png)
 
 The Grafana side of the report's correctness section, live: scheduler lag
-against the 2 ms gate, with the same rise near 9 minutes as the report's
-chart (a bucket estimate, so its peaks touch the gate line where the
-exact p99 stayed at about 1.8 ms), and dropped arrivals (none). Wake delay is in the HTML
+against the 2 ms gate, with the same two rises near 11 and 14 minutes as the
+report's chart (its peak reads 1.64 ms; the 1.16 ms at the last
+point is the run draining), and dropped arrivals (none). Wake delay is in the HTML
 report and the summary, not on this dashboard.
 
 ### Per-step breakdown
@@ -379,10 +403,10 @@ variable):
 
 Each worker served its own `/metrics` (`--metrics-listen-base :9465`), so
 Prometheus scraped three endpoints and the dashboard splits by the
-`worker` label. The load share matches the HTML report's (38.2%, 26.6%,
-35.3%) to within 0.3 points: Prometheus's last scrape of `local-1` came
-before its final 252 requests (the workers exit when the run ends), so the
-panel shows 37.9% for it.
+`worker` label. The load share matches the HTML report's (26.6%, 35.3%,
+38.2%) to within 0.2 points: Prometheus's last scrapes came before the
+final 167 requests of `local-1` and 251 of `local-2` (the workers exit
+when the run ends), so the panel shows 26.5%, 35.1% and 38.4%.
 
 ## 6. Grafana: client against server
 
@@ -437,13 +461,13 @@ for every field.
 
 ## What this run found
 
-- **The first Kafka sends are slow.** `orders / produce` has a 334 ms
+- **The first Kafka sends are slow.** `orders / produce` has a 362 ms
   maximum, and its chart's only spike is in the first 10-second interval,
   most likely the producer waiting for the broker's metadata. Its p99 is
-  3.1 ms.
-- Grafana's percentiles are bucket estimates: latency within about 1%
-  of the exact figures here, scheduler lag further off (437 µs against
-  0.34 ms). Quote the HTML report or `summary.json` when the exact value
+  3.47 ms.
+- Grafana's percentiles are bucket estimates: latency within about 1.5%
+  of the exact figures here, scheduler lag further off (342 µs against
+  0.29 ms). Quote the HTML report or `summary.json` when the exact value
   matters.
 - A fleet whose workers exit at the end of the run can leave its last few
   seconds out of Prometheus (the Grafana fleet row above); the merged
@@ -468,8 +492,10 @@ docker compose -f deploy/demo/docker-compose.yaml logs loadgen   # the end-of-ru
 and check it against the server as in
 [the demo README](../deploy/demo/README.md#check-the-numbers).
 
-The 3-worker run used a copy of the plan pointed at `localhost` (as the
-demo README describes for runs from the host), with the stack still up:
+The 3-worker run used a copy of the plan pointed at `localhost`, with
+`localhost` in `allowHosts` and the sidecars' paths on the host (as the
+[demo README](../deploy/demo/README.md#change-the-load-or-the-service) describes for runs
+from the host), with the stack still up:
 
 ```sh
 typhon local shop-host.yaml --processes 3 --duration 5m \
@@ -480,7 +506,7 @@ typhon local shop-host.yaml --processes 3 --duration 5m \
 
 One thing differed on the machine that made this page and does not
 affect the results: the Typhon demo image was built from binaries
-compiled on the host (version `955f685`), in the same layout as the
+compiled on the host (version `8dd8e97`), in the same layout as the
 Dockerfile's `demo` target and on the same distroless base, and a compose
 override pointed the stack at it and added `--duration=30m`. Every other
 image, Prometheus from quay.io included, is the one pinned in

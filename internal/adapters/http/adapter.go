@@ -77,6 +77,10 @@ type Adapter struct {
 
 	// conns counts connections and handshakes; set at construction.
 	conns connobs.Counter
+	// nanos sums what connections cost; set at construction.
+	nanos connobs.Nanos
+	// certs checks server certificates (dialTLS); set at construction.
+	certs *tlsconf.Verifier
 	// dialTCP makes one TCP connection; tests replace it to delay or hang
 	// the connect. Nil is net.Dialer.
 	dialTCP func(ctx context.Context, d *net.Dialer, network, addr string) (net.Conn, error)
@@ -102,6 +106,12 @@ func WithRetriedUnsent(fn func()) Option {
 // handshakes (the run records them as http.<name>; see connobs).
 func WithConnCounter(c connobs.Counter) Option {
 	return func(a *Adapter) { a.conns = c }
+}
+
+// WithConnNanos sums what connections cost, in time (the run records the
+// sums as http.<name>; see connobs).
+func WithConnNanos(n connobs.Nanos) Option {
+	return func(a *Adapter) { a.nanos = n }
 }
 
 func (a *Adapter) noteRetriedUnsent() {
@@ -386,7 +396,7 @@ func (e *policyError) Unwrap() error { return e.err }
 
 // New returns an HTTP adapter. Prepare must run before Execute.
 func New(opts ...Option) *Adapter {
-	a := &Adapter{}
+	a := &Adapter{certs: tlsconf.NewVerifier()}
 	a.pol.Store(&policy{
 		allow:         netguard.Allowlist{},
 		synthetic:     true,
@@ -418,9 +428,9 @@ func (a *Adapter) Descriptor() *adapterv1.AdapterDescriptor {
 }
 
 // Prepare applies allow lists, lab mode, and transport limits.
-// secrets are accepted for the adapter contract and are not logged or stored.
+// secrets may hold the proxy (its URL can carry a password), which then
+// comes before config's; it is not logged, and no error repeats it.
 func (a *Adapter) Prepare(_ context.Context, secrets, config map[string]string) error {
-	_ = secrets
 	if config == nil {
 		config = map[string]string{}
 	}
@@ -433,13 +443,19 @@ func (a *Adapter) Prepare(_ context.Context, secrets, config map[string]string) 
 		}
 		maxBody = n
 	}
-	proxy := http.ProxyFromEnvironment
-	if raw := strings.TrimSpace(config["proxy"]); raw != "" {
-		u, err := url.Parse(raw)
-		if err != nil || u.Scheme == "" || u.Host == "" {
-			return errors.New("proxy: invalid url")
+	proxy := proxyFunc(http.ProxyFromEnvironment)
+	raw := strings.TrimSpace(config["proxy"])
+	if v, ok := secrets["proxy"]; ok {
+		if raw = strings.TrimSpace(v); raw == "" {
+			// Not "no proxy": the run would go another way than the plan says.
+			return errors.New("proxy: the secret is empty")
 		}
-		proxy = http.ProxyURL(u)
+	}
+	if raw != "" {
+		var err error
+		if proxy, err = parseProxy(raw); err != nil {
+			return err
+		}
 	}
 	// HTTP/2 is negotiated over TLS unless the plan turns it off, as
 	// browsers and k6 do; plain http:// stays HTTP/1.1.
@@ -553,7 +569,7 @@ func (a *Adapter) Prepare(_ context.Context, secrets, config map[string]string) 
 			client = tlsSet.Client()
 		}
 		tr := &http.Transport{
-			Proxy: proxy,
+			Proxy: proxy.plainOnly, // dialTLS has the proxy of an https target
 			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 				return a.dialPlain(ctx, gate, network, addr)
 			},
@@ -572,11 +588,11 @@ func (a *Adapter) Prepare(_ context.Context, secrets, config map[string]string) 
 		}
 		// net/http adds h2 to this config's NextProtos before it dials.
 		tr.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return a.dialTLS(ctx, gate, tr.TLSClientConfig, network, addr)
+			return a.dialTLS(ctx, gate, tr.TLSClientConfig, proxy, network, addr)
 		}
 		return tr
 	}
-	trs := &transports{hosts: map[string][]*http.Transport{}, tls: tlsSet, mk: newTransport, perUser: perUser, gate: gate, http2: http2}
+	trs := &transports{hosts: map[string][]*http.Transport{}, tls: tlsSet, mk: newTransport, perUser: perUser, gate: gate, http2: http2, proxy: proxy}
 	for range shards {
 		trs.shards = append(trs.shards, newTransport(""))
 	}
@@ -627,6 +643,7 @@ type transports struct {
 	perUser bool
 	http2   bool      // the adapter negotiates HTTP/2 over TLS
 	gate    *dialGate // the bound on dials in progress (dials.go)
+	proxy   proxyFunc // the proxy of a request, if any
 	users   sync.Map  // group -> *userTransports
 }
 
@@ -655,6 +672,13 @@ func (r route) RoundTrip(req *http.Request) (*http.Response, error) {
 	tr := r.t.pick(req.URL.Hostname(), r)
 	if r.t.http2 && req.URL.Scheme == "https" {
 		return roundTripH2(tr, req)
+	}
+	if u, _ := r.t.proxy(req); u != nil && u.Scheme == "https" && req.URL.Scheme == "http" {
+		resp, err := tr.RoundTrip(req.WithContext(context.WithValue(req.Context(), plainTargetKey{}, true)))
+		if resp != nil {
+			resp.Request = req
+		}
+		return resp, err
 	}
 	return tr.RoundTrip(req)
 }
@@ -984,7 +1008,9 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 			_ = resp.Body.Close()
 		}
 		dbg.report(req, payload.Body, nil, nil, false, err)
-		return a.finish(ctx, op, nil, err, pt, dispatched, nil), nil
+		out := a.finish(ctx, op, nil, err, pt, dispatched, nil)
+		guard.wait.notePaced(out.GetPhasesNano())
+		return out, nil
 	}
 	defer resp.Body.Close()
 	counted := countBody(resp)
@@ -1013,6 +1039,7 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 	}
 	done := a.now()
 	phases := pt.Phases(done)
+	guard.wait.notePaced(phases)
 	if c := resp.StatusCode; c == http.StatusTooManyRequests || c == http.StatusServiceUnavailable {
 		// The server's Retry-After hint, as the extra phase retry_after:
 		// the wait it asked for, not time this request spent.

@@ -30,9 +30,65 @@ All notable changes to Typhon are listed here. The format follows
   the run counted; and lists endpoints with no requests on either side as
   not exercised instead of as mismatches (it fails when that is all of
   them).
+- **`typhon mock-server verify`** accounts for messages written to a gRPC
+  stream or WebSocket session as the server was ending it, which the server
+  drops unread. The run counts those that got no reply
+  (`messages.<scenario>.<step>.unconfirmed`, new in `summary.json`), the
+  mock those it read and did not answer (`unanswered`, new in
+  `/mock/stats`), and the server may have fewer by at most the difference,
+  and fewer errors by at most the messages it is missing; the row says so. A
+  larger difference, or the server having more, is still
+  a mismatch.
+- **`typhon mock-server verify`** no longer fails `ws.message` on its mean
+  when a `ws_receive` without `failOn` waited its timeout out on an error
+  frame the server had sent in milliseconds. Those requests are left out of
+  both sides (`except_error_frames`, new in `/mock/stats`): exactly the
+  requests the run recorded as such (new counters
+  `messages.<scenario>.<step>.unrecognised` and `.unrecognised_nano`, and the
+  evidence histogram `unrecognised_nano:<scenario>.<step>`), and at most as
+  many as the server sent error frames. Without the evidence directory only
+  the mean is compared, and a row whose latency cannot be compared at all is a
+  mismatch. The row says how many and suggests `failOn`. The tolerances are unchanged.
+- **`typhon mock-server verify`** marks an endpoint with hung requests whose
+  latency it could not compare (no evidence directory beside `summary.json`)
+  as `counts only`, not `ok`.
+- **New TLS connections cost less CPU** in the HTTP adapter: a server's
+  certificate chain is verified in full once and then recognised, byte for
+  byte, for the same name, roots and validity period. Every handshake still
+  proves that the server holds the certificate's key.
+- **Arrivals are sent more punctually when every CPU is busy** (Linux 6.12
+  and later): the timing thread asks the kernel for short turns, so it no
+  longer waits for another thread's. Together with the change above, 1,000
+  new TLS connections/s on two cores, which mostly ended INVALID, are valid.
+- **The HTTP adapter paces TLS dials**: a load starting at full rate on an
+  empty pool opened a connection per arrival (6,300 at 6,000 requests/s,
+  where a few dozen do) and could stall the generator into an INVALID run.
+  Dials in progress per host now start at one per CPU and grow while that
+  does not get requests a connection, or while connections are not reused
+  (a target without keep-alive), up to what keeps a quarter of the CPUs busy
+  with handshakes. So a distant target, whose dials take several round
+  trips, does not get one per arrival either. This holds through a proxy
+  too. Requests that all need a connection of their own (a target that takes
+  long to answer) dial at once while that leaves a quarter of the CPUs free.
+  The target sees a gentler cold start; `maxPendingDials: 0` restores
+  the old one. `connectionMode: perUser` and cleartext HTTP are unchanged.
+- **New connections of the shared HTTP pools and of gRPC resume TLS
+  sessions**, as one client's do, so their `tls` phase is shorter and the
+  target does fewer full handshakes. `sessionResumption: off` restores
+  full handshakes. A new `perUser` user still makes a full one.
 
 ### Fixed
 
+- The HTML report's text above the request phases said their means were over
+  every request. They are over the requests each phase happened in, as the
+  table's Requests column shows; it now says so.
+- **`adapters.http.proxy: secret://env/NAME` is used**: the value was
+  dropped, so the run went direct or through the environment's proxy
+  without saying so. Use this form for a proxy with a password; `run` warns
+  about one written into the scenario, which the evidence keeps. An empty
+  or malformed secret stops the run (exit 3), and a `secret://` reference
+  for an option that does not take one (all but `http.proxy` and
+  `kafka.sasl.password`) is refused instead of being dropped.
 - **HTTP/2 on a target with a low stream limit**: requests waiting for a new
   connection were all sent on it before its SETTINGS arrived. Some failed
   with `PROTOCOL_ERROR`, reported as the target's errors, and others waited
@@ -40,7 +96,12 @@ All notable changes to Typhon are listed here. The format follows
   wait (`blocked`) until the limit is known. `http.retried_unsent` no longer
   counts requests that changed connection before anything was sent, and the
   phases of a request that did no longer add up to more than its latency.
-
+- **HTTPS targets through a proxy**: the fix above holds there too; `connect`
+  includes the time the proxy takes to open the tunnel and, behind an HTTPS
+  proxy, `tls` includes the target's handshake (both were missing); an HTTPS
+  proxy that speaks HTTP/2 no longer breaks the run; a proxy that refuses a
+  tunnel is named in the error; and an unknown proxy scheme fails at the
+  start.
 - `typhon mock-server` with `auth`: a token's `tokenTTL` (and
   `refreshTTL`) runs from the answer, not from before the login's or
   refresh's service time, so a slow login no longer hands out a token that
@@ -50,6 +111,19 @@ All notable changes to Typhon are listed here. The format follows
   used to wait its full second and answer with nothing.
 - `typhon mock-server`: a very large `warmup.factor` overflowed and made
   every service time zero; it now saturates.
+- `typhon mock-server`: a WebSocket session the client closed could be
+  counted in `closesByCode` as `ping_timeout`, `1001` or `1012` when a ping
+  or a server close came up while the client's close was being answered. It
+  counts as `client`. The close that came first decides, not its code: a
+  server close that the client answers with another code (some libraries
+  always answer 1000) keeps its own key, and a client's own 1001 is not taken
+  for an idle or ping close of the server's.
+- `typhon mock-server`: a WebSocket connection lost while a ping was waiting
+  for its pong counts in `closesByCode` as `dropped`, no longer as
+  `ping_timeout`, which now means only that the pong was overdue. A check on
+  the `ping_timeout` count may need `dropped` added.
+- `typhon mock-server`: a `grpc.talk` frame whose client went away while its
+  answer was being sent is counted (as `cancelled`).
 - Streams and requests cut off at the end of a run lost the messages and
   bytes they had exchanged: `messages.*` and `bytes.*` now include them up
   to the cut.
@@ -116,21 +190,19 @@ All notable changes to Typhon are listed here. The format follows
   per host, or `0` for none.
 - **`tls.sessionResumption`** (`perClient`, `shared`, `off`) for every
   adapter's `tls` block and per host.
-
-### Changed
-
-- **The HTTP adapter paces TLS dials**: a load starting at full rate on an
-  empty pool opened a connection per arrival (6,300 at 6,000 requests/s,
-  where a few dozen do) and could stall the generator into an INVALID run.
-  Dials in progress per host now start at one per CPU and grow while that
-  does not get requests a connection, or while connections are not reused
-  (a target without keep-alive). The target sees a gentler cold
-  start; `maxPendingDials: 0` restores the old one. `connectionMode:
-  perUser` and cleartext HTTP are unchanged.
-- **New connections of the shared HTTP pools and of gRPC resume TLS
-  sessions**, as one client's do, so their `tls` phase is shorter and the
-  target does fewer full handshakes. `sessionResumption: off` restores
-  full handshakes. A new `perUser` user still makes a full one.
+- **`tls.keyExchange`** for every adapter's `tls` block and per host: the
+  key exchanges a handshake offers. The default is unchanged (Go's); a
+  browser's `[X25519MLKEM768, X25519]` or `X25519` alone costs less CPU.
+- An INVALID run whose CPU went to new TLS connections says so in the
+  reason, with the number of handshakes, the CPU time they were measured to
+  take and what to change that the scenario does not do already. Where
+  there is no measurement (gRPC, WebSocket) it gives an estimate as one.
+- **The `paced` phase**: how long requests waited because the HTTP adapter
+  paces its TLS dials, run-wide and per step, in the summary, the report and
+  `summary.json`. From 5% (and 1 ms) of a step's p99 or mean latency on, the run gets a
+  warning (reason `paced_dials`) that names `maxPendingDials`.
+- **`http.tls_cpu_nanos`**: the CPU time spent in TLS handshakes (Linux), in
+  `summary.json`, the summary's `connections` line and the HTML report.
 
 ## [0.1.0] - 2026-12-21
 

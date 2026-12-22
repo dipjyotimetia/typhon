@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -58,6 +59,11 @@ const (
 // as <adapter>.<event>, such as http.connections_opened (see connobs).
 func connCounter(rec *record.Recorder, adapter string) connobs.Counter {
 	return func(name string) { rec.Add(adapter+"."+name, 1) }
+}
+
+// connNanos sums an adapter's times in the run's counters, named alike.
+func connNanos(rec *record.Recorder, adapter string) connobs.Nanos {
+	return func(name string, d time.Duration) { rec.Add(adapter+"."+name, uint64(d)) }
 }
 
 // lateKeys holds the per-adapter counter names, built once per adapter.
@@ -231,6 +237,19 @@ func unboundOutcomes(plan *planv1.Plan) map[*planv1.Step]bool {
 	return out
 }
 
+// secretOptions are the options each built-in adapter reads from its
+// secrets. Any other given as a secret would be dropped without a word, and
+// the run would do something else than its plan says. A sidecar gets all of
+// its secrets, and answers for them itself.
+var secretOptions = map[string][]string{
+	"http":       {"proxy"},
+	"grpc":       nil,
+	"grpcstream": nil,
+	"websocket":  nil,
+	"driver":     nil,
+	"kafka":      {"sasl.password"},
+}
+
 // adapterOptions returns the plan's options for one adapter: file paths
 // made absolute against the scenario directory and secret:// values
 // resolved into secrets (never into config).
@@ -246,6 +265,9 @@ func adapterOptions(ctx context.Context, cfg Config, name string) (config, secre
 			case strings.HasPrefix(k, extadapter.ReservedPrefix):
 				// The engine's own (a sidecar's launch spec).
 			case strings.HasPrefix(v, "secret://"):
+				if known, builtIn := secretOptions[name]; builtIn && !extadapter.IsSidecar(c) && !slices.Contains(known, k) {
+					return nil, nil, fmt.Errorf("run: adapters.%s %s cannot be a secret:// reference: the adapter would not see it", name, k)
+				}
 				val, err := resolveOptionSecret(ctx, cfg, v)
 				if err != nil {
 					return nil, nil, fmt.Errorf("run: adapters.%s %s: %w", name, k, err)

@@ -404,8 +404,13 @@ func (r *runner) startAdapters() error {
 		httpadapter.WithClock(r.clock),
 		httpadapter.WithRetriedUnsent(func() { rec.Add(HTTPRetriedUnsentKey, 1) }),
 		httpadapter.WithConnCounter(connCounter(rec, "http")),
+		httpadapter.WithConnNanos(connNanos(rec, "http")),
 	)
-	setHTTPDebug(httpAd, cfg, r.secrets)
+	_, httpSecrets, err := adapterOptions(r.setupBound(), cfg, "http")
+	if err != nil {
+		return err
+	}
+	setHTTPDebug(httpAd, cfg, r.secrets, httpSecrets)
 	h.RegisterInline("http", httpAd)
 	h.RegisterInline("grpc", grpcadapter.New(grpcadapter.WithConnCounter(connCounter(rec, "grpc"))))
 	h.RegisterInline("grpcstream", grpcstream.New(grpcstream.WithConnCounter(connCounter(rec, "grpcstream"))))

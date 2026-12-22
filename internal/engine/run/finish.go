@@ -10,6 +10,7 @@ import (
 	planv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/plan/v1"
 	"github.com/dipjyotimetia/typhon/internal/engine/bundle"
 	"github.com/dipjyotimetia/typhon/internal/engine/interp"
+	"github.com/dipjyotimetia/typhon/internal/engine/record"
 	"github.com/dipjyotimetia/typhon/internal/engine/scheduler"
 	"github.com/dipjyotimetia/typhon/internal/engine/slo"
 	"github.com/dipjyotimetia/typhon/internal/engine/verdict"
@@ -222,10 +223,10 @@ func sendEnd(nowUnix, hardEndUnix, startUnix int64) int64 {
 }
 
 // summarySeries are the run-total series Summary.Histograms holds: all
-// but the per-step phase series (phase_nano:<phase>:<scenario>.<step>),
-// which only the evidence bundle carries.
+// but the per-step phase series (phase_nano:<phase>:<scenario>.<step>) and
+// those of the unrecognised ops, which only the evidence bundle carries.
 func summarySeries(k string) bool {
-	return !strings.HasPrefix(k, phaseSeriesPrefix) || strings.Count(k, ":") < 2
+	return !strings.HasPrefix(k, record.UnrecognisedPrefix) && (!strings.HasPrefix(k, phaseSeriesPrefix) || strings.Count(k, ":") < 2)
 }
 
 // bundleFiles is the evidence bundle for a judged run.

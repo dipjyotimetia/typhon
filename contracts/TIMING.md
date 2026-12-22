@@ -54,7 +54,7 @@ Besides the four timestamps, an adapter may report where an operation's time wen
 
 | Phase | Time spent |
 | --- | --- |
-| `blocked` | Waiting for a connection or stream slot before the request could start (HTTP connection-pool wait, gRPC connection ready) |
+| `blocked` | Waiting for a connection or stream slot before the request could start (HTTP connection-pool wait, gRPC connection ready, a new HTTP/2 connection's stream limit not yet known, the HTTP adapter's bound on TLS dials) |
 | `dns` | Resolving the target's name for a new connection; 0 when the connection was reused |
 | `connect` | TCP connect of a new connection; 0 when reused |
 | `tls` | TLS handshake of a new connection; 0 when reused |
@@ -71,7 +71,9 @@ Rules:
   read as connect 0.001 ms. Its evidence histogram covers the requests that opened a connection, and its count says
   how many.
 - Protocol-specific extra names are allowed when they match `^[a-z][a-z0-9_]{0,31}$` (for example WebSocket
-  `handshake`). Other names are dropped. A negative duration is recorded as 0.
+  `handshake`). Other names are dropped. The HTTP adapter's `paced` is the part of `blocked` that a request waited
+  because the adapter bounds the TLS dials in progress: the generator's own time, reported only where it is not 0,
+  and never added to the other phases. A negative duration is recorded as 0.
 - The engine keeps at most **16 distinct phase names per run** (`opmeta.MaxPhaseNames`): the 7 canonical names
   always, plus the first 9 extra names it sees. Later extra names are ignored everywhere (evidence, metrics, OTLP).
   The cap is per process: a fleet whose workers see different extras can merge more.
@@ -98,6 +100,12 @@ the engine uses the Outcome field only when `opmeta` reported 0. Counters: `byte
 (run-wide) and `bytes.<scenario>.sent` / `bytes.<scenario>.received`. They, and the message counters
 (`messages.sent`, `messages.<scenario>.<step>.sent` and the `received` ones), also include what an operation cut
 off by the end of the run had exchanged up to the cut, whether or not it counts in `ops.total`: it crossed the wire.
+`messages.<scenario>.<step>.unconfirmed` counts the sent messages that got no reply before their stream or connection
+failed, which the peer need not have read; an operation cut off by the end of the run adds none.
+`messages.<scenario>.<step>.unrecognised` counts failed receives that dropped messages matching neither pattern and had
+no `failOn`: their latency is how long they waited, which can be longer than the peer took to answer. Only receives with
+a sample in the step's latency series count; `messages.<scenario>.<step>.unrecognised_nano` is the exact sum of those
+samples and the histogram `unrecognised_nano:<scenario>.<step>` holds them a second time (it is no metric of its own).
 
 ## Objective accounting (ADR-010)
 

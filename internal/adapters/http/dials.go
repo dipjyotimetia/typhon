@@ -1,6 +1,7 @@
 package httpadapter
 
 import (
+	"cmp"
 	"container/list"
 	"context"
 	"crypto/tls"
@@ -8,9 +9,11 @@ import (
 	"net/http/httptrace"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dipjyotimetia/typhon/internal/adapters/connobs"
+	"github.com/dipjyotimetia/typhon/internal/adapters/httpobs"
 )
 
 // Pending dials. When a pool has no idle connection net/http dials for
@@ -26,15 +29,18 @@ import (
 // dial waits its turn takes the first connection that becomes free, as it
 // would anyway (net/http queues it for one), and its dial is then abandoned
 // before it opened anything. The wait is in the request's blocked phase and
-// its latency.
+// its latency, though it is this process's doing and not the target's, so the
+// part that an unbounded dial would not have taken is reported apart, as the
+// extra phase paced.
 //
 // Over HTTP/2 this leaves many requests waiting for each new connection;
 // h2conn.go keeps them within the streams the server takes.
 //
 // This is a bound on dials in progress, never on connections: a target that
 // needs many gets them. The bound starts at one per CPU (a handshake is
-// mostly CPU, so more would only take turns on it). While the oldest waiting dial has seen no connection come free for a dialTick, it
-// doubles each tick if more dials at once would help:
+// mostly CPU, so more would only take turns on it). While the oldest waiting
+// dial has seen no connection come free for a dialTick, it doubles each tick
+// if more dials at once would help:
 //
 //   - the dials wait for the network: they take no longer than a few of the
 //     host's round trips (its fastest TCP connect), or none has connected
@@ -42,11 +48,29 @@ import (
 //   - they take no longer than the fastest one did, so they do not slow
 //     each other down.
 //
+// Up to a point: dials that wait for the network show nothing until they
+// are back, two round trips after they were started, and doubling through
+// that time opened 6,300 connections to a target 50 ms away at 6,000
+// requests a second, where 300 do: seconds of this process's CPU. So the bound grows no
+// further than what keeps a quarter of the CPUs busy with dials, from what a
+// handshake has cost here and how long a dial waits for the network
+// (cpuCapLocked).
+//
+// A load of a steady rate on a target that takes long to answer needs a
+// connection for every request at first, and that quarter can be less than its
+// rate: at 900 requests a second, 20 ms away, its first requests waited up to
+// 100 ms for the bound. So while no waiting request has been served by a
+// connection another one freed, all that wait start at once if with those in
+// progress they keep no more than three quarters of the CPUs busy
+// (fitLocked). A storm does not fit.
+//
 // Otherwise a CPU, here or at the target, is what they wait for, and more
 // of them would only make each slower: the bound stays, but not for ever.
-// Once the oldest has waited dialMaxWait the bound doubles every
-// dialForceGap, so every waiting dial starts in the end and dials that hang
-// after connecting, or a journey's forked branches, cannot block the others.
+// Once the oldest has waited dialMaxWait the bound grows every dialForceGap:
+// it doubles up to the same cap, which rises with the age of a dial that
+// hangs while none finishes, and beyond the cap it grows by what it started
+// at. So every waiting dial starts in the end, and dials that hang after
+// connecting, or a journey's forked branches, cannot block the others.
 //
 // It also doubles, at most every dialReview, while waiting serves nobody: fewer
 // than a quarter as many waiting requests got a connection another one freed
@@ -55,10 +79,16 @@ import (
 //
 // It does not apply where waiting cannot pay off: with connectionMode
 // perUser no user can take another's connection, so each dial starts at
-// once. Nor to cleartext, whose connects are cheap, nor to TLS through a
-// proxy, which net/http sets up itself. An explicit max_pending_dials is the
-// plan's own number: it covers every dial (through a proxy, only the connect
-// to it) and never grows; 0 turns all of this off.
+// once. Nor to cleartext, whose connects are cheap. An explicit
+// max_pending_dials is the plan's own number: it covers every dial and never
+// grows; 0 turns all of this off.
+//
+// It applies through a proxy as well (proxy.go), per target: a connection
+// costs this process and the target the same handshake there, an HTTPS proxy
+// one more and any proxy a connection of its own to the target, and a
+// request takes a connection another one freed just the same. The tunnel
+// counts as part of the TCP connect, so the round trips a dial is measured
+// against are those to the target, not to a proxy next door.
 const (
 	minDials     = 2
 	dialTick     = 20 * time.Millisecond
@@ -73,6 +103,14 @@ const (
 	// dialSlack is how much slower than the fastest dial seen the dials
 	// of a tick may be, on average, before they count as contended.
 	dialSlack = 2
+	// handshakeCPU is what a handshake is taken to cost this process until
+	// one was measured, and dialCPU what the rest of a new connection does
+	// (the connect, its goroutines and buffers).
+	handshakeCPU = time.Millisecond
+	dialCPU      = 300 * time.Microsecond
+	// dialCPUShare is the part of the CPUs dials may keep busy: one in
+	// this many. The others send requests on the connections there are.
+	dialCPUShare = 4
 	// dialRTTs is how many round trips a dial takes when nothing but the
 	// network holds it up: 2 with TLS 1.3, 3 with 1.2, and some room.
 	dialRTTs = 4
@@ -137,6 +175,12 @@ type hostDials struct {
 	starved bool
 	// Of the run: the fastest dial and the fastest TCP connect.
 	fastest, rtt time.Duration
+	// compute is the least a dial's handshake took of this process's time,
+	// and wait the least a dial waited for the network. Not averages: dials
+	// that contend for a CPU, here or at the target, wait longer, and would
+	// make room for more of them.
+	compute, wait time.Duration
+	last          time.Time // when a dial last finished
 
 	// Since the review began: waiting requests that were served by a
 	// connection another one freed, and that got to dial themselves.
@@ -182,6 +226,16 @@ type dialSlot struct {
 	h     *hostDials
 	el    *list.Element
 	start time.Time
+	// compute is the time its handshakes spent other than waiting to read:
+	// the target's, and an HTTPS proxy's before it.
+	compute time.Duration
+}
+
+// computed adds the dial's own time in one of its handshakes.
+func (s *dialSlot) computed(d time.Duration) {
+	if s != nil {
+		s.compute += d
+	}
 }
 
 // connected notes that the dial's TCP connect finished.
@@ -211,10 +265,21 @@ func (s *dialSlot) leaveAt(now time.Time, ok bool) {
 	defer h.mu.Unlock()
 	h.active.Remove(s.el)
 	if ok {
+		h.last = now
 		h.done++
 		h.took += took
 		if h.fastest == 0 || took < h.fastest {
 			h.fastest = took
+		}
+		if h.wait == 0 {
+			// Whether connections are reused shows from the first one on.
+			h.review, h.served, h.own = now, 0, 0
+		}
+		if wait := max(took-s.compute, 1); h.wait == 0 || wait < h.wait {
+			h.wait = wait
+		}
+		if s.compute > 0 && (h.compute == 0 || s.compute < h.compute) {
+			h.compute = s.compute
 		}
 	}
 	h.grantLocked(now)
@@ -232,6 +297,7 @@ func (g *dialGate) enter(ctx context.Context, addr string) (*dialSlot, error) {
 	h := g.host(addr)
 	t := h.join()
 	if !isClosed(t.ready) {
+		w.hold(h, t)
 		var err error
 		select {
 		case <-t.ready:
@@ -247,6 +313,7 @@ func (g *dialGate) enter(ctx context.Context, addr string) (*dialSlot, error) {
 			g.count.Abandon()
 			return nil, err
 		}
+		w.start(t, time.Now())
 	}
 	return &dialSlot{h: h, el: t.el, start: time.Now()}, nil
 }
@@ -274,15 +341,16 @@ func (h *hostDials) joinAt(now time.Time) *dialTicket {
 // this file). It needs a few rounds of dials to judge by, and forgets what
 // it counted before a quiet spell.
 func (h *hostDials) reviewLocked(now time.Time) {
-	age := now.Sub(h.review)
-	if h.mode.fixed || age < dialReview {
+	// A connection to a distant target takes round trips to come back.
+	age, span := now.Sub(h.review), max(dialReview, 2*h.wait)
+	if h.mode.fixed || age < span {
 		return
 	}
 	enough := h.own >= 2*h.limit
-	if enough && age < 10*dialReview && 4*h.served < h.own {
+	if enough && age < 10*span && 4*h.served < h.own {
 		h.limit = min(2*h.limit, 1<<20)
 	}
-	if enough || age >= 10*dialReview {
+	if enough || age >= 10*span {
 		h.review, h.served, h.own = now, 0, 0
 	}
 }
@@ -295,7 +363,7 @@ func (h *hostDials) startTickLocked(now time.Time) {
 
 // grantLocked starts waiting dials while the bound allows.
 func (h *hostDials) grantLocked(now time.Time) {
-	for h.active.Len() < h.limit && h.queue.Len() > 0 {
+	for h.queue.Len() > 0 && (h.active.Len() < h.limit || h.fitLocked(now)) {
 		t := h.queue.Remove(h.queue.Front()).(*dialTicket)
 		t.granted = true
 		if now.After(t.since) {
@@ -305,6 +373,26 @@ func (h *hostDials) grantLocked(now time.Time) {
 		h.peak = max(h.peak, h.active.Len())
 		close(t.ready)
 	}
+}
+
+// fitLocked reports whether all the waiting dials may start at once: they are
+// no storm but what a target that takes long to answer needs. They fit if,
+// with those in progress, they leave a quarter of the CPUs free, and waiting
+// has not been seen to pay off.
+func (h *hostDials) fitLocked(now time.Time) bool {
+	if h.mode.fixed || 4*h.served > h.own {
+		return false
+	}
+	wait := h.wait
+	if front := h.active.Front(); front != nil && h.fastest == 0 {
+		wait = now.Sub(front.Value.(time.Time)) // none is back yet
+	}
+	if h.rtt > 0 {
+		// What is over a few round trips is a wait for a CPU, here or at the
+		// target, which more dials would only make longer.
+		wait = min(wait, dialRTTs*h.rtt)
+	}
+	return 4*(h.active.Len()+h.queue.Len()) <= 3*h.cpuDialsLocked(wait)
 }
 
 // quit takes back a dial that waited. starved says its request ended
@@ -346,13 +434,16 @@ func (h *hostDials) tickAt(now time.Time) bool {
 		waited = now.Sub(head.Value.(*dialTicket).since)
 	}
 	grow := (waited >= dialTick || h.starved) && now.Sub(h.due) < dialLate && h.moreHelpsLocked(now)
-	if !grow && waited >= dialMaxWait && now.Sub(h.forced) >= dialForceGap {
-		grow, h.forced = true, now
+	force := waited >= dialMaxWait && now.Sub(h.forced) >= dialForceGap
+	if limit := min(2*h.limit, h.cpuCapLocked(now)); (grow || force) && limit > h.limit {
+		h.limit = limit
+	} else if force {
+		h.limit += h.mode.base
 	}
-	if grow {
-		h.limit = min(2*h.limit, 1<<20)
-		h.grantLocked(now)
+	if force {
+		h.forced = now
 	}
+	h.grantLocked(now)
 	h.startTickLocked(now)
 	return true
 }
@@ -370,6 +461,24 @@ func (h *hostDials) moreHelpsLocked(now time.Time) bool {
 		took = now.Sub(front.Value.(time.Time))
 	}
 	return took <= max(dialRTTs*h.rtt, dialSlack*h.fastest)
+}
+
+// cpuCapLocked is how many dials at once keep dialCPUShare of the CPUs busy.
+func (h *hostDials) cpuCapLocked(now time.Time) int {
+	wait := h.wait
+	if front := h.active.Front(); front != nil && now.Sub(h.last) > dialMaxWait {
+		// None is back yet, or for long: as far as is known, they take as
+		// long as the oldest has.
+		wait = max(wait, now.Sub(front.Value.(time.Time)))
+	}
+	return max(h.cpuDialsLocked(wait)/dialCPUShare, h.mode.base)
+}
+
+// cpuDialsLocked is how many dials at once keep every CPU busy, if each waits
+// that long for the network: it needs a CPU while it computes only.
+func (h *hostDials) cpuDialsLocked(wait time.Duration) int {
+	cost := cmp.Or(h.compute, handshakeCPU) + dialCPU
+	return int(min(int64(h.mode.base)*int64(wait+cost)/int64(cost), 1<<20))
 }
 
 // shrinkLocked lowers a grown bound that is no longer needed.
@@ -397,13 +506,68 @@ type connWait struct {
 	// skip is how many TLSHandshakeDone calls net/http will make for
 	// handshakes dialTLS already reported.
 	skip int
-	// own is that dialTLS made the op's handshakes, and counted their start.
-	own bool
 	// turn ends the current attempt so that the request starts afresh
 	// (roundTripH2). In that attempt, given is that it had a connection and
 	// struck that one had no stream left for it.
 	turn          context.CancelCauseFunc
 	given, struck bool
+	// The current attempt's dial while the bound holds it back, with its
+	// host, and what the op waited for the bound so far.
+	held   *dialTicket
+	heldBy *hostDials
+	paced  time.Duration
+}
+
+// hold notes that the bound holds the attempt's dial back.
+func (w *connWait) hold(h *hostDials, t *dialTicket) {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	if !w.got && !w.over {
+		w.held, w.heldBy = t, h
+	}
+	w.mu.Unlock()
+}
+
+// start notes that the dial t may begin: the op waited for the bound until
+// now, all of it time an unbounded dial would not have taken.
+func (w *connWait) start(t *dialTicket, now time.Time) {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	if w.held == t {
+		w.paced += now.Sub(t.since)
+		w.held, w.heldBy = nil, nil
+	}
+	w.mu.Unlock()
+}
+
+// releaseLocked ends the hold of an attempt whose dial never began: it took
+// a connection another one freed, or gave up. A dial of its own would have
+// kept it waiting as well, for as long as the host's fastest at least, so
+// only the time beyond that is the bound's doing.
+func (w *connWait) releaseLocked() {
+	if w.held == nil {
+		return
+	}
+	w.heldBy.mu.Lock()
+	own := w.heldBy.fastest
+	w.heldBy.mu.Unlock()
+	w.paced += max(time.Since(w.held.since)-own, 0)
+	w.held, w.heldBy = nil, nil
+}
+
+// notePaced adds what the op waited because of the bound to its phases. It is
+// part of the blocked phase.
+func (w *connWait) notePaced(phases map[string]int64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.releaseLocked()
+	if w.paced > 0 && phases != nil {
+		phases[httpobs.PhasePaced] = int64(w.paced)
+	}
 }
 
 type connWaitKey struct{}
@@ -476,6 +640,7 @@ func (w *connWait) serve() {
 	w.mu.Lock()
 	w.given = true
 	if !w.got {
+		w.releaseLocked()
 		w.got = true
 		if w.served != nil {
 			close(w.served)
@@ -494,21 +659,6 @@ func (w *connWait) end() {
 		}
 	}
 	w.mu.Unlock()
-}
-
-// ours notes that dialTLS counts the op's handshakes as they start.
-func (w *connWait) ours() {
-	if w != nil {
-		w.mu.Lock()
-		w.own = true
-		w.mu.Unlock()
-	}
-}
-
-func (w *connWait) isOurs() bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.own
 }
 
 // reported notes a handshake dialTLS reported that net/http will report
@@ -549,12 +699,15 @@ func (errTLSTimeout) Error() string   { return "TLS handshake timeout" }
 func (errTLSTimeout) Timeout() bool   { return true }
 func (errTLSTimeout) Temporary() bool { return true }
 
-// dialTLS connects and shakes hands with addr behind the gate, for
-// Transport.DialTLSContext (which net/http does not use through a proxy).
-// The handshake is done here, not left to net/http, so that it is part of
-// the bounded dial.
-func (a *Adapter) dialTLS(ctx context.Context, g *dialGate, cfg *tls.Config, network, addr string) (net.Conn, error) {
+// dialTLS connects and shakes hands with addr behind the gate, through a
+// proxy if there is one, for Transport.DialTLSContext. The handshake is done
+// here, not left to net/http, so that it is part of the bounded dial.
+func (a *Adapter) dialTLS(ctx context.Context, g *dialGate, cfg *tls.Config, via proxyFunc, network, addr string) (net.Conn, error) {
 	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	hop, err := via.forTLS(ctx, addr)
 	if err != nil {
 		return nil, err
 	}
@@ -566,42 +719,37 @@ func (a *Adapter) dialTLS(ctx context.Context, g *dialGate, cfg *tls.Config, net
 	}
 	ok := false
 	defer func() { slot.leave(ok) }()
-	raw, err := a.dialContext(ctx, network, addr)
+	var raw net.Conn
+	if hop != nil {
+		var compute time.Duration
+		raw, compute, err = a.dialTunnel(ctx, hop, cfg, network, addr)
+		slot.computed(compute)
+	} else {
+		raw, err = a.dialContext(ctx, network, addr)
+	}
 	if err != nil {
 		return nil, err
 	}
 	slot.connected()
 	cfg = cfg.Clone()
-	if cfg.ServerName == "" {
+	switch {
+	case ctx.Value(plainTargetKey{}) != nil: // an HTTPS proxy, for an http target
+		cfg.ServerName, cfg.NextProtos = host, nil
+	case cfg.ServerName == "":
 		cfg.ServerName = host
 	}
-	if w := waitOf(ctx); w != nil && w.h1 {
+	w := waitOf(ctx)
+	if w != nil && w.h1 {
 		cfg.NextProtos = nil
 	}
-	trace := httptrace.ContextClientTrace(ctx)
-	waitOf(ctx).ours()
-	a.conns.Handshaking()
-	if trace != nil && trace.TLSHandshakeStart != nil {
-		trace.TLSHandshakeStart()
-	}
-	c := tls.Client(raw, cfg)
-	hctx, cancel := context.WithTimeout(ctx, tlsHandshakeTimeout)
-	err = c.HandshakeContext(hctx)
-	if err != nil && hctx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
-		err = errTLSTimeout{}
-	}
-	cancel()
+	c, compute, err := a.shake(ctx, raw, cfg)
+	slot.computed(compute)
 	if err != nil {
-		_ = raw.Close()
-		if trace != nil && trace.TLSHandshakeDone != nil {
-			trace.TLSHandshakeDone(tls.ConnectionState{}, err)
-		}
 		return nil, err
 	}
-	if trace != nil && trace.TLSHandshakeDone != nil {
-		trace.TLSHandshakeDone(c.ConnectionState(), nil)
+	if trace := httptrace.ContextClientTrace(ctx); trace != nil && trace.TLSHandshakeDone != nil {
 		// net/http reports the finished handshake to the trace again.
-		waitOf(ctx).reported()
+		w.reported()
 	}
 	ok = true
 	if c.ConnectionState().NegotiatedProtocol == "h2" {
@@ -609,6 +757,92 @@ func (a *Adapter) dialTLS(ctx context.Context, g *dialGate, cfg *tls.Config, net
 	}
 	return c, nil
 }
+
+// shake makes the TLS handshake over raw, which it closes on failure, and
+// reports it to the request's trace. compute is the time it took other than
+// waiting for the peer. cfg is the caller's to give away.
+func (a *Adapter) shake(ctx context.Context, raw net.Conn, cfg *tls.Config) (_ *tls.Conn, compute time.Duration, _ error) {
+	a.certs.Apply(cfg)
+	trace := httptrace.ContextClientTrace(ctx)
+	a.conns.Handshaking()
+	if trace != nil && trace.TLSHandshakeStart != nil {
+		trace.TLSHandshakeStart()
+	}
+	timed := &timedConn{Conn: raw}
+	timed.run()
+	c := tls.Client(timed, cfg)
+	hctx, cancel := context.WithTimeout(ctx, tlsHandshakeTimeout)
+	defer cancel()
+	start := time.Now()
+	err := c.HandshakeContext(hctx)
+	compute = time.Since(start) - timed.stop()
+	a.nanos.Add(connobs.HandshakeCPU, timed.cpu)
+	if err != nil && hctx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+		err = errTLSTimeout{}
+	}
+	var cs tls.ConnectionState
+	if err == nil {
+		cs = c.ConnectionState()
+	} else {
+		_ = raw.Close()
+	}
+	if trace != nil && trace.TLSHandshakeDone != nil {
+		trace.TLSHandshakeDone(cs, err)
+	}
+	if err != nil {
+		return nil, compute, err
+	}
+	return c, compute, nil
+}
+
+// timedConn measures how long a handshake waits to read, and the CPU time it
+// takes between its reads. The time between reads is not that: with every CPU
+// busy a handshake waits for one there too, and those waits would add up to
+// more than the process used. The goroutine that makes the handshake makes
+// its reads, and keeps its thread between them, whose clock it is.
+type timedConn struct {
+	net.Conn
+	over   atomic.Bool
+	waited atomic.Int64
+
+	cpu, from time.Duration
+	clocked   bool
+}
+
+// run starts a stretch of the handshake's own work, pause ends it.
+func (c *timedConn) run() {
+	runtime.LockOSThread()
+	c.from, c.clocked = threadCPU()
+}
+
+func (c *timedConn) pause() {
+	if now, ok := threadCPU(); ok && c.clocked {
+		c.cpu += now - c.from
+	}
+	runtime.UnlockOSThread()
+}
+
+func (c *timedConn) Read(b []byte) (int, error) {
+	if c.over.Load() {
+		return c.Conn.Read(b)
+	}
+	c.pause()
+	start := time.Now()
+	n, err := c.Conn.Read(b)
+	c.run()
+	c.waited.Add(int64(time.Since(start)))
+	return n, err
+}
+
+// stop ends the measurement and returns the time waited.
+func (c *timedConn) stop() time.Duration {
+	c.over.Store(true)
+	c.pause()
+	return time.Duration(c.waited.Load())
+}
+
+// NetConn returns the wrapped connection.
+func (c *timedConn) NetConn() net.Conn { return c.Conn }
 
 // dialPlain is dialContext behind the gate when an explicit bound covers
 // cleartext dials.

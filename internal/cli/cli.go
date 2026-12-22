@@ -337,7 +337,10 @@ the plan's load: missed arrivals, scheduler lag or executor queue wait
 time responses (p99_wake_delay: how late its goroutines ran when due, the
 floor of the latency tail; 5 ms, warned about over 2 ms), requests that
 failed because this machine ran out of open files or local ports
-(generator_resource_faults), or no load offered at all. Wake delay is
+(generator_resource_faults), more than 5% of journeys cut off at the end
+with a request in flight or unanswered (interrupted_journey_rate; journeys
+cut in think time do not count), or no load offered at all. When new TLS
+connections took most of the CPU of such a run, the reason says so. Wake delay is
 measured on Linux only: elsewhere the default gate reads not measured and
 passes, while one set with --gate p99_wake_delay=... fails.
 The executor pool grows with the load unless
