@@ -21,6 +21,7 @@ var adapterOptionKeys = map[string]map[string]optionSpec{
 		"defaultTimeout":      {key: "default_timeout", kind: optDuration},
 		"maxBody":             {key: "max_body", kind: optInt},
 		"maxConnsPerHost":     {key: "max_conns_per_host", kind: optInt},
+		"maxPendingDials":     {key: "max_pending_dials", kind: optInt},
 		"maxIdleConnsPerHost": {key: "max_idle_per_host", kind: optInt},
 		"transportShards":     {key: "transport_shards", kind: optInt},
 		"idleConnTimeout":     {key: "idle_conn_timeout", kind: optDuration},

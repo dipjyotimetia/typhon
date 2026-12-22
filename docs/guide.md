@@ -946,6 +946,7 @@ adapters:
     defaultTimeout: 30s      # for steps without a timeout (default 60s)
     maxBody: 10485760        # bytes kept for captures (default 1 MiB)
     maxConnsPerHost: 200     # default: the run's concurrency; 0: no limit
+    maxPendingDials: 16      # dials in progress per host (default: adaptive, TLS only); 0: no bound
     maxIdleConnsPerHost: 512 # default: the run's concurrency
     idleConnTimeout: 30s     # default 10s
     transportShards: 8       # connection pools (default: grows with load)
@@ -1041,6 +1042,28 @@ HTTP connections:
   the same time as the journey that forked them and a cap sized by
   journeys made them wait for each other's connections. A number caps the
   connections per host as written, on one pool; `0` removes the cap.
+- **`maxPendingDials`** bounds the dials in progress per host, not the
+  connections. A handshake costs about a millisecond of CPU on each side,
+  so a load that starts at full rate on an empty pool used to open
+  thousands of TLS connections in its first seconds where a few dozen are
+  enough, and stalled the generator. By default Typhon now paces TLS
+  dials: it starts with one in progress per CPU (at least 2), and a
+  request whose dial waits takes the first connection another request
+  frees, in which case its dial is given up (`dials abandoned`). The bound
+  doubles every 20 ms while requests keep waiting and the dials are held
+  up by the network rather than a CPU, and in any case once a dial has
+  waited 250 ms, so a slow or distant target still gets every connection
+  it needs, a fraction of a second later at the start. The wait is in the
+  request's `blocked` phase and its latency, as the pool's always was.
+  **This changes what the target sees**: a cold start opens fewer
+  connections, more gradually, than a crowd of new clients would. To test
+  the target's own handshake capacity, use `connectionMode: perUser`
+  (nobody can wait for another's connection there, so nothing is paced)
+  or `maxPendingDials: 0`, which turns pacing off. A number is a fixed
+  bound, for cleartext connections and `perUser` too: dials that hang then
+  hold their places until they time out (30 s to connect, 10 s to shake
+  hands). Cleartext connections, and TLS through a proxy, are not paced
+  by default.
 - **`maxIdleConnsPerHost`** overrides how many idle connections the adapter
   keeps per host, split over the pools (by default, the run's concurrency).
 - **`idleConnTimeout`** closes a connection idle that long (default 10s).

@@ -1,0 +1,517 @@
+package httpadapter
+
+import (
+	"context"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"maps"
+	"net"
+	nethttp "net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	"github.com/dipjyotimetia/typhon/internal/adapters/connobs"
+	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
+)
+
+// connCounts collects an adapter's connection events by name.
+type connCounts struct {
+	mu sync.Mutex
+	n  map[string]int
+}
+
+func (c *connCounts) counter() connobs.Counter {
+	return func(name string) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.n == nil {
+			c.n = map[string]int{}
+		}
+		c.n[name]++
+	}
+}
+
+func (c *connCounts) get(name string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.n[name]
+}
+
+// tlsTarget is a TLS server that counts the connections it accepted, and
+// the path of its CA file.
+func tlsTarget(t *testing.T, h nethttp.HandlerFunc) (*httptest.Server, *atomic.Int64, string) {
+	t.Helper()
+	var conns atomic.Int64
+	srv := httptest.NewUnstartedServer(h)
+	srv.EnableHTTP2 = true
+	srv.Config.ConnState = func(_ net.Conn, s nethttp.ConnState) {
+		if s == nethttp.StateNew {
+			conns.Add(1)
+		}
+	}
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return srv, &conns, ca
+}
+
+func prepared(t *testing.T, c *connCounts, config map[string]string) *Adapter {
+	t.Helper()
+	a := New(WithConnCounter(c.counter()))
+	cfg := map[string]string{"allow_hosts": "127.0.0.1", "max_idle_per_host": "4096"}
+	maps.Copy(cfg, config)
+	if err := a.Prepare(context.Background(), nil, cfg); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Shutdown(context.Background()) })
+	return a
+}
+
+// burst sends n requests at once and returns the longest blocked phase and
+// the time they all took. Every one must succeed.
+func burst(t *testing.T, a *Adapter, url string, n int) (blocked, took time.Duration) {
+	t.Helper()
+	var longest atomic.Int64
+	var wg sync.WaitGroup
+	start := time.Now()
+	for i := range n {
+		wg.Go(func() {
+			out := mustExec(t, a, fmt.Sprintf("s-%d", i), "get", map[string]any{"url": url})
+			if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
+				t.Errorf("status %s (%s)", out.GetStatus(), out.GetErrorMessage())
+			}
+			b := out.GetPhasesNano()["blocked"]
+			for cur := longest.Load(); b > cur && !longest.CompareAndSwap(cur, b); cur = longest.Load() {
+			}
+		})
+	}
+	wg.Wait()
+	return time.Duration(longest.Load()), time.Since(start)
+}
+
+// A burst on an empty pool of a fast TLS target reuses the first few
+// connections instead of shaking hands once per request, and the dials it
+// queued are abandoned and counted.
+func TestColdStartOverTLSReusesFirstConnections(t *testing.T) {
+	srv, conns, ca := tlsTarget(t, func(nethttp.ResponseWriter, *nethttp.Request) {})
+	const n = 400
+	run := func(extra map[string]string) (int64, *connCounts) {
+		conns.Store(0)
+		c := &connCounts{}
+		cfg := map[string]string{"tls.ca_file": ca, "http2": "false", "transport_shards": "1"}
+		maps.Copy(cfg, extra)
+		a := prepared(t, c, cfg)
+		burst(t, a, srv.URL, n)
+		// Dials in progress finish after the last request.
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if o := c.get(connobs.Opened); int64(o) == conns.Load() && o == c.get(connobs.Handshakes) {
+				break
+			}
+		}
+		return conns.Load(), c
+	}
+	bounded, c := run(nil)
+	// A few dozen on an idle machine; under the race detector handshakes are
+	// slow enough for the bound to grow (dialMaxWait).
+	t.Logf("%d connections for a burst of %d", bounded, n)
+	if bounded >= n {
+		t.Errorf("%d connections for a burst of %d on a fast target", bounded, n)
+	}
+	if got := c.get(connobs.Abandoned); got == 0 {
+		t.Error("no abandoned dials counted")
+	}
+	if got := int64(c.get(connobs.Opened)); got != bounded {
+		t.Errorf("counted %d opened, the server accepted %d", got, bounded)
+	}
+	if o, h := c.get(connobs.Opened), c.get(connobs.Handshakes); h != o {
+		t.Errorf("%d handshakes for %d connections", h, o)
+	}
+	// An explicit bound holds as written.
+	if one, _ := run(map[string]string{"max_pending_dials": "1"}); one >= n {
+		t.Errorf("%d connections with max_pending_dials 1 for a burst of %d", one, n)
+	}
+	// 0 turns the bound off: nothing is abandoned.
+	if _, off := run(map[string]string{"max_pending_dials": "0"}); off.get(connobs.Abandoned) != 0 {
+		t.Errorf("%d dials abandoned with max_pending_dials 0", off.get(connobs.Abandoned))
+	}
+}
+
+// HTTP/2 is still negotiated through the adapter's own TLS dial, and one
+// handshake is counted once.
+func TestTLSDialNegotiatesHTTP2(t *testing.T) {
+	var proto atomic.Value
+	srv, _, ca := tlsTarget(t, func(_ nethttp.ResponseWriter, r *nethttp.Request) { proto.Store(r.Proto) })
+	for http2, want := range map[string]string{"true": "HTTP/2.0", "false": "HTTP/1.1"} {
+		c := &connCounts{}
+		a := prepared(t, c, map[string]string{"tls.ca_file": ca, "http2": http2})
+		out := mustExec(t, a, "s", "get", map[string]any{"url": srv.URL})
+		if proto.Load() != want || out.GetPhasesNano()["tls"] <= 0 || out.GetPhasesNano()["connect"] <= 0 {
+			t.Errorf("http2 %s: proto %v, want %s; phases %v", http2, proto.Load(), want, out.GetPhasesNano())
+		}
+		if c.get(connobs.Opened) != 1 || c.get(connobs.Handshakes) != 1 || c.get(connobs.Failed) != 0 {
+			t.Errorf("http2 %s: counts %v, want 1 opened, 1 handshake", http2, c.n)
+		}
+	}
+	// A certificate the client does not trust is a failed handshake.
+	c := &connCounts{}
+	out := mustExec(t, prepared(t, c, nil), "s", "get", map[string]any{"url": srv.URL})
+	if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_ERROR || c.get(connobs.Failed) != 1 || c.get(connobs.Handshakes) != 0 {
+		t.Errorf("untrusted: status %s, counts %v", out.GetStatus(), c.n)
+	}
+}
+
+// A slow target needs a connection per request in flight: the bound is on
+// dials in progress, so it gets them.
+func TestSlowTLSTargetReachesFullConcurrency(t *testing.T) {
+	const n = 300
+	var in, peak atomic.Int64
+	srv, _, ca := tlsTarget(t, func(nethttp.ResponseWriter, *nethttp.Request) {
+		cur := in.Add(1)
+		defer in.Add(-1)
+		for p := peak.Load(); cur > p && !peak.CompareAndSwap(p, cur); p = peak.Load() {
+		}
+		time.Sleep(3 * time.Second)
+	})
+	a := prepared(t, &connCounts{}, map[string]string{"tls.ca_file": ca, "http2": "false"})
+	burst(t, a, srv.URL, n)
+	if peak.Load() != n {
+		t.Errorf("peak %d requests at the target, want all %d at once", peak.Load(), n)
+	}
+}
+
+// delayProxy passes every connection through after a delay, as a distant
+// target's round trips would; hang > 0 never answers the first hang ones.
+func delayProxy(t *testing.T, target string, delay time.Duration, hang int64) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	var seen atomic.Int64
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			if seen.Add(1) <= hang {
+				t.Cleanup(func() { _ = c.Close() })
+				continue
+			}
+			go func() {
+				defer c.Close()
+				time.Sleep(delay)
+				up, err := net.Dial("tcp", target)
+				if err != nil {
+					return
+				}
+				defer up.Close()
+				go func() { _, _ = io.Copy(up, c); _ = up.Close() }()
+				_, _ = io.Copy(c, up)
+			}()
+		}
+	}()
+	return "https://" + ln.Addr().String()
+}
+
+// Dials that take long are not held back for ever: with a 200 ms handshake
+// a burst that needs a connection per request does not get only one bound's
+// worth per handshake (20 s here on one CPU).
+func TestSlowHandshakesDoNotHoldBackDials(t *testing.T) {
+	const n = 200
+	srv, _, ca := tlsTarget(t, func(nethttp.ResponseWriter, *nethttp.Request) { time.Sleep(time.Second) })
+	a := prepared(t, &connCounts{}, map[string]string{"tls.ca_file": ca, "http2": "false"})
+	blocked, _ := burst(t, a, delayProxy(t, srv.Listener.Addr().String(), 200*time.Millisecond, 0), n)
+	// The proxy connects at once, so only the wait tells: dialMaxWait, then
+	// a doubling every dialForceGap (a distant target grows at once, see
+	// TestDialBoundGrowth).
+	if blocked > 5*time.Second {
+		t.Errorf("longest wait to dial %s", blocked)
+	}
+	if blocked < dialTick/2 {
+		t.Errorf("longest blocked phase %s: the wait for a dial must show", blocked)
+	}
+}
+
+// delayConnects makes a's TCP connects take delay; the first hang of them
+// never finish (a SYN nobody answers).
+func delayConnects(a *Adapter, delay time.Duration, hang int64) {
+	var seen atomic.Int64
+	a.dialTCP = func(ctx context.Context, d *net.Dialer, network, addr string) (net.Conn, error) {
+		if seen.Add(1) <= hang {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		select {
+		case <-time.After(delay):
+			return d.DialContext(ctx, network, addr)
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// A distant target (100 ms to connect, 100 ms to shake hands) that answers
+// in a second gets the connections an open-loop load needs almost as fast
+// as with no bound; the wait for a dial is in the blocked phase.
+func TestDistantTarget(t *testing.T) {
+	const n = 500
+	srv, _, ca := tlsTarget(t, func(nethttp.ResponseWriter, *nethttp.Request) { time.Sleep(time.Second) })
+	plain := httptest.NewServer(srv.Config.Handler)
+	t.Cleanup(plain.Close)
+	overTLS := delayProxy(t, srv.Listener.Addr().String(), 100*time.Millisecond, 0)
+	total := map[string]time.Duration{}
+	const connect = 100 * time.Millisecond // counted as blocked here: no connect hook fires during it
+	for _, c := range []struct {
+		name, url, pending string
+	}{
+		{"tls", overTLS, ""},
+		{"tls, no bound", overTLS, "0"}, // for comparison
+		{"cleartext", plain.URL, ""},
+	} {
+		cfg := map[string]string{"tls.ca_file": ca, "http2": "false"}
+		if c.pending != "" {
+			cfg["max_pending_dials"] = c.pending
+		}
+		a := prepared(t, &connCounts{}, cfg)
+		delayConnects(a, connect, 0)
+		blocked, took := burst(t, a, c.url, n)
+		t.Logf("%s: longest wait to dial %s, %d requests in %s", c.name, blocked, n, took)
+		total[c.name] = took
+	}
+	// Compared as totals: where handshakes are slow (the race detector)
+	// their time is blocked with a bound and tls without one. One bound's
+	// worth of dials per handshake would take 50 s on two CPUs.
+	if d := total["tls"] - total["tls, no bound"]; d > 3*time.Second {
+		t.Errorf("the bound made a distant target %s slower", d)
+	}
+}
+
+// Connects nobody answers do not block the others: none has connected, so
+// the bound grows at once.
+func TestHungConnectsDoNotBlockOthers(t *testing.T) {
+	srv, _, ca := tlsTarget(t, func(nethttp.ResponseWriter, *nethttp.Request) {})
+	a := prepared(t, &connCounts{}, map[string]string{"tls.ca_file": ca, "http2": "false", "transport_shards": "1"})
+	hang := a.transport().gate.mode.base
+	delayConnects(a, 0, int64(hang))
+	if _, took := burst(t, a, srv.URL, 4*hang); took > 3*time.Second {
+		t.Errorf("the burst took %s with every slot hung", took)
+	}
+}
+
+// Dials that hang do not block the others.
+func TestHungDialsDoNotBlockOthers(t *testing.T) {
+	srv, _, ca := tlsTarget(t, func(nethttp.ResponseWriter, *nethttp.Request) {})
+	c := &connCounts{}
+	a := prepared(t, c, map[string]string{"tls.ca_file": ca, "http2": "false", "transport_shards": "1"})
+	hang := int64(a.transport().gate.mode.base)
+	url := delayProxy(t, srv.Listener.Addr().String(), 0, hang)
+	_, took := burst(t, a, url, int(hang)*3)
+	if took > 3*time.Second {
+		t.Errorf("the burst took %s with every slot hung", took)
+	}
+}
+
+// With connectionMode perUser no user can take another's connection, so
+// no dial waits, unless the plan sets a bound; then forked requests of one
+// user and more users than the bound still all finish.
+func TestPerUserDials(t *testing.T) {
+	srv, conns, ca := tlsTarget(t, func(nethttp.ResponseWriter, *nethttp.Request) { time.Sleep(20 * time.Millisecond) })
+	for _, c := range []struct {
+		bound string
+		gated bool
+	}{{"", false}, {"2", true}} {
+		conns.Store(0)
+		cfg := map[string]string{"tls.ca_file": ca, "http2": "false", "connection_mode": "per_user"}
+		if c.bound != "" {
+			cfg["max_pending_dials"] = c.bound
+		}
+		counts := &connCounts{}
+		a := prepared(t, counts, cfg)
+		if got := a.transport().gate.mode.covers(true); got != c.gated {
+			t.Fatalf("bound %q: gated %v", c.bound, got)
+		}
+		var wg sync.WaitGroup
+		for u := range 40 {
+			ctx := opmeta.WithConnGroup(context.Background(), fmt.Sprintf("u-%d", u))
+			for range 3 { // a fork's branches
+				wg.Go(func() {
+					out, err := a.Execute(ctx, "j", &adapterv1.Operation{OpId: 1, Kind: "get", Payload: []byte(`{"url":"` + srv.URL + `"}`)})
+					if err != nil || out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_OK {
+						t.Errorf("out %v err %v", out, err)
+					}
+				})
+			}
+		}
+		wg.Wait()
+		if n := conns.Load(); n < 40 {
+			t.Errorf("bound %q: %d connections for 40 users", c.bound, n)
+		}
+	}
+}
+
+// Cleartext dials are bounded only by an explicit max_pending_dials.
+func TestDialMode(t *testing.T) {
+	for _, c := range []struct {
+		raw        string
+		perUser    bool
+		tls, plain bool
+	}{
+		{"", false, true, false},
+		{"", true, false, false},
+		{"5", false, true, true},
+		{"5", true, true, true},
+		{"0", false, false, false},
+	} {
+		m, err := dialModeFor(map[string]string{"max_pending_dials": c.raw}, c.perUser)
+		if err != nil || m.covers(true) != c.tls || m.covers(false) != c.plain {
+			t.Errorf("%q perUser %v: %+v err %v", c.raw, c.perUser, m, err)
+		}
+	}
+	if _, err := dialModeFor(map[string]string{"max_pending_dials": "-1"}, false); err == nil {
+		t.Error("a negative bound was accepted")
+	}
+}
+
+// tickHost is a hostDials whose ticks the test runs by hand.
+type tickHost struct {
+	*hostDials
+	now time.Time
+}
+
+func newTickHost(limit int) *tickHost {
+	now := time.Now()
+	return &tickHost{hostDials: &hostDials{mode: dialMode{base: limit}, limit: limit, window: now, ticks: true}, now: now}
+}
+
+// after runs a tick d after the last one.
+func (h *tickHost) after(d time.Duration) int {
+	h.now = h.now.Add(d)
+	h.due = h.now
+	h.tickAt(h.now)
+	return h.limit
+}
+
+// The bound grows only while waiting does not pay off.
+func TestDialBoundGrowth(t *testing.T) {
+	// No dial connected yet: the network is slow or nothing answers.
+	h := newTickHost(2)
+	h.join()
+	h.join()
+	w := h.join()
+	h.join()
+	if n := h.after(2 * dialTick); n != 4 || !w.granted {
+		t.Errorf("bound %d, granted %v after a tick with nothing connected, want 4 and true", n, w.granted)
+	}
+
+	// A distant target: dials take a few round trips, however many run.
+	h = newTickHost(2)
+	h.rtt, h.fastest = 50*time.Millisecond, 100*time.Millisecond
+	for range 50 {
+		h.join()
+	}
+	if n := h.after(2 * dialTick); n != 4 {
+		t.Errorf("bound %d for a distant target, want 4", n)
+	}
+
+	// Dials slowed by each other: more would not help, until the wait is
+	// long; then every dialForceGap.
+	h = newTickHost(2)
+	h.rtt, h.fastest = 100*time.Microsecond, time.Millisecond
+	for range 50 {
+		h.join()
+	}
+	if n := h.after(2 * dialTick); n != 2 {
+		t.Errorf("bound %d while dials contend, want 2", n)
+	}
+	if n := h.after(dialMaxWait); n != 4 {
+		t.Errorf("bound %d after a wait of %s, want 4", n, dialMaxWait)
+	}
+	if n := h.after(dialTick); n != 4 {
+		t.Errorf("bound %d a tick later, want 4", n)
+	}
+	if n := h.after(dialForceGap); n != 8 {
+		t.Errorf("bound %d after %s more, want 8", n, dialForceGap)
+	}
+
+	// A late tick says this process is short of CPU.
+	h = newTickHost(2)
+	for range 4 {
+		h.join()
+	}
+	h.due = h.now
+	if h.tickAt(h.now.Add(100 * time.Millisecond)); h.limit != 2 {
+		t.Errorf("bound %d after a late tick, want 2", h.limit)
+	}
+
+	// Requests that give up while waiting count as waiting in vain.
+	h = newTickHost(1)
+	h.join()
+	h.quit(h.join(), true)
+	if n := h.after(dialTick); n != 2 {
+		t.Errorf("bound %d after a request ended waiting, want 2", n)
+	}
+
+	// Once the need is over the bound comes back down.
+	h = newTickHost(2)
+	h.limit, h.peak, h.window = 1024, 3, time.Now().Add(-dialWindow)
+	h.join()
+	if h.limit != 6 {
+		t.Errorf("bound %d a window after a peak of 3, want 6", h.limit)
+	}
+}
+
+// A dial whose request got a connection or ended is given up, and its slot
+// passes on.
+func TestQueuedDialAbandoned(t *testing.T) {
+	c := &connCounts{}
+	g := newDialGate(dialMode{base: 1, fixed: true}, c.counter())
+	slot, err := g.enter(context.Background(), "h:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, finish := range map[string]func(*connWait){"served": (*connWait).serve, "ended": (*connWait).end} {
+		w := &connWait{}
+		w.want()
+		got := make(chan error, 1)
+		go func() {
+			_, err := g.enter(context.WithValue(context.Background(), connWaitKey{}, w), "h:443")
+			got <- err
+		}()
+		time.Sleep(10 * time.Millisecond)
+		finish(w)
+		select {
+		case err := <-got:
+			if !errors.Is(err, errDialAbandoned) {
+				t.Errorf("%s: err %v", name, err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s: the dial still waits", name)
+		}
+	}
+	if n := c.get(connobs.Abandoned); n != 2 {
+		t.Errorf("%d abandoned, want 2", n)
+	}
+	slot.leave(true)
+	if slot, err = g.enter(context.Background(), "h:443"); err != nil {
+		t.Fatal(err)
+	}
+	slot.leave(true)
+	if n := g.host("h:443").active.Len(); n != 0 {
+		t.Errorf("%d dials still count as in progress", n)
+	}
+}

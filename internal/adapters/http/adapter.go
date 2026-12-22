@@ -77,6 +77,9 @@ type Adapter struct {
 
 	// conns counts connections and handshakes; set at construction.
 	conns connobs.Counter
+	// dialTCP makes one TCP connection; tests replace it to delay or hang
+	// the connect. Nil is net.Dialer.
+	dialTCP func(ctx context.Context, d *net.Dialer, network, addr string) (net.Conn, error)
 }
 
 // Option configures an Adapter at construction; see New.
@@ -534,10 +537,19 @@ func (a *Adapter) Prepare(_ context.Context, secrets, config map[string]string) 
 	default:
 		return fmt.Errorf("connection_mode: %q is not shared or per_user", mode)
 	}
+	// The dials in progress per host are bounded apart from the
+	// connections (dials.go).
+	dials, err := dialModeFor(config, perUser)
+	if err != nil {
+		return err
+	}
+	gate := newDialGate(dials, a.conns)
 	newTransport := func(host string) *http.Transport {
 		tr := &http.Transport{
-			Proxy:                 proxy,
-			DialContext:           a.dialContext,
+			Proxy: proxy,
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				return a.dialPlain(ctx, gate, network, addr)
+			},
 			MaxIdleConns:          0,
 			MaxIdleConnsPerHost:   shardIdle,
 			MaxConnsPerHost:       shardConns,
@@ -551,9 +563,13 @@ func (a *Adapter) Prepare(_ context.Context, secrets, config map[string]string) 
 			// decompressed size (see askGzip).
 			DisableCompression: true,
 		}
+		// net/http adds h2 to this config's NextProtos before it dials.
+		tr.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return a.dialTLS(ctx, gate, tr.TLSClientConfig, network, addr)
+		}
 		return tr
 	}
-	trs := &transports{hosts: map[string][]*http.Transport{}, tls: tlsSet, mk: newTransport, perUser: perUser}
+	trs := &transports{hosts: map[string][]*http.Transport{}, tls: tlsSet, mk: newTransport, perUser: perUser, gate: gate}
 	for range shards {
 		trs.shards = append(trs.shards, newTransport(""))
 	}
@@ -602,7 +618,8 @@ type transports struct {
 	hosts    map[string][]*http.Transport
 	// perUser gives each connection group its own transports.
 	perUser bool
-	users   sync.Map // group -> *userTransports
+	gate    *dialGate // the bound on dials in progress (dials.go)
+	users   sync.Map  // group -> *userTransports
 }
 
 // userTransports are one connection group's own transports (perUser).

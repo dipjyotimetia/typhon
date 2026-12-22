@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -88,6 +89,8 @@ func lowerIdempotency(k string) string {
 type resendGuard struct {
 	cancel context.CancelCauseFunc
 	onSent func() // a permitted resend; may be nil
+	// wait tells the dials the request started whether it still needs one.
+	wait connWait
 
 	mu       sync.Mutex
 	started  bool         // a GetConn was seen
@@ -109,13 +112,28 @@ func (a *Adapter) guardRequest(req *http.Request) (*http.Request, *resendGuard, 
 	hideIdempotency(req)
 	ctx, cancel := context.WithCancelCause(req.Context())
 	g := &resendGuard{cancel: cancel, onSent: a.noteRetriedUnsent}
+	g.wait.h1 = wantsUpgrade(req.Header)
+	ctx = context.WithValue(ctx, connWaitKey{}, &g.wait)
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		GetConn:              g.getConn,
 		GotConn:              g.gotConn,
 		GotFirstResponseByte: g.firstByte,
-		TLSHandshakeDone:     a.conns.Handshake,
+		TLSHandshakeDone: func(cs tls.ConnectionState, err error) {
+			if !g.wait.repeated() {
+				a.conns.Handshake(cs, err)
+			}
+		},
 	})
-	return req.WithContext(ctx), g, func() { cancel(nil) }
+	return req.WithContext(ctx), g, func() {
+		g.wait.end()
+		cancel(nil)
+	}
+}
+
+// wantsUpgrade reports a WebSocket upgrade, which net/http sends over
+// HTTP/1.1 only.
+func wantsUpgrade(h http.Header) bool {
+	return strings.EqualFold(h.Get("Upgrade"), "websocket") && strings.Contains(strings.ToLower(h.Get("Connection")), "upgrade")
 }
 
 // getConn starts an attempt. An attempt that follows one without a
@@ -129,6 +147,7 @@ func (g *resendGuard) getConn(string) {
 		g.cancel(errNotResent)
 		return
 	}
+	g.wait.want()
 	g.started, g.got, g.answered, g.h2, g.conn, g.snap = true, false, false, false, nil, 0
 	g.mu.Unlock()
 	if resend && g.onSent != nil {
@@ -137,6 +156,7 @@ func (g *resendGuard) getConn(string) {
 }
 
 func (g *resendGuard) gotConn(info httptrace.GotConnInfo) {
+	g.wait.serve()
 	tc := tracked(info.Conn)
 	h2 := false
 	if c, ok := info.Conn.(*tls.Conn); ok {

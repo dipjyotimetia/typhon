@@ -49,6 +49,18 @@ All notable changes to Typhon are listed here. The format follows
   for `http`, `grpc`, `grpcstream` and `websocket`, in the text summary
   (`connections`), the HTML report and `summary.json`. "tls in N requests"
   still counts the requests that waited for a handshake of their own.
+- **`adapters.http.maxPendingDials`**: a fixed bound on dials in progress
+  per host, or `0` for none.
+
+### Changed
+
+- **The HTTP adapter paces TLS dials**: a load starting at full rate on an
+  empty pool opened a connection per arrival (6,300 at 6,000 requests/s,
+  where a few dozen do) and could stall the generator into an INVALID run.
+  Dials in progress per host now start at one per CPU and grow while that
+  does not get requests a connection. The target sees a gentler cold
+  start; `maxPendingDials: 0` restores the old one. `connectionMode:
+  perUser` and cleartext HTTP are unchanged.
 
 ## [0.1.0] - 2026-12-21
 

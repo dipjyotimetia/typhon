@@ -207,7 +207,8 @@ const (
 		"The HTTP adapter opens at most one connection per journey or user the run can have in flight, so at that default the run's own journeys held them all: " +
 		"the target answered more slowly than the rate allows (set inFlight to about rate x latency, which raises the cap with it), or closed connections that then had to be opened again. " +
 		"A plan with a fork has no such default (its branches send at once), so there the wait is a cap the plan set. " +
-		"If the plan sets adapters.http maxConnsPerHost or adapters.grpc connsPerTarget, raise it (maxConnsPerHost: 0 removes the HTTP cap)."
+		"If the plan sets adapters.http maxConnsPerHost or adapters.grpc connsPerTarget, raise it (maxConnsPerHost: 0 removes the HTTP cap). " +
+		"Over TLS the HTTP adapter also bounds the dials in progress, so a cold start shows some blocked time while the pool fills (maxPendingDials: 0 turns that off)."
 )
 
 // phaseHints explain phase mixes that point at the client side: new
