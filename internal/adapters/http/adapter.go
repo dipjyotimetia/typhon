@@ -31,6 +31,7 @@ import (
 
 	"github.com/dipjyotimetia/typhon/contracts"
 	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	"github.com/dipjyotimetia/typhon/internal/adapters/connobs"
 	"github.com/dipjyotimetia/typhon/internal/adapters/httpobs"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
@@ -73,6 +74,9 @@ type Adapter struct {
 	// retriedUnsent is called for each request net/http sent again
 	// because it provably never reached the server (resend.go).
 	retriedUnsent atomic.Pointer[func()]
+
+	// conns counts connections and handshakes; set at construction.
+	conns connobs.Counter
 }
 
 // Option configures an Adapter at construction; see New.
@@ -89,6 +93,12 @@ func WithRetriedUnsent(fn func()) Option {
 		}
 		a.retriedUnsent.Store(&fn)
 	}
+}
+
+// WithConnCounter counts the connections the adapter opens and their TLS
+// handshakes (the run records them as http.<name>; see connobs).
+func WithConnCounter(c connobs.Counter) Option {
+	return func(a *Adapter) { a.conns = c }
 }
 
 func (a *Adapter) noteRetriedUnsent() {
@@ -516,8 +526,16 @@ func (a *Adapter) Prepare(_ context.Context, secrets, config map[string]string) 
 		shardConns = shardShare(budget, shards)
 	}
 	shardIdle := shardShare(maxIdle, shards)
+	perUser := false
+	switch mode := strings.TrimSpace(config["connection_mode"]); mode {
+	case "", "shared":
+	case "per_user":
+		perUser = true
+	default:
+		return fmt.Errorf("connection_mode: %q is not shared or per_user", mode)
+	}
 	newTransport := func(host string) *http.Transport {
-		return &http.Transport{
+		tr := &http.Transport{
 			Proxy:                 proxy,
 			DialContext:           a.dialContext,
 			MaxIdleConns:          0,
@@ -533,14 +551,7 @@ func (a *Adapter) Prepare(_ context.Context, secrets, config map[string]string) 
 			// decompressed size (see askGzip).
 			DisableCompression: true,
 		}
-	}
-	perUser := false
-	switch mode := strings.TrimSpace(config["connection_mode"]); mode {
-	case "", "shared":
-	case "per_user":
-		perUser = true
-	default:
-		return fmt.Errorf("connection_mode: %q is not shared or per_user", mode)
+		return tr
 	}
 	trs := &transports{hosts: map[string][]*http.Transport{}, tls: tlsSet, mk: newTransport, perUser: perUser}
 	for range shards {
@@ -918,7 +929,7 @@ func (a *Adapter) Execute(ctx context.Context, sessionKey string, op *adapterv1.
 	// After every header is set: a reset is reported, not hidden by a
 	// silent resend; only a request that never reached the server is sent
 	// again (resend.go).
-	req, guard, release := guardRequest(req, a.noteRetriedUnsent)
+	req, guard, release := a.guardRequest(req)
 	defer release()
 
 	if err := a.authorize(req.Context(), req.URL); err != nil {

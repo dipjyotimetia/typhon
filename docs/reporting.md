@@ -126,6 +126,8 @@ It holds:
   one step.
 - **Request timing breakdown** (when the adapters report phases; see
   below).
+- **Connections**: per adapter, connections opened, TLS handshakes
+  completed, resumed and failed, and dials abandoned.
 - **Scenarios**: journeys, failure rate, journey duration p50/p90/p95/p99/max,
   and bytes received and sent per scenario when the adapters report them.
   **Steps**: every step's count, rate, errors, min/mean/p50/p90/p95/p99/

@@ -1050,6 +1050,15 @@ HTTP connections:
   waits longer than this between requests to a host reconnects (its
   `connect` phase shows it); raise the timeout for such low-rate runs.
 
+The summary's `connections` line, the report's Connections table and the
+`counters` of `summary.json` say what the run opened, per adapter (`http`,
+`grpc`, `grpcstream`, `websocket`): `<adapter>.connections_opened`,
+`.tls_handshakes` (completed, resumed ones included), `.tls_resumed`,
+`.tls_failed` and `.dials_abandoned`. They count every connection, used or
+not. The `connect` and `tls` phases count something else: the requests that
+waited for a dial of their own ("tls ... in 332 requests"), which can be far
+fewer.
+
 HTTP responses are kept for captures only on steps that need them (their
 own captures, or a later `bind:` can read them). gRPC streams spread a
 target's streams over `connsPerTarget` connections (1 to 1024, default 4;

@@ -102,15 +102,18 @@ type resendGuard struct {
 // guardRequest prepares req for sending: the idempotency headers are
 // hidden from net/http and a resendGuard watches the request. The returned
 // request must be sent; release must be called once its response is done
-// with. onResent is called for every resend the guard permits.
-func guardRequest(req *http.Request, onResent func()) (*http.Request, *resendGuard, func()) {
+// with. Every resend the guard permits is counted, as is every TLS
+// handshake of the dials the request starts, also those that finish after it
+// got another connection.
+func (a *Adapter) guardRequest(req *http.Request) (*http.Request, *resendGuard, func()) {
 	hideIdempotency(req)
 	ctx, cancel := context.WithCancelCause(req.Context())
-	g := &resendGuard{cancel: cancel, onSent: onResent}
+	g := &resendGuard{cancel: cancel, onSent: a.noteRetriedUnsent}
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		GetConn:              g.getConn,
 		GotConn:              g.gotConn,
 		GotFirstResponseByte: g.firstByte,
+		TLSHandshakeDone:     a.conns.Handshake,
 	})
 	return req.WithContext(ctx), g, func() { cancel(nil) }
 }

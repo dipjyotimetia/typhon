@@ -141,6 +141,10 @@ const pageHTML = `<!DOCTYPE html>
 {{end}}{{end}}
 </div>{{end}}
 
+{{if .Connections.Rows}}<h2 id="connections">Connections</h2>
+<p class="desc">What each adapter did on the wire to get its connections, whether or not a request waited for it. The connect and tls phases above count only requests that waited for a dial of their own.</p>
+<div class="card scroll">{{template "table" .Connections}}</div>{{end}}
+
 <h2 id="tables">Scenarios</h2>
 <div class="card scroll">{{if .Scenarios.Rows}}{{template "table" .Scenarios}}<p class="notes">Journey duration runs from a journey's intended start to its end, for completed and failed journeys (like k6's iteration_duration).</p>{{else}}<p class="empty">No scenarios were recorded.</p>{{end}}</div>
 

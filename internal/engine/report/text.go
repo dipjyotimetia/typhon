@@ -176,6 +176,23 @@ func WriteText(ev *Evidence, w io.Writer, opts TextOptions) error {
 	if n := c["http.retried_unsent"]; n > 0 {
 		kv = append(kv, []string{"resent unsent", fmtCount(n), "HTTP requests sent again: the server closed the connection before reading them"})
 	}
+	for _, r := range connRows(c) {
+		line := []string{"connections", r.Adapter + " " + fmtCount(r.Opened) + " opened"}
+		if r.Handshakes+r.Failed > 0 {
+			h := fmtCount(r.Handshakes) + " TLS handshakes"
+			if r.Resumed > 0 {
+				h += " (" + fmtCount(r.Resumed) + " resumed)"
+			}
+			if r.Failed > 0 {
+				h += ", " + fmtCount(r.Failed) + " failed"
+			}
+			line = append(line, h)
+		}
+		if r.Abandoned > 0 {
+			line = append(line, fmtCount(r.Abandoned)+" dials abandoned")
+		}
+		kv = append(kv, line)
+	}
 	if n := c["ops.cut_off"]; n > 0 {
 		// Requests in flight when the run ended (no graceful stop, sent
 		// late in it, or the run stopped early): not counted above.

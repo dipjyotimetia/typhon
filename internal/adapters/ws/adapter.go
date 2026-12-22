@@ -20,6 +20,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/dipjyotimetia/typhon/contracts"
 	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	"github.com/dipjyotimetia/typhon/internal/adapters/connobs"
 	"github.com/dipjyotimetia/typhon/internal/adapters/httpobs"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
@@ -89,6 +90,8 @@ type Adapter struct {
 	// host's timeline and a receive's completion (its message's arrival)
 	// is kept, not shifted to when the call returned.
 	clock atomic.Pointer[port.Clock]
+	// connCount counts connections and handshakes; set at construction.
+	connCount connobs.Counter
 }
 
 // Option configures an Adapter at construction; see New.
@@ -104,6 +107,12 @@ func WithClock(c port.Clock) Option {
 		}
 		a.clock.Store(&c)
 	}
+}
+
+// WithConnCounter counts the connections the adapter opens and their TLS
+// handshakes (the run records them as websocket.<name>; see connobs).
+func WithConnCounter(c connobs.Counter) Option {
+	return func(a *Adapter) { a.connCount = c }
 }
 
 func (a *Adapter) now() int64 {
@@ -224,6 +233,7 @@ func (a *Adapter) client(set *tlsconf.Set) *http.Client {
 		return &http.Transport{
 			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 				c, err := guard.DialContext(ctx, network, addr)
+				a.connCount.Dialed(err)
 				if err != nil {
 					return nil, err
 				}
@@ -437,7 +447,7 @@ func (a *Adapter) open(ctx context.Context, payload requestPayload, tr *httpobs.
 	}
 	// The connection the upgrade went out on (the last one, after any
 	// redirects) is the one the session reads.
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{TLSHandshakeDone: a.connCount.Handshake, GotConn: func(info httptrace.GotConnInfo) {
 		nc := info.Conn
 		if t, ok := nc.(interface{ NetConn() net.Conn }); ok {
 			nc = t.NetConn()

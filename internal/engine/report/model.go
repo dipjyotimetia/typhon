@@ -52,6 +52,7 @@ type view struct {
 	StepLegend                   []legendItem
 	Dist                         []distPanel
 	Timing                       *timingView
+	Connections                  table
 	Scenarios, Steps             table
 	ErrorClasses, StatusCodes    []barRow
 	ErrorsByStep                 []barRow
@@ -346,6 +347,7 @@ func build(ev *Evidence, opts Options) view {
 	v.StepCharts, v.StepLegend = stepCharts(tl, cs, steps, limits)
 	v.Dist = distPanels(all, steps, limits)
 	v.Timing = timingSection(phaseBreakdown(ev, steps))
+	v.Connections = connTable(ev.Counters)
 	v.Scenarios = scenarioTable(ev, tl, scen)
 	v.Steps = stepTable(ev, tl, steps, opts.ApdexT)
 	errorSections(&v, ev, steps)

@@ -264,7 +264,10 @@ the byte counters `bytes.sent` / `bytes.received` plus
 `bytes.<scenario>.sent` / `bytes.<scenario>.received`, and, for gRPC
 streams and WebSocket ops, the message counters `messages.sent` /
 `messages.received` plus `messages.<scenario>.<step>.sent` /
-`.received` (built-in adapters only). They merge across a
+`.received` (built-in adapters only). `<adapter>.connections_opened`,
+`.tls_handshakes`, `.tls_resumed`, `.tls_failed` and `.dials_abandoned`
+(`http`, `grpc`, `grpcstream`, `websocket`) count connections, whether or
+not a request waited for them. They merge across a
 fleet like the other series and appear in `summary.json` (`metrics` and
 `counters`). The rules (canonical names, zeros, the 16-name cap, the 1 µs HDR
 floor) are in [contracts/TIMING.md](../contracts/TIMING.md#phases-per-operation-breakdown).

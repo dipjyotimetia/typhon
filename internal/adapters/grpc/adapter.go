@@ -14,6 +14,7 @@ import (
 
 	"github.com/dipjyotimetia/typhon/contracts"
 	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	"github.com/dipjyotimetia/typhon/internal/adapters/connobs"
 	"github.com/dipjyotimetia/typhon/internal/adapters/grpcobs"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
 	"github.com/dipjyotimetia/typhon/internal/engine/port"
@@ -41,6 +42,8 @@ type Adapter struct {
 	conns    map[string]*connSet
 	pol      policy
 	shut     bool
+	// connCount counts connections and handshakes; set at construction.
+	connCount connobs.Counter
 }
 
 // connSet is a pool of client connections to one target. Calls take them in
@@ -60,11 +63,10 @@ func (c *connSet) pick() *pooledConn {
 const defaultConnsPerTarget = 4
 
 type policy struct {
-	allow netguard.Allowlist
-	lab   bool
-	tls   bool
-	conns int
-	// tlsSet is the tls block: CA, client certificate, server name.
+	allow  netguard.Allowlist
+	lab    bool
+	tls    bool
+	conns  int
 	tlsSet *tlsconf.Set
 	// timeout bounds a call whose op carries no deadline of its own.
 	timeout time.Duration
@@ -146,13 +148,26 @@ func (rawCodec) Unmarshal(data []byte, v any) error {
 	return nil
 }
 
+// Option configures an Adapter at construction; see New.
+type Option func(*Adapter)
+
+// WithConnCounter counts the connections the adapter opens and their TLS
+// handshakes (the run records them as grpc.<name>; see connobs).
+func WithConnCounter(c connobs.Counter) Option {
+	return func(a *Adapter) { a.connCount = c }
+}
+
 // New returns a gRPC unary adapter. Prepare may run before Execute.
-func New() *Adapter {
-	return &Adapter{
+func New(opts ...Option) *Adapter {
+	a := &Adapter{
 		sessions: map[string]struct{}{},
 		conns:    map[string]*connSet{},
 		pol:      policy{allow: netguard.Allowlist{}},
 	}
+	for _, opt := range opts {
+		opt(a)
+	}
+	return a
 }
 
 // Descriptor publishes the unary Call kind and payload schema.
@@ -445,7 +460,7 @@ func (a *Adapter) connFor(target, mode, authority string, useTLS bool, pol polic
 	}
 	set := &connSet{}
 	for i := 0; i < n; i++ {
-		pc, err := newConn(target, authority, useTLS, pol)
+		pc, err := newConn(target, authority, useTLS, pol, a.connCount)
 		if err != nil {
 			for _, c := range set.conns {
 				_ = c.conn.Close()
@@ -472,7 +487,7 @@ func labDial(ctx context.Context, addr string) (net.Conn, error) {
 	return d.DialContext(ctx, "tcp", addr)
 }
 
-func newConn(target, authority string, useTLS bool, pol policy) (*pooledConn, error) {
+func newConn(target, authority string, useTLS bool, pol policy, conns connobs.Counter) (*pooledConn, error) {
 	lab := pol.lab
 	var creds credentials.TransportCredentials
 	if useTLS {
@@ -485,7 +500,7 @@ func newConn(target, authority string, useTLS bool, pol policy) (*pooledConn, er
 				cfg.ServerName = authority
 			}
 		}
-		creds = credentials.NewTLS(cfg)
+		creds = conns.Credentials(credentials.NewTLS(cfg))
 	} else {
 		creds = insecure.NewCredentials()
 	}
@@ -509,6 +524,7 @@ func newConn(target, authority string, useTLS bool, pol policy) (*pooledConn, er
 	}
 	opts = append(opts, grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
 		c, err := dial(ctx, addr)
+		conns.Dialed(err)
 		pc.dial.Observe(err)
 		return c, err
 	}))

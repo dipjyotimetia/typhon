@@ -14,6 +14,7 @@ import (
 
 	"github.com/dipjyotimetia/typhon/contracts"
 	adapterv1 "github.com/dipjyotimetia/typhon/gen/go/typhon/adapter/v1"
+	"github.com/dipjyotimetia/typhon/internal/adapters/connobs"
 	"github.com/dipjyotimetia/typhon/internal/adapters/grpcobs"
 	"github.com/dipjyotimetia/typhon/internal/adapters/grpcstream/rawstream"
 	"github.com/dipjyotimetia/typhon/internal/engine/opmeta"
@@ -54,6 +55,8 @@ type Adapter struct {
 	// connsPer is how many connections each target gets (conns_per_target);
 	// sessions are spread over them by a hash of their key.
 	connsPer int
+	// connCount counts connections and handshakes; set at construction.
+	connCount connobs.Counter
 }
 
 // defaultConnsPerTarget is how many connections a target gets unless
@@ -88,13 +91,26 @@ type captured struct {
 	GRPCCode string `json:"grpc_code"`
 }
 
+// Option configures an Adapter at construction; see New.
+type Option func(*Adapter)
+
+// WithConnCounter counts the connections the adapter opens and their TLS
+// handshakes (the run records them as grpcstream.<name>; see connobs).
+func WithConnCounter(c connobs.Counter) Option {
+	return func(a *Adapter) { a.connCount = c }
+}
+
 // New returns a gRPC streaming adapter.
-func New() *Adapter {
-	return &Adapter{
+func New(opts ...Option) *Adapter {
+	a := &Adapter{
 		allow:    netguard.Allowlist{},
 		conns:    map[string]*streamConn{},
 		sessions: map[string]struct{}{},
 	}
+	for _, opt := range opts {
+		opt(a)
+	}
+	return a
 }
 
 // Descriptor publishes the bidi Stream kind.
@@ -361,7 +377,7 @@ func (a *Adapter) connFor(session, target string, useTLS bool, authority string)
 				cfg.ServerName = authority
 			}
 		}
-		creds = credentials.NewTLS(cfg)
+		creds = a.connCount.Credentials(credentials.NewTLS(cfg))
 	}
 	guard := &netguard.Dialer{}
 	obs := &grpcobs.Handler{}
@@ -375,6 +391,7 @@ func (a *Adapter) connFor(session, target string, useTLS bool, authority string)
 		grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
 			c, err := guard.DialContext(ctx, "tcp", addr)
 			watch.Observe(err)
+			a.connCount.Dialed(err)
 			return c, err
 		}),
 		grpc.WithDefaultCallOptions(grpc.CallContentSubtype(rawstream.CodecName)),

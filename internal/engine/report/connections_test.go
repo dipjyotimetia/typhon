@@ -1,0 +1,47 @@
+package report
+
+import (
+	"bytes"
+	"maps"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Connections opened, handshakes and abandoned dials show per adapter in
+// the text summary and the HTML report, and not at all without the
+// counters (older evidence).
+func TestConnectionsShown(t *testing.T) {
+	start := time.Unix(1_700_000_000, 0)
+	ev := &Evidence{Start: start, End: start.Add(time.Second), SendWindow: time.Second, Counters: map[string]uint64{"ops.total": 10}}
+	render := func() (string, string) {
+		t.Helper()
+		var text, html bytes.Buffer
+		if err := WriteText(ev, &text, TextOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := Render(ev, &html, Options{}); err != nil {
+			t.Fatal(err)
+		}
+		return text.String(), html.String()
+	}
+	text, html := render()
+	if strings.Contains(text, "connections") || strings.Contains(html, `id="connections"`) {
+		t.Error("connections shown without counters")
+	}
+	maps.Copy(ev.Counters, map[string]uint64{
+		"http.connections_opened": 41, "http.tls_handshakes": 40, "http.tls_resumed": 12, "http.tls_failed": 1, "http.dials_abandoned": 3075,
+		"grpc.connections_opened": 4,
+	})
+	text, html = render()
+	for _, want := range []string{"http 41 opened", "40 TLS handshakes (12 resumed), 1 failed", "3,075 dials abandoned", "grpc 4 opened"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("text lacks %q:\n%s", want, text)
+		}
+	}
+	for _, want := range []string{`id="connections"`, "Dials abandoned", "3,075", ">grpcstream<"} {
+		if got := strings.Contains(html, want); got != (want != ">grpcstream<") {
+			t.Errorf("html contains %q: %v", want, got)
+		}
+	}
+}
