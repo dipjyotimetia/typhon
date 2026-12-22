@@ -2,6 +2,7 @@ package evidence
 
 import (
 	"bytes"
+	"math"
 	"math/rand/v2"
 	"testing"
 
@@ -150,15 +151,21 @@ func TestEncodePackedMatchesLibrary(t *testing.T) {
 }
 
 // EncodePacked reuses its compressor: encoding an interval allocates only
-// the output, not a new deflate state.
+// the output, not a new deflate state. The least of many calls counts: under
+// the race detector sync.Pool drops a share of what is put back, so some
+// calls do start a new one.
 func TestEncodePackedAllocations(t *testing.T) {
 	p := NewPackedHistogram()
 	for i := range 1000 {
 		RecordClamped(p, int64(i)*37_000+1_000)
 	}
 	_, _ = EncodePacked(p)
-	if n := testing.AllocsPerRun(50, func() { _, _ = EncodePacked(p) }); n > 10 {
-		t.Fatalf("EncodePacked allocates %v times per call, want at most 10", n)
+	least := math.Inf(1)
+	for range 50 {
+		least = min(least, testing.AllocsPerRun(1, func() { _, _ = EncodePacked(p) }))
+	}
+	if least > 10 {
+		t.Fatalf("EncodePacked allocates %v times per call, want at most 10", least)
 	}
 }
 
