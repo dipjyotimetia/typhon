@@ -38,6 +38,9 @@ All notable changes to Typhon are listed here. The format follows
   `maxDeliveryAttempts`; subscriptions in `/mock/stats` add
   `redelivered`, `duplicates`, `expired`, `deadLettered` and
   `outstanding`.
+- **`typhon mock-server` `temporal` section**: workflows complete (or
+  fail, `failRate`) after a drawn `runTime`, can then be started again,
+  and refuse signals once finished; `/mock/stats` reports `workflows`.
 
 ## [0.1.0] - 2026-12-21
 

@@ -20,26 +20,45 @@ type workflow struct {
 	Signals    int       `json:"signals"`
 	LastSignal string    `json:"lastSignal,omitempty"`
 	Started    time.Time `json:"startedAt"`
+	// endAt and fails are the run's drawn end, with the temporal section.
+	endAt time.Time
+	fails bool
 }
 
 // temporalState is the part of Temporal's HTTP API the temporal adapter
-// uses: start a workflow, signal it, query it. Workflows never run; a
-// query answers with their recorded state.
+// uses: start a workflow, signal it, query it. Without the temporal
+// section workflows never finish on their own; a query answers with their
+// recorded state.
 type temporalState struct {
 	mu    sync.Mutex
 	wf    map[string]*workflow
 	order []string
+	// runs finishes workflows after a drawn time (nil: they run until a
+	// complete or cancel signal).
+	runs *runs
 }
 
-func newTemporal() *temporalState { return &temporalState{wf: map[string]*workflow{}} }
+func newTemporal(w *Workflows, seed uint64) *temporalState {
+	return &temporalState{wf: map[string]*workflow{}, runs: newRuns(w, seed)}
+}
 
 func (t *temporalState) start(id, typ string) (*workflow, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	now := time.Now()
+	if t.runs != nil {
+		t.runs.settle(now)
+	}
 	if w := t.wf[id]; w != nil && w.Status == "RUNNING" {
+		if t.runs != nil {
+			t.runs.stats.RejectedDuplicate++
+		}
 		return w, false
 	}
-	w := &workflow{ID: id, RunID: nextID("run"), Type: typ, Status: "RUNNING", Started: time.Now().UTC()}
+	w := &workflow{ID: id, RunID: nextID("run"), Type: typ, Status: "RUNNING", Started: now.UTC()}
+	if t.runs != nil {
+		t.runs.begin(w, now)
+	}
 	if _, seen := t.wf[id]; !seen {
 		t.order = append(t.order, id)
 	}
@@ -54,21 +73,50 @@ func (t *temporalState) start(id, typ string) (*workflow, bool) {
 func (t *temporalState) signal(id, name string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.runs != nil {
+		t.runs.settle(time.Now())
+	}
 	w := t.wf[id]
 	if w == nil {
+		return false
+	}
+	if t.runs != nil && w.Status != "RUNNING" {
+		// A finished workflow takes no signals.
 		return false
 	}
 	w.Signals++
 	w.LastSignal = name
 	if name == "complete" || name == "cancel" {
 		w.Status = "COMPLETED"
+		if t.runs != nil {
+			t.runs.stats.Completed++
+		}
 	}
 	return true
+}
+
+// snapshot is the runs' counts, with the temporal section.
+func (t *temporalState) snapshot() *WorkflowStats {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.runs.settle(time.Now())
+	return t.runs.snapshot()
+}
+
+func (t *temporalState) reset() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.runs != nil {
+		t.runs.stats = WorkflowStats{}
+	}
 }
 
 func (t *temporalState) get(id string) (workflow, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.runs != nil {
+		t.runs.settle(time.Now())
+	}
 	w := t.wf[id]
 	if w == nil {
 		return workflow{}, false

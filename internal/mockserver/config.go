@@ -408,6 +408,8 @@ type Config struct {
 	Auth *Auth `json:"auth,omitempty" yaml:"auth,omitempty"`
 	// PubSubDelivery makes Pub/Sub deliver at least once (see Delivery).
 	PubSubDelivery *Delivery `json:"pubsub,omitempty" yaml:"pubsub,omitempty"`
+	// Workflows makes Temporal workflows finish (see Workflows).
+	Workflows *Workflows `json:"temporal,omitempty" yaml:"temporal,omitempty"`
 }
 
 // Endpoint names. Stats, /metrics and the config file use these.
@@ -543,6 +545,9 @@ func LoadConfig(path string) (Config, error) {
 	if file.PubSubDelivery != nil {
 		cfg.PubSubDelivery = file.PubSubDelivery
 	}
+	if file.Workflows != nil {
+		cfg.Workflows = file.Workflows
+	}
 	return cfg, cfg.Validate()
 }
 
@@ -590,6 +595,7 @@ func (c Config) Validate() error {
 		"pauses": c.Pauses.validate(), "warmup": c.Warmup.validate(), "payload": c.Payload.validate(),
 		"http": c.HTTP.validate(), "grpc": c.GRPC.validate(), "ws": c.WS.validate(),
 		"tls": c.TLS.validate(), "auth": c.Auth.validate(), "pubsub": c.PubSubDelivery.validate(),
+		"temporal": c.Workflows.validate(),
 	} {
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)

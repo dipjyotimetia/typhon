@@ -381,6 +381,8 @@ type Snapshot struct {
 	Auth *AuthStats `json:"auth,omitempty"`
 	// Feeds is the gRPC Feed streams, with the gRPC listener.
 	Feeds *FeedStats `json:"feeds,omitempty"`
+	// Workflows is the Temporal runs, with the temporal section.
+	Workflows *WorkflowStats `json:"workflows,omitempty"`
 }
 
 func ms(ns int64) float64 { return math.Round(float64(ns)/1e3) / 1e3 }

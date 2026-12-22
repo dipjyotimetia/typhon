@@ -82,19 +82,19 @@ func New(cfg Config) (*Server, error) {
 		cfg.QueueLimit = def.QueueLimit
 	}
 	s := &Server{
-		cfg:      cfg,
-		beh:      newBehaviour(cfg),
-		stats:    newStats(),
-		bodies:   newCannedBodies(),
-		pubsub:   newPubSub(cfg.Subscriptions, cfg.QueueLimit),
-		temporal: newTemporal(),
-		done:     make(chan struct{}),
+		cfg:    cfg,
+		beh:    newBehaviour(cfg),
+		stats:  newStats(),
+		bodies: newCannedBodies(),
+		pubsub: newPubSub(cfg.Subscriptions, cfg.QueueLimit),
+		done:   make(chan struct{}),
 	}
 	s.ws = newWSTracker(cfg.WS, s.beh.seed)
 	s.auth = newAuth(cfg.Auth, s.beh.seed)
 	s.feeds = newFeedState(cfg.GRPC, s.beh.seed)
 	s.gzip = newGzipper(cfg.HTTP)
 	s.pubsub.atLeastOnce(cfg.PubSubDelivery, s.beh.seed)
+	s.temporal = newTemporal(cfg.Workflows, s.beh.seed)
 	if cfg.Payload != nil {
 		s.catalog = newCatalog(s.beh.seed, *cfg.Payload)
 	}
@@ -123,6 +123,7 @@ func (s *Server) Reset() {
 		s.auth.reset()
 	}
 	s.feeds.reset()
+	s.temporal.reset()
 }
 
 // Snapshot is the server's record: /mock/stats.
@@ -137,6 +138,9 @@ func (s *Server) Snapshot() Snapshot {
 	}
 	if s.GRPCAddr != "" {
 		snap.Feeds = s.feeds.snapshot()
+	}
+	if s.TemporalAddr != "" && s.temporal.runs != nil {
+		snap.Workflows = s.temporal.snapshot()
 	}
 	if s.PubSubAddr != "" {
 		snap.Subscriptions = s.pubsub.snapshot()

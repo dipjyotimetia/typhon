@@ -376,6 +376,23 @@ Each subscription in `/mock/stats` then also has `redelivered`
 `deadLettered` and `outstanding` (waiting for their ack), and
 published = acked + backlog + outstanding + dropped + deadLettered.
 
+With the `temporal` section a workflow runs for a drawn time and then
+completes, or fails with probability `failRate`; its status (`RUNNING`,
+then `COMPLETED` or `FAILED`) is what a query answers. A start on a
+finished id begins a new run; on a running one it is 409, as before. A
+finished workflow answers a signal with 404. The temporal sidecar has
+only start, signal and query, so a plan polls the query in a `loop`
+until the status changes.
+
+<!-- fragment -->
+```yaml
+temporal: {runTime: {kind: lognormal, median: 2s, p99: 20s}, failRate: 0.01}
+```
+
+`/mock/stats` then has `workflows`: runs `started`, `completed` and
+`failed` since the reset, `open` (running now) and `rejectedDuplicate`
+(starts refused with 409).
+
 `typhon init DIR` writes a starter `scenario.yaml` (a shopper journey
 against `mock-server` on 127.0.0.1:8080), a `.typhon/allow` allowlist and a
 `.gitignore` that keeps evidence out of Git. `--target URL` writes a
