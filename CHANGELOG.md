@@ -35,8 +35,9 @@ All notable changes to Typhon are listed here. The format follows
   drops unread. The run counts those that got no reply
   (`messages.<scenario>.<step>.unconfirmed`, new in `summary.json`), the
   mock those it read and did not answer (`unanswered`, new in
-  `/mock/stats`), and the server may have fewer by at most the difference;
-  the row says so. A larger difference, or the server having more, is still
+  `/mock/stats`), and the server may have fewer by at most the difference,
+  and fewer errors by at most the messages it is missing; the row says so. A
+  larger difference, or the server having more, is still
   a mismatch.
 - **`typhon mock-server verify`** no longer fails `ws.message` on its mean
   when a `ws_receive` without `failOn` waited its timeout out on an error

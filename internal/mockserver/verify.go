@@ -498,8 +498,13 @@ func (c countRange) String() string {
 // requests, u uncounted and c counted ones reached the server, out of U and
 // C, so extra = u + c - C. The client has all C as errors, the server at
 // most u + c of them: it can have at most u + c - C = extra more errors,
-// and down to C fewer (none of them failed there).
+// and down to C fewer (none of them failed there). The unread messages
+// excuse no more missing errors than there are missing requests: one the
+// server counted, it read, and its error must be there too.
 func (c countRange) errors(extra int64) countRange {
+	unread := min(c.unread, max(-extra, 0))
+	c.under += unread - c.unread
+	c.unread = unread
 	c.over = max(min(extra, c.over), -c.under)
 	return c
 }

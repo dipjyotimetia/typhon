@@ -52,8 +52,34 @@ func TestCompareUnreadMessages(t *testing.T) {
 		{"the server has its error too", 99, 3, false},
 		{"another error is missing", 99, 1, false},
 		{"a second request is missing", 98, 1, false},
+		{"as many requests, one error fewer", 100, 2, false},
 	} {
 		if r := row(1, 100, 3, 1, 0, EndpointSnapshot{Count: tc.count, Errors: tc.err}); r.OK() != tc.ok {
+			t.Errorf("%s: ok %v, note %q, problems %v", tc.name, r.OK(), r.Note, r.Problems)
+		}
+	}
+}
+
+// Unread messages explain missing errors only as far as they explain
+// missing requests: the server read the others, and answered them.
+func TestUnreadMessagesDoNotExcuseAnsweredErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name                          string
+		unconfirmed, srvCount, srvErr int64
+		ok                            bool
+	}{
+		{"the client reports 3 errors the server did not make", 3, 100, 0, false},
+		{"one request missing, three errors", 3, 99, 0, false},
+		{"one request missing, with its error", 3, 99, 2, true},
+		{"three requests missing, with theirs", 3, 97, 0, true},
+	} {
+		off := false
+		sum := ClientSummary{
+			Metrics:  map[string]clientMetric{"s.ack.latency_nano": {Count: 100, Errors: 3}},
+			Counters: map[string]uint64{"messages.s.ack.unconfirmed": uint64(tc.unconfirmed)},
+		}
+		snap := Snapshot{Endpoints: map[string]EndpointSnapshot{EPWSMessage: {Count: tc.srvCount, Errors: tc.srvErr}}}
+		if r := Compare(sum, snap, []Mapping{{Endpoint: EPWSMessage, Steps: []string{"s.ack"}, Latency: &off}}, DefaultTolerance)[0]; r.OK() != tc.ok {
 			t.Errorf("%s: ok %v, note %q, problems %v", tc.name, r.OK(), r.Note, r.Problems)
 		}
 	}

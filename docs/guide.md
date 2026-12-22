@@ -455,7 +455,7 @@ was ending: the server drops what arrives after that without reading it.
 The run counts them in `messages.<scenario>.<step>.unconfirmed`, together
 with those the server read and did not answer (`unanswered` in
 `/mock/stats`), and the server may have fewer messages by at most the
-difference. Endpoints no step reached are listed as not exercised. [deploy/demo](../deploy/demo/README.md) runs it in Docker with a
+difference, and fewer errors by at most the messages it is missing. Endpoints no step reached are listed as not exercised. [deploy/demo](../deploy/demo/README.md) runs it in Docker with a
 Kafka broker, a mixed-protocol scenario, Prometheus, Grafana and Jaeger.
 
 Every HTTP request Typhon sends carries the header `X-Typhon-Synthetic: 1`,

@@ -193,7 +193,8 @@ ends it is dropped before the server reads it. The run counts the messages
 of a stream that failed with no reply to them
 (messages.<step>.unconfirmed); the server counts the ones it read and did
 not answer (unanswered in /mock/stats). The server may have fewer messages
-by up to the difference, never more, and a row that needed this says so.
+by up to the difference, never more, and fewer errors by up to the messages
+it is missing; a row that needed this says so.
 
 The other exception is a request the run's end cut off, which may or may not
 have reached the server. Those the run left out of its counts let the
