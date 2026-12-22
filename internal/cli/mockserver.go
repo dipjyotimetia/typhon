@@ -79,7 +79,8 @@ dir, hosts, http2, maxConcurrentStreams, grpc: gRPC over TLS too) and
 auth (tokenTTL, refreshTTL: tokens expire, 401 token_expired) and
 pubsub (ackDeadline, duplicateRate, maxDeliveryAttempts: at-least-once
 delivery) and temporal (runTime, failRate: workflows finish). examples/mocks has a config
-that saturates and one that turns all of this on (realistic.yaml).`,
+that saturates, one that turns all of this on (realistic.yaml) and
+the same over TLS with every section above (realistic-tls.yaml).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := mockserver.LoadConfig(configPath)

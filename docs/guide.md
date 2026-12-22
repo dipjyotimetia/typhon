@@ -270,6 +270,10 @@ server may have seen, so an extra server request is a mismatch.
 
 ### HTTPS, HTTP/2 and gRPC over TLS
 
+The features in this and the next sections are off unless the config has
+them too; [examples/mocks/realistic-tls.yaml](../examples/mocks/realistic-tls.yaml)
+turns them all on beside those of `realistic.yaml`.
+
 `listen.https` (or `--https ADDR`) serves the shop API and `/ws/chat` a
 second time, over TLS, offering HTTP/2 and HTTP/1.1 in ALPN, so a test
 pays for handshakes and runs over h2 as against a production service. The
