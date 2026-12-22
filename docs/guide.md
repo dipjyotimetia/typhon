@@ -1105,8 +1105,12 @@ HTTP connections:
 The summary's `connections` line, the report's Connections table and the
 `counters` of `summary.json` say what the run opened, per adapter (`http`,
 `grpc`, `grpcstream`, `websocket`): `<adapter>.connections_opened`,
-`.tls_handshakes` (completed, resumed ones included), `.tls_resumed`,
-`.tls_failed` and `.dials_abandoned`. They count every connection, used or
+`.tls_started`, `.tls_handshakes` (completed, resumed ones included),
+`.tls_resumed`, `.tls_failed` and `.dials_abandoned`. A handshake started
+but neither completed nor failed is shown as `unfinished`: the target had
+not finished it when the run ended (a handshake fails only after 10 s), or
+it was given up with its request. A few are normal; as many as connections
+opened means the target accepts connections and does not answer. They count every connection, used or
 not. The `connect` and `tls` phases count something else: the requests that
 waited for a dial of their own ("tls ... in 332 requests"), which can be far
 fewer.

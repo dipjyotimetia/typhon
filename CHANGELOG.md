@@ -92,7 +92,8 @@ All notable changes to Typhon are listed here. The format follows
   the steps accept (such as `status_401` with `expectStatus: [201, 401]`)
   are left out of the server's error count.
 - **Connection counters**: `<adapter>.connections_opened`,
-  `.tls_handshakes`, `.tls_resumed`, `.tls_failed` and `.dials_abandoned`
+  `.tls_started`, `.tls_handshakes`, `.tls_resumed`, `.tls_failed` and
+  `.dials_abandoned` (started but not done is shown as `unfinished`)
   for `http`, `grpc`, `grpcstream` and `websocket`, in the text summary
   (`connections`), the HTML report and `summary.json`. "tls in N requests"
   still counts the requests that waited for a handshake of their own.

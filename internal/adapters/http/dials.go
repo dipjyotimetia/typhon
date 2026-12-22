@@ -397,6 +397,8 @@ type connWait struct {
 	// skip is how many TLSHandshakeDone calls net/http will make for
 	// handshakes dialTLS already reported.
 	skip int
+	// own is that dialTLS made the op's handshakes, and counted their start.
+	own bool
 	// turn ends the current attempt so that the request starts afresh
 	// (roundTripH2). In that attempt, given is that it had a connection and
 	// struck that one had no stream left for it.
@@ -494,6 +496,21 @@ func (w *connWait) end() {
 	w.mu.Unlock()
 }
 
+// ours notes that dialTLS counts the op's handshakes as they start.
+func (w *connWait) ours() {
+	if w != nil {
+		w.mu.Lock()
+		w.own = true
+		w.mu.Unlock()
+	}
+}
+
+func (w *connWait) isOurs() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.own
+}
+
 // reported notes a handshake dialTLS reported that net/http will report
 // again.
 func (w *connWait) reported() {
@@ -562,6 +579,8 @@ func (a *Adapter) dialTLS(ctx context.Context, g *dialGate, cfg *tls.Config, net
 		cfg.NextProtos = nil
 	}
 	trace := httptrace.ContextClientTrace(ctx)
+	waitOf(ctx).ours()
+	a.conns.Handshaking()
 	if trace != nil && trace.TLSHandshakeStart != nil {
 		trace.TLSHandshakeStart()
 	}

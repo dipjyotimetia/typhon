@@ -178,13 +178,16 @@ func WriteText(ev *Evidence, w io.Writer, opts TextOptions) error {
 	}
 	for _, r := range connRows(c) {
 		line := []string{"connections", r.Adapter + " " + fmtCount(r.Opened) + " opened"}
-		if r.Handshakes+r.Failed > 0 {
+		if r.Handshakes+r.Failed+r.Unfinished > 0 {
 			h := fmtCount(r.Handshakes) + " TLS handshakes"
 			if r.Resumed > 0 {
 				h += " (" + fmtCount(r.Resumed) + " resumed)"
 			}
 			if r.Failed > 0 {
 				h += ", " + fmtCount(r.Failed) + " failed"
+			}
+			if r.Unfinished > 0 {
+				h += ", " + fmtCount(r.Unfinished) + " unfinished"
 			}
 			line = append(line, h)
 		}

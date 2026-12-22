@@ -1,6 +1,7 @@
 package connobs_test
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"testing"
@@ -16,8 +17,10 @@ func TestCounter(t *testing.T) {
 	c.Handshake(tls.ConnectionState{}, nil)
 	c.Handshake(tls.ConnectionState{DidResume: true}, nil)
 	c.Handshake(tls.ConnectionState{}, errors.New("bad certificate"))
+	c.Handshaking()
+	c.Handshake(tls.ConnectionState{}, context.Canceled) // given up, not failed
 	c.Abandon()
-	for name, want := range map[string]int{connobs.Opened: 1, connobs.Handshakes: 2, connobs.Resumed: 1, connobs.Failed: 1, connobs.Abandoned: 1} {
+	for name, want := range map[string]int{connobs.Opened: 1, connobs.Handshakes: 2, connobs.Resumed: 1, connobs.Failed: 1, connobs.Started: 1, connobs.Abandoned: 1} {
 		if got[name] != want {
 			t.Errorf("%s %d, want %d", name, got[name], want)
 		}

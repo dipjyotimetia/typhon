@@ -8,6 +8,7 @@ package connobs
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"net"
 
 	"google.golang.org/grpc/credentials"
@@ -18,11 +19,16 @@ import (
 const (
 	// Opened counts TCP connections established, used or not.
 	Opened = "connections_opened"
+	// Started counts TLS handshakes begun. Those neither completed nor
+	// failed were still waiting for the server when the run ended, or were
+	// given up with the request that wanted them.
+	Started = "tls_started"
 	// Handshakes counts TLS handshakes completed, resumed ones included.
 	Handshakes = "tls_handshakes"
 	// Resumed counts the completed handshakes that resumed a session.
 	Resumed = "tls_resumed"
-	// Failed counts TLS handshakes that failed or timed out.
+	// Failed counts TLS handshakes that failed or timed out; one given up
+	// (its context was cancelled) is neither.
 	Failed = "tls_failed"
 	// Abandoned counts dials given up before they opened a connection,
 	// because the request they were for no longer needed one.
@@ -39,13 +45,22 @@ func (c Counter) Dialed(err error) {
 	}
 }
 
+// Handshaking counts the start of a TLS handshake.
+func (c Counter) Handshaking() {
+	if c != nil {
+		c(Started)
+	}
+}
+
 // Handshake counts the result of a TLS handshake.
 func (c Counter) Handshake(cs tls.ConnectionState, err error) {
 	if c == nil {
 		return
 	}
 	if err != nil {
-		c(Failed)
+		if !errors.Is(err, context.Canceled) {
+			c(Failed)
+		}
 		return
 	}
 	c(Handshakes)
@@ -76,6 +91,7 @@ type countedCreds struct {
 }
 
 func (cc countedCreds) ClientHandshake(ctx context.Context, authority string, raw net.Conn) (net.Conn, credentials.AuthInfo, error) {
+	cc.c.Handshaking()
 	conn, info, err := cc.TransportCredentials.ClientHandshake(ctx, authority, raw)
 	var cs tls.ConnectionState
 	if ti, ok := info.(credentials.TLSInfo); ok {

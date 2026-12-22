@@ -121,6 +121,11 @@ func (a *Adapter) guardRequest(req *http.Request) (*http.Request, *resendGuard, 
 		GotConn:              g.gotConn,
 		WroteHeaders:         g.wroteHeaders,
 		GotFirstResponseByte: g.firstByte,
+		TLSHandshakeStart: func() {
+			if !g.wait.isOurs() { // through a proxy
+				a.conns.Handshaking()
+			}
+		},
 		TLSHandshakeDone: func(cs tls.ConnectionState, err error) {
 			if !g.wait.repeated() {
 				a.conns.Handshake(cs, err)

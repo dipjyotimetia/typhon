@@ -447,7 +447,7 @@ func (a *Adapter) open(ctx context.Context, payload requestPayload, tr *httpobs.
 	}
 	// The connection the upgrade went out on (the last one, after any
 	// redirects) is the one the session reads.
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{TLSHandshakeDone: a.connCount.Handshake, GotConn: func(info httptrace.GotConnInfo) {
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{TLSHandshakeStart: a.connCount.Handshaking, TLSHandshakeDone: a.connCount.Handshake, GotConn: func(info httptrace.GotConnInfo) {
 		nc := info.Conn
 		if t, ok := nc.(interface{ NetConn() net.Conn }); ok {
 			nc = t.NetConn()

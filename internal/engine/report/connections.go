@@ -9,8 +9,8 @@ import (
 // <adapter>.connections_opened, .tls_* and .dials_abandoned counters
 // (internal/adapters/connobs).
 type connRow struct {
-	Adapter                                        string
-	Opened, Handshakes, Resumed, Failed, Abandoned uint64
+	Adapter                                                    string
+	Opened, Handshakes, Resumed, Failed, Unfinished, Abandoned uint64
 }
 
 // connAdapters are the adapters that count connections, in report order.
@@ -29,6 +29,11 @@ func connRows(c map[string]uint64) []connRow {
 			Failed:     c[a+".tls_failed"],
 			Abandoned:  c[a+".dials_abandoned"],
 		}
+		// Begun, neither completed nor failed. Evidence without the start
+		// counter has none.
+		if s, done := c[a+".tls_started"], r.Handshakes+r.Failed; s > done {
+			r.Unfinished = s - done
+		}
 		if r.Opened+r.Handshakes+r.Failed+r.Abandoned > 0 {
 			out = append(out, r)
 		}
@@ -43,11 +48,12 @@ func connTable(c map[string]uint64) table {
 		{Label: "TLS handshakes", Title: "handshakes completed, resumed ones included"},
 		{Label: "Resumed", Title: "handshakes that resumed an earlier TLS session"},
 		{Label: "TLS failed", Title: "handshakes that failed or timed out"},
+		{Label: "TLS unfinished", Title: "handshakes the target had not finished when the run ended, or given up with their request"},
 		{Label: "Dials abandoned", Title: "dials given up before connecting: the request took a connection another one freed, or ended"},
 	}}
 	for _, r := range connRows(c) {
 		row := row{Cells: []cell{{HTML: template.HTML(`<span class="mono">` + html.EscapeString(r.Adapter) + `</span>`), Sort: r.Adapter, Left: true}}}
-		for _, n := range []uint64{r.Opened, r.Handshakes, r.Resumed, r.Failed, r.Abandoned} {
+		for _, n := range []uint64{r.Opened, r.Handshakes, r.Resumed, r.Failed, r.Unfinished, r.Abandoned} {
 			row.Cells = append(row.Cells, numCell(fmtCount(n), float64(n), ""))
 		}
 		t.Rows = append(t.Rows, row)

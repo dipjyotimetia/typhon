@@ -393,6 +393,56 @@ func TestDialMode(t *testing.T) {
 	}
 }
 
+// A handshake the target never answers is started and neither completed nor
+// failed when the run ends before its 10 s are up.
+func TestHungHandshakesAreCounted(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			if _, err := ln.Accept(); err != nil {
+				return
+			}
+		}
+	}()
+	c := &connCounts{}
+	a := prepared(t, c, map[string]string{"max_pending_dials": "0"})
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Go(func() {
+			out := execCtxSession(t, a, ctx, fmt.Sprintf("s-%d", i), "https://"+ln.Addr().String())
+			if out.GetStatus() != adapterv1.OutcomeStatus_OUTCOME_STATUS_TIMEOUT {
+				t.Errorf("status %s", out.GetStatus())
+			}
+		})
+	}
+	wg.Wait()
+	if s, h, f := c.get(connobs.Started), c.get(connobs.Handshakes), c.get(connobs.Failed); s != 20 || h != 0 || f != 0 {
+		t.Errorf("%d started, %d completed, %d failed, want 20, 0 and 0", s, h, f)
+	}
+	// A handshake that completes is started once.
+	srv, _, ca := tlsTarget(t, func(nethttp.ResponseWriter, *nethttp.Request) {})
+	c = &connCounts{}
+	burst(t, prepared(t, c, map[string]string{"tls.ca_file": ca}), srv.URL, 1)
+	if s, h := c.get(connobs.Started), c.get(connobs.Handshakes); s != 1 || h != 1 {
+		t.Errorf("%d started, %d completed, want 1 and 1", s, h)
+	}
+}
+
+func execCtxSession(t *testing.T, a *Adapter, ctx context.Context, session, url string) *adapterv1.Outcome {
+	t.Helper()
+	out, err := a.Execute(ctx, session, &adapterv1.Operation{OpId: 1, Kind: "get", Payload: []byte(`{"url":"` + url + `"}`)})
+	if err != nil {
+		t.Error(err)
+	}
+	return out
+}
+
 // Against a target that closes every connection the bound gives way, for
 // no dial it holds back is ever saved.
 func TestNoReuseIsNotPaced(t *testing.T) {
