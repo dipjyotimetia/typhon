@@ -303,7 +303,7 @@ func (ss *wsSession) serve(ctx context.Context, wg *sync.WaitGroup) error {
 			ss.s.cancelled(EPWSMessage, start, start, o.queued, len(msg))
 			return err
 		case o.fail != nil && (o.fail.kind == "close" || o.fail.kind == "reset"):
-			ss.s.stats.Observe(EPWSMessage, Observation{Service: time.Since(start) - o.queued, Queue: o.queued, Total: time.Since(start), Failed: true, Kind: kind, Stall: o.stall, In: len(msg)})
+			ss.s.stats.Observe(EPWSMessage, Observation{Service: time.Since(start) - o.queued, Queue: o.queued, Total: time.Since(start), Failed: true, Unanswered: true, Kind: kind, Stall: o.stall, In: len(msg)})
 			ss.closeWith(o.fail.closeCode, "scripted failure", strings.TrimPrefix(o.fail.key, "close_"))
 			return nil
 		case o.fail != nil:

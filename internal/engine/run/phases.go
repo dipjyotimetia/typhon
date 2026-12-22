@@ -70,6 +70,14 @@ func StepMessagesKeys(scenario, step string) (sent, received string) {
 	return "messages." + scenario + "." + step + ".sent", "messages." + scenario + "." + step + ".received"
 }
 
+// StepUnconfirmedKey counts the messages a step wrote to a stream or
+// connection that then ended without a reply to them
+// (opmeta.AddUnconfirmed): the server may or may not have read them. They
+// are part of the step's sent messages.
+func StepUnconfirmedKey(scenario, step string) string {
+	return "messages." + scenario + "." + step + ".unconfirmed"
+}
+
 // StepCutOffKeys are the per-step counts of requests the run's end cut
 // off: uncounted are the step's share of ops.cut_off, which are in no
 // request count, and counted its share of ops.failed.cut_off, which are in
@@ -88,6 +96,8 @@ type opKeys struct {
 	sent, received string
 	// msgSent and msgRecv are the step's message counters.
 	msgSent, msgRecv string
+	// msgUnconfirmed counts its messages the server may not have read.
+	msgUnconfirmed string
 	// cutUncounted and cutCounted are its cut-off requests.
 	cutUncounted, cutCounted string
 
@@ -102,6 +112,7 @@ func newOpKeys(scenario, step string) *opKeys {
 	}
 	k.sent, k.received = ScenarioBytesKeys(scenario)
 	k.msgSent, k.msgRecv = StepMessagesKeys(scenario, step)
+	k.msgUnconfirmed = StepUnconfirmedKey(scenario, step)
 	k.cutUncounted, k.cutCounted = StepCutOffKeys(scenario, step)
 	return k
 }
@@ -229,6 +240,9 @@ func countTraffic(tx record.Tx, k *opKeys, op *interp.OpSample) {
 	if op.MsgsRecv > 0 {
 		tx.Add(MessagesReceivedKey, uint64(op.MsgsRecv))
 		tx.Add(k.msgRecv, uint64(op.MsgsRecv))
+	}
+	if op.MsgsUnconfirmed > 0 {
+		tx.Add(k.msgUnconfirmed, uint64(op.MsgsUnconfirmed))
 	}
 }
 

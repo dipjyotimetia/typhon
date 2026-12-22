@@ -65,6 +65,8 @@ type endpointStats struct {
 	compressed, outPlain int64
 	// tokenInvalid is the 401s for a missing or invalid token.
 	tokenInvalid int64
+	// unanswered is the messages read but not answered.
+	unanswered int64
 }
 
 func newEndpointStats() *endpointStats {
@@ -92,7 +94,7 @@ func (e *endpointStats) reset() {
 	e.sumNS, e.queueNS, e.totalNS = 0, 0, 0
 	e.byKind, e.stalled, e.stallNS, e.stallMax = nil, 0, 0, 0
 	e.utilN, e.contN, e.utilSum, e.utilMx, e.contNS = 0, 0, 0, 0, 0
-	e.compressed, e.outPlain, e.tokenInvalid = 0, 0, 0
+	e.compressed, e.outPlain, e.tokenInvalid, e.unanswered = 0, 0, 0, 0
 	e.buckets = make([]int64, len(bucketBounds)+1)
 }
 
@@ -139,7 +141,11 @@ type Observation struct {
 	// while it waited for a worker or was being served, which got no
 	// answer (an error too).
 	Failed, Rejected, Cancelled bool
-	In, Out                     int
+	// Unanswered marks a stream's message (grpc.talk, ws.message) that got
+	// no reply of its own: the stream ended instead. A Cancelled one is
+	// unanswered without it.
+	Unanswered bool
+	In, Out    int
 	// Kind is the error's errorsByKind key (status_503, reset, hang, ...).
 	// Left empty, a rejected request counts as rejected, a cancelled one
 	// as cancelled and any other error as failed.
@@ -251,6 +257,9 @@ func (s *Stats) Observe(ep string, o Observation) {
 		e.stallNS += o.Stall.Nanoseconds()
 		e.stallMax = max(e.stallMax, o.Stall.Nanoseconds())
 	}
+	if o.Unanswered || o.Cancelled {
+		e.unanswered++
+	}
 	if o.Rejected {
 		e.rejected++
 	}
@@ -281,18 +290,23 @@ type EndpointSnapshot struct {
 	Rejected int64 `json:"rejected"`
 	// Cancelled is how many of Errors the client gave up on (it went
 	// away) while they waited for a worker or were served.
-	Cancelled int64   `json:"cancelled"`
-	BytesIn   int64   `json:"bytes_in"`
-	BytesOut  int64   `json:"bytes_out"`
-	RatePerS  float64 `json:"rate_per_s"`
-	MeanMS    float64 `json:"mean_ms"`
-	P50MS     float64 `json:"p50_ms"`
-	P90MS     float64 `json:"p90_ms"`
-	P95MS     float64 `json:"p95_ms"`
-	P99MS     float64 `json:"p99_ms"`
-	MaxMS     float64 `json:"max_ms"`
-	Queue     Timing  `json:"queue"`
-	Total     Timing  `json:"total"`
+	Cancelled int64 `json:"cancelled"`
+	// Unanswered is, on a stream endpoint (grpc.talk, ws.message), how
+	// many of Errors the server read but sent no reply to, because the
+	// stream or session ended instead: scripted statuses and closes, and
+	// rejected (grpc.talk) and cancelled messages.
+	Unanswered int64   `json:"unanswered,omitempty"`
+	BytesIn    int64   `json:"bytes_in"`
+	BytesOut   int64   `json:"bytes_out"`
+	RatePerS   float64 `json:"rate_per_s"`
+	MeanMS     float64 `json:"mean_ms"`
+	P50MS      float64 `json:"p50_ms"`
+	P90MS      float64 `json:"p90_ms"`
+	P95MS      float64 `json:"p95_ms"`
+	P99MS      float64 `json:"p99_ms"`
+	MaxMS      float64 `json:"max_ms"`
+	Queue      Timing  `json:"queue"`
+	Total      Timing  `json:"total"`
 	// ErrorsByKind splits Errors by kind: status_<code>, code_<gRPC code>,
 	// reset, hang, truncate, close_<code>, error_frame, refused,
 	// rejected, cancelled, failed. Its values sum to Errors.
@@ -427,6 +441,11 @@ func (s *Stats) Snapshot() Snapshot {
 				MaxMS:     ms(e.hist.Max()),
 				Queue:     timing(e.queueHist, e.queueNS, e.count),
 				Total:     timing(e.totalHist, e.totalNS, e.count),
+			}
+			if name == EPGRPCTalk || name == EPWSMessage {
+				snap := out.Endpoints[name]
+				snap.Unanswered = e.unanswered
+				out.Endpoints[name] = snap
 			}
 			if e.byKind != nil {
 				snap := out.Endpoints[name]

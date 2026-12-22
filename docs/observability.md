@@ -264,7 +264,8 @@ the byte counters `bytes.sent` / `bytes.received` plus
 `bytes.<scenario>.sent` / `bytes.<scenario>.received`, and, for gRPC
 streams and WebSocket ops, the message counters `messages.sent` /
 `messages.received` plus `messages.<scenario>.<step>.sent` /
-`.received` (built-in adapters only). `<adapter>.connections_opened`,
+`.received` / `.unconfirmed` (built-in adapters only; unconfirmed messages
+were written to a stream or session that ended with no reply to them). `<adapter>.connections_opened`,
 `.tls_started`, `.tls_handshakes`, `.tls_resumed`, `.tls_failed` and `.dials_abandoned`
 (`http`, `grpc`, `grpcstream`, `websocket`) count connections, whether or
 not a request waited for them. They merge across a
