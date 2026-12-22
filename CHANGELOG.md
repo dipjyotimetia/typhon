@@ -23,6 +23,13 @@ All notable changes to Typhon are listed here. The format follows
   for requests it left unanswered through the whole graceful stop.
   Journeys cut between requests are reported apart (new counter
   `interrupted.between_requests`).
+- **`typhon mock-server verify`** allows for the requests the run's end cut
+  off, per step, up to their number and only in the direction they can
+  cause, and says so in the row; compares `perOp` steps on the messages
+  the run counted; and lists endpoints with no requests on either side as
+  not exercised instead of as mismatches (it fails when that is all of
+  them).
+
 ### Fixed
 
 - Streams and requests cut off at the end of a run lost the messages and

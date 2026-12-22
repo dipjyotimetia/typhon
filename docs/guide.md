@@ -417,7 +417,10 @@ read the validity reasons (a busy laptop can fail `p99_scheduler_lag` or
 `p99_wake_delay`; `--gate ci` loosens the timing gates). The mock server records every
 request's service time (`/mock/stats`, `/metrics`), and
 `typhon mock-server verify` checks a run's `summary.json` against that
-record. [deploy/demo](../deploy/demo/README.md) runs it in Docker with a
+record. Counts must be equal, except for the requests the run's end cut
+off: each step's `cut_off.<scenario>.<step>` counters bound how far the
+server may differ, and in which direction, and the row says when it used
+them. Endpoints no step reached are listed as not exercised. [deploy/demo](../deploy/demo/README.md) runs it in Docker with a
 Kafka broker, a mixed-protocol scenario, Prometheus, Grafana and Jaeger.
 
 Every HTTP request Typhon sends carries the header `X-Typhon-Synthetic: 1`,
