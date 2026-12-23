@@ -1,0 +1,42 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "github>dipjyotimetia/repo-index"
+  ],
+  "enabledManagers": [
+    "gomod",
+    "github-actions",
+    "dockerfile"
+  ],
+  "includePaths": [
+    "go.mod",
+    "extensions/sql-adapter/go.mod",
+    "Dockerfile",
+    "action.yml",
+    ".github/**"
+  ],
+  "packageRules": [
+    {
+      "matchFileNames": [
+        "extensions/sql-adapter/**"
+      ],
+      "groupName": "sql-adapter",
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest"
+      ]
+    },
+    {
+      "description": "Update actions only; tool versions, runners and service images in workflows are changed by hand with the code that uses them",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDepTypes": [
+        "!action"
+      ],
+      "enabled": false
+    }
+  ]
+}
