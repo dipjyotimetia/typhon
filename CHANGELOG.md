@@ -19,6 +19,10 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Changed
 
+- The reason given for `generator_resource_faults` no longer says the target
+  did not fail: a target that hangs can hold connections open until the
+  generator has none left. When the generator's own timing was healthy, the
+  reason points at the target's latency. Verdicts and exit codes are unchanged.
 - The reason given for a failed `interrupted_journey_rate` says how many
   journeys were cut with a request in flight, and blames the target only
   for requests it left unanswered through the whole graceful stop.

@@ -147,6 +147,9 @@ func Compute(in Input) []Reason {
 			// Once: the signals that follow have the same cause.
 			hint, handshakes = " "+handshakes+hint, ""
 		}
+		if v.GetSignal() == verdict.GeneratorResourceFaults && timingHealthy(in.Validity) {
+			hint = " " + resourceFaultCause + heldConnectionsHint + resourceFaultRemedy
+		}
 		out = append(out, Reason{
 			Kind: KindValidity, Severity: Invalid, Subject: v.GetSignal(),
 			Observed: &obs, Limit: &lim, Comparison: v.GetComparison(),
@@ -413,8 +416,7 @@ var signalHints = map[string]string{
 		"Lower the rate to what the target takes, give the target more capacity or quota, or treat the result as the target's limit.",
 	"interrupted_journey_rate": "If the target answers but slowly, give the scenario a gracefulStop longer than its slowest request; " +
 		"if it stopped answering, that is the result to look into.",
-	"generator_resource_faults": "Requests failed because this machine ran out of open files or local ports, not because the target failed. " +
-		"Raise the open-files limit (ulimit -n), widen net.ipv4.ip_local_port_range, set the http adapter's localAddrs, or spread the load over more workers.",
+	"generator_resource_faults": resourceFaultCause + resourceFaultRemedy,
 }
 
 // cpuSignal reports whether a validity signal (a worker's own too) fails
@@ -426,6 +428,37 @@ func cpuSignal(sig string) bool {
 		}
 	}
 	return false
+}
+
+const (
+	resourceFaultCause  = "This machine ran out of open files or local ports, so these requests were never sent. "
+	resourceFaultRemedy = "Raise the open-files limit (ulimit -n), widen net.ipv4.ip_local_port_range, set the http adapter's localAddrs, or spread the load over more workers."
+)
+
+// heldConnectionsHint points at the target when a run ran out of files or
+// ports although the generator kept time. An overloaded generator holds
+// connections open by being late; one that is on time holds them because
+// the answers are slow or never come.
+const heldConnectionsHint = "This does not clear the target: the generator's own timing was healthy, " +
+	"so slow or missing answers may have held the connections open. Check the target's latency first. "
+
+// timingHealthy reports whether the run measured the generator's own timing
+// (scheduler lag, queue wait, wake delay) and none of it, a fleet worker's
+// included, was over its gate. A signal with no samples reads 0 and says
+// nothing.
+func timingHealthy(validity []evidencev1.ValidityRecord) bool {
+	measured := false
+	for i := range validity {
+		v := &validity[i]
+		if !cpuSignal(v.GetSignal()) || verdict.NotMeasured(v) {
+			continue
+		}
+		if !v.GetPassed() {
+			return false
+		}
+		measured = measured || v.GetObserved() > 0
+	}
+	return measured
 }
 
 // SignalHint is the fix for a failed validity signal, with a leading
