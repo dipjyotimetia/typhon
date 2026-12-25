@@ -54,6 +54,8 @@ type Recorder struct {
 	// lane marks a child recorder: it records interval histograms only,
 	// and its parent folds them into the run totals at each snapshot.
 	lane bool
+	// sealed drops every later count and sample (see Seal).
+	sealed bool
 }
 
 // Lane returns a child recorder with its own lock whose counts and
@@ -85,6 +87,19 @@ func (r *Recorder) Lanes(n int) []*Recorder {
 	return out
 }
 
+// Seal ends recording, in the lanes too: counts, samples and gauges that
+// come later are dropped. What is read afterwards, a last snapshot
+// included, describes one moment, whatever is still running in the
+// background. It must not be called from inside Update.
+func (r *Recorder) Seal() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sealed = true
+	for _, l := range r.lanes {
+		l.Seal()
+	}
+}
+
 // laneList is the lanes, read under the lock.
 func (r *Recorder) laneList() []*Recorder {
 	r.mu.Lock()
@@ -112,6 +127,9 @@ func (r *Recorder) Add(name string, n uint64) {
 }
 
 func (r *Recorder) addLocked(name string, n uint64) {
+	if r.sealed {
+		return
+	}
 	r.counters[name] += n
 	r.intervalCounters[name] += n
 }
@@ -119,7 +137,9 @@ func (r *Recorder) addLocked(name string, n uint64) {
 // SetGauge sets a run-level gauge. Gauges are not part of interval snapshots.
 func (r *Recorder) SetGauge(name string, v float64) {
 	r.mu.Lock()
-	r.gauges[name] = v
+	if !r.sealed {
+		r.gauges[name] = v
+	}
 	r.mu.Unlock()
 }
 
@@ -132,6 +152,9 @@ func (r *Recorder) Observe(series string, nanos int64) {
 }
 
 func (r *Recorder) observeLocked(series string, nanos int64) {
+	if r.sealed {
+		return
+	}
 	if !r.lane {
 		h := r.histograms[series]
 		if h == nil {

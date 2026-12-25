@@ -46,6 +46,13 @@ func (r *runner) finish(schedErr error) (Summary, error) {
 	}
 	rec.SampleCPU()
 	metricsDone := r.obs.finish(context.Background(), rec)
+	// The run ends here. Journeys have drained, but the adapters are still
+	// up and count what they finish in the background: net/http completes
+	// a dial whose request is over, a Kafka client reports a throttle. The
+	// verdict, the last interval and the run totals below are separate
+	// reads, and one of those counts landing between them would make the
+	// evidence contradict itself.
+	rec.Seal()
 	r.mu.Lock()
 	traceCopy := append([]interp.StepTrace(nil), r.traces...)
 	r.mu.Unlock()
