@@ -1546,6 +1546,12 @@ call) never counts against the target: the run is invalid instead. A
 target's error text that says "too many open files" is the target's
 failure.
 
+Invalid does not mean the target was fine. A target that hangs keeps its
+connections open until this machine has none left, and the run ends with the
+same `generator_resource_faults` as an overloaded generator. The timing
+gates tell them apart: when scheduler lag, queue wait and wake delay were
+all healthy, the reason says so and points at the target's latency.
+
 A latency objective (p50 to p999, min, max, mean) on a step whose every
 request failed fails, even when the failures were fast: it timed failures
 only, so the reason says a latency objective needs successful requests.
