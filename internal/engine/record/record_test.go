@@ -355,3 +355,61 @@ func TestSnapshotReturnsLaneHistograms(t *testing.T) {
 		t.Fatalf("dense run total count %d, want 2", h.TotalCount())
 	}
 }
+
+// After Seal nothing changes, whichever recorder or lane is written to and
+// however, and the last interval still completes the run totals.
+func TestSealEndsRecording(t *testing.T) {
+	r := New()
+	lane := r.Lane()
+	write := func() {
+		for _, rec := range []*Recorder{r, lane} {
+			rec.Add("n", 1)
+			rec.Observe("h", 1_000)
+			rec.NoteLag(1_000)
+			rec.NoteMiss("late")
+			rec.SetGauge("g", float64(rec.Counters()["n"]))
+			rec.Update(func(tx Tx) {
+				tx.Add("n", 1)
+				tx.Observe("h", 1_000)
+			})
+		}
+	}
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	for range 4 {
+		wg.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					write()
+				}
+			}
+		})
+	}
+	first := r.Snapshot(0, 1)
+	time.Sleep(time.Millisecond)
+	r.Seal()
+	before, gauges, samples := r.Counters(), r.Gauges(), r.Quantiles(50)["h"].Count
+	last := r.Snapshot(1, 2)
+	time.Sleep(time.Millisecond)
+	close(stop)
+	wg.Wait()
+	write()
+	after := r.Counters()
+	if !maps.Equal(before, after) || !maps.Equal(gauges, r.Gauges()) {
+		t.Fatalf("totals changed after Seal: %v, then %v", before, after)
+	}
+	for k, total := range after {
+		if sum := first.GetCounters().GetValues()[k] + last.GetCounters().GetValues()[k]; sum != total {
+			t.Errorf("counter %s: intervals sum to %d, total %d", k, sum, total)
+		}
+	}
+	if n := r.Quantiles(50)["h"].Count; n != samples {
+		t.Errorf("%d samples after Seal, %d when it returned", n, samples)
+	}
+	if s := r.Snapshot(2, 3); len(s.GetCounters().GetValues())+len(s.GetHistograms()) != 0 {
+		t.Errorf("an interval after the last one holds %v", s)
+	}
+}

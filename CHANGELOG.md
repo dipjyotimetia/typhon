@@ -83,6 +83,12 @@ All notable changes to Typhon are listed here. The format follows
 
 ### Fixed
 
+- **A run no longer ends with exit 3 and no evidence** because a connection
+  opened as its evidence was being written ("bundle: counter
+  http.connections_opened interval sum 1 != total 2"). Adapters finish some
+  work in the background after the last request: a dial, a TLS handshake, a
+  Kafka throttle. The verdict, the last interval and the run totals now all
+  describe the moment the run ended, and what finishes later is not counted.
 - The HTML report's text above the request phases said their means were over
   every request. They are over the requests each phase happened in, as the
   table's Requests column shows; it now says so.
